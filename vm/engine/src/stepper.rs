@@ -26,10 +26,10 @@ use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
 use super::flat_cold_boundary::{
-    export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
+    export_outcome_with_seen, import_values_consuming, new_flat_heap_like,
 };
 use super::flat_persist_sync::{PersistSync, drop_flat_outcome, drop_flat_persistent_roots};
-use super::machine::{GlobalState, Machine};
+use super::machine::{GlobalState, Machine, SliceBudget};
 use super::machine_native::NativeRuntime;
 use super::opcode::{PrepareError, Prepared};
 use super::session::extend_prepared;
@@ -117,13 +117,13 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut flat_heap,
                 &image,
+                execution,
                 flat_args,
                 fuel,
                 host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(execution);
             machine.global_origin = if persistent.globals.is_empty() {
                 super::machine::GlobalOrigin::Cold
             } else {
@@ -149,9 +149,7 @@ impl SuspendedEngine {
         let (state, initializing_globals) = match setup {
             Ok(s) => s,
             Err(err) => {
-                if let Ok(stats) = flat_heap.finish() {
-                    heap.merge_external_stats(&stats, flat_heap.peak_live_bytes());
-                }
+                heap.merge_flat_heap(&flat_heap);
                 return Err(err);
             }
         };
@@ -189,13 +187,13 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut flat_heap,
                 &image,
+                execution,
                 Vec::new(),
                 fuel,
                 host_mode,
                 program_args,
                 true,
             );
-            machine.set_execution(execution);
             machine.attn.set_external_interrupt(external_interrupt);
             machine.yield_on_idle = true;
             machine.console_sink = console_sink;
@@ -224,9 +222,7 @@ impl SuspendedEngine {
         let (state, initializing_globals) = match setup {
             Ok(s) => s,
             Err(err) => {
-                if let Ok(stats) = flat_heap.finish() {
-                    heap.merge_external_stats(&stats, flat_heap.peak_live_bytes());
-                }
+                heap.merge_flat_heap(&flat_heap);
                 return Err(err);
             }
         };
@@ -277,13 +273,13 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 image,
+                self.execution,
                 Vec::new(),
                 state.fuel,
                 state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             state.restore(&mut machine);
             machine.console_sink = console_sink;
             machine.attn.set_debug(self.debug.take());
@@ -318,6 +314,11 @@ impl SuspendedEngine {
                         machine.globals[idx] = GlobalState::Initializing;
                     }
                 }
+                // native code counts what it does against the step too
+                machine.slice_budget = SliceBudget::Active {
+                    remaining: max_steps as u64,
+                    yielded: false,
+                };
                 let res = machine.run_steps(max_steps);
                 self.debug = machine.attn.take_debug();
                 if let Some(runtime) = machine.native.take() {
@@ -384,12 +385,10 @@ impl SuspendedEngine {
             StepOutcome::Running { steps_taken } => EngineStepResult::Running { steps_taken },
             StepOutcome::Idle => EngineStepResult::Idle,
             StepOutcome::Finished(k_outcome, stdout, stderr) => {
-                let outcome = export_outcome_preserving_error(&mut self.flat_heap, heap, k_outcome);
+                let state = self.persist_sync.build_out_state(heap);
+                let outcome = export_outcome_with_seen(&mut self.flat_heap, heap, k_outcome, state);
                 let finished_flat = mem::replace(&mut self.flat_heap, Box::new(FlatHeap::new()));
-                let peak = finished_flat.peak_live_bytes();
-                if let Ok(stats) = finished_flat.finish() {
-                    heap.merge_external_stats(&stats, peak);
-                }
+                heap.merge_flat_heap(&finished_flat);
                 EngineStepResult::Finished(ExecutionReport {
                     outcome,
                     stdout,
@@ -440,8 +439,15 @@ impl SuspendedEngine {
     }
 
     pub fn commit_hot_swap(&mut self, extended: Prepared) {
-        // Native code was compiled for the old image; bytecode runs the rest.
-        self.native = None;
+        if let Some(native) = &mut self.native {
+            // the native code there is belongs to the old image
+            *native = NativeCode {
+                loops: Arc::default(),
+                regions: Arc::new(CompiledRegionModule::compile_when_hot(&Arc::new(
+                    extended.clone(),
+                ))),
+            };
+        }
         self.image = extended;
         self.state.handler_cache.clear();
         self.state.handler_epoch = self.state.next_handler_epoch;
@@ -469,20 +475,19 @@ impl SuspendedEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 image,
+                self.execution,
                 Vec::new(),
                 state.fuel,
                 state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             state.restore(&mut machine);
             drop_flat_persistent_roots(&mut machine);
             machine.cleanup()
         };
-        let peak = self.flat_heap.peak_live_bytes();
-        let stats = self.flat_heap.finish()?;
-        heap.merge_external_stats(&stats, peak);
+        self.flat_heap.finish()?;
+        heap.merge_flat_heap(&self.flat_heap);
         res
     }
 }

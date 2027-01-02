@@ -1,0 +1,55 @@
+// Calls that wait with arguments of different normal forms stay apart: the
+// function may still tell them, and nothing says that it does not.
+module App.TypeCallsFail exposing (..)
+
+kind Truth = Yes | No
+
+type Tag (n : Nat) = Tag
+
+type Many (ns : List Nat) = Many
+
+type Pick : Truth -> Nat -> Nat
+type let Pick b n = if b then n else 0
+
+type Other : Truth -> Nat -> Nat
+type let Other b n = if b then n else 0
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+
+arguments : Tag (Pick b (n + 1)) -> Tag (Pick b (n + 2))
+let arguments t = t
+//                ^ FLICK-T101 whether `Pick b (fun …)` is `Pick b (fun …)`
+
+variables : Tag (n + 1) -> Tag (m + 1)
+let variables t = t
+//                ^ FLICK-T101 whether `(fun …)` is `(fun …)`
+
+swapped : Tag (m - n) -> Tag (n - m)
+let swapped t = t
+//              ^ FLICK-T101 whether `(fun …)` is `(fun …)`
+
+functions : Tag (Pick b n) -> Tag (Other b n)
+let functions t = t
+//                ^ FLICK-T101 whether `Pick b n` is `Other b n`
+
+closures : Many (List.Map (fun x -> x + k) ns) -> Many (List.Map (fun x -> k + x) ns)
+let closures t = t
+//               ^ FLICK-T101 whether `Map (fun …) ns` is
+
+// a binder is not the name around it
+binders : Many (List.Map (fun x -> x + 1) ns) -> Many (List.Map (fun _ -> k + 1) ns)
+let binders t = t
+//              ^ FLICK-T101 whether `Map (fun …) ns` is
+
+outside : Tag (Pick b (1 / 0)) -> Tag (Pick b (2 / 0))
+let outside t = t
+//              ^ FLICK-T101 whether `Pick b (fun …)` is
+
+// an argument is reduced to be compared, within one budget
+costly : Tag (Pick b (Down 100000)) -> Tag (Pick b 0)
+let costly t = t
+//             ^ FLICK-T100 past the budget of 100000 steps

@@ -86,7 +86,7 @@ impl Checker<'_> {
                 !owned.contains(i)
                     && self.once_parts(param).is_none()
                     && matches!(
-                        self.check_ownership(param, &givens, Lang::Dup, &mut Vec::new(), 0),
+                        self.check_ownership(param, &givens, Lang::Dup),
                         Outcome::Missing(..)
                     )
             })
@@ -112,9 +112,7 @@ impl Checker<'_> {
         };
         let givens = self.foreign_ownership_givens(scheme, binders);
         for i in self.lent_params(scheme, &info.adapter.owned) {
-            if let Outcome::Missing(..) =
-                self.check_ownership(&params[i], &givens, Lang::Discard, &mut Vec::new(), 0)
-            {
+            if let Outcome::Missing(..) = self.check_ownership(&params[i], &givens, Lang::Discard) {
                 let shown = self.show(&params[i]);
                 self.error(
                     codes::F002,

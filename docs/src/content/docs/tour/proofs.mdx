@@ -19,7 +19,8 @@ Proof-root modules are local: put one in `proofs/Main.fl` and use `flick prove`;
 CI checks this program through that command as well.
 
 The current domain is `PureTotalV1`: pure total functions, Bool, nonrecursive
-data, tuples and functions, not IO, recursion or primitive integer arithmetic.
+data, lists with induction on them, tuples and functions, not IO, other
+recursion or primitive integer arithmetic.
 See the [formal boundary](https://github.com/bondiano/flick-lang/blob/main/docs/formal/proofs.md).
 
 **Guarantee:** the kernel checks the goal in its supported domain and erases

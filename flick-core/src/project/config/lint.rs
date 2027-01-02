@@ -128,6 +128,16 @@ pub(super) fn settings(
     Ok((allow, max_params_by_function, thresholds))
 }
 
+/// The settings of `[lint]` that the manifest `text` writes, as `key = value`;
+/// [`Thresholds`] does not tell them from the defaults.
+pub fn written(text: &str) -> Vec<String> {
+    let manifest: toml::Table = toml::from_str(text).unwrap_or_default();
+    let lint = manifest.get("lint").and_then(toml::Value::as_table);
+    (lint.into_iter().flatten())
+        .map(|(key, value)| format!("{key} = {value}"))
+        .collect()
+}
+
 fn function_name(name: &str, file: FileId) -> bool {
     use crate::syntax::{kind::SyntaxKind as K, lexer::lex};
     let valid = |part: &str, kind| {

@@ -289,7 +289,7 @@ let all rows row =
   (quarter0 rows row + quarter1 rows row + quarter2 rows row + quarter3 rows row) % 1000003
 
 rounds : List Row -> Int -> Int -> Int
-let rec rounds rows left acc =
+let rounds rows left acc =
   match List.head rows with
   | None -> acc
   | Some row ->

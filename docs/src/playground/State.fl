@@ -1,6 +1,7 @@
 module State exposing (
   Locale(..),
   Compiler(..),
+  Engine(..),
   Profile(..),
   Tab(..),
   RunMode(..),
@@ -11,22 +12,33 @@ module State exposing (
   Generated,
   Line,
   Execution,
+  WasmBuild,
   Model,
+  ProjectFile,
+  TestCase,
+  Checked,
   empty_generated,
   emit_key,
   list_key,
   wants_code,
   empty_execution,
+  empty_wasm_build,
   first_source,
   first_packages,
+  program,
+  with_source,
+  writable,
   tr,
   compiler_name,
+  engine_name,
+  engine_label,
   profile_name,
   generated,
   errors,
   status,
   source_has_tests,
   has_tests,
+  has_machines,
   is_stale,
   initial_model,
   requested_tab,
@@ -40,6 +52,9 @@ type Locale = En | Ru
 type Compiler = MainCompiler | ReleaseCompiler
   deriving Eq
 
+type Engine = JsEngine | VmEngine
+  deriving Eq
+
 type Profile = Debug | Release
   deriving Eq
 
@@ -47,8 +62,9 @@ type RunMode = Main | Tests
   deriving Eq
 
 /// What the result panel shows: the program's output, the read-only test list,
-/// the diagnostics, or what the compiler writes, as JavaScript and `.d.ts`.
-type Tab = Output | TestList | Problems | Js | Dts
+/// the diagnostics, what the compiler writes, as JavaScript and `.d.ts`, or
+/// the statechart of its machines.
+type Tab = Output | TestList | Problems | Js | Dts | Wasm | Machines
   deriving Eq
 
 type alias Configuration = {
@@ -71,6 +87,8 @@ type alias Configuration = {
   lesson_returns : String
   lesson_runs : Bool
   lesson_output : String
+  lesson_files : List ProjectFile
+  lesson_local : Bool
   solution : String
   done : Bool
   /// Whether a clean source runs by itself once typing pauses, as on a page of the tour.
@@ -81,6 +99,11 @@ type alias Configuration = {
   next_href : String
   next_title : String
 }
+/// A file of a step of a project course, by its path; `edit` marks those the learner writes.
+type alias ProjectFile = { path : String; text : String; edit : Bool }
+/// One test of a step's hidden suite; `message` is what its matcher expected and got.
+type alias TestCase = { name : String; passed : Bool; message : String }
+type alias Checked = { outcome : String; detail : String; cases : List TestCase }
 type alias SyntaxToken = { text : String; class_name : String }
 /// A change a fix makes; `start` and `end` are UTF-16 offsets of the module.
 type alias Edit = { start : Int; end : Int; insert : String }
@@ -106,11 +129,26 @@ type alias Execution = {
   detail : String
   diagnostics : List Diagnostic
 }
+type alias WasmBuild = {
+  status : String
+  wasm_bytes : Int
+  exports : List String
+  timings : String
+  error_message : String
+  diagnostics : List Diagnostic
+  built_source : String
+  run_output : String
+  run_error : String
+}
 
 type alias Model = {
   locale : Locale
   examples : List Example
+  /// The text in the editor.
   source : String
+  /// The files of a project course's program with the one in the editor; none for a single module.
+  files : List ProjectFile
+  file : String
   /// The official packages the source sees: one selection for its check, the
   /// editor, what the compiler writes and a run.
   packages : List String
@@ -118,6 +156,7 @@ type alias Model = {
   offered : List String
   revision : Float
   compiler : Compiler
+  engine : Engine
   allow_release : Bool
   release_tag : String
   profile : Profile
@@ -129,8 +168,10 @@ type alias Model = {
   emitted : Generated
   emitted_key : String
   execution : Execution
+  wasm_build : WasmBuild
   ran_source : String
   ran_compiler : Compiler
+  ran_engine : Engine
   ran_profile : Profile
   ran_mode : RunMode
   ran_filter : String
@@ -148,6 +189,8 @@ type alias Model = {
   listed_key : String
   selected_test : String
   selected_test_tokens : List SyntaxToken
+  check_errors : Bool
+  execution_errors : Bool
   loading : Bool
   checking : Bool
   highlighting : Bool
@@ -191,7 +234,11 @@ type alias Model = {
   lesson_runs : Bool
   lesson_output : String
   lesson_solution : String
+  /// Whether only `flick test` on the learner's machine checks the step.
+  lesson_local : Bool
   lesson_result : String
+  /// The tests of the step's last check.
+  lesson_cases : List TestCase
   lesson_done : Bool
   lesson_checking : Bool
   /// Off for code that came from a link, which runs only on Run.
@@ -212,7 +259,8 @@ let emit_key m =
     ++ "\n"
     ++ String.join "," m.packages
     ++ "\n"
-    ++ m.source
+    ++ m.file
+    ++ program m
 
 /// What a dry-run test listing is filed under.
 list_key : Model -> String
@@ -225,12 +273,42 @@ let list_key m =
     ++ "\n"
     ++ m.source
 
+/// Everything a run is made from: the module, or each file of the project.
+program : Model -> String
+let program m = if m.files == [] then m.source else String.join "\n" (List.map .text m.files)
+
+/// `m` with `source` as the text in the editor.
+with_source : String -> Model -> Model
+let with_source source m = {
+  ...m
+  source
+  files =
+    List.map (fun file -> if file.path == m.file then { ...file; text = source } else file) m.files
+}
+
+/// Whether the text in the editor is the reader's to change.
+writable : Model -> Bool
+let writable m = not (List.any (fun file -> file.path == m.file && not file.edit) m.files)
+
 /// Whether the tab shown needs what the compiler writes, not only its check.
 wants_code : Model -> Bool
 let wants_code m = m.tab == Js || m.tab == Dts
 
 empty_execution : Execution
 let empty_execution = { lines = []; status = ""; detail = ""; diagnostics = [] }
+
+empty_wasm_build : WasmBuild
+let empty_wasm_build = {
+  status = ""
+  wasm_bytes = 0
+  exports = []
+  timings = ""
+  error_message = ""
+  diagnostics = []
+  built_source = ""
+  run_output = ""
+  run_error = ""
+}
 
 /// The source the playground opens with: the first example's.
 first_source : List Example -> String
@@ -251,6 +329,12 @@ let tr locale english russian = if locale == Ru then russian else english
 
 compiler_name : Compiler -> String
 let compiler_name compiler = if compiler == ReleaseCompiler then "release" else "main"
+
+engine_name : Engine -> String
+let engine_name engine = if engine == VmEngine then "vm" else "js"
+
+engine_label : Engine -> String
+let engine_label engine = if engine == VmEngine then "Flick VM" else "JS"
 
 profile_name : Profile -> String
 let profile_name profile = if profile == Debug then "debug" else "release"
@@ -277,11 +361,18 @@ let source_has_tests src =
 has_tests : Model -> Bool
 let has_tests m = m.initial_run_mode != Main || m.run_mode != Main || source_has_tests m.source
 
-/// Whether the last execution no longer matches the current compiler, source, profile, mode, or filter.
+/// Whether the tab with the statechart belongs here. The released compiler
+/// has no reader of machines.
+has_machines : Model -> Bool
+let has_machines m =
+  m.compiler == MainCompiler && (m.tab == Machines || String.contains "machine" (program m))
+
+/// Whether the last execution no longer matches the current compiler, engine, source, profile, mode, or filter.
 is_stale : Model -> Bool
 let is_stale m =
-  m.source != m.ran_source
+  program m != m.ran_source
     || m.compiler != m.ran_compiler
+    || m.engine != m.ran_engine
     || m.profile != m.ran_profile
     || m.run_mode != m.ran_mode
     || (m.run_mode != Main && m.test_filter != m.ran_filter)
@@ -326,7 +417,9 @@ let requested_tab name =
   | "tests" -> TestList
   | "js" -> Js
   | "dts" -> Dts
+  | "wasm" -> Wasm
   | "problems" -> Problems
+  | "machine" -> Machines
   | _ -> Output
 
 with_lesson : Configuration -> Model -> Model
@@ -349,6 +442,12 @@ let with_lesson config m = {
   lesson_returns = config.lesson_returns
   lesson_runs = config.lesson_runs
   lesson_output = config.lesson_output
+  files = config.lesson_files
+  file =
+    match config.lesson_files with
+    | [first, ..._] -> first.path
+    | [] -> ""
+  lesson_local = config.lesson_local
   lesson_solution = config.solution
   lesson_done = config.done
   autorun = config.autorun
@@ -365,10 +464,13 @@ let initial_model config =
     locale = if config.locale == "ru" then Ru else En
     examples = config.examples
     source = first_source config.examples
+    files = []
+    file = ""
     packages = first_packages config.examples
     offered = []
     revision = 0
     compiler = MainCompiler
+    engine = JsEngine
     allow_release = allow_rel
     release_tag = rel_tag
     profile = Debug
@@ -378,8 +480,10 @@ let initial_model config =
     emitted = empty_generated
     emitted_key = ""
     execution = empty_execution
+    wasm_build = empty_wasm_build
     ran_source = ""
     ran_compiler = MainCompiler
+    ran_engine = JsEngine
     ran_profile = Debug
     ran_mode = start_mode
     ran_filter = ""
@@ -395,6 +499,8 @@ let initial_model config =
     listed_key = ""
     selected_test = ""
     selected_test_tokens = []
+    check_errors = false
+    execution_errors = false
     loading = true
     checking = false
     highlighting = false
@@ -430,7 +536,9 @@ let initial_model config =
     lesson_runs = false
     lesson_output = ""
     lesson_solution = ""
+    lesson_local = false
     lesson_result = ""
+    lesson_cases = []
     lesson_done = false
     lesson_checking = false
     autorun = false

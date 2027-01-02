@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `High`: `High` is never active here: write `-> High`

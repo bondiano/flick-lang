@@ -24,9 +24,9 @@ use flick_backend::{
     Descriptor, OptionDescriptor, Verb,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes, suggest};
-use flick_core::project::config::BackendPackage;
 #[cfg(feature = "wasm-backends")]
 use flick_core::project::config::TargetValue;
+use flick_core::project::config::{BackendPackage, Profile as BuildProfile};
 use flick_core::project::memory::Profile;
 use flick_core::project::{BackendAxis, BackendTags, Project};
 use flick_core::types::{
@@ -161,7 +161,14 @@ pub(crate) fn descriptor_tags(descriptor: &Descriptor) -> BackendTags {
 pub(crate) const OFFICIAL_JS: &str = "flick/js";
 pub(crate) const OFFICIAL_GO: &str = "flick/go";
 pub(crate) const OFFICIAL_WASM: &str = "flick/wasm";
+pub(crate) const OFFICIAL_NATIVE: &str = "flick/native";
 pub(crate) const OFFICIAL_VM: &str = "flick/vm";
+
+/// Whether the check of a project for the backend `id` is also one of its
+/// program: the compiler itself checks the modules for JS and Go.
+pub(crate) fn checks_programs(id: &str) -> bool {
+    !matches!(id, OFFICIAL_JS | OFFICIAL_GO)
+}
 
 /// The short name of a backend id (`flick/js` -> `js`, `test/literal` -> `literal`).
 pub(crate) fn short_name(id: &str) -> &str {
@@ -274,6 +281,10 @@ fn resolve_named_target(name: &str, project: Option<&Project>) -> Result<TargetC
             id: OFFICIAL_WASM,
             short: "wasm",
         }),
+        "native" | OFFICIAL_NATIVE => Ok(TargetChoice::Official {
+            id: OFFICIAL_NATIVE,
+            short: "native",
+        }),
         "vm" | OFFICIAL_VM => Ok(TargetChoice::Vm),
         other => {
             checkout_target(other, project).ok_or_else(|| unknown_target_diagnostic(other, project))
@@ -305,7 +316,9 @@ fn checkout_target(_name: &str, _project: Option<&Project>) -> Option<TargetChoi
 }
 
 fn unknown_target_diagnostic(name: &str, project: Option<&Project>) -> Diagnostic {
-    let mut known = ["js", "go", "vm", "wasm"].map(str::to_owned).to_vec();
+    let mut known = ["js", "go", "native", "vm", "wasm"]
+        .map(str::to_owned)
+        .to_vec();
     if let Some(package) = project.and_then(|p| p.config.build.backend.as_ref()) {
         let short = short_name(&package.id).to_owned();
         if !known.contains(&short) {
@@ -339,11 +352,20 @@ pub(crate) struct ResolvedOptions {
     pub vm_binary: Option<RuntimeBinary>,
     /// The memory the project says the target has. Never sent to a backend.
     pub memory: Option<Arc<Profile>>,
+    /// Extended build profile (`dev`, `fast`, `max`) forwarded to backends and cache keys.
+    pub build_profile: Option<BuildProfile>,
 }
 
 impl ResolvedOptions {
     pub(crate) fn with_cli_fuel(mut self, fuel: Option<NonZeroU64>) -> Self {
         self.backend_fuel = fuel.or(self.backend_fuel);
+        self
+    }
+
+    pub(crate) fn with_build_profile(mut self, profile: BuildProfile) -> Self {
+        if !matches!(profile, BuildProfile::Debug | BuildProfile::Release) {
+            self.build_profile = Some(profile);
+        }
         self
     }
 
@@ -364,6 +386,12 @@ impl ResolvedOptions {
     #[cfg(feature = "wasm-backends")]
     pub(crate) fn to_wire(&self) -> Vec<OptionValue> {
         let mut out = Vec::new();
+        if let Some(profile) = self.build_profile {
+            out.push(OptionValue {
+                key: "build.profile".into(),
+                value: profile.as_str().into(),
+            });
+        }
         for (name, values) in &self.values {
             let key = format!("option.{name}");
             for value in values {
@@ -378,6 +406,9 @@ impl ResolvedOptions {
 
     pub(crate) fn cache_key(&self) -> String {
         let mut out = String::new();
+        if let Some(profile) = self.build_profile {
+            let _ = write!(out, "build-profile={};", profile.as_str());
+        }
         if let Some(fuel) = self.backend_fuel {
             let _ = write!(out, "backend-fuel={fuel};");
         }
@@ -415,6 +446,7 @@ impl ResolvedOptions {
             #[cfg(feature = "vm")]
             vm_binary: None,
             memory: None,
+            build_profile: None,
         }
     }
 }

@@ -11,11 +11,11 @@ use super::search::ModuleOrigin;
 pub(super) use super::session_host::SessionHost;
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Interface;
-use crate::ir;
 #[cfg(feature = "native-project")]
 use crate::project::host_std;
-use crate::project::{Compilation, Host, Project, normalize};
+use crate::project::{Compilation, Host, ModuleIr, Project, normalize};
 use crate::source::{FileId, SourceMap};
+use crate::types::written;
 
 /// Checked state kept in [`Session`] for one loaded project or `:load`ed module.
 #[derive(Debug, Clone)]
@@ -32,7 +32,7 @@ pub(super) struct LoadedModuleState {
     pub(super) declarations: Arc<Interface>,
     /// Merged public + private interface visible when `:module <M>` focuses this module.
     pub(super) private_view: Interface,
-    pub(super) ir: Arc<ir::Module>,
+    pub(super) ir: ModuleIr,
 }
 
 /// Checked project compilation staged before runtime initialization commits it.
@@ -206,6 +206,8 @@ impl Session {
             self.rebuild_extra_interfaces();
             return Ok(None);
         }
+        let id = self.module_id(raw);
+        let raw = id.as_deref().unwrap_or(raw);
         if !self.loaded_modules.contains_key(raw) {
             return Err(format!(
                 "module `{raw}` is not loaded in this session (use `:load <file>` or `:browse`)"
@@ -214,7 +216,7 @@ impl Session {
         let target = raw.to_owned();
         self.active_module = Some(target.clone());
         self.rebuild_extra_interfaces();
-        Ok(Some(target))
+        Ok(Some(written(&target).into_owned()))
     }
 
     /// Compiles `roots` without committing them into [`Session::loaded_modules`]
@@ -361,6 +363,7 @@ impl Session {
             if compiled.name.starts_with("Repl.") || compiled.test {
                 continue;
             }
+            self.forget_redefinitions(&compiled.name);
             let norm_path = normalize(&compiled.path);
             let source_text = self.sources.get(compiled.file).text.clone();
             self.pinned_modules.insert(norm_path.clone(), source_text);
@@ -373,10 +376,10 @@ impl Session {
                     file: compiled.file,
                     package: compiled.package.clone(),
                     attached: false,
-                    interface: compiled.interface.clone(),
-                    declarations: Arc::clone(&compiled.declarations),
+                    interface: (*compiled.interface).clone(),
+                    declarations: Arc::clone(compiled.declarations.shared()),
                     private_view: view,
-                    ir: Arc::clone(&compiled.ir),
+                    ir: compiled.ir.clone(),
                 },
             );
         }

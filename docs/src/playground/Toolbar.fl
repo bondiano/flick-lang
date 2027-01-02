@@ -4,9 +4,11 @@ import Actions exposing (
   choose,
   discard_draft,
   download,
+  download_project,
   format,
   open_in_repl,
   run_program,
+  set_engine,
   set_run_mode,
   set_test_filter,
   share,
@@ -17,9 +19,10 @@ import Actions exposing (
 import Dom exposing (attributes, notify)
 import Examples exposing (Example)
 import Icons
-import Atom
+import Site
 import State exposing (
   Compiler(..),
+  Engine(..),
   Model,
   Profile(..),
   RunMode(..),
@@ -27,14 +30,16 @@ import State exposing (
   errors,
   has_tests,
   tr,
+  writable,
 )
+import WasmExport exposing (build_wasm)
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
-choice : String -> Bool -> Bool -> (Unit ->{IO, Atom.Write} Unit) -> Ui
+choice : String -> Bool -> Bool -> (Unit ->{IO} Unit) -> Ui
 let choice label = choice_button [Ui.text label]
 
-choice_button : List Ui -> Bool -> Bool -> (Unit ->{IO, Atom.Write} Unit) -> Ui
+choice_button : List Ui -> Bool -> Bool -> (Unit ->{IO} Unit) -> Ui
 let choice_button content active disabled act =
   Ui.with_host
     {
@@ -44,7 +49,7 @@ let choice_button content active disabled act =
     }
     (Ui.button { disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } content)
 
-choice_async : String -> Bool -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
+choice_async : String -> Bool -> Bool -> (Unit ->{IO, Async} Unit) -> Ui
 let choice_async label active disabled act =
   Ui.with_host
     {
@@ -56,7 +61,7 @@ let choice_async label active disabled act =
       Ui.text label,
     ])
 
-icon_button : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
+icon_button : String -> Ui -> Bool -> (Unit ->{IO, Async} Unit) -> Ui
 let icon_button label glyph disabled act =
   attributes
     [("title", label)]
@@ -66,7 +71,7 @@ let icon_button label glyph disabled act =
         glyph,
       ]))
 
-labeled_button : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
+labeled_button : String -> Ui -> Bool -> (Unit ->{IO, Async} Unit) -> Ui
 let labeled_button label glyph disabled act =
   Ui.with_host
     { ...Ui.host; class_name = Some "fp-tool-btn" }
@@ -83,10 +88,10 @@ let gallery = "fp-gallery"
 more_menu_id : String
 let more_menu_id = "fp-more-menu"
 
-menu_item : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
+menu_item : String -> Ui -> Bool -> (Unit ->{IO, Async} Unit) -> Ui
 let menu_item label glyph disabled act =
   attributes
-    [("popoverTarget", more_menu_id), ("popoverTargetAction", "hide")]
+    [("popovertarget", more_menu_id), ("popovertargetaction", "hide")]
     (Ui.with_host
       { ...Ui.host; class_name = Some "fp-menu-item" }
       (Ui.button { disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
@@ -94,12 +99,12 @@ let menu_item label glyph disabled act =
         Ui.text label,
       ]))
 
-pick : Atom.Writable Model -> Model -> Example -> Ui
+pick : Site.Port Model -> Model -> Example -> Ui
 let pick model m example =
   Ui.keyed
     example.id
     (attributes
-      [("popoverTarget", gallery), ("popoverTargetAction", "hide")]
+      [("popovertarget", gallery), ("popovertargetaction", "hide")]
       (choice
         (tr m.locale example.name example.name_ru)
         (m.source == example.source)
@@ -113,20 +118,20 @@ let groups examples =
     List.fold_left (if List.contains _2.group _1 then _1 else _1 ++ [_2.group]) [] examples
   [for name <- names yield [for e <- examples; if e.group == name yield e]]
 
-group_box : Atom.Writable Model -> Model -> Example -> List Example -> Ui
+group_box : Site.Port Model -> Model -> Example -> List Example -> Ui
 let group_box model m first examples = ui {
   div { class_name = "fp-gallery-group" }
     paragraph (text (tr m.locale first.group first.group_ru))
     div { class_name = "fp-example-options" } (List.map (pick model m) examples)
 }
 
-group_view : Atom.Writable Model -> Model -> List Example -> Ui
+group_view : Site.Port Model -> Model -> List Example -> Ui
 let group_view model m examples =
   match examples with
   | [] -> Ui.fragment []
   | [first, ..._] -> Ui.keyed first.group (group_box model m first examples)
 
-set_profile : Atom.Writable Model -> Model -> Profile -> Ui
+set_profile : Site.Port Model -> Model -> Profile -> Ui
 let set_profile model m profile =
   choice
     (if profile == Debug then tr m.locale "Debug" "Отладка" else tr m.locale "Release" "Релиз")
@@ -137,7 +142,7 @@ let set_profile model m profile =
       notify "fp-compile"
     )
 
-profile_group : Atom.Writable Model -> Model -> Ui
+profile_group : Site.Port Model -> Model -> Ui
 let profile_group model m = ui {
   Ui.with_host
     {
@@ -150,7 +155,20 @@ let profile_group model m = ui {
       set_profile model m Release
 }
 
-compiler_group : Atom.Writable Model -> Model -> Ui
+engine_group : Site.Port Model -> Model -> Ui
+let engine_group model m = ui {
+  Ui.with_host
+    {
+      ...Ui.host
+      role = Some "group"
+      aria_label = Some (tr m.locale "Execution engine" "Движок выполнения")
+    }
+    div { class_name = "fp-profiles fp-engines fp-segmented" }
+      choice "JS" (m.engine == JsEngine) m.running (fun () -> set_engine model JsEngine)
+      choice "VM" (m.engine == VmEngine) m.running (fun () -> set_engine model VmEngine)
+}
+
+compiler_group : Site.Port Model -> Model -> Ui
 let compiler_group model m =
   if not m.allow_release || m.release_tag == "" then
     Ui.fragment []
@@ -173,7 +191,7 @@ let compiler_group model m =
 
 /// The gallery: a button with the current example's name opens a native
 /// popover of every example, by group.
-examples_view : Atom.Writable Model -> Model -> Ui
+examples_view : Site.Port Model -> Model -> Ui
 let examples_view model m =
   let current =
     match List.find (_.source == m.source) m.examples with
@@ -183,7 +201,7 @@ let examples_view model m =
   ui {
     div { class_name = "fp-examples" }
       attributes
-        [("popoverTarget", gallery)]
+        [("popovertarget", gallery)]
         Ui.with_host {
           ...Ui.host
           class_name = Some "fp-gallery-button"
@@ -203,7 +221,7 @@ let examples_view model m =
 packages_menu : String
 let packages_menu = "fp-packages-menu"
 
-package_choice : Atom.Writable Model -> Model -> String -> Ui
+package_choice : Site.Port Model -> Model -> String -> Ui
 let package_choice model m name =
   Ui.keyed
     name
@@ -211,7 +229,7 @@ let package_choice model m name =
 
 /// The package picker: a button that names the official packages the source
 /// sees opens a popover of those the playground offers.
-packages_view : Atom.Writable Model -> Model -> Ui
+packages_view : Site.Port Model -> Model -> Ui
 let packages_view model m =
   let label = tr m.locale "Packages" "Пакеты"
   let current =
@@ -220,7 +238,7 @@ let packages_view model m =
     div { class_name = "fp-packages" }
       attributes
         [
-          ("popoverTarget", packages_menu),
+          ("popovertarget", packages_menu),
           ("title", tr m.locale "Open package picker" "Открыть выбор пакетов"),
         ]
         Ui.with_host {
@@ -239,7 +257,7 @@ let packages_view model m =
             List.map (package_choice model m) m.offered
   }
 
-run_button : Atom.Writable Model -> Model -> Ui
+run_button : Site.Port Model -> Model -> Ui
 let run_button model m =
   let button_class =
     if m.running then
@@ -269,7 +287,7 @@ let run_button model m =
       ])
 
 /// What Run starts: `main` or the module's test suites, with an optional name filter.
-modes_view : Atom.Writable Model -> Model -> Ui
+modes_view : Site.Port Model -> Model -> Ui
 let modes_view model m = ui {
   Ui.with_host
     {
@@ -298,13 +316,13 @@ let modes_view model m = ui {
         empty
 }
 
-more_menu_view : Atom.Writable Model -> Model -> Bool -> Ui
+more_menu_view : Site.Port Model -> Model -> Bool -> Ui
 let more_menu_view model m include_repl_and_share =
   let label = tr m.locale "More options" "Ещё действия"
   ui {
     div { class_name = "fp-more" }
       attributes
-        [("popoverTarget", more_menu_id)]
+        [("popovertarget", more_menu_id)]
         Ui.with_host {
           ...Ui.host
           class_name = Some "fp-icon-btn fp-more-trigger"
@@ -356,7 +374,7 @@ let more_menu_view model m include_repl_and_share =
               profile_group model m
   }
 
-gallery_utils : Atom.Writable Model -> Model -> Bool -> Ui
+gallery_utils : Site.Port Model -> Model -> Bool -> Ui
 let gallery_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
     labeled_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
@@ -365,6 +383,11 @@ let gallery_utils model m fmt_disabled = ui {
     labeled_button (tr m.locale "Open in REPL" "Открыть в REPL") Icons.terminal false (fun () ->
       open_in_repl model
     )
+    labeled_button
+      tr m.locale "Build Wasm" "Собрать Wasm"
+      Icons.download
+      (m.wasm_build.status == "building" || m.loading || m.checking || errors m > 0)
+      (fun () -> build_wasm model)
     div { class_name = "fp-icon-group" }
       icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model)
       icon_button (tr m.locale "Download .fl" "Скачать .fl") Icons.download false (fun () ->
@@ -374,45 +397,59 @@ let gallery_utils model m fmt_disabled = ui {
         discard_draft model
       )
     compiler_group model m
+    engine_group model m
     profile_group model m
 }
 
-lesson_utils : Atom.Writable Model -> Model -> Bool -> Ui
+lesson_utils : Site.Port Model -> Model -> Bool -> Ui
 let lesson_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
     compiler_group model m
     labeled_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
       format model
     )
-    more_menu_view model m true
+    if m.files == [] then
+      more_menu_view model m true
+    else
+      labeled_button
+        tr m.locale "Download the project" "Скачать проект"
+        Icons.download
+        false
+        (fun () -> download_project model)
 }
 
-tour_utils : Atom.Writable Model -> Model -> Bool -> Ui
+tour_utils : Site.Port Model -> Model -> Bool -> Ui
 let tour_utils model m fmt_disabled = ui {
   div { class_name = "fp-toolbar-utils" }
     compiler_group model m
+    engine_group model m
     icon_button (tr m.locale "Format" "Форматировать") Icons.format fmt_disabled (fun () ->
       format model
     )
     labeled_button (tr m.locale "Open in REPL" "Открыть в REPL") Icons.terminal false (fun () ->
       open_in_repl model
     )
+    labeled_button
+      tr m.locale "Build Wasm" "Собрать Wasm"
+      Icons.download
+      (m.wasm_build.status == "building" || m.loading || m.checking || errors m > 0)
+      (fun () -> build_wasm model)
     icon_button (tr m.locale "Share" "Поделиться") Icons.share false (fun () -> share model)
     more_menu_view model m false
 }
 
 /// The toolbar: distilled to one calm row per surface (Playground, Tour, or Exercise).
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m =
   let is_gallery = List.length m.examples > 1
-  let fmt_disabled = m.version == "" || m.running
+  let fmt_disabled = m.version == "" || m.running || not (writable m)
   ui {
     div { class_name = "fp-toolbar" }
       div { class_name = "fp-toolbar-main" }
         if is_gallery then examples_view model m else empty
         run_button model m
         if has_tests m then modes_view model m else empty
-        if List.is_empty m.offered then empty else packages_view model m
+        if List.is_empty m.offered || m.files != [] then empty else packages_view model m
       if is_gallery then
         gallery_utils model m fmt_disabled
       else if m.lesson then

@@ -1,0 +1,9 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"Open:on Dirty + Save -> stay ^raise Notify\")"
+---
+```flick
+-> outcome raise event
+```
+
+Tells the machine an internal event, which it takes before the next input.

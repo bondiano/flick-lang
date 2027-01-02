@@ -33,7 +33,7 @@ let pow10_aligned n =
     10n ** n
 
 all_digits : Int -> String -> Bool
-let rec all_digits i s =
+let all_digits i s =
   match String.char_code_at i s with
   | Some c -> c >= 48 && c <= 57 && all_digits (i + 1) s
   | None -> true
@@ -45,7 +45,7 @@ let signed_digits s =
   String.length s > start && all_digits start s
 
 trailing_zeros : String -> Int -> Int
-let rec trailing_zeros s end =
+let trailing_zeros s end =
   match String.char_code_at (end - 1) s with
   | Some 48 -> trailing_zeros s (end - 1)
   | _ -> String.length s - end
@@ -55,7 +55,7 @@ parse : String -> Option (BigInt, Float)
 let parse text =
   let source = String.trim text
   find_exp : Int -> Option Int
-  let rec find_exp i =
+  let find_exp i =
     match String.char_code_at i source with
     | Some 101 | Some 69 -> Some i
     | Some _ -> find_exp (i + 1)
@@ -207,12 +207,12 @@ let divide_precision av as_ bv bs =
       let negative = (av < 0n) != (bv < 0n)
       let den = BigInt.abs bv
       shift_up : BigInt -> BigInt -> (BigInt, BigInt)
-      let rec shift_up num sc = if num < den then shift_up (num * 10n) (sc + 1n) else (num, sc)
+      let shift_up num sc = if num < den then shift_up (num * 10n) (sc + 1n) else (num, sc)
       let (num, sc1) = shift_up (BigInt.abs av) sc0
       let q0 = num / den
       let r0 = num % den
       digits_loop : BigInt -> BigInt -> Int -> BigInt -> (BigInt, BigInt, BigInt)
-      let rec digits_loop q r count sc =
+      let digits_loop q r count sc =
         if r == 0n || count >= 100 then
           (q, r, sc)
         else

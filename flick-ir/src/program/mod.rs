@@ -28,12 +28,14 @@ use crate::{FileId, LangItem, Module};
 
 mod reached;
 mod reached_items;
+mod source;
 mod view;
 
+pub use source::{LazyModule, ModuleFacts, ModuleRef};
 pub use view::{ModuleView, ProgramView};
 
 /// The version of the IR this crate reads and writes.
-pub const VERSION: &str = "0.35.0";
+pub const VERSION: &str = "0.37.0";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
@@ -407,6 +409,31 @@ pub fn from_cbor<T: de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
 #[cfg(feature = "cbor")]
 pub fn from_cbor_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Error> {
     from_slice(bytes).map_err(|e| Error::Format(e.to_string()))
+}
+
+/// Decodes CBOR from `bytes` via `cbor4ii` (borrowing map keys from `bytes`),
+/// rejecting trailing bytes and falling back to `ciborium` only if needed.
+#[cfg(feature = "cbor")]
+pub(crate) fn from_cbor_exact<T: de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    let reader = DeepSlice {
+        buf: bytes,
+        left: DEPTH,
+    };
+    let mut de = Deserializer::new(reader);
+    if let Ok(value) = T::deserialize(&mut de) {
+        let rem = de.into_inner().buf.len();
+        if rem != 0 {
+            return Err(format!("trailing {rem} bytes after payload"));
+        }
+        return Ok(value);
+    }
+    let mut slice = bytes;
+    let value: T =
+        from_reader_with_recursion_limit(&mut slice, DEPTH).map_err(|e| e.to_string())?;
+    if !slice.is_empty() {
+        return Err(format!("trailing {} bytes after payload", slice.len()));
+    }
+    Ok(value)
 }
 
 #[cfg(feature = "cbor")]

@@ -1,0 +1,145 @@
+/// Amounts in SI base units whose type counts metres, seconds and kelvins,
+/// and absolute temperatures, which are points on a scale and not amounts.
+module Quantity exposing (
+  Acceleration,
+  Area,
+  Distance,
+  PositiveTime,
+  Quantity,
+  QuantityError(..),
+  Speed,
+  Temperature,
+  TemperatureDelta,
+  add,
+  celsius,
+  difference,
+  distance,
+  in_celsius,
+  in_kelvins,
+  in_seconds,
+  kelvin,
+  kelvins,
+  metres,
+  multiply,
+  negate,
+  over,
+  per,
+  positive_time,
+  seconds,
+  shift,
+  speed,
+  subtract,
+  value,
+)
+
+import Duration exposing (Duration)
+
+/// An amount whose dimension is `metre`^m · `second`^s · `kelvin`^k. The
+/// exponents are in the type alone: the value is one `Float`.
+unboxed type Quantity (m : Int) (s : Int) (k : Int) = Quantity Float
+
+type alias Distance = Quantity 1 0 0
+type alias Area = Quantity 2 0 0
+type alias Speed = Quantity 1 (-1) 0
+type alias Acceleration = Quantity 1 (-2) 0
+/// A difference of temperatures, which may be negative.
+type alias TemperatureDelta = Quantity 0 0 1
+
+/// An elapsed time that can divide: finite and longer than zero.
+unboxed type PositiveTime = PositiveTime Float
+
+/// Why an amount could not be made.
+type QuantityError = NotFinite Float | NotPositive Float | Endless | BelowAbsoluteZero Float
+  deriving Eq, Show
+
+finite : Float -> Result QuantityError (Quantity m s k)
+let finite n = if Float.is_finite n then Ok (Quantity n) else Err (NotFinite n)
+
+metres : Float -> Result QuantityError Distance
+let metres n = finite n
+
+kelvins : Float -> Result QuantityError TemperatureDelta
+let kelvins n = finite n
+
+/// `n` seconds, longer than zero.
+seconds : Float -> Result QuantityError PositiveTime
+let seconds n =
+  if not (Float.is_finite n) then
+    Err (NotFinite n)
+  else if n <= 0 then
+    Err (NotPositive n)
+  else
+    Ok (PositiveTime n)
+
+/// The time of a `Duration`, which can be zero or `Duration.infinity`.
+positive_time : Duration -> Result QuantityError PositiveTime
+let positive_time duration =
+  match Duration.to_millis duration with
+  | None -> Err Endless
+  | Some millis -> seconds (millis / 1000)
+
+in_seconds : PositiveTime -> Float
+let in_seconds (PositiveTime n) = n
+
+/// The number of base units.
+value : Quantity m s k -> Float
+let value (Quantity n) = n
+
+add : Quantity m s k -> Quantity m s k -> Quantity m s k
+let add (Quantity a) (Quantity b) = Quantity (a + b)
+
+subtract : Quantity m s k -> Quantity m s k -> Quantity m s k
+let subtract (Quantity a) (Quantity b) = Quantity (a - b)
+
+negate : Quantity m s k -> Quantity m s k
+let negate (Quantity n) = Quantity (0 - n)
+
+/// The exponents add up: a distance times a distance is an area.
+multiply : Quantity m s k -> Quantity m2 s2 k2 -> Quantity (m + m2) (s + s2) (k + k2)
+let multiply (Quantity a) (Quantity b) = Quantity (a * b)
+
+/// `amount` divided by a time: a distance gives a speed, a speed an acceleration.
+per : PositiveTime -> Quantity m s k -> Quantity m (s - 1) k
+let per (PositiveTime t) (Quantity n) = Quantity (n / t)
+
+/// `amount` kept up for a time: a speed gives a distance.
+over : PositiveTime -> Quantity m s k -> Quantity m (s + 1) k
+let over (PositiveTime t) (Quantity n) = Quantity (n * t)
+
+speed : Distance -> PositiveTime -> Speed
+let speed amount time = per time amount
+
+distance : Speed -> PositiveTime -> Distance
+let distance amount time = over time amount
+
+/// An absolute temperature, kept in kelvins.
+unboxed type Temperature = Temperature Float
+
+/// The kelvins of 0 °C: a point takes this offset, a difference never does.
+zero_celsius : Float
+let zero_celsius = 273.15
+
+kelvin : Float -> Result QuantityError Temperature
+let kelvin n =
+  if not (Float.is_finite n) then
+    Err (NotFinite n)
+  else if n < 0 then
+    Err (BelowAbsoluteZero n)
+  else
+    Ok (Temperature n)
+
+celsius : Float -> Result QuantityError Temperature
+let celsius n = kelvin (n + zero_celsius)
+
+in_kelvins : Temperature -> Float
+let in_kelvins (Temperature n) = n
+
+in_celsius : Temperature -> Float
+let in_celsius (Temperature n) = n - zero_celsius
+
+/// How much warmer the first point is than the second.
+difference : Temperature -> Temperature -> TemperatureDelta
+let difference (Temperature a) (Temperature b) = Quantity (a - b)
+
+shift : Temperature -> TemperatureDelta -> Temperature
+let shift (Temperature point) (Quantity delta) = Temperature (point + delta)

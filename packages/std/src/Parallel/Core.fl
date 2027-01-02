@@ -1,4 +1,4 @@
-/// Core deterministic parallel collection primitives (`#1307`):
+/// Core deterministic parallel collection primitives (`#1307`, `#2569`):
 /// `tabulate`, `map`, and `filter`, plus their sequential reference oracles.
 private module Parallel.Core exposing (
   sequential,
@@ -28,33 +28,6 @@ let workers n chunk_size = OwnedArray.workers_config n chunk_size
 default_config : OwnedArray.ChunkConfig
 let default_config = OwnedArray.workers_config 4 64
 
-tabulate_range : (Int -> a)^{} -> Int -> Int -> List a -> List a
-let rec tabulate_range f i stop acc =
-  if i >= stop then List.reverse acc else tabulate_range f (i + 1) stop ([f i] ++ acc)
-
-map_slice : DeepImmutable a => (a -> b)^{} -> OwnedArray.Slice s a -> Int -> List b ->{State} List b
-let rec map_slice f s i acc =
-  let len = OwnedArray.slice_length s
-  if i >= len then
-    List.reverse acc
-  else
-    match OwnedArray.slice_get s i with
-    | Ok x -> map_slice f s (i + 1) ([f x] ++ acc)
-    | Err _ -> List.reverse acc
-
-filter_slice :
-  DeepImmutable a => (a -> Bool)^{} -> OwnedArray.Slice s a -> Int -> List a ->{State} List a
-let rec filter_slice pred s i acc =
-  let len = OwnedArray.slice_length s
-  if i >= len then
-    List.reverse acc
-  else
-    match OwnedArray.slice_get s i with
-    | Ok x ->
-      let next_acc = if pred x then [x] ++ acc else acc
-      filter_slice pred s (i + 1) next_acc
-    | Err _ -> List.reverse acc
-
 /// Builds `[f 0, f 1, ..., f (n - 1)]` deterministically across disjoint index
 /// chunks (`[]` for `n <= 0`). Completion order of workers never affects the
 /// output order.
@@ -63,20 +36,33 @@ let rec filter_slice pred s i acc =
 /// lookup tables) but is statically prevented from performing runtime effects
 /// (`IO`, `State`, `Async`) or capturing mutable aliases (`Ref`, `Local`,
 /// mutable records, `Owned`).
+is_sequential : OwnedArray.Schedule -> Bool
+let is_sequential sched =
+  match sched with
+  | OwnedArray.Sequential -> true
+  | OwnedArray.Workers n -> n <= 1
+
 tabulate : DeepImmutable a => OwnedArray.ChunkConfig -> Int -> (Int -> a)^{} ->{State, Async} List a
 let tabulate config n f =
   if n <= 0 then
     []
   else
-    let arr = OwnedArray.make n 0
-    let (chunks, back) =
-      OwnedArray.parallel_chunks config arr (fun (_, s) ->
-        let off = OwnedArray.slice_offset s
-        let len = OwnedArray.slice_length s
-        tabulate_range f off (off + len) []
-      )
-    ignore back
-    List.concat chunks
+    let size = if config.chunk_size < 1 then 1 else config.chunk_size
+    if is_sequential config.schedule || n <= size then
+      List.initialize n f
+    else
+      let num_chunks = (n + size - 1) / size
+      let idx_arr = OwnedArray.make num_chunks 0
+      let idx_cfg = { schedule = config.schedule; chunk_size = 1 }
+      let (chunks, back) =
+        OwnedArray.parallel_chunks idx_cfg idx_arr (fun (idx, _) ->
+          let lo = idx * size
+          let rem = n - lo
+          let len = if rem < size then rem else size
+          List.initialize len (fun j -> f (lo + j))
+        )
+      ignore back
+      List.concat chunks
 
 /// Maps `f` over `xs` across disjoint partitions while preserving exact input
 /// index order regardless of worker completion order.
@@ -87,10 +73,16 @@ let map config f xs =
   match xs with
   | [] -> []
   | _ ->
-    let arr = OwnedArray.from_list xs
-    let (chunks, back) = OwnedArray.parallel_chunks config arr (fun (_, s) -> map_slice f s 0 [])
-    ignore back
-    List.concat chunks
+    if is_sequential config.schedule then
+      List.map f xs
+    else
+      let arr = OwnedArray.from_list xs
+      let (chunks, back) =
+        OwnedArray.parallel_chunks config arr (fun (_, s) ->
+          List.map f (OwnedArray.slice_to_list s)
+        )
+      ignore back
+      List.concat chunks
 
 /// Keeps every element of `xs` for which `pred` returns `true`, preserving
 /// exact original order across disjoint partitions regardless of worker
@@ -101,11 +93,16 @@ let filter config pred xs =
   match xs with
   | [] -> []
   | _ ->
-    let arr = OwnedArray.from_list xs
-    let (chunks, back) =
-      OwnedArray.parallel_chunks config arr (fun (_, s) -> filter_slice pred s 0 [])
-    ignore back
-    List.concat chunks
+    if is_sequential config.schedule then
+      List.filter pred xs
+    else
+      let arr = OwnedArray.from_list xs
+      let (chunks, back) =
+        OwnedArray.parallel_chunks config arr (fun (_, s) ->
+          List.filter pred (OwnedArray.slice_to_list s)
+        )
+      ignore back
+      List.concat chunks
 
 /// Sequential reference oracle for `Parallel.tabulate`.
 tabulate_reference : Int -> (Int -> a)^c -> List a

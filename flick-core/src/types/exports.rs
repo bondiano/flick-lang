@@ -8,7 +8,7 @@ use super::regions;
 use super::services::Operation;
 use super::ty::Type;
 use crate::diagnostics::codes;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::doc;
 use crate::iface::{self, Decl, Entity, Export, Interface, Namespace};
 use crate::sort::sort_dyn;
@@ -146,7 +146,7 @@ impl Checker<'_> {
         if !forms.is_empty() {
             interface.tags.insert(ts_mark::TAG.to_owned(), forms);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             let mut c_forms = self.c_forms();
             c_forms.retain(|(name, _)| exported(name));
@@ -359,7 +359,7 @@ impl Checker<'_> {
             definition: None,
             blocked: None,
             at: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             via: Vec::new(),
         };
         let ty = |(name, d): (&str, &TypeDef)| Export {
@@ -385,7 +385,7 @@ impl Checker<'_> {
             ))),
             blocked: None,
             at: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             via: Vec::new(),
         };
         let mut exports: Vec<Export> = self.env.own_values().map(value).collect();
@@ -396,7 +396,7 @@ impl Checker<'_> {
             });
             flick_ir::apply_order(&mut exports, order);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let tags = {
             let mut tags = BTreeMap::new();
             let c_forms = self.c_forms();
@@ -405,7 +405,7 @@ impl Checker<'_> {
             }
             tags
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let tags = BTreeMap::new();
         Interface {
             module: self.env.module.clone(),
@@ -419,7 +419,7 @@ impl Checker<'_> {
             passes: self.typing.passes.clone(),
             lends: self.top.lends.clone(),
             pure_impls: self.typing.pure_impls.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             docs: doc::comments(self.text).into_iter().collect(),
             ..Interface::default()
         }
@@ -457,7 +457,7 @@ impl Checker<'_> {
                 definition: None,
                 blocked: None,
                 at: None,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 via: Vec::new(),
             });
         }
@@ -473,6 +473,11 @@ impl Checker<'_> {
         } else {
             t
         };
+        self.settle_arrow_stages(&self.without_aliases(&t))
+    }
+
+    /// `t`, whose arrows are settled, with its transparent aliases expanded.
+    fn without_aliases(&self, t: &Type) -> Type {
         let (head, args) = t.spine();
         if let Type::Con { module, name } = head
             && let Some(Form::Alias {
@@ -490,7 +495,7 @@ impl Checker<'_> {
             let rest = args[params.len()..].iter().map(|a| (*a).clone());
             return self.exported(&Type::apps(body.substitute(&subst), rest));
         }
-        let mapped = match t.map_children(&mut |c| self.exported(c)) {
+        match t.map_children(&mut |c| self.without_aliases(c)) {
             Type::Captured {
                 ty,
                 captures,
@@ -507,7 +512,6 @@ impl Checker<'_> {
                 captures: Box::new(self.exported_capture_bound(&captures)),
             },
             other => other,
-        };
-        self.settle_arrow_stages(&mapped)
+        }
     }
 }

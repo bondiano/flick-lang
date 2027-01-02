@@ -34,13 +34,13 @@ const FALLBACK_LIB_SRC: &str = r"module App.FallbackLib exposing (
 type Nested a = Flat a | Nest (Nested (List a))
 
 nested_depth : forall a. Nested a -> Int
-let rec nested_depth value =
+let nested_depth value =
   match value with
   | Flat _ -> 0
   | Nest inner -> 1 + nested_depth inner
 
 apply_both : Int -> (forall a. a -> a) -> (Int, String) -> (Int, String)
-let rec apply_both steps f (n, s) =
+let apply_both steps f (n, s) =
   if steps <= 1 then (f n, f s) else apply_both (steps - 1) f (f n, f s)
 
 type module Boxed =
@@ -49,7 +49,7 @@ type module Boxed =
   render : T -> String
 
 run_boxed : Int -> Module Boxed -> String
-let rec run_boxed steps m =
+let run_boxed steps m =
   if steps <= 1 then unpack m as B in B.render B.seed else run_boxed (steps - 1) m
 
 type AnyShown =

@@ -26,6 +26,10 @@
       "types": "./dist/tags.d.ts",
       "default": "./dist/tags.js"
     },
+    "./usage": {
+      "types": "./dist/usage.d.ts",
+      "default": "./dist/usage.js"
+    },
     "./core": {
       "types": "./dist/core/index.d.ts",
       "default": "./dist/core/index.js"
@@ -42,70 +46,36 @@
       "types": "./dist/rt/*.d.ts",
       "default": "./dist/rt/*.js"
     },
-    "./ui/dom": {
-      "types": "./dist/ui/dom.d.ts",
-      "default": "./dist/ui/dom.js"
+    "./browser": {
+      "types": "./browser.d.mts",
+      "default": "./dist/browser/dom.mjs"
     },
-    "./ui/markup": {
-      "types": "./dist/ui/markup.d.ts",
-      "default": "./dist/ui/markup.js"
-    },
-    "./ui/react/handlers": {
-      "types": "./dist/ui/react/handlers.d.ts",
-      "default": "./dist/ui/react/handlers.js"
-    },
-    "./ui/react/nodes": {
-      "types": "./dist/ui/react/nodes.d.ts",
-      "default": "./dist/ui/react/nodes.js"
-    },
-    "./ui/react/tree": {
-      "types": "./dist/ui/react/tree.d.ts",
-      "default": "./dist/ui/react/tree.js"
-    }
+    "./browser/server": "./dist/browser/server.mjs",
+    "./browser/history": "./dist/browser/history.mjs"
   },
   "files": [
     "dist/core",
     "dist/rt",
     "dist/internal.*",
     "dist/tags.*",
-    "dist/ui/dom.*",
-    "dist/ui/markup.*",
-    "dist/ui/react/handlers.*",
-    "dist/ui/react/nodes.*",
-    "dist/ui/react/tree.*"
+    "dist/usage.*",
+    "browser.d.mts",
+    "dist/browser"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "prepare": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node build-browser.ts",
+    "prepare": "tsc -p tsconfig.build.json && node build-browser.ts",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint --type-aware --deny-warnings",
-    "test": "tsc -p tsconfig.build.json && node --test"
+    "test": "tsc -p tsconfig.build.json && node build-browser.ts && node --test"
   },
   "devDependencies": {
-    "@types/jsdom": "30.0.0",
     "@types/node": "24.19.2",
     "@types/pg": "8.23.1",
-    "@types/react": "19.3.0",
-    "@types/react-dom": "19.3.0",
     "ajv": "8.20.0",
-    "jsdom": "30.1.3",
     "oxlint": "1.90.0",
     "oxlint-tsgolint": "7.0.2005",
     "pg": "8.23.1",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
     "typescript": "7.1.0-beta"
-  },
-  "peerDependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
-  },
-  "peerDependenciesMeta": {
-    "react": {
-      "optional": true
-    },
-    "react-dom": {
-      "optional": true
-    }
   }
 }

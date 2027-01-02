@@ -1,8 +1,22 @@
 //! The VM debugger core on every tier: line and function breakpoints,
 //! stepping through handlers, typed frames, break-on-failure before
-//! finalizers, and native regions bailing out under a breakpoint.
+//! finalizers, native regions bailing out under a breakpoint, the steps of
+//! `machine` blocks, and the control of a program over the attach protocol.
 
+#[cfg(feature = "native-host")]
+#[path = "debugger/attach_client.rs"]
+mod attach_client;
+#[cfg(feature = "native-host")]
+#[path = "debugger/attach_peers.rs"]
+mod attach_peers;
+#[cfg(feature = "native-host")]
+#[path = "debugger/attached.rs"]
+mod attached;
 mod debugger_support;
+#[path = "debugger/fibers.rs"]
+mod fibers;
+#[path = "debugger/machines.rs"]
+mod machines;
 
 use flick_core::ir::memory::Name;
 use flick_vm::debug::{BreakpointSpec, DebugValue, StepMode, StopReason};
@@ -17,7 +31,7 @@ use debugger_support::{
 const FACT: &str = "module Main exposing (run)
 
 fact : Int -> Int
-let rec fact n =
+let fact n =
   if n <= 1 then 1
   else n * fact (n - 1)
 
@@ -252,7 +266,7 @@ fn a_breakpoint_on_a_line_without_code_moves_to_the_next_line_with_code() {
 const REGION: &str = "module Main exposing (run)
 
 sum_to : Int -> Int -> Int
-let rec sum_to acc n =
+let sum_to acc n =
   if n <= 0 then acc
   else sum_to (acc + n) (n - 1)
 

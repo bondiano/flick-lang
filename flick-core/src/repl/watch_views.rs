@@ -11,6 +11,7 @@ use super::view::VIEW_MODULE;
 use super::watch_cover::{RevisionPrints, WatchCover};
 use crate::diagnostics::Severity;
 use crate::project::{Compilation, ModuleCache};
+use crate::sort::filled;
 use crate::types::{Type, show_signature};
 
 /// Watch expressions checked together.
@@ -42,9 +43,10 @@ impl Session {
             .map(|at| format!("__repl_watch_{at}"))
             .collect();
         // a watch never reads the session's `it`, so it is not imported
-        let own: BTreeSet<_> = (names.iter().map(String::as_str).chain(["it"]))
-            .map(|name| (Space::Value, name.to_owned()))
-            .collect();
+        let own: BTreeSet<_> = filled(
+            (names.iter().map(String::as_str).chain(["it"]))
+                .map(|name| (Space::Value, name.to_owned())),
+        );
         let mut layout = Layout::default();
         layout.generated(&format!(
             "module {VIEW_MODULE} exposing (..)\n{}",

@@ -220,7 +220,7 @@ import Host
 import Platform
 
 sum : Int -> Int -> Int
-let rec sum acc n =
+let sum acc n =
   if n <= 0 then acc else sum (acc + n) (n - 1)
 
 main : Unit ->{Host.Console} Unit
@@ -495,6 +495,9 @@ try {
     "backend determinism replay generate #2: instantiate",
     "backend determinism replay generate #2: guest call",
     "backend replay validation #2",
+    "backend units: read",
+    "backend units: generate",
+    "backend units: write",
     "backend external tool steps",
     "backend outputs",
     "backend emission residual",

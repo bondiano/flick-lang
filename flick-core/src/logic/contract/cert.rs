@@ -44,7 +44,8 @@ pub enum PathCert {
         next: Box<PathCert>,
     },
     /// Saturated call to a verified contracted function: `pre` certifies its
-    /// `require` clauses, and `post` certifies the continuation after assuming
+    /// `require` clauses, in a clause after a `Range` for each `Int` of the
+    /// arguments, and `post` certifies the continuation after assuming
     /// its `ensure` clauses on a fresh bounded result symbol.
     Call {
         callee: String,

@@ -5,6 +5,7 @@ schema-version = 1
 [tools]
 "flick/go" = ["go"]
 "flick/js" = ["pnpm"]
+"flick/native" = ["clang", "opt", "llc"]
 
 [project]
 kind = "lib"
@@ -26,3 +27,4 @@ rpc = { path = "../../packages/rpc" }
 observability = { path = "../../packages/observability" }
 cli = { path = "../../packages/cli" }
 js = { path = "../../packages/js" }
+machine = { path = "../../packages/machine" }

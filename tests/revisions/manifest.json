@@ -1,0 +1,128 @@
+{
+  "schema-version": 1,
+  "cases": [
+    {
+      "id": "simplified-branch",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "proved" },
+      "outcome": "preserved"
+    },
+    {
+      "id": "bool-decision",
+      "compare": "App.Shipping.may_ship",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "proved" },
+      "outcome": "preserved"
+    },
+    {
+      "id": "reused-local-name",
+      "compare": "App.Orders.settle",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "proved" },
+      "outcome": "preserved"
+    },
+    {
+      "id": "wider-domain",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": "proved" },
+      "outcome": "preserved"
+    },
+    {
+      "id": "weaker-guarantee",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": { "refuted": { "at": [1, 0, 0] } }, "body": "proved" },
+      "outcome": "changed"
+    },
+    {
+      "id": "deleted-guarantee",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": { "refuted": { "at": [1, 0, 0] } }, "body": "proved" },
+      "outcome": "changed"
+    },
+    {
+      "id": "narrower-domain",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "proved", "domain": { "refuted": { "at": [1, 1] } }, "guarantee": "proved", "body": "proved" },
+      "outcome": "changed"
+    },
+    {
+      "id": "wrong-result",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": { "refuted": { "at": [1, 1], "values": [0, 1] } } },
+      "outcome": "changed"
+    },
+    {
+      "id": "moved-boundary",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": { "refuted": { "at": [0, 0], "values": [0, 1] } } },
+      "outcome": "changed"
+    },
+    {
+      "id": "weak-range",
+      "compare": "App.Range.clamp",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": { "refuted": { "at": [0, 1, 2], "values": [1, 0] } } },
+      "outcome": "changed"
+    },
+    {
+      "id": "helper-in-other-module",
+      "compare": "App.Invoice.total",
+      "obligations": { "own": "proved", "domain": "proved", "guarantee": "proved", "body": { "refuted": { "at": [100], "values": [100, 105] } } },
+      "outcome": "changed"
+    },
+    {
+      "id": "cancelled-overflow",
+      "compare": "App.Inventory.consume",
+      "obligations": {
+        "own": { "refuted": { "in": "candidate", "code": "FLICK-T089", "at": [2147483647, 0] } },
+        "domain": "not-checked", "guarantee": "not-checked", "body": "not-checked"
+      },
+      "outcome": "changed"
+    },
+    {
+      "id": "unproved-domain",
+      "compare": "App.Inventory.consume",
+      "obligations": {
+        "own": { "refuted": { "in": "candidate", "code": "FLICK-T089", "at": [-2147483648, 1] } },
+        "domain": "not-checked", "guarantee": "not-checked", "body": "not-checked"
+      },
+      "outcome": "incomplete"
+    },
+    {
+      "id": "broken-baseline",
+      "compare": "App.Inventory.consume",
+      "obligations": {
+        "own": { "refuted": { "in": "baseline", "code": "FLICK-T087", "at": [1, 1] } },
+        "domain": "not-checked", "guarantee": "not-checked", "body": "not-checked"
+      },
+      "outcome": "incomplete"
+    },
+    {
+      "id": "false-precondition",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "empty-domain", "domain": "not-checked", "guarantee": "not-checked", "body": "not-checked" },
+      "outcome": "incomplete"
+    },
+    {
+      "id": "conflicting-inequalities",
+      "compare": "App.Inventory.consume",
+      "obligations": { "own": "empty-domain", "domain": "not-checked", "guarantee": "not-checked", "body": "not-checked" },
+      "outcome": "incomplete"
+    },
+    {
+      "id": "unsupported-effect",
+      "compare": "App.Audit.record",
+      "obligations": { "own": "refused", "domain": "proved", "guarantee": "proved", "body": "refused" },
+      "outcome": "incomplete"
+    },
+    {
+      "id": "spent-budget",
+      "compare": "App.Votes.count",
+      "obligations": { "own": "exhausted", "domain": "proved", "guarantee": "proved", "body": "exhausted" },
+      "outcome": "incomplete"
+    },
+    {
+      "id": "removed-module",
+      "compare": "App.Returns.refund",
+      "outcome": "changed",
+      "reason": "removed"
+    }
+  ]
+}

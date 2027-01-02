@@ -9,9 +9,13 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
-use crate::project::{BackendAxis, BackendTags, Host, Project, check, compile, discover};
+use crate::project::{
+    BackendAxis, BackendTags, Host, PackageSelection, Project, compile, discover,
+};
 use crate::source::SourceMap;
 use crate::test_ui;
+
+use super::checked;
 
 struct MemHost {
     files: BTreeMap<PathBuf, Vec<u8>>,
@@ -33,6 +37,11 @@ impl Host for MemHost {
 
     fn packages(&self) -> Option<&'static [&'static str]> {
         Some(IMPLICIT_PACKAGES)
+    }
+
+    // The host selects the official packages, including the prelude for virtual UI.
+    fn package_selection(&self) -> Option<PackageSelection> {
+        Some(PackageSelection::Picker)
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -62,6 +71,10 @@ impl Host for MemHost {
 
     fn backend_tags(&self, _project: &Project) -> Vec<BackendTags> {
         self.backends.clone()
+    }
+
+    fn checks_programs(&self, _backend: &str) -> bool {
+        false
     }
 }
 
@@ -98,13 +111,8 @@ fn check_project(
     backends: Vec<BackendTags>,
 ) -> (Vec<Diagnostic>, SourceMap) {
     let host = MemHost::new(files, backends);
-    let mut sources = SourceMap::default();
-    let project = discover(&host, &mut sources, Path::new("/app"), None)
-        .expect("manifest parses")
-        .expect("project found");
     let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
-    let diags = check(&host, &mut sources, Some(&project), &roots);
-    (diags, sources)
+    checked(&host, &roots, None)
 }
 
 fn lua_host_files<'a>(app_toml: &'a str, main_src: &'a str) -> Vec<(&'a str, &'a str)> {

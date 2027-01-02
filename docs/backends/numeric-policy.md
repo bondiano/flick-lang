@@ -114,12 +114,11 @@ idiomatic native representation:
   Lean theorems verify the specification contract, not the Rust compiler or
   JS/Go runtime implementations.
 - Verified Rust: `flick-scalar/src/numeric.rs` holds `Int` (`Int32`)
-  `+`, `-`, `*`, `/` and `%`. Anneal (alpha) proves all five against
-  `formal/Formal/NumericPolicy.lean`, the module that defines `wrap`, `safeDiv`
-  and `safeRem` for `FixedWidth.lean` too (`just anneal`, receipt in the
-  optional `Anneal` CI job). The compiler, the backend optimizer and the VM
+  `+`, `-`, `*`, `/` and `%`. Aeneas translates them to Lean, where all five
+  are proved against `formal/Formal/NumericPolicy.lean`, the module that defines
+  `wrap`, `safeDiv` and `safeRem` for `FixedWidth.lean` too (`just aeneas`). The compiler, the backend optimizer and the VM
   use these functions through `flick_backend_support::numeric::int_arith`
-  (see [the Anneal proofs](../formal/anneal.md)).
+  (see [the Aeneas proofs](../formal/aeneas.md)).
 - Independent tests:
   - Type-checker pass/fail: `tests/check/pass/types/fixed_width.fl`,
     `tests/check/fail/types/fixed_width.fl`,

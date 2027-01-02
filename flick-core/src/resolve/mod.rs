@@ -4,25 +4,29 @@
 
 mod dead;
 mod defs;
+mod head;
+mod ids;
 mod scope;
+pub(crate) mod specializations;
 mod syntax;
 mod unexported;
 mod unused;
 mod uses;
 
-pub(crate) use defs::{alias_names, shortest_cycle};
+pub(crate) use defs::{alias_names, cycles, shortest_cycle};
+pub use head::{Header, Ids, Import, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax};
 pub use syntax::{
-    Header, Import, ImportEntry, Item, ItemKind, ModuleApplication, ModuleParam, ModuleSyntax,
-    TESTS, import_edit, import_entries, import_line_edit, module_syntax,
+    ImportEntry, TESTS, import_edit, import_entries, import_line_edit, module_syntax,
 };
 #[cfg(feature = "ide")]
 pub(crate) use unused::item_removal;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) use unused::unused_proof_premises;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) use uses::Reference as SyntaxReference;
+pub(crate) use uses::free_values;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn syntax_references(module: &Module) -> Vec<SyntaxReference> {
     uses::references(module).0
 }
@@ -161,7 +165,7 @@ fn resolve_mode(
     let scope = scope::Scope::new(module, &defs, imported, &mut diagnostics);
     let mut interface = scope.exports(&mut diagnostics);
     interface.private = module.syntax.header.as_ref().is_some_and(|h| h.private);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         interface.when = module
             .syntax
@@ -169,7 +173,7 @@ fn resolve_mode(
             .as_ref()
             .and_then(|h| h.when.as_ref().map(|(cond, _)| cond.clone()));
     }
-    if full || cfg!(not(target_arch = "wasm32")) {
+    if full || cfg!(not(slim)) {
         let mut docs = doc::comments(module.text);
         // `extend` inserts one by one, as other maps of names do, where `collect`
         // would compile a sort and a bulk build of its own

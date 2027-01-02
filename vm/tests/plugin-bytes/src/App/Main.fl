@@ -20,12 +20,12 @@ let settings = { scale = 3; offset = 1; stride = 2 }
 
 /// `calls` calls of `mix` in a row, each on the last result.
 mix_rounds : Int -> Bytes -> Bytes
-let rec mix_rounds calls bytes =
+let mix_rounds calls bytes =
   if calls <= 0 then bytes else mix_rounds (calls - 1) (mix settings bytes)
 
 /// `calls` calls of `checksum` on `bytes`; the last result.
 checksum_rounds : Int -> Bytes -> Int -> Int
-let rec checksum_rounds calls bytes last =
+let checksum_rounds calls bytes last =
   if calls <= 0 then last else checksum_rounds (calls - 1) bytes (checksum bytes)
 
 number : String -> Int
@@ -41,10 +41,10 @@ let result function size calls =
     show (checksum (mix_rounds calls (filled size 97)))
   else if function == "keep" then
     let mixed = mix_rounds calls bytes
-    "\{show (Bytes.get 0 bytes)} \{show (Bytes.get 0 mixed)}"
+    "\{show (Bytes.at 0 bytes)} \{show (Bytes.at 0 mixed)}"
   else
     let mixed = mix_rounds calls bytes
-    "\{show (Bytes.length mixed)} bytes, \{show (Bytes.get 0 mixed)} \{show (Bytes.get 1 mixed)}"
+    "\{show (Bytes.length mixed)} bytes, \{show (Bytes.at 0 mixed)} \{show (Bytes.at 1 mixed)}"
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =

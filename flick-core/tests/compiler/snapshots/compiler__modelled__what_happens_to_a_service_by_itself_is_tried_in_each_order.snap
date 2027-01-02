@@ -1,0 +1,19 @@
+---
+source: flick-core/tests/compiler/modelled.rs
+expression: "checked(&modules(ANSWERS), RULES)"
+---
+a copy of the first answer: passed
+  Publish: Sealed { issued = 0; unread = 0 } -> Publishing { issued = 1; unread = 0 }, emits [Sent 1]
+  Wire Repeat: Publishing { issued = 1; unread = 0 } -> Publishing { issued = 1; unread = 1 }
+  Read: Publishing { issued = 1; unread = 1 } -> Sealed { issued = 1; unread = 0 }
+  Publish: Sealed { issued = 1; unread = 0 } -> Publishing { issued = 2; unread = 0 }, emits [Sent 2]
+  Wire Arrive: Publishing { issued = 2; unread = 0 } -> Publishing { issued = 2; unread = 1 }
+  Read: Publishing { issued = 2; unread = 1 } -> Publishing { issued = 2; unread = 0 }, emits [Stale 1]
+nothing to read, and no more copies: passed
+  Read: refused as Unhandled in Sealed { issued = 0; unread = 0 }
+  Publish: Sealed { issued = 0; unread = 0 } -> Publishing { issued = 1; unread = 0 }, emits [Sent 1]
+  Wire Repeat: Publishing { issued = 1; unread = 0 } -> Publishing { issued = 1; unread = 1 }
+  Wire Repeat: refused as Unhandled in Publishing { issued = 1; unread = 1 }
+two attempts: VerifiedFinite
+no deadlock: VerifiedFinite
+4 inputs, 21 states, 24 steps, 8 deep, Finished

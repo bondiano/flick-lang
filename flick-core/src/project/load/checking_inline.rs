@@ -1,4 +1,3 @@
-use crate::iface::StaticMember;
 
 #[cfg(feature = "ide")]
 fn merge_inline_ide(output: &mut Output, child_output: &Output, child: &Loaded) {
@@ -7,6 +6,7 @@ fn merge_inline_ide(output: &mut Output, child_output: &Output, child: &Loaded) 
         typing.names.extend(child_typing.names.clone());
         typing.method_dispatch.extend(child_typing.method_dispatch.clone());
         typing.binders.extend(child_typing.binders.clone());
+        typing.recursive_lets.extend(&child_typing.recursive_lets);
         typing.types.extend(&child_typing.types);
         typing
             .signature_types
@@ -38,14 +38,15 @@ fn merge_inline_lowering(
         local: &units.local,
     };
     // importers name the child's instances by what the parent publishes
-    to.published_instances(&mut output.interface);
-    to.published_instances(&mut output.exported);
+    to.published_instances(Arc::make_mut(&mut output.interface));
+    to.published_instances(Arc::make_mut(&mut output.exported));
     // Invalid child interfaces may contain unresolved error types, which are
     // not serializable. A module with errors cannot contribute executable IR
     // or model declarations to the compilation.
     if output
         .diagnostics
         .iter()
+        .chain(&output.refused)
         .any(|diagnostic| diagnostic.severity == Severity::Error)
     {
         return;
@@ -94,7 +95,7 @@ fn merge_inline_lowering(
         .support_types
         .extend(child_declarations.support_types);
     declarations.instances.extend(child_declarations.instances);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     declarations
         .local_schemes
         .extend(child_declarations.local_schemes);
@@ -325,14 +326,14 @@ fn inline_unit(
         path: loaded.path.clone(),
         file: loaded.file,
         root: loaded.root.clone(),
-        parse: Arc::new(Parse {
+        parse: Arc::new(Tree::from(Parse {
             tree,
             diagnostics: if diagnostics {
                 loaded.parse.diagnostics.clone()
             } else {
                 Vec::new()
             },
-        }),
+        })),
         syntax: Arc::new(syntax),
         name,
         expansion: expansion.map(Arc::new),

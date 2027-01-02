@@ -1,7 +1,7 @@
 use std::fs;
 
 use flick_core::iface;
-use flick_ir::{Expr, ExprKind, InlineHint, ItemKind, Module, Program};
+use flick_ir::{Expr, ExprKind, InlineHint, ItemKind, Module, OptimizeMode, Program};
 
 use super::{fetched, flick_output};
 
@@ -15,10 +15,12 @@ origin : Point
 let origin = { x = 0.0; y = 0.0 }
 
 @inline
+@optimize(speed)
 shifted : Point -> Point
 let shifted p = { x = by p.x; y = p.y }
 
 @inline always
+@optimize(size)
 scaled : Float -> Point -> Point
 let scaled k p = { x = k * p.x; y = twice p.y }
 
@@ -30,6 +32,7 @@ let twice y = y + y
 const SHIFT: &str = "module Geo.Shift exposing (by)
 
 @inline never
+@optimize(none)
 by : Float -> Float
 let by x = x + 1.0
 ";
@@ -64,7 +67,7 @@ fn calls(e: &Expr, out: &mut Vec<(String, String)>) {
     e.each_child(&mut |c| calls(c, out));
 }
 
-/// A library's `@inline` hints reach the program the backend gets and the
+/// A library's `@inline` and `@optimize` hints reach the program the backend gets and the
 /// interfaces a build writes, alike when the library is checked from its
 /// sources and when it is taken from the saved modules, and a call through
 /// a re-export names the function where it is defined.
@@ -109,6 +112,18 @@ fn hints_of_a_library_survive_its_saved_modules_and_its_re_exports() {
             Some(InlineHint::Never),
             "{stage}"
         );
+        for (owner, name, mode) in [
+            ("Geo", "shifted", OptimizeMode::Speed),
+            ("Geo", "scaled", OptimizeMode::Size),
+            ("Geo.Shift", "by", OptimizeMode::None),
+        ] {
+            let item = module(owner)
+                .items
+                .iter()
+                .find(|item| matches!(&item.kind, ItemKind::Value { name: n, .. } if n == name))
+                .expect("function in cached IR");
+            assert_eq!(item.optimize_mode(), Some(mode), "{stage}: {owner}.{name}");
+        }
         let mut called = Vec::new();
         for item in &module("App.Main").items {
             item.each_body(&mut |body| calls(body, &mut called));
@@ -137,5 +152,6 @@ fn hints_of_a_library_survive_its_saved_modules_and_its_re_exports() {
         let shift = summaries("Geo.Shift");
         assert_eq!(shift.len(), 1, "{stage}: {shift:?}");
         assert_eq!(shift[0].inline, Some(InlineHint::Never), "{stage}");
+        assert_eq!(shift[0].optimize, Some(OptimizeMode::None), "{stage}");
     }
 }

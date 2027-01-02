@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::{CodeId, Name, Program};
-use flick_core::types::hot_swap::check_scheme_subsumes;
+use flick_core::types::hot_swap::check_replacement;
 
 use crate::engine::native::Prepared as NativePrepared;
 #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
@@ -114,7 +114,7 @@ impl VmSession {
             if let Some(new_scheme) = &target.new_scheme
                 && let Some(old_scheme) = self.binding_scheme(&target.name)
                 && let Err(compatibility) =
-                    check_scheme_subsumes(new_scheme, old_scheme, interfaces, built)
+                    check_replacement(new_scheme, old_scheme, interfaces, built)
             {
                 let dependents = self
                     .program
@@ -194,6 +194,7 @@ impl VmSession {
         added: &[Name],
         root_layer: Option<&Name>,
     ) -> Result<StagedSwapInit, HotSwapError> {
+        let _pins = self.heap.pin_refs(&self.persistent.cells);
         let prev_cells = self.persistent.cells.len();
         let prev_lazies = self.persistent.lazies.len();
         let had_root_layer = self.root_layer.is_some();
@@ -341,8 +342,7 @@ impl VmSession {
         #[cfg(not(all(feature = "vm-plugins", not(target_arch = "wasm32"))))]
         let prepared =
             compile_prepared(bytecode).map_err(|e| HotSwapError::InvalidIr(e.to_string()))?;
-        let mut deps: BTreeSet<Name> = prepared.bytecode.global_names.iter().cloned().collect();
-        deps.extend(prepared.region_deps());
+        let deps: BTreeSet<Name> = prepared.bytecode.global_names.iter().cloned().collect();
         let arc = Arc::new(prepared);
         self.native_cache
             .insert(entry.clone(), root.cloned(), Arc::clone(&arc), deps);

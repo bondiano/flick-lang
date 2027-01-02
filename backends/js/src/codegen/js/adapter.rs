@@ -11,7 +11,7 @@ use super::Gen;
 use super::doc::Js;
 use crate::codegen::{EffectBridge, Resolved};
 use crate::effects::{bindings, requires_adapter, runtime_specifier};
-use crate::ir::{Binding, Expr, ExprKind, Foreign, ForeignMode, ItemKind, Module};
+use crate::ir::{Binding, Expr, ExprKind, Foreign, ForeignMode, Item, ItemKind, Module};
 
 #[cfg(test)]
 #[path = "adapter_tests.rs"]
@@ -43,6 +43,62 @@ pub(super) fn foreign_missing_message(
     })
 }
 
+/// An item that may need a stub: a binding only the adapter has, with the
+/// message of its stub, or a value and the top-level names it reaches, in the
+/// order its body names them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StubItem {
+    Missing(String, String),
+    Reaches(String, Vec<(String, String)>),
+}
+
+/// The items of `module` that may need a stub.
+pub fn stub_items(module: &Module, resolved: &[Resolved]) -> Vec<StubItem> {
+    let stub = |item: &Item| match &item.kind {
+        ItemKind::Foreign(f) => foreign_missing_message(&module.name, f, resolved)
+            .map(|message| StubItem::Missing(f.name.clone(), message)),
+        ItemKind::Value { name, body, .. } => {
+            let mut names = Vec::new();
+            globals(body, &mut names);
+            Some(StubItem::Reaches(name.clone(), names))
+        }
+        _ => None,
+    };
+    module.items.iter().filter_map(stub).collect()
+}
+
+/// Every `(module, item)` that is a binding only the adapter has or whose
+/// body reaches one, mapped to its error message.
+pub fn adapter_stubs(modules: &[(&str, Vec<StubItem>)]) -> HashMap<(String, String), String> {
+    let mut stubs = HashMap::new();
+    let mut pending = Vec::new();
+    for (module, items) in modules {
+        for item in items {
+            match item {
+                StubItem::Missing(name, message) => {
+                    stubs.insert(((*module).to_owned(), name.clone()), message.clone());
+                }
+                StubItem::Reaches(name, names) => {
+                    pending.push((((*module).to_owned(), name.clone()), names));
+                }
+            }
+        }
+    }
+    let mut changed = !stubs.is_empty();
+    while changed {
+        changed = false;
+        for (key, names) in &pending {
+            if !stubs.contains_key(key)
+                && let Some(message) = names.iter().find_map(|name| stubs.get(name)).cloned()
+            {
+                stubs.insert(key.clone(), message);
+                changed = true;
+            }
+        }
+    }
+    stubs
+}
+
 /// Collects every `(module, item)` across `modules` that is an adapter-only
 /// foreign binding or whose body reaches one, mapped to its error message.
 pub fn collect_adapter_stubs(
@@ -51,53 +107,23 @@ pub fn collect_adapter_stubs(
     rt: bool,
     effect_bridge: EffectBridge,
 ) -> HashMap<(String, String), String> {
-    let mut stubs = HashMap::new();
     if !rt || effect_bridge.available() {
-        return stubs;
+        return HashMap::new();
     }
-    for module in modules {
-        for item in &module.items {
-            if let ItemKind::Foreign(f) = &item.kind
-                && let Some(message) = foreign_missing_message(&module.name, f, resolved)
-            {
-                stubs.insert((module.name.clone(), f.name.clone()), message);
-            }
-        }
-    }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for module in modules {
-            for item in &module.items {
-                if let ItemKind::Value { name, body, .. } = &item.kind {
-                    let key = (module.name.clone(), name.clone());
-                    if stubs.contains_key(&key) {
-                        continue;
-                    }
-                    if let Some(message) = expr_stub(body, &stubs) {
-                        stubs.insert(key, message);
-                        changed = true;
-                    }
-                }
-            }
-        }
-    }
-    stubs
+    let modules: Vec<_> = (modules.iter())
+        .map(|module| (module.name.as_str(), stub_items(module, resolved)))
+        .collect();
+    adapter_stubs(&modules)
 }
 
-fn expr_stub(expr: &Expr, stubs: &HashMap<(String, String), String>) -> Option<String> {
+/// The top-level names `expr` names, in that order, each once.
+fn globals(expr: &Expr, out: &mut Vec<(String, String)>) {
     if let ExprKind::Global { module, name, .. } = &expr.kind
-        && let Some(message) = stubs.get(&(module.clone(), name.clone()))
+        && !out.iter().any(|(m, n)| m == module && n == name)
     {
-        return Some(message.clone());
+        out.push((module.clone(), name.clone()));
     }
-    let mut found = None;
-    expr.each_child(&mut |child| {
-        if found.is_none() {
-            found = expr_stub(child, stubs);
-        }
-    });
-    found
+    expr.each_child(&mut |child| globals(child, out));
 }
 
 impl<'d> Gen<'_, 'd> {

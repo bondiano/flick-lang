@@ -2,7 +2,8 @@
 // compiler, so this tree only nests brackets and keeps every token flat.
 
 const KEYWORDS = [
-  'module', 'exposing', 'import', 'as', 'let', 'mut', 'rec', 'assert', 'fun', 'match', 'with',
+  'module', 'exposing', 'import', 'as', 'let', 'mut', 'rec', 'assert', token(choice('fun', '\\')),
+  'match', 'with',
   'try', 'catch', 'if', 'then', 'else', 'task', 'await', 'lazy', 'scope', 'provide', 'ignore',
   'todo', 'echo',
   'type', 'opaque', 'refined', 'where', 'kind', 'error', 'service', 'class',
@@ -38,6 +39,7 @@ module.exports = grammar({
     [$._ownership_type, $.identifier], [$._ownership_binder, $.identifier],
     [$._field_mode, $.identifier], [$._field_mode, $.keyword],
     [$.braces, $.operator], [$.braces, $._token],
+    [$.projection, $.operator], [$.projection, $._condition_token],
   ],
 
   rules: {
@@ -58,16 +60,18 @@ module.exports = grammar({
       $._use,
       alias($._proof, $.keyword),
       $._native,
+      $._specialize,
       $._inline,
+      $._optimize,
       $.attribute,
       $.char,
       $.label,
       $._foreign,
       $._from,
-      $._component,
       $._plugin,
       $._server_fn,
       $._private_module,
+      $._packaged_import,
       $._type_refinement_and,
       $._ownership_type,
       $.parens,
@@ -76,6 +80,7 @@ module.exports = grammar({
       $.keyword,
       $.boolean,
       $.member,
+      $.projection,
       $._optional_member,
       $.identifier,
       $.constructor,
@@ -88,7 +93,9 @@ module.exports = grammar({
 
     parens: $ => seq('(', optional($._ownership_binder), repeat($._token), ')'),
     brackets: $ => seq('[', repeat($._token), ']'),
-    braces: $ => seq('{', optional($._field_mode), repeat(choice(
+    // Both branches must accept a tight brace after a dot until the first
+    // name disambiguates a projection from a grouped import.
+    braces: $ => seq(choice('{', token.immediate('{')), optional($._field_mode), repeat(choice(
       seq(choice(alias(';', $.operator), $._newline), $._field_mode),
       $._token,
     )), '}'),
@@ -134,7 +141,7 @@ module.exports = grammar({
     )),
     _condition_token: $ => choice(
       $.parens, $.brackets, $.braces, $.char, $.label, $.identifier, $.constructor, $.boolean,
-      $.number, $.string, $.raw_string, $.multiline_string, $.member, $._optional_member,
+      $.number, $.string, $.raw_string, $.multiline_string, $.member, $.projection, $._optional_member,
       alias(choice(...KEYWORDS.filter(k => !['do', 'let', 'module', 'import', 'type', 'service', 'class', 'instance'].includes(k))), $.keyword),
       alias(choice(...OPERATORS.filter(k => ![',', ';', '='].includes(k))), $.operator),
     ),
@@ -151,15 +158,29 @@ module.exports = grammar({
       )),
     ),
     _from: $ => seq(alias('from', $.keyword), optional(alias(choice('global', 'inline'), $.keyword))),
-    _native: $ => seq(alias('@native', $.attribute), optional(alias(choice('global', 'inline'), $.keyword))),
+    _native: $ => seq(
+      alias('@native', $.attribute),
+      optional(alias('pure', $.keyword)),
+      optional(alias(choice('global', 'inline'), $.keyword)),
+    ),
+    _specialize: $ => seq(alias('@specialize', $.attribute), $.specialize_mode),
+    specialize_mode: _ => choice('pure', 'sync'),
     // `always`/`never` after `@inline` are keywords only there
     _inline: $ => seq(alias('@inline', $.attribute), optional(alias(choice('always', 'never'), $.keyword))),
-    // `component name` declares a component; elsewhere the word is a name
-    _component: $ => seq(alias('component', $.keyword), $.identifier),
+    _optimize: $ => seq(
+      alias('@optimize', $.attribute),
+      choice($.optimize_mode, alias($._optimize_parens, $.parens)),
+    ),
+    _optimize_parens: $ => seq('(', $.optimize_mode, ')'),
+    optimize_mode: _ => choice('speed', 'size', 'none'),
     // `plugin head` in an import's `exposing`, and `server fn`
     _plugin: $ => seq(alias('plugin', $.keyword), $.identifier),
     _server_fn: $ => seq(alias('server', $.keyword), alias('fn', $.keyword)),
     _private_module: $ => seq(alias('private', $.keyword), alias('module', $.keyword)),
+    // `my-lib` in `import my-lib.Duration` is one name; its parts may spell
+    // keywords or numbers
+    _packaged_import: $ => seq(alias('import', $.keyword), alias($._package, $.identifier)),
+    _package: _ => token(/[a-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)+/),
     _type_refinement_and: $ => seq(alias('and', $.keyword), alias('type', $.keyword)),
     _ownership_type: $ => prec.dynamic(1, seq(
       alias(choice('linear', 'affine'), $.keyword),
@@ -181,6 +202,15 @@ module.exports = grammar({
 
     // `.name` is a field or module member even when it spells a keyword
     member: _ => token(seq('.', /[a-z_][A-Za-z0-9_]*/)),
+    projection: $ => prec.dynamic(1, seq(
+      alias('.', $.operator), token.immediate('{'),
+      repeat(choice(
+        $._newline,
+        alias(';', $.operator),
+        alias(choice($.identifier, 'catch', 'orelse'), $.projection_field),
+      )),
+      '}',
+    )),
     // `.?name`, an optional step: `.?` is an operator, the name right after it a member
     _optional_member: $ => seq(
       alias('.?', $.operator),

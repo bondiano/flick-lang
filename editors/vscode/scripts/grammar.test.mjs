@@ -36,6 +36,9 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("let q = sql params { from u in Users }", "sql").includes("keyword.other.flick"));
   assert.ok(scopesFor('sql table Users "users" {', "sql").includes("keyword.other.flick"));
   assert.ok(scopesFor('sql migration 1 "init" {', "sql").includes("keyword.other.flick"));
+  assert.ok(scopesFor("let s = sql scope (a in Articles) { where a.live }", "sql").includes("keyword.other.flick"));
+  assert.ok(scopesFor("let o = sql order (a in Articles) { desc a.id }", "sql").includes("keyword.other.flick"));
+  assert.ok(scopesFor("let e = sql expr (a in Articles) { a.title }", "sql").includes("keyword.other.flick"));
   assert.ok(scopesFor("let c = codec Profile.schema {", "codec").includes("keyword.other.flick"));
   assert.ok(scopesFor("type Box = exists A : Type. A", "exists").includes("keyword.other.flick"));
   assert.ok(scopesFor("let y = do { a <- x and b <- y; pure (a, b) }", "and").includes("keyword.other.flick"));
@@ -51,7 +54,8 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("let x = unpack boxed as M, v in v", "unpack").includes("keyword.other.flick"));
   assert.ok(scopesFor("  server fn ping x = x", "server").includes("keyword.other.flick"));
   assert.ok(scopesFor("  server fn ping x = x", "fn").includes("keyword.other.flick"));
-  assert.ok(scopesFor("  component counter () =", "component").includes("keyword.other.flick"));
+  assert.ok(scopesFor("let view x = ui { text x }", "ui").includes("keyword.other.flick"));
+  assert.ok(!scopesFor("  component model", "component").includes("keyword.other.flick"));
   assert.ok(scopesFor('suite "Users" {', "suite").includes("keyword.other.flick"));
   assert.ok(scopesFor("proof same where same_type a a = refl", "proof").includes("keyword.other.flick"));
   assert.ok(scopesFor("proof same where same_type a a = refl", "same").includes("entity.name.function.flick"));
@@ -109,6 +113,25 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("@no_alloc when wasm", "@no_alloc").includes("entity.other.attribute-name.flick"));
   assert.ok(scopesFor("@no_alloc when wasm", "when").includes("keyword.control.flick"));
   assert.ok(scopesFor("@inline never", "never").includes("keyword.other.flick"));
+  for (const mode of ["pure", "sync"]) {
+    assert.ok(scopesFor(`@specialize ${mode}`, "@specialize").includes("entity.other.attribute-name.flick"));
+    const binding = `  @specialize ${mode} "fast"`;
+    assert.ok(scopesFor(binding, mode).includes("keyword.other.flick"));
+    assert.ok(scopesFor(binding, '"fast"').includes("string.quoted.double.flick"));
+    assert.ok(!scopesFor(`let ${mode} x = x`, mode).includes("keyword.other.flick"));
+  }
+  const native = '  @native pure global "Math.abs" when js';
+  for (const word of ["pure", "global"]) {
+    assert.ok(scopesFor(native, word).includes("keyword.other.flick"));
+  }
+  for (const mode of ["speed", "size", "none"]) {
+    for (const attr of [`@optimize(${mode})`, `@optimize ${mode}`]) {
+      assert.ok(scopesFor(attr, "@optimize").includes("entity.other.attribute-name.flick"));
+      assert.ok(scopesFor(attr, mode).includes("keyword.other.flick"));
+    }
+  }
+  assert.ok(!scopesFor("let speed = size", "size").includes("keyword.other.flick"));
+  assert.ok(!scopesFor("@optimize.plugin speed", "speed").includes("keyword.other.flick"));
   assert.ok(scopesFor("@inline.hot never", "@inline.hot").includes("entity.other.attribute-name.flick"));
   assert.ok(!scopesFor("let x = never always", "always").includes("keyword.other.flick"));
   assert.ok(scopesFor('@meta.prefix "v1"', "@meta.prefix").includes("entity.other.attribute-name.flick"));

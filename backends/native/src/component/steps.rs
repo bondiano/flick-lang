@@ -1,0 +1,543 @@
+//! Builds explicit host `ToolchainStep` DAGs (`opt -> llc -> clang / wasm-ld`)
+//! and `BuildResult` outputs from an [`EmittedModule`] across one or more CGUs.
+
+use std::mem;
+use std::path::Path;
+
+use flick_backend::{
+    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputKind, InputRef, Launch,
+    LaunchKind, OptionValue, Severity, StepOutput, Toolchain, ToolchainStep,
+};
+
+use super::metadata::{serialize_exports, serialize_sourcemap};
+use super::native_inputs;
+use super::policy::{BuildPolicy, DebugInfoPolicy, LtoPolicy, OptLevel};
+use super::wasm_steps::append_wasm_link;
+use crate::codegen::EmittedModule;
+use crate::codegen::target::TargetKind;
+
+/// Bounded linker / `ThinLTO` thread pool size to prevent nested oversubscription.
+pub(super) const BOUNDED_LINKER_THREADS: &str = "4";
+
+pub(super) struct UnitLinkInput {
+    pub(super) artifact_id: String,
+    pub(super) step_id: String,
+    pub(super) path: String,
+}
+
+fn missing_tool(id: &str) -> Vec<Diagnostic> {
+    vec![Diagnostic {
+        code: "P012".into(),
+        severity: Severity::Error,
+        message: format!(
+            "native backend requires pinned host tool `{id}`; enable it in `[tools]` or pass `--allow-tool {id}` (e.g. inside `nix develop .#llvm`)"
+        ),
+        span: None,
+        notes: Vec::new(),
+    }]
+}
+
+pub(super) fn find_tool(request: &BuildRequest, id: &str) -> Result<Toolchain, Vec<Diagnostic>> {
+    request
+        .toolchains
+        .iter()
+        .find(|t| t.id == id)
+        .cloned()
+        .ok_or_else(|| missing_tool(id))
+}
+
+/// Assembles emitted per-CGU IR, exports/CGU metadata, source map, optional
+/// embedded C99 runtime slices, and the verified LLVM host toolchain step DAG.
+pub fn build_result(
+    request: &BuildRequest,
+    emitted: &mut EmittedModule,
+    policy: &BuildPolicy,
+    ir_only: bool,
+    strip: bool,
+    wasm_async_callbacks: bool,
+    prebuilt_runtime: Option<String>,
+) -> Result<BuildResult, Vec<Diagnostic>> {
+    let mut artifacts = Vec::with_capacity(emitted.cgus.len() + 2);
+    let single = emitted.cgus.len() == 1;
+    for unit in &mut emitted.cgus {
+        let id = if single {
+            "ir".into()
+        } else {
+            format!("ir-{}", unit.id)
+        };
+        artifacts.push(Artifact {
+            id,
+            path: unit.filename.clone(),
+            kind: ArtifactKind::Source,
+            bytes: mem::take(&mut unit.llvm_ir).into_bytes(),
+        });
+    }
+    artifacts.push(Artifact {
+        id: "exports".into(),
+        path: "exports.json".into(),
+        kind: ArtifactKind::Metadata,
+        bytes: serialize_exports(emitted, policy, wasm_async_callbacks),
+    });
+    artifacts.push(Artifact {
+        id: "sourcemap".into(),
+        path: "sourcemap.json".into(),
+        kind: ArtifactKind::SourceMap,
+        bytes: serialize_sourcemap(emitted),
+    });
+
+    if ir_only {
+        return Ok(BuildResult {
+            artifacts,
+            steps: Vec::new(),
+            launches: Vec::new(),
+            runtime_dependencies: Vec::new(),
+            diagnostics: Vec::new(),
+        });
+    }
+
+    let direct_lto =
+        emitted.profile.kind == TargetKind::LinuxX86_64 && policy.lto != LtoPolicy::None;
+    let (mut steps, unit_inputs) = build_ir_and_obj_steps(request, emitted, policy, direct_lto)?;
+
+    let mut launches = Vec::new();
+    match emitted.profile.kind {
+        TargetKind::LinuxX86_64 => {
+            append_native_link(
+                request,
+                emitted,
+                policy,
+                strip,
+                prebuilt_runtime,
+                &unit_inputs,
+                &mut artifacts,
+                &mut steps,
+                &mut launches,
+            )?;
+        }
+        TargetKind::LinuxAarch64 => {
+            // Cross-codegen profile (#494): emit verified AArch64 ELF64 PIC object (`module.o`)
+            // and embedded runtime sources without claiming host-executable launch on non-aarch64 hosts.
+            append_runtime_sources(emitted, &mut artifacts);
+        }
+        TargetKind::Wasm32 => {
+            append_wasm_link(
+                request,
+                emitted,
+                policy,
+                strip,
+                wasm_async_callbacks,
+                prebuilt_runtime,
+                &unit_inputs,
+                &mut artifacts,
+                &mut steps,
+                &mut launches,
+            )?;
+        }
+    }
+
+    Ok(BuildResult {
+        artifacts,
+        steps,
+        launches,
+        runtime_dependencies: Vec::new(),
+        diagnostics: Vec::new(),
+    })
+}
+
+fn append_runtime_sources(emitted: &EmittedModule, artifacts: &mut Vec<Artifact>) {
+    for (idx, (rel_path, contents)) in emitted
+        .runtime_usage
+        .selected_files()
+        .into_iter()
+        .enumerate()
+    {
+        artifacts.push(Artifact {
+            id: format!("rt-{idx}"),
+            path: rel_path.into(),
+            kind: ArtifactKind::Source,
+            bytes: contents.as_bytes().to_vec(),
+        });
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "wires per-CGU objects, cached C99 runtime object steps, and final native link step"
+)]
+fn append_native_link(
+    request: &BuildRequest,
+    emitted: &EmittedModule,
+    policy: &BuildPolicy,
+    strip: bool,
+    prebuilt_runtime: Option<String>,
+    unit_inputs: &[UnitLinkInput],
+    artifacts: &mut Vec<Artifact>,
+    steps: &mut Vec<ToolchainStep>,
+    launches: &mut Vec<Launch>,
+) -> Result<(), Vec<Diagnostic>> {
+    let pgo_input: Option<(Option<String>, String)> = request
+        .inputs
+        .iter()
+        .find(|i| i.kind == InputKind::Resource && i.id.starts_with("resource/pgo-profile/"))
+        .map(|i| {
+            (
+                Some(i.id.clone()),
+                format!("-fprofile-instr-use=.flick-inputs/{}", i.id),
+            )
+        })
+        .or_else(|| {
+            policy
+                .pgo_profile
+                .as_ref()
+                .map(|raw| (None, format!("-fprofile-instr-use={raw}")))
+        });
+    let use_archive =
+        !emitted.runtime_usage.is_empty() && prebuilt_runtime.is_some() && pgo_input.is_none();
+    let mut header_inputs = Vec::new();
+    let mut runtime_c_files = Vec::new();
+    if !use_archive {
+        for (idx, (rel_path, contents)) in emitted
+            .runtime_usage
+            .selected_files()
+            .into_iter()
+            .enumerate()
+        {
+            let art_id = format!("rt-{idx}");
+            artifacts.push(Artifact {
+                id: art_id.clone(),
+                path: rel_path.into(),
+                kind: ArtifactKind::Source,
+                bytes: contents.as_bytes().to_vec(),
+            });
+            if Path::new(rel_path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("c"))
+            {
+                runtime_c_files.push((art_id, rel_path.to_owned()));
+            } else {
+                header_inputs.push(InputRef::Artifact(art_id));
+            }
+        }
+    }
+    if !emitted.has_main_entry {
+        return Ok(());
+    }
+
+    let clang_tool = find_tool(request, "clang")?;
+    let declared_inputs = native_inputs::resolve(request)?;
+    let mut link_deps: Vec<String> = unit_inputs.iter().map(|u| u.step_id.clone()).collect();
+    let mut link_inputs: Vec<InputRef> = unit_inputs
+        .iter()
+        .map(|u| InputRef::Artifact(u.artifact_id.clone()))
+        .collect();
+    let mut link_objs: Vec<String> = unit_inputs.iter().map(|u| u.path.clone()).collect();
+
+    native_inputs::append_stub_steps(
+        &declared_inputs,
+        &clang_tool,
+        policy,
+        steps,
+        &mut link_deps,
+        &mut link_inputs,
+        &mut link_objs,
+    );
+
+    if let (true, Some(archive_id)) = (use_archive, prebuilt_runtime) {
+        link_objs.push(format!(".flick-inputs/{archive_id}"));
+        link_inputs.push(InputRef::Source(archive_id));
+    }
+
+    // Compile each C99 runtime slice into its own cacheable object step so
+    // incremental Flick edits reuse prebuilt runtime objects without recompiling C.
+    for (idx, (art_id, rel_path)) in runtime_c_files.into_iter().enumerate() {
+        let step_id = format!("native-rt-cc-{idx}");
+        let obj_id = format!("native-rt-obj-{idx}");
+        let obj_path = format!("rt_{idx}.o");
+        let mut cc_args = vec![
+            policy.llvm_opt.clang_flag().into(),
+            "-std=c99".into(),
+            "-fPIC".into(),
+            "-Wno-unused-command-line-argument".into(),
+        ];
+        push_debug_flag(&mut cc_args, policy.debug_info);
+        match policy.lto {
+            LtoPolicy::None => {}
+            LtoPolicy::Thin => cc_args.push("-flto=thin".into()),
+            LtoPolicy::Full => cc_args.push("-flto=full".into()),
+        }
+        let mut cc_inputs = vec![InputRef::Artifact(art_id)];
+        cc_inputs.extend(header_inputs.iter().cloned());
+        if let Some((source_id, flag)) = &pgo_input {
+            cc_args.push(flag.clone());
+            if let Some(id) = source_id {
+                cc_inputs.push(InputRef::Source(id.clone()));
+            }
+        }
+        if rel_path.starts_with("runtime/src/par_") || rel_path.starts_with("runtime/src/host_http")
+        {
+            cc_args.push("-pthread".into());
+        }
+        cc_args.extend([
+            "-Iruntime/include".into(),
+            "-c".into(),
+            rel_path,
+            "-o".into(),
+            obj_path.clone(),
+        ]);
+        steps.push(ToolchainStep {
+            id: step_id.clone(),
+            dependencies: Vec::new(),
+            toolchain: clang_tool.clone(),
+            arguments: cc_args,
+            environment: vec![OptionValue {
+                key: "NIX_HARDENING_ENABLE".into(),
+                value: String::new(),
+            }],
+            inputs: cc_inputs,
+            outputs: vec![StepOutput {
+                id: obj_id.clone(),
+                path: obj_path.clone(),
+                kind: ArtifactKind::Object,
+            }],
+        });
+        link_deps.push(step_id);
+        link_inputs.push(InputRef::Artifact(obj_id));
+        link_objs.push(obj_path);
+    }
+
+    let mut args = vec![
+        policy.llvm_opt.clang_flag().into(),
+        "-Wno-unused-command-line-argument".into(),
+    ];
+    match policy.lto {
+        LtoPolicy::None => {}
+        LtoPolicy::Thin => {
+            args.push("-flto=thin".into());
+            args.push("-fuse-ld=lld".into());
+            args.push(format!("-Wl,--threads={BOUNDED_LINKER_THREADS}"));
+            args.push(format!("-Wl,--thinlto-jobs={BOUNDED_LINKER_THREADS}"));
+        }
+        LtoPolicy::Full => {
+            args.push("-flto=full".into());
+            args.push("-fuse-ld=lld".into());
+            args.push(format!("-Wl,--threads={BOUNDED_LINKER_THREADS}"));
+        }
+    }
+    if strip {
+        args.push("-Wl,-s".into());
+    }
+    if emitted.runtime_usage.has_par_stream() {
+        args.push("-pthread".into());
+    }
+    if let Some((source_id, flag)) = &pgo_input {
+        args.push(flag.clone());
+        if let Some(id) = source_id {
+            link_inputs.push(InputRef::Source(id.clone()));
+        }
+    }
+    let exe_name = native_executable_name(request);
+    args.extend(link_objs);
+    for lib in &declared_inputs.link_libs {
+        args.push(format!("-l{lib}"));
+    }
+    args.extend(declared_inputs.ldflags.iter().cloned());
+    args.push("-lm".into());
+    args.push("-o".into());
+    args.push(exe_name.clone());
+
+    steps.push(ToolchainStep {
+        id: "native-link".into(),
+        dependencies: link_deps,
+        toolchain: clang_tool,
+        arguments: args,
+        environment: vec![OptionValue {
+            key: "NIX_HARDENING_ENABLE".into(),
+            value: String::new(),
+        }],
+        inputs: link_inputs,
+        outputs: vec![StepOutput {
+            id: "exe".into(),
+            path: exe_name,
+            kind: ArtifactKind::Executable,
+        }],
+    });
+    let is_test = !request.test_roots.is_empty();
+    let run_name = request.entries.first().map_or("main", |e| e.name.as_str());
+    launches.push(Launch {
+        name: if is_test {
+            "test".into()
+        } else {
+            run_name.into()
+        },
+        kind: if is_test {
+            LaunchKind::Test
+        } else {
+            LaunchKind::Run
+        },
+        artifact: "exe".into(),
+        runtime: None,
+        runtime_arguments: Vec::new(),
+        arguments: Vec::new(),
+        environment: Vec::new(),
+    });
+    Ok(())
+}
+
+fn native_executable_name(request: &BuildRequest) -> String {
+    if !request.test_roots.is_empty() {
+        return "flick-test".into();
+    }
+    if let Some(entry) = request.entries.first()
+        && !entry.name.is_empty()
+        && entry.name != "main"
+    {
+        return format!("flick-{}", entry.name);
+    }
+    let collides_with_app = request.modules.iter().any(|m| {
+        m.name
+            .split('.')
+            .next()
+            .is_some_and(|seg| seg.eq_ignore_ascii_case("app"))
+    });
+    if collides_with_app {
+        "flick-main".into()
+    } else {
+        "app".into()
+    }
+}
+
+/// A step runs in a folder of its own, which debug information leaves out.
+pub(super) fn push_debug_flag(args: &mut Vec<String>, debug_info: DebugInfoPolicy) {
+    let flag = match debug_info {
+        DebugInfoPolicy::Full => "-g",
+        DebugInfoPolicy::LineTables => "-gline-tables-only",
+        DebugInfoPolicy::None => return,
+    };
+    args.extend([flag.into(), "-ffile-compilation-dir=.".into()]);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds per-CGU opt/llc steps and direct -O0 llc fast path"
+)]
+fn build_ir_and_obj_steps(
+    request: &BuildRequest,
+    emitted: &EmittedModule,
+    policy: &BuildPolicy,
+    skip_llc: bool,
+) -> Result<(Vec<ToolchainStep>, Vec<UnitLinkInput>), Vec<Diagnostic>> {
+    // At `-O0` without LTO, `opt -passes=verify` runs no transforms and only
+    // re-serializes `.ll -> .bc`; `llc` reads and verifies `.ll` directly,
+    // saving one tool spawn and bitcode round-trip per CGU.
+    let skip_opt = policy.llvm_opt == OptLevel::O0 && !skip_llc;
+    let opt_tool = if skip_opt {
+        None
+    } else {
+        Some(find_tool(request, "opt")?)
+    };
+    let llc_tool = if skip_llc {
+        None
+    } else {
+        Some(find_tool(request, "llc")?)
+    };
+    let opt_passes = policy.llvm_opt.opt_passes(policy.lto);
+    let steps_per_unit = usize::from(opt_tool.is_some()) + usize::from(llc_tool.is_some());
+    let mut steps = Vec::with_capacity(emitted.cgus.len() * steps_per_unit);
+    let mut link_inputs = Vec::with_capacity(emitted.cgus.len());
+    let single = emitted.cgus.len() == 1;
+
+    for unit in &emitted.cgus {
+        let (ir_id, opt_id, bc_id, bc_path, llc_id, obj_id, obj_path) = if single {
+            (
+                "ir".to_owned(),
+                "llvm-opt".to_owned(),
+                "bc".to_owned(),
+                "module.bc".to_owned(),
+                "llvm-llc".to_owned(),
+                "obj".to_owned(),
+                "module.o".to_owned(),
+            )
+        } else {
+            (
+                format!("ir-{}", unit.id),
+                format!("llvm-opt-{}", unit.id),
+                format!("bc-{}", unit.id),
+                format!("{}.bc", unit.id),
+                format!("llvm-llc-{}", unit.id),
+                format!("obj-{}", unit.id),
+                format!("{}.o", unit.id),
+            )
+        };
+
+        if let Some(opt) = &opt_tool {
+            let mut opt_args = vec![format!("-passes={opt_passes}")];
+            if let Some(mattr) = emitted.profile.llvm_mattr() {
+                opt_args.push(format!("-mattr={mattr}"));
+            }
+            opt_args.extend([unit.filename.clone(), "-o".into(), bc_path.clone()]);
+            steps.push(ToolchainStep {
+                id: opt_id.clone(),
+                dependencies: Vec::new(),
+                toolchain: opt.clone(),
+                arguments: opt_args,
+                environment: Vec::new(),
+                inputs: vec![InputRef::Artifact(ir_id.clone())],
+                outputs: vec![StepOutput {
+                    id: bc_id.clone(),
+                    path: bc_path.clone(),
+                    kind: ArtifactKind::Object,
+                }],
+            });
+        }
+
+        if let Some(llc) = &llc_tool {
+            let mut llc_args = vec![
+                format!("-mtriple={}", emitted.profile.triple),
+                "-filetype=obj".into(),
+                policy.llc_opt.llc_flag().into(),
+            ];
+            if let Some(mattr) = emitted.profile.llvm_mattr() {
+                llc_args.push(format!("-mattr={mattr}"));
+            }
+            if matches!(
+                emitted.profile.kind,
+                TargetKind::LinuxX86_64 | TargetKind::LinuxAarch64
+            ) {
+                llc_args.push("-relocation-model=pic".into());
+            }
+            let (in_path, llc_deps, codegen_input) = if opt_tool.is_some() {
+                (bc_path, vec![opt_id], InputRef::Artifact(bc_id))
+            } else {
+                (unit.filename.clone(), Vec::new(), InputRef::Artifact(ir_id))
+            };
+            llc_args.extend([in_path, "-o".into(), obj_path.clone()]);
+            steps.push(ToolchainStep {
+                id: llc_id.clone(),
+                dependencies: llc_deps,
+                toolchain: llc.clone(),
+                arguments: llc_args,
+                environment: Vec::new(),
+                inputs: vec![codegen_input],
+                outputs: vec![StepOutput {
+                    id: obj_id.clone(),
+                    path: obj_path.clone(),
+                    kind: ArtifactKind::Object,
+                }],
+            });
+            link_inputs.push(UnitLinkInput {
+                artifact_id: obj_id,
+                step_id: llc_id,
+                path: obj_path,
+            });
+        } else {
+            link_inputs.push(UnitLinkInput {
+                artifact_id: bc_id,
+                step_id: opt_id,
+                path: bc_path,
+            });
+        }
+    }
+
+    Ok((steps, link_inputs))
+}

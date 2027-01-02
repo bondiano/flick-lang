@@ -192,41 +192,27 @@ foreign pure every from "flick:Sink" "every"
 some : (i -> Bool) -> Sink none none i i Bool
 foreign pure some from "flick:Sink" "some"
 
-map_pure : (a -> b) -> Sink r e i l a -> Sink r e i l b
-foreign pure map_pure from "flick:Sink" "map"
-  arity 1
-
-@pure_impl map_pure
 /// The value mapped by `f`.
 map : (a ->{r2; e2} b) -> Sink r e i l a -> Sink (r + r2) (e + e2) i l b
 foreign pure map from "flick:Sink" "mapEffect"
   arity 1
+  @specialize pure "map"
 
 /// The value replaced by `b`.
 as_ : b -> Sink r e i l a -> Sink r e i l b
 foreign pure as_ from "flick:Sink" "as"
   arity 1
 
-map_input_pure : (i0 -> i) -> Sink r e i l a -> Sink r e i0 l a
-foreign pure map_input_pure from "flick:Sink" "mapInput"
-  arity 1
-
-@pure_impl map_input_pure
 /// Each element mapped by `f` before the sink reads it.
 map_input : (i0 ->{r2; e2} i) -> Sink r e i l a -> Sink (r + r2) (e + e2) i0 l a
 foreign pure map_input from "flick:Sink" "mapInputEffect"
   arity 1
+  @specialize pure "mapInput"
 
 /// Deprecated alias for `Sink.map_input`.
 map_input_effect : (i0 ->{r2; e2} i) -> Sink r e i l a -> Sink (r + r2) (e + e2) i0 l a
 let map_input_effect = map_input
 
-map_input_array_pure :
-  (NonEmpty.NonEmpty i0 -> NonEmpty.NonEmpty i) -> Sink r e i l a -> Sink r e i0 l a
-foreign pure map_input_array_pure from "flick:Sink" "mapInputArray"
-  arity 1
-
-@pure_impl map_input_array_pure
 /// Each chunk mapped by `f` before the sink reads it.
 map_input_array :
   (NonEmpty.NonEmpty i0 ->{r2; e2} NonEmpty.NonEmpty i) ->
@@ -234,6 +220,7 @@ map_input_array :
   Sink (r + r2) (e + e2) i0 l a
 foreign pure map_input_array from "flick:Sink" "mapInputArrayEffect"
   arity 1
+  @specialize pure "mapInputArray"
 
 /// Deprecated alias for `Sink.map_input_array`.
 map_input_array_effect :
@@ -242,15 +229,11 @@ map_input_array_effect :
   Sink (r + r2) (e + e2) i0 l a
 let map_input_array_effect = map_input_array
 
-map_end_pure : (End a l -> End a2 l2) -> Sink r e i l a -> Sink r e i l2 a2
-foreign pure map_end_pure from "flick:Sink" "flickMapEnd"
-  arity 1
-
-@pure_impl map_end_pure
 /// The end, value and leftovers, mapped by `f`.
 map_end : (End a l ->{r2; e2} End a2 l2) -> Sink r e i l a -> Sink (r + r2) (e + e2) i l2 a2
 foreign pure map_end from "flick:Sink" "flickMapEffectEnd"
   arity 1
+  @specialize pure "flickMapEnd"
 
 /// Deprecated alias for `Sink.map_end`.
 map_effect_end : (End a l ->{r2; e2} End a2 l2) -> Sink r e i l a -> Sink (r + r2) (e + e2) i l2 a2
@@ -279,46 +262,33 @@ flat_map : (a -> Sink r2 e2 i i b) -> Sink r e i i a -> Sink (r + r2) (e + e2) i
 foreign pure flat_map from "flick:Sink" "flatMap"
   arity 1
 
-reduce_while_pure : (Unit -> s) -> (s -> Bool) -> (s -> i -> s) -> Sink none none i i s
-foreign pure reduce_while_pure from "flick:Sink" "reduceWhile"
-  arity 3
-
-@pure_impl reduce_while_pure
 /// Folds elements with `f` while `continue` holds of the state.
 reduce_while : (Unit -> s) -> (s -> Bool) -> (s -> i ->{r; e} s) -> Sink r e i i s
 foreign pure reduce_while from "flick:Sink" "reduceWhileEffect"
   arity 3
+  @specialize pure "reduceWhile"
 
 /// Deprecated alias for `Sink.reduce_while`.
 reduce_while_effect : (Unit -> s) -> (s -> Bool) -> (s -> i ->{r; e} s) -> Sink r e i i s
 let reduce_while_effect = reduce_while
 
-reduce_while_array_pure :
-  (Unit -> s) -> (s -> Bool) -> (s -> NonEmpty.NonEmpty i -> s) -> Sink none none i l s
-foreign pure reduce_while_array_pure from "flick:Sink" "reduceWhileArray"
-  arity 3
-
-@pure_impl reduce_while_array_pure
 /// `reduce_while` a chunk at a time.
 reduce_while_array :
   (Unit -> s) -> (s -> Bool) -> (s -> NonEmpty.NonEmpty i ->{r; e} s) -> Sink r e i l s
 foreign pure reduce_while_array from "flick:Sink" "reduceWhileArrayEffect"
   arity 3
+  @specialize pure "reduceWhileArray"
 
 /// Deprecated alias for `Sink.reduce_while_array`.
 reduce_while_array_effect :
   (Unit -> s) -> (s -> Bool) -> (s -> NonEmpty.NonEmpty i ->{r; e} s) -> Sink r e i l s
 let reduce_while_array_effect = reduce_while_array
 
-reduce_pure : (Unit -> s) -> (s -> i -> s) -> Sink none none i l s
-foreign pure reduce_pure from "flick:Sink" "reduce"
-  arity 2
-
-@pure_impl reduce_pure
 /// Folds every element with `f`.
 reduce : (Unit -> s) -> (s -> i ->{r; e} s) -> Sink r e i l s
 foreign pure reduce from "flick:Sink" "reduceEffect"
   arity 2
+  @specialize pure "reduce"
 
 /// Folds every chunk with `f`.
 reduce_array : (Unit -> s) -> (s -> NonEmpty.NonEmpty i -> s) -> Sink none none i l s
@@ -339,13 +309,10 @@ last : Unit -> Sink none none i l (Option i)
 foreign pure last from "flick:Sink" "last"
   arity 0
 
-find_pure : (i -> Bool) -> Sink none none i i (Option i)
-foreign pure find_pure from "flick:Sink" "find"
-
-@pure_impl find_pure
 /// The first element for which `f` holds.
 find : (i ->{r; e} Bool) -> Sink r e i i (Option i)
 foreign pure find from "flick:Sink" "findEffect"
+  @specialize pure "find"
 
 /// Deprecated alias for `Sink.find`.
 find_effect : (i ->{r; e} Bool) -> Sink r e i i (Option i)
@@ -364,22 +331,16 @@ collect : Unit -> Sink none none i l (List i)
 foreign pure collect from "flick:Sink" "collect"
   arity 0
 
-take_while_pure : (i -> Bool) -> Sink none none i i (List i)
-foreign pure take_while_pure from "flick:Sink" "takeWhile"
-
-@pure_impl take_while_pure
 /// The elements while `f` holds; the rest is left over.
 take_while : (i ->{r; e} Bool) -> Sink r e i i (List i)
 foreign pure take_while from "flick:Sink" "takeWhileEffect"
+  @specialize pure "takeWhile"
 
-take_while_filter_pure : Filter.Filter i b x -> Sink none none i i (List b)
-foreign pure take_while_filter_pure from "flick:Sink" "takeWhileFilter"
-
-@pure_impl take_while_filter_pure
 /// The elements the filter passes, as it maps them, up to the first it
 /// rejects.
 take_while_filter : Filter.FilterEffect r e i b x -> Sink r e i i (List b)
 foreign pure take_while_filter from "flick:Sink" "takeWhileFilterEffect"
+  @specialize pure "takeWhileFilter"
 
 /// Deprecated alias for `Sink.take_while`.
 take_while_effect : (i ->{r; e} Bool) -> Sink r e i i (List i)
@@ -389,13 +350,10 @@ let take_while_effect = take_while
 take_while_filter_effect : Filter.FilterEffect r e i b x -> Sink r e i i (List b)
 let take_while_filter_effect = take_while_filter
 
-take_until_pure : (i -> Bool) -> Sink none none i i (List i)
-foreign pure take_until_pure from "flick:Sink" "takeUntil"
-
-@pure_impl take_until_pure
 /// The elements up to and including the first for which `f` holds.
 take_until : (i ->{r; e} Bool) -> Sink r e i i (List i)
 foreign pure take_until from "flick:Sink" "takeUntilEffect"
+  @specialize pure "takeUntil"
 
 /// Deprecated alias for `Sink.take_until`.
 take_until_effect : (i ->{r; e} Bool) -> Sink r e i i (List i)

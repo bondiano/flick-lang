@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use flick_core::iface::{Interface, Namespace};
 use flick_core::types::{Form, Row, Type};
 
-use super::EmbedError;
+use super::{EmbedError, HostLease};
 use crate::reference::{Data, Error, Heap, Value};
 
 pub(crate) const MAX_VALUE_DEPTH: usize = 256;
@@ -28,6 +28,8 @@ pub enum EmbedValue {
         tag: String,
         fields: Vec<EmbedValue>,
     },
+    /// The lease of a pool slot, only as an argument of a host function.
+    Lease(HostLease),
 }
 
 impl EmbedValue {
@@ -65,6 +67,7 @@ impl EmbedValue {
             Self::Tuple(_) => "Tuple",
             Self::Record(_) => "Record",
             Self::Variant { .. } => "Variant",
+            Self::Lease(_) => "Lease",
         }
     }
 
@@ -154,6 +157,15 @@ impl EmbedValue {
     pub fn as_variant(&self) -> Option<(&str, &[Self])> {
         match self {
             Self::Variant { tag, fields } => Some((tag.as_str(), fields.as_slice())),
+            _ => None,
+        }
+    }
+
+    /// Returns the lease if this value is [`Self::Lease`].
+    #[must_use]
+    pub const fn as_lease(&self) -> Option<&HostLease> {
+        match self {
+            Self::Lease(lease) => Some(lease),
             _ => None,
         }
     }
@@ -331,7 +343,7 @@ fn from_heap_inner(heap: &Heap, value: &Value, depth: usize) -> Result<EmbedValu
         Value::Object(tok) => match &heap.object(tok.id()).map_err(map_heap_err)?.data {
             Data::String(s) => Ok(EmbedValue::String(s.clone())),
             Data::Utf16(units) => Ok(EmbedValue::String(String::from_utf16_lossy(units))),
-            Data::Bytes(bytes) => Ok(EmbedValue::Bytes(bytes.clone())),
+            Data::Bytes(bytes) => Ok(EmbedValue::Bytes(bytes.to_vec())),
             Data::BoxedAggregate { value, .. } => from_heap_inner(heap, value, depth),
             Data::Tagged {
                 tag,

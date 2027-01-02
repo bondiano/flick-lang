@@ -10,7 +10,7 @@ use flick_core::types::hot_swap::{check_migration_scheme, types_mutually_compati
 use flick_core::types::{Type, show_type};
 
 use crate::reference::{
-    Data, Heap, ObjectId, ProgramOutcome, SessionRunSpec, Value, execute_session_apply_unary,
+    Data, ObjectId, ProgramOutcome, SessionRunSpec, Value, execute_session_apply_unary,
     execute_session_step,
 };
 use crate::sandbox::{CapabilitySet, SandboxConfig, SandboxError, check_program_capabilities};
@@ -255,13 +255,11 @@ impl VmSession {
                 // Two-version store typing: allocate a new Cell for the migrated
                 // value while keeping the pre-migration Cell intact for frames
                 // and closures that already captured the old CellHandle.
-                let cell_obj = self.heap.allocate(Data::Cell {
-                    execution: self.execution,
-                    contents: Some(staged_mig.new_value),
-                });
+                let (handle, cell_obj) = self
+                    .heap
+                    .allocate_ref(self.execution, Some(staged_mig.new_value));
                 let id = cell_obj.object_id().expect("allocated cell object id");
                 self.persistent.cells.push(cell_obj);
-                let handle = Heap::cell_handle(id, self.execution);
                 if let Some(old_global) = self
                     .persistent
                     .globals

@@ -6,9 +6,27 @@ use std::mem;
 
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
-use super::layout::{HEADER_WORDS, word0_refcount, word0_slot_count, word0_with_refcount};
+use super::layout::{
+    HEADER_WORDS, OBJ_CELL, OBJ_FLAG_SCRATCH_ARENA, inline_slots, is_list, object_slots, with_aux,
+    word0_flags, word0_kind, word0_refcount, word0_with_refcount, word1_aux_id, word1_cap_words,
+};
 use super::val::FlatVal;
 use crate::heap::{Data, Error};
+
+/// Whether an object is a list whose items take a step each when it is dropped.
+/// The size of the block tells, as the length goes down on the way.
+pub(super) const fn is_long_list(w0: u64, w1: u64) -> bool {
+    is_list(w0) && inline_slots(word1_cap_words(w1) - HEADER_WORDS).is_none()
+}
+
+/// The items such a list still has.
+const fn waiting_items(w0: u64, w1: u64) -> usize {
+    if is_long_list(w0, w1) {
+        word1_aux_id(w1) as usize
+    } else {
+        0
+    }
+}
 
 impl FlatHeap {
     /// Returns the per-drop work budget (`None` means unbounded eager freeing).
@@ -36,11 +54,11 @@ impl FlatHeap {
         let mut count = 0;
         let mut ptr = self.dead;
         while ptr != 0 {
-            let w0 = self.word0(ptr);
-            let entries = Self::cold_idx_of_header(w0, self.word1(ptr))
+            let (w0, w1) = (self.word0(ptr), self.word1(ptr));
+            let entries = Self::cold_idx_of_header(w0, w1)
                 .and_then(|idx| self.cold_get(idx))
                 .and_then(ColdObject::entries);
-            count += 1 + entries.map_or(0, Vec::len);
+            count += 1 + entries.map_or_else(|| waiting_items(w0, w1), Vec::len);
             ptr = word0_refcount(w0);
         }
         count
@@ -71,11 +89,15 @@ impl FlatHeap {
             return Ok(false);
         }
         let ptr = self.check_ptr(val)?;
+        let w0 = self.words[ptr as usize];
+        if (word0_flags(w0) & OBJ_FLAG_SCRATCH_ARENA) != 0 {
+            self.scratch.stats.rc_ops_skipped += 1;
+            return Ok(false);
+        }
         self.stats.drops += 1;
         if self.dec_rc(ptr) > 1 {
             return Ok(false);
         }
-        let w0 = self.words[ptr as usize];
         self.words[ptr as usize] = word0_with_refcount(w0, self.dead);
         self.dead = ptr;
         Ok(true)
@@ -104,13 +126,17 @@ impl FlatHeap {
                 return Ok(steps);
             }
         }
+        let items = waiting_items(w0, w1);
+        if items > 0 {
+            return self.release_items(ptr, items, budget);
+        }
         self.dead = word0_refcount(w0);
-        for slot in 0..word0_slot_count(w0) as usize {
+        for slot in 0..object_slots(w0, w1) {
             let child = self.words[ptr as usize + HEADER_WORDS + slot];
             self.release_ref(FlatVal::from_raw(child))?;
         }
         let cap_words = Self::block_cap_words(w0, w1);
-        let mut bytes = cap_words as usize * 8;
+        let mut bytes = cap_words * 8;
         if let Some(cold_obj) = cold_idx.and_then(|idx| self.take_cold(idx)) {
             bytes += cold_obj.byte_size();
             self.note_cold_drop(&cold_obj);
@@ -124,10 +150,26 @@ impl FlatHeap {
         }
         self.clear_layout_flag(ptr, w0);
         self.stats.frees += 1;
+        self.stats.cells_freed += usize::from(word0_kind(w0) == OBJ_CELL);
         self.stats.live_objects -= 1;
         self.sub_live_bytes(bytes);
         self.free_block(ptr, cap_words);
         Ok(1)
+    }
+
+    /// Releases items of the dead list at `ptr` from its end, a step each.
+    #[expect(clippy::cast_possible_truncation, reason = "less than the length")]
+    fn release_items(&mut self, ptr: u32, len: usize, budget: usize) -> Result<usize, Error> {
+        let mut left = len;
+        while left > 0 && len - left < budget && self.dead == ptr {
+            left -= 1;
+            let (first, words) = self.item_place(ptr, left);
+            self.words[ptr as usize + 1] = with_aux(self.word1(ptr), left as u32);
+            for at in first..first + words {
+                self.release_ref(FlatVal::from_raw(self.words[at]))?;
+            }
+        }
+        Ok(len - left)
     }
 
     fn release_entries(&mut self, ptr: u32, idx: u32, budget: usize) -> Result<usize, Error> {
@@ -204,6 +246,18 @@ impl FlatHeap {
         {
             self.dropped_continuations.push((*execution, *id));
         }
+    }
+
+    #[must_use]
+    pub const fn take_byte_limit_exceeded(&mut self) -> bool {
+        let exceeded = self.byte_limit_exceeded;
+        self.byte_limit_exceeded = false;
+        exceeded
+    }
+
+    #[must_use]
+    pub fn byte_limit_hit(&self) -> bool {
+        self.byte_limit_exceeded || self.byte_limit.is_some_and(|cap| self.live_bytes > cap)
     }
 
     pub fn add_live_bytes(&mut self, bytes: usize) {

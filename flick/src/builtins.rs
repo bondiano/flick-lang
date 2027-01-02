@@ -12,9 +12,9 @@ use std::time::Instant;
 
 use flick_core::build::{self, BuiltinModules, BuiltinPreflight, BuiltinStore};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::iface::{IFACE_VERSION, Interface};
-use flick_core::implicit_packages::IMPLICIT_PACKAGES;
-use flick_core::types;
+use flick_core::iface::Interface;
+use flick_core::parallel::reserve_heap;
+use flick_core::types::{self, BuiltinRead};
 use flick_core::world::PerWorld;
 
 use crate::cache::verified;
@@ -23,19 +23,25 @@ use crate::saved;
 use crate::stdlib;
 use crate::timings;
 use crate::toolchain;
-use flick_core::project::store;
-use sha2::{Digest, Sha256};
+use tracing::debug;
 
 const PREFIX: &str = "builtins-";
 
 /// The kinds of the saved files of the built-in modules, which a checksum
-/// binds to their names: their interfaces, their preflight and their IR.
+/// binds to their names: their interfaces and their preflight.
 const INTERFACES_RECORD: &str = "builtin-interfaces-jsonl-v1";
 const PREFLIGHT_RECORD: &str = "builtin-preflight-cbor-v1";
-const MODULES_RECORD: &str = "builtin-ir-cbor-v1";
+
+/// Their extensions.
+const INTERFACES: &str = "jsonl";
+const PREFLIGHT: &str = "preflight.cbor";
+pub(super) const INDEXED_MODULES: &str = "ir.v2.cbor";
 
 /// The size past which a saved file is no file of the built-in modules.
 const SAVED_LIMIT: usize = 512 << 20;
+
+/// Where a release keeps the saved files, under the directory of its packages.
+pub(super) const SEED: &str = "builtins";
 
 /// What the saved file at `path` holds, checked against `kind` and its name.
 fn read_saved(path: &Path, kind: &str) -> Option<Vec<u8>> {
@@ -51,9 +57,64 @@ fn write_saved(path: &Path, kind: &str, bytes: Vec<u8>) {
     }
 }
 
-mod bundle;
+/// The record of `kind` for this binary and these implicit packages: the one
+/// an earlier run saved, or else the one the release brings.
+fn stored(stages_by_class: bool, extension: &str, kind: &str) -> Option<Vec<u8>> {
+    let saved = || {
+        let (dir, _, name) = location(stages_by_class)?;
+        read_saved(&dir.join(name).with_extension(extension), kind)
+    };
+    saved().or_else(|| {
+        let name = seed_name(stages_by_class)?.with_extension(extension);
+        (fetch::seed::dirs().iter()).find_map(|dir| read_saved(&dir.join(SEED).join(&name), kind))
+    })
+}
 
-use bundle::{decode_modules, encode_modules};
+/// Writes the files a release brings for this binary to `dir`, for both ways
+/// to check, so a first run reads the built-in modules instead of checking
+/// them.
+pub fn write_seed(dir: &Path) -> Result<(), String> {
+    for stages_by_class in [false, true] {
+        prepare_to_lower(stages_by_class).map_err(|problem| problem.message)?;
+        let bundle = build::builtin_bundle_of(stages_by_class);
+        build::builtin_preflight_of(stages_by_class);
+        let name = seed_name(stages_by_class).ok_or("cannot read the executable of flick")?;
+        for (extension, kind) in [
+            (INTERFACES, INTERFACES_RECORD),
+            (PREFLIGHT, PREFLIGHT_RECORD),
+        ] {
+            let name = name.with_extension(extension);
+            let bytes = stored(stages_by_class, extension, kind)
+                .ok_or_else(|| format!("`{}` was not saved to the cache", name.display()))?;
+            let path = dir.join(&name);
+            verified::write(&path, kind, &name.to_string_lossy(), bytes)
+                .map_err(|e| format!("cannot write `{}`: {e}", path.display()))?;
+        }
+        bundle::write_indexed_seed(dir, stages_by_class, bundle)?;
+    }
+    let seed_root = if dir.file_name().is_some_and(|n| n == SEED) {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    };
+    let _ = runtime_archive::write_runtime_seed(seed_root)?;
+    Ok(())
+}
+
+mod bundle;
+mod bundle_index;
+mod bundle_write;
+mod files;
+pub(crate) mod runtime_archive;
+
+pub use files::implicit_hash;
+use files::{earlier, location, seed_name};
+
+/// Warms only the compact indexed stdlib IR header without decoding module bodies.
+#[cfg(feature = "wasm-backends")]
+pub(crate) fn warm_index(stages_by_class: bool) {
+    bundle::warm_index(stages_by_class);
+}
 
 /// Installs the saved interfaces, or checks the built-in modules and saves
 /// them. A failure to read or save only means they are checked again; an
@@ -74,12 +135,9 @@ pub fn prepare() -> Result<(), Diagnostic> {
 /// When that saves nothing, this one checks and says why.
 pub fn validate_fallback() -> Result<(), Diagnostic> {
     roles_fit()?;
-    if let Some((dir, _, name)) = location(false) {
-        let path = dir.join(name);
-        let saved = || read_saved(&path, INTERFACES_RECORD).is_some();
-        if saved() || (prepare_apart() && saved()) {
-            return Ok(());
-        }
+    let saved = || stored(false, INTERFACES, INTERFACES_RECORD).is_some();
+    if saved() || (prepare_apart() && saved()) {
+        return Ok(());
     }
     prepare()
 }
@@ -105,9 +163,20 @@ fn prepare_apart() -> bool {
 /// of its own. Once a process for each: a watching command, the passes of
 /// `--fix` and a build inside `run` ask again.
 pub fn prepare_in(stages_by_class: bool) -> Result<(), Diagnostic> {
+    prepare_with(stages_by_class, false)
+}
+
+/// [`prepare_in`] for a command that goes on to read the IR of the built-in
+/// modules: when they are not saved, the check that lowers them is the only
+/// full one.
+pub fn prepare_to_lower(stages_by_class: bool) -> Result<(), Diagnostic> {
+    prepare_with(stages_by_class, true)
+}
+
+fn prepare_with(stages_by_class: bool, lower: bool) -> Result<(), Diagnostic> {
     static PREPARED: [PerWorld<Result<(), Diagnostic>>; 2] = [PerWorld::new(), PerWorld::new()];
     PREPARED[usize::from(stages_by_class)]
-        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class)))
+        .get_or_init(|| roles_fit().and_then(|()| read_or_check(stages_by_class, lower)))
         .clone()
 }
 
@@ -155,65 +224,84 @@ fn roles_fit() -> Result<(), Diagnostic> {
     }
 }
 
-fn read_or_check(stages_by_class: bool) -> Result<(), Diagnostic> {
-    let Some((dir, binary, name)) = location(stages_by_class) else {
-        return types::try_builtins(stages_by_class)
-            .map(drop)
-            .map_err(|p| unfit(&p));
-    };
-    let path = dir.join(&name);
+fn read_or_check(stages_by_class: bool, lower: bool) -> Result<(), Diagnostic> {
     let started = Instant::now();
-    if let Some(interfaces) = read_saved(&path, INTERFACES_RECORD).and_then(|bytes| saved(&bytes)) {
+    if let Some(modules) = stored(stages_by_class, INTERFACES, INTERFACES_RECORD)
+        .and_then(|bytes| saved(&bytes))
+        .filter(|modules| modules.len() == types::builtin_sources().len())
+    {
         timings::phase(
             "built-in interfaces read from their cache",
             started.elapsed(),
         );
-        types::install_builtins(stages_by_class, interfaces);
+        types::install_builtins_read(stages_by_class, modules);
+        if lower {
+            // without an earlier file, a build lowers those it asks for
+            let _ = bundle::again(stages_by_class);
+        }
         return Ok(());
     }
-    let checked = types::try_builtins(stages_by_class).map_err(|p| unfit(&p))?;
+    let kept = earlier(stages_by_class, INTERFACES)
+        .and_then(|path| read_saved(&path, INTERFACES_RECORD))
+        .and_then(|bytes| saved(&bytes));
+    let stale = types::take_builtins(stages_by_class, kept.unwrap_or_default());
+    debug!(
+        counter = "built-in modules checked",
+        count = stale.len() as u64
+    );
+    let checked = if lower {
+        bundle::lower(stages_by_class)
+    } else {
+        types::check_builtins_at(stages_by_class, &stale)
+    };
+    checked.map_err(|p| unfit(&p))?;
     timings::phase("built-in modules checked", started.elapsed());
+    save_interfaces(stages_by_class);
+    Ok(())
+}
+
+/// A failure to save only means the next run checks them again.
+fn save_interfaces(stages_by_class: bool) -> Option<()> {
+    let (dir, binary, name) = location(stages_by_class)?;
+    let reads = types::builtin_reads(stages_by_class)?;
     let mut json = Vec::new();
-    for interface in checked {
-        if serde_json::to_writer(&mut json, interface).is_err() {
-            return Ok(());
-        }
+    for module in reads.iter().zip(types::builtins_of(stages_by_class)) {
+        serde_json::to_writer(&mut json, &module).ok()?;
         json.push(b'\n');
     }
     // other binaries' files are stale once this one runs; its files for
-    // other implicit packages serve other projects
+    // other implicit packages serve other projects and the run after an edit
     saved::evict_others(&dir, PREFIX, &binary);
-    write_saved(&path, INTERFACES_RECORD, json);
-    Ok(())
+    write_saved(&dir.join(name), INTERFACES_RECORD, json);
+    files::forget_old(&dir, &binary);
+    Some(())
 }
 
 /// How many threads read the saved interfaces at most.
 const READERS: usize = 8;
 
-/// The interfaces of a saved file, one JSON document a line: all of them,
-/// or nothing when a line does not read or the file holds another number of
-/// them than there are built-in modules, as one cut short does. Reading
+/// The modules of a saved file, one JSON document a line: what the check of
+/// each read, and its interface; nothing when a line does not read. Reading
 /// them is most of what a small check takes, so several threads share the
 /// lines, which a string of JSON never breaks.
-fn saved(bytes: &[u8]) -> Option<Vec<Interface>> {
+fn saved(bytes: &[u8]) -> Option<Vec<(BuiltinRead, Interface)>> {
     let lines: Vec<&[u8]> = bytes
         .split(|byte| *byte == b'\n')
         .filter(|line| !line.is_empty())
         .collect();
-    if lines.len() != types::builtin_sources().len() {
-        return None;
-    }
     let available = thread::available_parallelism().map_or(1, NonZero::get);
     let readers = available.min(READERS).min(lines.len()).max(1);
     let lines = &lines;
     // every `readers`-th line each: the big modules stand together
     let read = move |first: usize| {
+        reserve_heap();
         (lines.iter().skip(first).step_by(readers))
             .map(|line| {
-                let mut interface = serde_json::from_slice::<Interface>(line).ok()?;
+                let (read, mut interface) =
+                    serde_json::from_slice::<(BuiltinRead, Interface)>(line).ok()?;
                 // a process keeps them for good, and reading grows by doubling
                 interface.exports.shrink_to_fit();
-                Some(interface)
+                Some((read, interface))
             })
             .collect::<Option<Vec<_>>>()
     };
@@ -246,8 +334,10 @@ fn saved(bytes: &[u8]) -> Option<Vec<Interface>> {
 /// and lowers them, and a command that builds nothing reads none of it.
 pub fn keep_modules() {
     build::keep_builtin_modules(BuiltinStore {
-        load: saved_modules,
+        load: bundle::load_all_indexed,
         save: save_modules,
+        load_one: Some(bundle::load_one_module),
+        load_edges: Some(bundle::load_edges),
         load_preflight: saved_preflight,
         save_preflight,
     });
@@ -257,11 +347,18 @@ pub fn keep_modules() {
 /// them: an editor reads this instead of the whole bundle.
 fn preflight_path(stages_by_class: bool) -> Option<PathBuf> {
     let (dir, _, name) = location(stages_by_class)?;
-    Some(dir.join(name).with_extension("preflight.cbor"))
+    Some(dir.join(name).with_extension(PREFLIGHT))
 }
 
 fn saved_preflight(stages_by_class: bool) -> Option<BuiltinPreflight> {
-    let bytes = read_saved(&preflight_path(stages_by_class)?, PREFLIGHT_RECORD)?;
+    let bytes = stored(stages_by_class, PREFLIGHT, PREFLIGHT_RECORD)?;
+    flick_ir::from_cbor(&bytes).ok()
+}
+
+/// The one saved with the bundle at `path`.
+fn preflight_beside(path: &Path) -> Option<BuiltinPreflight> {
+    let path = path.to_str()?.strip_suffix(INDEXED_MODULES)?;
+    let bytes = read_saved(Path::new(&format!("{path}{PREFLIGHT}")), PREFLIGHT_RECORD)?;
     flick_ir::from_cbor(&bytes).ok()
 }
 
@@ -276,28 +373,9 @@ fn save_preflight(stages_by_class: bool, preflight: &BuiltinPreflight) {
     }
 }
 
-fn modules_path(stages_by_class: bool) -> Option<PathBuf> {
-    let (dir, _, name) = location(stages_by_class)?;
-    Some(dir.join(name).with_extension("ir.cbor"))
-}
-
-fn saved_modules(stages_by_class: bool) -> Option<BuiltinModules> {
-    let started = Instant::now();
-    let bytes = read_saved(&modules_path(stages_by_class)?, MODULES_RECORD)?;
-    // a file of another version of the IR is lowered again and replaced
-    let bundle = decode_modules(&bytes)?;
-    timings::phase("built-in modules read from their cache", started.elapsed());
-    Some(bundle)
-}
-
 /// A failure to save only means the next build lowers them again.
 fn save_modules(stages_by_class: bool, bundle: &BuiltinModules) {
-    let Some(path) = modules_path(stages_by_class) else {
-        return;
-    };
-    if let Some(bytes) = encode_modules(bundle) {
-        write_saved(&path, MODULES_RECORD, bytes);
-    }
+    bundle::save_indexed_bundle(stages_by_class, bundle);
 }
 
 /// What `problem`, the first error of an implicit module, means for the run.
@@ -310,79 +388,10 @@ fn unfit(problem: &str) -> Diagnostic {
     Diagnostic::new(codes::P043, Severity::Error, message)
 }
 
-/// The cache directory, the prefix of this binary's files and the file
-/// name for its implicit packages: the interfaces depend on the checker as
-/// much as on the sources, so the name follows the executable, not only the
-/// version, and the hash of the sources of those packages, which a project picks.
-fn location(stages_by_class: bool) -> Option<(PathBuf, String, String)> {
-    let dir = store::cache_dir()?;
-    let binary = format!("{PREFIX}{}-", toolchain::fingerprint()?);
-    let mode = if stages_by_class { "-by-class" } else { "" };
-    let name = format!(
-        "{binary}v{IFACE_VERSION}-{}{mode}.jsonl",
-        &implicit_hash()[..16]
-    );
-    Some((dir, binary, name))
-}
-
 /// The go binding tables of the run's packages, each a resource of its
 /// package named `go/bindings/<package>/<file>`: a build and a REPL session
 /// hand them to the go backend alike.
 pub fn go_binding_tables() -> impl Iterator<Item = (String, &'static str)> {
     (types::implicit_go_bindings())
         .map(|(package, file, text)| (format!("go/bindings/{package}/{file}"), text))
-}
-
-/// The hash of the names and texts of the built-in modules of every implicit
-/// package, of the tables that bind them on go, each with its package, of
-/// what their manifests require and of which packages are trusted: the
-/// providers and the role table of the run, what a cache of anything checked
-/// or emitted against them keys on.
-pub fn implicit_hash() -> &'static str {
-    static HASH: PerWorld<String> = PerWorld::new();
-    HASH.get_or_init(|| {
-        let mut hasher = Sha256::new();
-        for (name, text) in types::builtin_sources() {
-            hasher.update(
-                types::implicit_package_of(name)
-                    .unwrap_or("core")
-                    .as_bytes(),
-            );
-            hasher.update([0]);
-            hasher.update(name.as_bytes());
-            hasher.update([0]);
-            hasher.update(text.as_bytes());
-            hasher.update([0]);
-        }
-        for (package, file, text) in types::implicit_go_bindings() {
-            for part in [package, file, text] {
-                hasher.update(part.as_bytes());
-                hasher.update([0]);
-            }
-        }
-        for (package, target, name, version) in types::implicit_target_dependencies() {
-            for part in [package, target, name, version] {
-                hasher.update(part.as_bytes());
-                hasher.update([0]);
-            }
-        }
-        // the providers of the run: an untrusted official package loads as an
-        // ordinary one, and its roles are no longer the compiler's
-        for name in IMPLICIT_PACKAGES {
-            hasher.update([u8::from(types::is_untrusted_package(name))]);
-        }
-        // what the package check reads of them
-        for package in IMPLICIT_PACKAGES {
-            let Some((abi, when)) = types::implicit_package_abi(package) else {
-                continue;
-            };
-            for part in abi.iter().flat_map(|(abi, req)| [abi, req]) {
-                hasher.update(part.as_bytes());
-                hasher.update([0]);
-            }
-            hasher.update(when.unwrap_or_default().as_bytes());
-            hasher.update([0]);
-        }
-        fetch::hex(&hasher.finalize())
-    })
 }

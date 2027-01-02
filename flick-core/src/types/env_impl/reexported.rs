@@ -14,7 +14,8 @@ impl Env<'_> {
         paths.sort_unstable();
         paths.dedup();
         for path in paths {
-            if self.qualifiers.contains_key(&path) {
+            let qualifier = written(&path).into_owned();
+            if self.qualifiers.contains_key(&qualifier) {
                 continue;
             }
             if !matches!(self.interfaces.get(&path), Some(Some(_))) {
@@ -26,8 +27,8 @@ impl Env<'_> {
                 }
                 self.interfaces.insert(path.clone(), Some(interface));
             }
-            self.qualifiers.insert(path.clone(), path.clone());
-            self.imported.insert(path);
+            self.imported.insert(qualifier.clone());
+            self.qualifiers.insert(qualifier, path);
         }
     }
 }

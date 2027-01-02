@@ -11,7 +11,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use flick_ir::{Dict, Expr, InstanceInfo, Item, ItemKind, Module, Program, default_method};
 
 use super::free_vars::{collect_free_type_vars_for_instance, collect_free_type_vars_for_value};
+#[cfg(feature = "native-project")]
+use super::{ClosedCode, CodeRef};
 use super::{CodeMemberId, LocalCodeDigest};
+#[cfg(feature = "native-project")]
+use crate::ir::identity::CanonicalBody;
 use crate::ir::identity::address::{BodyHash, InstanceHash};
 use crate::ir::identity::body::{canonical_instance_method_body, canonical_scoped_body};
 use crate::ir::identity::evidence::{
@@ -163,6 +167,25 @@ fn instance_member_from_origins(
     })
 }
 
+/// The closed code of the values, then of the instances, that `body` names, each in the order of
+/// its name. `None` when one of them has none.
+#[cfg(feature = "native-project")]
+pub(in crate::ir::identity) fn code_named_by(
+    body: &CanonicalBody,
+    provenance: &BTreeMap<String, ModuleIdentity>,
+    closed: &ClosedCode,
+) -> Option<Vec<CodeRef>> {
+    let values = body
+        .references
+        .iter()
+        .map(|id| value_member_from_provenance(provenance, &id.module, &id.name));
+    let instances = body
+        .instance_references
+        .iter()
+        .map(|id| instance_member_from_provenance(provenance, &id.module, &id.name));
+    values.chain(instances).map(|id| closed.get(&id?)).collect()
+}
+
 struct Resolver<'a> {
     origins: &'a BTreeMap<String, String>,
     provenance: &'a BTreeMap<String, ModuleIdentity>,
@@ -187,8 +210,8 @@ impl Resolver<'_> {
     }
 }
 
-pub(super) fn extract_from_modules_with_origins(
-    modules: &[Module],
+pub(super) fn extract_from_modules_with_origins<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
     origins: &BTreeMap<String, String>,
 ) -> ExtractedGraph {
     let valid_provenance: BTreeMap<String, ModuleIdentity> = origins
@@ -304,6 +327,7 @@ fn extract_item(
             dict_constraints,
             ty,
             inline: _,
+            optimize: _,
             body,
         } => {
             let Some(id) = resolver.value_id(module_name, name) else {

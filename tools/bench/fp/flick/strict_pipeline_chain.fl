@@ -1,0 +1,36 @@
+// Idiomatic FP benchmark (#2548): strict map/filter/fold chain over immutable List.
+// Primary high-level source: preserves explicit pipeline stages and intermediate collections.
+module Bench.Fp.StrictPipelineChain exposing (main, run_workload, bench_checksum)
+
+import Host
+import Int
+import List
+
+type alias Outcome = { checksum : Int; kept : Int; inputs : Int }
+
+run_workload : Int -> Outcome
+let run_workload n =
+  let (checksum, kept) =
+    List.range 0 n
+    |> List.map (fun x -> (x * 37 + 13) % 1009)
+    |> List.filter (fun x -> x % 3 != 0)
+    |> List.fold_left (fun (acc, cnt) x -> ((acc * 31 + (x * 2 + 5) % 4093) % 1000003, cnt + 1)) (
+      0,
+      0,
+    )
+  { checksum; kept; inputs = n }
+
+@export "bench_checksum"
+bench_checksum : Unit -> Int
+let bench_checksum () = (run_workload 4000).checksum
+
+main : Unit ->{IO} Unit
+let main () =
+  let out = run_workload 4000
+  Host.raw_stdout_line
+    ("checksum="
+      ++ Int.to_string out.checksum
+      ++ " kept="
+      ++ Int.to_string out.kept
+      ++ " inputs="
+      ++ Int.to_string out.inputs)

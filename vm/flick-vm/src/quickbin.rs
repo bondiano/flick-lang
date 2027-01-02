@@ -21,6 +21,7 @@
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 
+use flick_core::ir::cbor;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -376,7 +377,7 @@ fn decode_payload(parsed: &ParsedTrailer, payload: &[u8]) -> Result<LoadedQuickb
     let image_slice = &payload[parsed.meta_len..];
     verify_cbor_budget(meta_slice, "quickbin-meta")?;
     let mut rest = meta_slice;
-    let meta: QuickbinMeta = ciborium::from_reader(&mut rest)
+    let meta: QuickbinMeta = cbor::read(&mut rest)
         .map_err(|err| ImageError::Corrupt(format!("invalid quickbin metadata: {err}")))?;
     if !rest.is_empty() {
         return Err(ImageError::Corrupt(

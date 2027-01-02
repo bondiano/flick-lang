@@ -56,6 +56,34 @@ export {
   arenaSupport,
   arenaWrite,
 } from "../core/Arena.ts";
+export { bytesFromHost, bytesToHost } from "../core/bytes.ts";
+export { lentBytes } from "../core/host_loan.ts";
+export {
+  jsBufferAdopt,
+  jsBufferCopy,
+  jsBufferCopyFrom,
+  jsBufferCopyRange,
+  jsBufferCopyTo,
+  jsBufferLend,
+  jsBufferLength,
+  jsBufferMake,
+  jsBufferOfBytes,
+  jsBufferToBytes,
+  jsBufferTransfer,
+} from "../core/js_buffer.ts";
+export {
+  jsSharedAdopt,
+  jsSharedCompareExchange,
+  jsSharedFetchAdd,
+  jsSharedLoad,
+  jsSharedMake,
+  jsSharedPost,
+  jsSharedSize,
+  jsSharedStore,
+  jsSharedSwap,
+} from "../core/js_shared.ts";
+export { hostBytes } from "./host_bytes.ts";
+export { localArrayFromList, localArrayMake, localArrayToList } from "../core/local_array.ts";
 export { parallel, parallelAll, parallelExits, parallelResults, raceFirst, raceSuccess, timeout, timeoutOption } from "./concurrency.ts";
 export {
   durationAdd,
@@ -148,30 +176,6 @@ export {
   codecRedactedReveal, codecRedactedMasked, codecTransformEffect, codecTransformResult,
   dslField, dslFieldEffect, dslOnMissing, dslOnMissingEffect, dslOptionalField,
 } from "./codec.ts";
-export {
-  atomAt,
-  atomClientOnly,
-  atomDerived,
-  atomFamily,
-  atomForget,
-  atomLoader,
-  atomLocal,
-  atomMutation,
-  atomOnServer,
-  atomPending,
-  atomPendingPure,
-  atomQuery,
-  atomQueryStream,
-  atomRoute,
-  atomSearchParam,
-  atomSerializableResult,
-  atomSerializableTask,
-  atomServing,
-  atomState,
-  atomStored,
-  atomTask,
-  label,
-} from "./atoms/atom.ts";
 export { hash, hashString } from "./hash.ts";
 export { acquireRelease, bracket, reportedDefects } from "./owner.ts";
 export {
@@ -240,6 +244,7 @@ export {
   ownedArrayRange,
   ownedArraySameBacking,
   ownedArraySet,
+  ownedArrayShare,
   ownedArraySliceBackingId,
   ownedArraySliceGet,
   ownedArraySliceLength,
@@ -248,6 +253,8 @@ export {
   ownedArraySliceSwap,
   ownedArraySliceToList,
   ownedArraySplitAt,
+  ownedArrayStorageLength,
   ownedArraySwap,
 } from "../core/owned_array.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./fiber.ts";
+export { browserMount } from "./browser.ts";

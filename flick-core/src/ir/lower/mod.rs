@@ -19,6 +19,8 @@ mod debug;
 mod default_shape;
 mod defer;
 mod derived;
+#[cfg(not(slim))]
+mod derived_types;
 mod dict_coercions;
 mod do_notation;
 mod enums;
@@ -33,7 +35,7 @@ mod interpolation;
 mod lambda;
 mod lazy;
 mod literals;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod local_schemes;
 mod loops;
 pub(crate) mod native;
@@ -54,11 +56,11 @@ mod wire;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::TypeRef;
 use super::{Expr, ExprKind, Item, ItemKind, Lit, Module};
 use crate::diagnostics::Diagnostic;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::iface::LocalScheme;
 use crate::iface::Namespace;
 use crate::resolve;
@@ -74,7 +76,7 @@ pub fn lower(module: &resolve::Module, typing: &Typing) -> Result<Module, Vec<Di
 
 /// [`lower`], alongside the module's lowered local `let` / `let rec` schemes
 /// keyed by enclosing top-level item and unique local name (for `flick-model`).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn lower_with_local_schemes(
     module: &resolve::Module,
     typing: &Typing,
@@ -95,6 +97,13 @@ fn lower_inner<'a>(
     let mut items = Vec::new();
     for decl in module.tree.nodes() {
         lower.item(decl, &mut items);
+        if let Some(pure) = typing.automatic.as_deref()
+            && pure.specializations.contains_key(&decl.range())
+        {
+            lower.typing = pure;
+            lower.item(decl, &mut items);
+            lower.typing = typing;
+        }
     }
     let root = all_fields::root_span(module);
     for (name, labels) in &typing.all_fields_instances {
@@ -105,7 +114,16 @@ fn lower_inner<'a>(
         let span = Span::new(module.file, info.span.0, info.span.1);
         let methods = match (&info.derived, &info.generic, &info.enumerates) {
             (Some((dicts, constructors)), _, _) => {
-                derived::methods(&info.class.1, dicts, constructors.as_deref(), span)
+                let constructors = constructors.as_deref();
+                #[cfg_attr(slim, expect(unused_mut))]
+                let mut methods = derived::methods(&info.class.1, dicts, constructors, span);
+                #[cfg(not(slim))]
+                if let Some(decl) = lower.deriving_decl(module.tree, info.span) {
+                    for (name, method) in &mut methods {
+                        derived_types::fill(module.name, decl, name, method);
+                    }
+                }
+                methods
             }
             (None, Some(generic), _) => generic::methods(generic, span),
             (None, None, Some(ty)) => enums::methods(&info.module, ty, span),
@@ -136,11 +154,11 @@ fn lower_inner<'a>(
     if lower.diagnostics.is_empty() {
         let records = mem::take(&mut lower.records);
         let preambles = mem::take(&mut lower.preambles);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let mut exports = super::exports::host_exports(typing, &items);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let exports = super::exports::host_exports(typing, &items);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             exports.ownership_evidence = mem::take(&mut lower.borrow_evidence);
         }
@@ -189,13 +207,13 @@ impl<'a> Lower<'a> {
             records: BTreeMap::new(),
             no_native: false,
             preambles: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             collecting_binders: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             current_item: String::new(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             local_schemes: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             borrow_evidence: Vec::new(),
             diagnostics: Vec::new(),
         }
@@ -247,16 +265,16 @@ struct Lower<'a> {
     /// Inline foreign module preambles (`foreign module inline "..."`).
     preambles: Vec<flick_ir::InlineCode>,
     /// Active pattern binder-type collector for [`Self::pattern_typed`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     collecting_binders: Option<Vec<(String, TypeRef)>>,
     /// Key of the top-level definition currently being lowered.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     current_item: String,
     /// Lowered local `let` / `let rec` schemes for `declarations`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     local_schemes: Vec<LocalScheme>,
     /// Checked bounded borrow evidence (`borrow_owned` vs `borrow_read`) gathered during lowering.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     borrow_evidence: Vec<flick_ir::OwnershipEvidence>,
     diagnostics: Vec<Diagnostic>,
 }
@@ -353,23 +371,32 @@ impl Lower<'_> {
 
     /// A definition starts with nothing in scope.
     fn fresh_definition(&mut self) {
+        // The general and specialized definitions share source ranges.
+        // Each applies its own lifts, coercions and dictionaries once,
+        // and only the runtime body reads its entry's owner evidence.
+        self.consumed.clear();
+        self.owners.clear();
+        self.entry_owners.clear();
         self.scope.clear();
         self.used.clear();
         self.vars.clear();
         self.hole_params.clear();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.current_item.clear();
     }
 
     fn let_item(&mut self, decl: &Node, span: Span, items: &mut Vec<Item>) {
         self.fresh_definition();
-        let parts = let_parts(decl, self.text);
+        let mut parts = let_parts(decl, self.text);
+        if let Some(helper) = self.typing.specializations.get(&decl.range()) {
+            parts.name = Some(helper.clone());
+        }
         let kind = match (&parts.name, parts.pattern) {
             (Some(name), _) => {
                 if self.try_native_override(decl, name, span, items) {
                     return;
                 }
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 self.current_item.clone_from(name);
                 let (type_params, dict_constraints, ty) = self.ir_top_scheme(name);
                 let dicts = self.givens(decl);
@@ -386,6 +413,8 @@ impl Lower<'_> {
                     dicts,
                     dict_constraints,
                     ty,
+                    optimize: (self.typing.function_marks.optimize.iter())
+                        .find_map(|(n, mode)| (n == name).then_some(*mode)),
                     // what `@no_alloc` checks has to stay a function of the program
                     inline: if self
                         .typing
@@ -403,7 +432,7 @@ impl Lower<'_> {
                 }
             }
             (None, Some(pattern)) => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 {
                     self.current_item = format!("destructure {}..{}", span.start, span.end);
                 }
@@ -452,7 +481,7 @@ impl Lower<'_> {
                 for (method, member) in class_defaults(decl, self.text) {
                     self.fresh_definition();
                     let name = default_method(&class, &method);
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     self.current_item.clone_from(&name);
                     let body = self.definition(member);
                     let ty = body.ty.clone();
@@ -463,6 +492,7 @@ impl Lower<'_> {
                         dict_constraints: Vec::new(),
                         ty,
                         inline: None,
+                        optimize: None,
                         body,
                     };
                     items.push(Item {

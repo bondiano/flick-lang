@@ -63,6 +63,10 @@ pub(super) fn fix(source: &str) -> String {
 fn each_family_is_fixed_to_its_shortest_form() {
     for (written, want) in [
         (
+            "f : List Item -> List String\nlet f users = List.map (\\user -> user.name) users\n",
+            "f : List Item -> List String\nlet f users = List.map .name users\n",
+        ),
+        (
             "f : Item -> Float\nlet f = fun item -> item.price\n",
             "f : Item -> Float\nlet f = .price\n",
         ),
@@ -231,7 +235,7 @@ fn a_private_or_local_declaration_takes_its_shorter_form() {
     }
     for kept in [
         "sub : Int -> Int -> Int\nlet sub a b = b - a\n\n",
-        "rec_inc : Int -> Int\nlet rec rec_inc x = if x > 9 then x else rec_inc (x + 1)\n\n",
+        "rec_inc : Int -> Int\nlet rec_inc x = if x > 9 then x else rec_inc (x + 1)\n\n",
         "typed : Int -> Int\nlet typed x : Int = x + 1\n\n",
         "pair : (Int, Int) -> Int\nlet pair (a, b) = a + b\n\n",
         "reset : Int -> Bool -> Unit\nlet reset id yes = if yes then { id = 0 }\n\n",
@@ -446,7 +450,7 @@ fn a_forwarding_rewrite_names_its_rule_and_why_it_keeps_the_function() {
             panic!("{body}: {reports:?}")
         };
         let rewrite = fix.rewrite.as_ref().expect("a rewrite");
-        assert_eq!((rewrite.rule, rewrite.safety), (rule, safety), "{body}");
+        assert_eq!((&*rewrite.rule, rewrite.safety), (rule, safety), "{body}");
         assert!(fix.safe, "{body}");
     }
 }

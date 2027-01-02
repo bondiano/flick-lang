@@ -1,0 +1,13 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"Open:on ^Dirty + Save -> stay\")"
+---
+```flick
+state Dirty
+```
+
+Work that is not saved.
+
+- `Refresh` → `Dirty`
+- `Save` → `Dirty`
+- anything else → the rules of `Open`

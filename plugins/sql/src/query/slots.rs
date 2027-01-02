@@ -3,7 +3,7 @@
 
 use flick_plugin::Span;
 
-use super::{At, Capture, Cx, Form, Literal, Param, Sql, Val};
+use super::{At, Capture, CaptureRole, Cx, Form, Literal, Param, Sql, Val};
 
 impl Cx<'_> {
     pub(super) fn proxy(&mut self) -> usize {
@@ -34,7 +34,7 @@ impl Cx<'_> {
     pub fn capture(&mut self, text: String, span: Span, inner: Span) -> usize {
         let proxy = self.proxy();
         self.captures.push(Capture {
-            list: false,
+            role: CaptureRole::Value,
             guard: None,
             text,
             span,
@@ -42,7 +42,24 @@ impl Cx<'_> {
             slot: self.slots.len(),
             form: None,
             proxy,
-            template: false,
+        });
+        self.slots.push(At::Capture(self.captures.len() - 1));
+        self.captures.len() - 1
+    }
+
+    /// A disjoint `$(e)` splice (`Sql.Expr` or plain value) with a proxy and fallback slot.
+    pub fn splice_expr_capture(&mut self, text: String, span: Span, inner: Span) -> usize {
+        let proxy = self.proxy();
+        let slot = self.slots.len();
+        self.captures.push(Capture {
+            role: CaptureRole::SpliceExpr,
+            guard: None,
+            text,
+            span,
+            inner,
+            slot,
+            form: None,
+            proxy,
         });
         self.slots.push(At::Capture(self.captures.len() - 1));
         self.captures.len() - 1
@@ -67,7 +84,7 @@ impl Cx<'_> {
     /// or cast, so it has no proxy.
     pub fn template(&mut self, text: String, span: Span, inner: Span) -> usize {
         self.captures.push(Capture {
-            list: false,
+            role: CaptureRole::Template,
             guard: None,
             text,
             span,
@@ -75,7 +92,53 @@ impl Cx<'_> {
             slot: self.slots.len(),
             form: None,
             proxy: usize::MAX,
-            template: true,
+        });
+        self.slots.push(At::Capture(self.captures.len() - 1));
+        self.captures.len() - 1
+    }
+
+    /// A non-slot capture evaluated once before the query: a `Sql.Scope`,
+    /// `Sql.Order`, or `Bool` guard of `where_when`.
+    pub fn special_capture(
+        &mut self,
+        role: CaptureRole,
+        text: String,
+        span: Span,
+        inner: Span,
+    ) -> usize {
+        self.captures.push(Capture {
+            role,
+            guard: None,
+            text,
+            span,
+            inner,
+            slot: usize::MAX,
+            form: None,
+            proxy: usize::MAX,
+        });
+        self.captures.len() - 1
+    }
+
+    /// A column-typed wrapper capture (`where_filter`, `set_some`, `set_patch`)
+    /// whose unwrapped inner value is bound into a dedicated placeholder slot.
+    pub fn typed_capture(
+        &mut self,
+        role: CaptureRole,
+        text: String,
+        span: Span,
+        inner: Span,
+        form: Form,
+    ) -> usize {
+        let slot = self.slots.len();
+        self.captures.push(Capture {
+            role,
+            guard: None,
+            text,
+            span,
+            inner,
+            slot,
+            form: Some(form),
+            proxy: usize::MAX,
         });
         self.slots.push(At::Capture(self.captures.len() - 1));
         self.captures.len() - 1
@@ -121,9 +184,8 @@ impl Cx<'_> {
             let same = slots.iter().position(|&previous| match (at, previous) {
                 (At::Capture(i), At::Capture(j)) => {
                     let (a, b) = (&self.captures[i], &self.captures[j]);
-                    !a.template
-                        && !b.template
-                        && a.list == b.list
+                    matches!(a.role, CaptureRole::Value | CaptureRole::List)
+                        && a.role == b.role
                         && a.guard.is_some() == b.guard.is_some()
                         && (!a.text.starts_with("$(") || (a.guard.is_some() && a.guard == b.guard))
                         && a.text == b.text
@@ -144,21 +206,38 @@ impl Cx<'_> {
 
     /// Different aliases can refer to the same declared column.
     pub(super) fn same_column(&self, a: &Form, b: &Form) -> bool {
-        a.column == b.column && self.tables[a.table].written == self.tables[b.table].written
+        match (a, b) {
+            (
+                Form::Table {
+                    table: ta,
+                    column: ca,
+                    ..
+                },
+                Form::Table {
+                    table: tb,
+                    column: cb,
+                    ..
+                },
+            ) => ca == cb && self.tables[*ta].written == self.tables[*tb].written,
+            (Form::Poly { column: ca }, Form::Poly { column: cb }) => ca == cb,
+            _ => false,
+        }
     }
 
     fn same_encoding(&self, a: &Capture, b: &Capture) -> bool {
         let (Some(a), Some(b)) = (&a.form, &b.form) else {
             return a.form == b.form;
         };
-        if a.via || b.via {
+        if a.is_via() || b.is_via() {
             return self.same_column(a, b);
         }
-        let kind = |form: &Form| {
-            self.columns(form.table)
+        let kind = |form: &Form| match form {
+            Form::Table { table, column, .. } => self
+                .columns(*table)
                 .iter()
-                .find(|c| c.name == form.column)
-                .map(|c| &c.kind)
+                .find(|c| c.name == *column)
+                .map(|c| c.kind.as_str()),
+            Form::Poly { .. } => None,
         };
         kind(a) == kind(b)
     }

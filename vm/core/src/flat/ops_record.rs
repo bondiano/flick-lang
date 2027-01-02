@@ -8,11 +8,11 @@ use crate::record_shapes::{RecordShapeConfig, canonical_record_key_cmp};
 
 use super::cold::ColdObject;
 use super::heap::{FlatHeap, FlatStats, HeapIdentity};
-use super::interners::{FieldId, ShapeId, TagId, intern_shape};
+use super::interners::{FieldId, ShapeId, TAG_LIST, TagId, intern_shape};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BOXED_AGG, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_REORDERED_RECORD,
-    OBJ_RECORD, OBJ_TAGGED, word0_flags, word0_kind, word0_refcount, word0_slot_count,
-    word1_aux_id,
+    OBJ_FLAT_LIST, OBJ_LIST, OBJ_RECORD, OBJ_TAGGED, inline_slots, word0_flags, word0_kind,
+    word0_refcount, word0_slot_count, word1_aux_id,
 };
 use super::val::FlatVal;
 
@@ -96,6 +96,12 @@ impl FlatHeap {
         self.stats
     }
 
+    /// The words the heap takes up, those of free blocks included.
+    #[must_use]
+    pub fn size_in_words(&self) -> usize {
+        self.words.len()
+    }
+
     #[must_use]
     pub const fn flat_stats(&self) -> FlatStats {
         self.flat_stats
@@ -124,9 +130,7 @@ impl FlatHeap {
         fields: &[FlatVal],
         extra_flags: u8,
     ) -> FlatVal {
-        if let Ok(sc) = u16::try_from(fields.len())
-            && sc < u16::MAX
-        {
+        if let Some(sc) = inline_slots(fields.len()) {
             let val = self.alloc_inline_header(
                 OBJ_RECORD,
                 extra_flags,
@@ -200,13 +204,11 @@ impl FlatHeap {
         let w0 = self.words[ptr as usize];
         let w1 = self.words[ptr as usize + 1];
         match word0_kind(w0) {
+            OBJ_LIST | OBJ_FLAT_LIST => Some(TAG_LIST),
             OBJ_TAGGED | OBJ_AGGREGATE => {
                 if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
                     match self.cold_get(word1_aux_id(w1)) {
-                        Some(
-                            ColdObject::LargeTagged { tag, .. }
-                            | ColdObject::LargeAggregate { tag, .. },
-                        ) => Some(*tag),
+                        Some(ColdObject::LargeAggregate { tag, .. }) => Some(*tag),
                         _ => None,
                     }
                 } else {

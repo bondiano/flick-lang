@@ -49,6 +49,7 @@ fn execute_session_step_inner<'h>(
             stderr: String::new(),
         };
     }
+    let _pins = (!retain_new_state).then(|| heap.pin_refs(&persistent.cells));
     let keep_state = (!retain_new_state).then(|| {
         (
             persistent.globals.keys().cloned().collect::<BTreeSet<_>>(),

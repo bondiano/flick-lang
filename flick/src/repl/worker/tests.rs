@@ -345,7 +345,7 @@ fn timeout_excludes_compilation_and_still_interrupts_execution() {
     // Slow compilation (120ms) exceeds the 50ms timeout, yet succeeds because
     // the deadline starts only when runtime execution begins.
     let decl = worker.eval(
-        "let rec spin n = spin (n + 1)",
+        "let spin n = spin (n + 1)",
         Arc::new(AtomicBool::new(false)),
     );
     assert_eq!(
@@ -389,7 +389,7 @@ fn vm_timeout_allows_pure_declaration_and_interrupts_infinite_loop() {
     worker.set_timeout(Some(Duration::from_millis(100)));
 
     let decl = worker.eval(
-        "spin : Int -> Int\nlet rec spin n = spin (n + 1)",
+        "spin : Int -> Int\nlet spin n = spin (n + 1)",
         Arc::new(AtomicBool::new(false)),
     );
     assert_eq!(

@@ -12,7 +12,7 @@ use std::process::{self, Command};
 use flick_core::diagnostics::Severity;
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name;
-use flick_core::project;
+use flick_core::project::{self, TargetOverride};
 use flick_core::repl::lower_compilation;
 use flick_core::source::SourceMap;
 use flick_vm::image::build_static_image;
@@ -100,7 +100,9 @@ fn header_declares_exact_exported_abi_symbols_and_safety_comments() {
     assert!(header.contains("#ifdef __cplusplus"));
     assert!(header.contains("extern \"C\" {"));
 
-    let header_syms = extract_header_functions(&header);
+    let mut header_syms = extract_header_functions(&header);
+    let ui_header = fs::read_to_string(root.join("include/flick_ui.h")).expect("read flick_ui.h");
+    header_syms.extend(extract_header_functions(&ui_header));
     let rust_syms = extract_rust_exports(&root.join("src"));
     assert!(
         header_syms.len() >= 40,
@@ -109,7 +111,7 @@ fn header_declares_exact_exported_abi_symbols_and_safety_comments() {
     );
     assert_eq!(
         header_syms, rust_syms,
-        "flick_vm.h declarations must match #[unsafe(no_mangle)] Rust exports 1-to-1"
+        "C header declarations must match #[unsafe(no_mangle)] Rust exports 1-to-1"
     );
 
     // Every `unsafe {` block in `vm/c/src/*.rs` must carry a preceding `// SAFETY:` comment.
@@ -158,7 +160,12 @@ impl project::Host for MemHost {
 
 fn compile_c_test_image() -> Vec<u8> {
     let src = r#"
-module Game.Score exposing (apply_turn, fetch_sum, work, spin, alloc_big, may_fail_call)
+module Game.Score exposing (apply_turn, fetch_sum, work, spin, alloc_big, may_fail_call, send_area)
+
+import Arena
+import Buffer
+import BufferPool exposing (Lease)
+import Static exposing (Area)
 
 turn_bonus : () ->{IO} Int
 foreign turn_bonus from "host" "turn_bonus"
@@ -180,7 +187,7 @@ let fetch_sum seed =
     a + b
 
 sum_loop : Int -> Int -> Int
-let rec sum_loop n acc =
+let sum_loop n acc =
     if n <= 0 then acc else sum_loop (n - 1) (acc + n)
 
 work : Int -> Int
@@ -188,23 +195,52 @@ let work n =
     sum_loop n 0
 
 spin : Int -> Int
-let rec spin n =
+let spin n =
     if n <= 0 then 0 else spin (n - 1) + 1
 
 alloc_big : Int -> List Int -> List Int
-let rec alloc_big n acc =
+let alloc_big n acc =
     if n <= 0 then acc else alloc_big (n - 1) ([n] ++ acc)
 
 may_fail_call : Int ->{IO} Int
 let may_fail_call x =
     may_fail x
+
+exchange : Lease t m n UInt8 ->{Async, IO} Unit
+foreign effect exchange from "host:radio" "exchange"
+  retention call
+  reviewed "radio@1"
+
+area : Area Buffer.Managed 1 UInt8
+let area = Static.area Arena.managed_memory { element = Arena.u8; align = 1; capacity = Buffer.one } 0
+
+send_area : Unit ->{Async, IO, State} Unit
+let send_area () = scope {
+  match Static.claim area with
+  | Err Static.Claimed -> ()
+  | Ok lease ->
+    exchange lease
+    BufferPool.release lease
+}
 "#;
     let mut files = BTreeMap::new();
     let root_path = PathBuf::from("/Game/Score.fl");
     files.insert(root_path.clone(), src.to_owned());
     let host = MemHost(files);
     let mut sources = SourceMap::default();
-    let (diags, comp) = project::compile(&host, &mut sources, None, &[root_path]);
+    let target = TargetOverride {
+        target: Some("vm".to_owned()),
+        ..TargetOverride::default()
+    };
+    let (diags, comp, _) = project::compile_for(
+        &host,
+        &mut sources,
+        None,
+        &[root_path],
+        None,
+        Some(&target),
+        None,
+    );
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"
@@ -221,7 +257,11 @@ let may_fail_call x =
         }
     }
     let lowered = lower_compilation(&comp, &roots, false).expect("lower");
-    let interfaces: Vec<Interface> = comp.modules.iter().map(|m| m.interface.clone()).collect();
+    let interfaces: Vec<Interface> = comp
+        .modules
+        .iter()
+        .map(|m| m.interface.as_ref().clone())
+        .collect();
     let declarations: Vec<&Interface> = comp
         .modules
         .iter()

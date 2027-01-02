@@ -39,7 +39,7 @@ impl<'a, 'd> Gen<'a, 'd> {
     /// Looks up a type declaration across the program (or the current module).
     fn lookup_type(&self, module: &str, name: &str) -> Option<&'a TypeDecl> {
         if let Some(decls) = self.options.types
-            && let Some(&decl) = decls.get(&(module, name))
+            && let Some(decl) = decls.decl(module, name)
         {
             return Some(decl);
         }
@@ -72,7 +72,7 @@ impl<'a, 'd> Gen<'a, 'd> {
         l: Js<'d>,
         r: Js<'d>,
     ) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         let ty = lhs

@@ -135,6 +135,55 @@ the region and the alignment and gives the bytes, and ends with
 `Memory::end_transfer`. Call it also after a cancelled request, when the device
 has really stopped: only then can the block go to somebody else.
 
+### A device that fills leased slots
+
+A service of your own may let a device write into a slot of a
+[buffer pool](../regions/#buffer-pools). Its function takes the `Lease`:
+
+```rust
+const SLOTS: Service = Service {
+    namespace: "host:board/slots",
+    functions: &[(
+        "fill_slot",
+        "forall t m n. Lease t m n UInt8 ->{Async, IO} Unit",
+    )],
+};
+```
+
+The program is for the VM alone, so put `target = "vm"` under `[build]` in its
+`flick.toml`: JavaScript refuses a `Lease` of `UInt8` in a host function
+(`FLICK-F013`).
+
+Keep the `HostLease` of the request, start the device and answer `Suspend`.
+When the device has stopped, call `complete_lease` with what it wrote, then
+`wake_host_task`. After a cancelled request call `complete_lease` alone: the
+bytes are dropped, and the slot is free again. The board of the next section
+has such a sensor, and
+[`Cases.Sampling`](https://github.com/bondiano/flick-lang/blob/main/vm/embedded-test/programs/src/Cases/Sampling.fl)
+is a program for it: it samples into two slots and counts the readings in a
+loop marked [`@no_alloc`](../syntax/#functions-that-do-not-allocate). An error
+that holds the count is made outside that loop, since it takes memory.
+
+### Who checks what
+
+| Guarantee | Checked by | When it does not hold |
+| - | - | - |
+| A slot goes back once, is not used afterwards, and nothing keeps it after its loan | the checker | `FLICK-T106`, `FLICK-T107`, `FLICK-T134`, `FLICK-T135` |
+| A marked loop takes no memory | the target that runs it: the Engine or direct WebAssembly | `FLICK-T145`; Reference, and so an embedding host, refuses to call the function |
+| The board has every service the program can reach | the VM, by the manifest, before the run | `MissingService` |
+| The device can use this region, alignment, direction and size | the VM, when the program takes a block for the device | `Misplaced`, `Misaligned`, `Unsupported` or `Invalid` |
+| A block is lent only to the device it was taken for, and once | `begin_transfer` | `Invalid` or `Busy` |
+| The device takes no second request before it is done with the first | the driver | it should answer `Busy` |
+| Nobody gets a block or a slot that a device still works with | the VM, until `end_transfer` or `complete_lease` | the block stays taken, `acquire` returns `Exhausted` |
+| A late answer does not reach the program | the VM | `wake_host_task` returns an error |
+| A lease is completed once, and not after a reset | the VM | `StaleLease` |
+| The device has stopped when the driver says so, and wrote nowhere else | nobody | memory of another holder may change |
+
+The last row is the driver's promise: neither the compiler nor the VM sees what
+the hardware does. The VM hands out copies of its slots and blocks, so a driver
+that gives a device real memory keeps that memory itself until the device has
+stopped.
+
 ## Tests without a board
 
 The crate `flick-embedded-test` (`vm/embedded-test`) is a board made of

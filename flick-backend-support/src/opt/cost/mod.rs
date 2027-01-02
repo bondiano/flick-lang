@@ -19,7 +19,9 @@ mod decision;
 mod helpers;
 #[cfg(all(test, feature = "typed-ir"))]
 mod hint_tests;
+mod own;
 mod pass;
+pub mod profile;
 mod retry;
 mod shape_signal;
 #[cfg(all(test, feature = "typed-ir"))]
@@ -34,14 +36,17 @@ use std::collections::HashSet;
 use crate::Known;
 use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Expr, Item, ItemKind, Module, Pat};
-use flick_ir::TypeRef;
+use flick_ir::{OptimizeMode, TypeRef};
 
 use super::eval::{EvalConfig, EvalCounters, InlineTelemetry, NoPrimitives, PrimitiveEval};
 use super::walk::size;
-use super::{Arity, Generics};
+use super::{Arity, Generics, Spans};
 use candidates::CallLookup;
+pub(super) use candidates::cases;
 pub(super) use pass::ItemMode;
 use pass::{PassEnv, WalkMode, run_walk};
+pub(in crate::opt) use profile::item_visitation_order;
+pub use profile::{DEFAULT_MIN_HOT_CALLS, ProfileInlineCost};
 use retry::InlineRetryTracker;
 
 /// Deterministic code-size growth budgets governing cost-driven release inlining.
@@ -104,7 +109,7 @@ pub struct ModuleInlineStats {
     pub inline_node_growth: u32,
     /// Configured per-module IR node growth budget.
     pub max_module_growth: u32,
-    /// Number of call sites inlined because they reduced target boundary cost.
+    /// Call sites accepted by target cost or a caller's optimization preference.
     pub calls_inlined: u32,
     /// Number of profitable call sites declined due to per-call or per-module size budgets.
     pub calls_declined_budget: u32,
@@ -153,6 +158,8 @@ pub struct OptimizeReport {
     pub inline: ModuleInlineStats,
     /// Automatic transient-session analysis counters for this target.
     pub transient: super::transient::TransientStats,
+    /// Deterministic dirty-body worklist traversal counters (#2554).
+    pub worklist: super::worklist::WorklistStats,
 }
 
 /// Whether the surrounding expression preserves natural typed representations
@@ -233,6 +240,24 @@ pub trait InlineCost {
         0
     }
 
+    /// Profile-guided priority weight for visiting a top-level item first under
+    /// a fixed module code-growth budget (uniform `1` preserves source order).
+    fn item_hotness_weight(&self, module: &str, name: &str) -> u64 {
+        let _ = (module, name);
+        1
+    }
+
+    /// Profile-guided call-site priority weight for `(callee_module, callee_name)`.
+    fn call_hotness_weight(
+        &self,
+        callee_module: &str,
+        callee_name: &str,
+        scope: &CostScope<'_>,
+    ) -> u64 {
+        let _ = (callee_module, callee_name, scope);
+        1
+    }
+
     /// Whether the shared optimizer specializes canonical primitive `Eq`/`Ord`/`Hash`
     /// instances (#1071). Backends running whole-program #743 specialization
     /// (such as Go via #1049) return `false` so #743 owns those specializations.
@@ -272,6 +297,8 @@ pub struct OptimizeContext<'a> {
     /// Instance definitions and cross-module dictionary value visibility used
     /// for bounded quantified dictionary normalization and specialization.
     pub instances: &'a dyn InstanceLookup,
+    /// Told what the optimizer works on at each moment.
+    pub spans: Spans<'a>,
 }
 
 impl<'a> OptimizeContext<'a> {
@@ -296,6 +323,7 @@ impl<'a> OptimizeContext<'a> {
             primitives: &NoPrimitives,
             inline_cost: &NoInlineCost,
             instances: &NoInstanceLookup,
+            spans: &|_| {},
         }
     }
 }
@@ -343,7 +371,16 @@ impl<'a> CostRound<'a> {
         let work_budget = ctx.inline_cost.work_budget();
         let cost_enabled =
             cfg!(feature = "typed-ir") && preserve_types && ctx.inline_cost.is_enabled();
-        let lookup = CallLookup::new(module_name, items, ctx, budget, cost_enabled);
+        // Even a target without a cost hook needs the bounded trial candidates
+        // when a caller requests speed or size. Only that caller may use them.
+        let trials = cost_enabled
+            || items.iter().any(|item| {
+                matches!(
+                    item.optimize_mode(),
+                    Some(OptimizeMode::Speed | OptimizeMode::Size)
+                )
+            });
+        let lookup = CallLookup::new(module_name, items, ctx, budget, trials);
         Self {
             lookup,
             consumed_once: RefCell::default(),
@@ -367,7 +404,9 @@ impl<'a> CostRound<'a> {
 
     pub(super) fn mode_of(item: &Item) -> (ItemMode, Option<String>) {
         match &item.kind {
-            ItemKind::Value { name, .. } => (ItemMode::Value, Some(name.clone())),
+            ItemKind::Value { name, optimize, .. } => {
+                (ItemMode::Value(*optimize), Some(name.clone()))
+            }
             ItemKind::Destructure { .. } => (ItemMode::Destructure, None),
             _ => (ItemMode::InstanceMethod, None),
         }

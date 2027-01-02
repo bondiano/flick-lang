@@ -26,6 +26,9 @@ pub enum Form {
         /// The check an exporter knows, as `Checks.email` is `"email"`.
         known: Option<&'static str>,
     },
+    /// A transparent alias that names itself, `type alias A = List A`: no
+    /// type, and writing it out would never end. The compiler reports it.
+    Cyclic,
     /// A type without a definition here.
     Abstract,
 }
@@ -183,7 +186,7 @@ fn applied(form: &Form, name: &str) -> bool {
         Form::Adt { cases, .. } => cases.iter().flat_map(|(_, f)| f).any(|t| go(t, name)),
         Form::Alias { body, .. } => go(body, name),
         Form::Refined { base, .. } => go(base, name),
-        Form::Abstract => false,
+        Form::Cyclic | Form::Abstract => false,
     }
 }
 
@@ -213,9 +216,40 @@ pub struct Module {
 impl Module {
     /// The types of `targets` that read; one that does not is left out.
     pub fn new(targets: &[DeriveTarget]) -> Module {
-        Module {
+        let mut module = Module {
             types: targets.iter().filter_map(|t| read(t).ok()).collect(),
+        };
+        let cyclic: Vec<bool> = (module.types.iter())
+            .map(|local| {
+                matches!(local.form, Form::Alias { opaque: false, .. })
+                    && module.mentions(local).contains(&local.name)
+            })
+            .collect();
+        for (local, cyclic) in module.types.iter_mut().zip(cyclic) {
+            if cyclic {
+                local.form = Form::Cyclic;
+            }
         }
+        module
+    }
+
+    /// The type under the refined types `ty` names, each over the next, or
+    /// `None` when they come back to themselves.
+    pub fn unrefined<'a>(&'a self, mut ty: &'a Ty) -> Option<&'a Ty> {
+        // a chain has no more links than the module has types
+        for _ in 0..=self.types.len() {
+            match ty {
+                Ty::Con { name, args } if args.is_empty() => match self.local(name) {
+                    Some(Local {
+                        form: Form::Refined { base, .. },
+                        ..
+                    }) => ty = base,
+                    _ => return Some(ty),
+                },
+                _ => return Some(ty),
+            }
+        }
+        None
     }
 
     pub fn local(&self, name: &str) -> Option<&Local> {
@@ -261,7 +295,7 @@ impl Module {
             Form::Adt { cases, .. } => cases.iter().flat_map(|(_, f)| f.clone()).collect(),
             Form::Alias { body, .. } => vec![body.clone()],
             Form::Refined { base, .. } => vec![base.clone()],
-            Form::Abstract => Vec::new(),
+            Form::Cyclic | Form::Abstract => Vec::new(),
         };
         while let Some(ty) = todo.pop() {
             match ty {

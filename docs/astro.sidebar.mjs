@@ -81,6 +81,7 @@ export const sidebar = [
       { slug: "handbook/all-about-monads" },
       { slug: "handbook/hot-reload-http" },
       { slug: "handbook/vm-tiers" },
+      { slug: "handbook/verified-refactoring" },
       { slug: "handbook/independent-releases" },
       { slug: "handbook/upgrading" },
     ],
@@ -111,7 +112,7 @@ export const sidebar = [
   {
     label: "Guides",
     translations: { ru: "Задачи" },
-    items: ["ui", "cli-dsl", "testing", "http-api", "rpc", "server-fn", "route", "form", "observability", "schema", "sql", "devices", "ffi"].map(reference),
+    items: ["ui", "cli-dsl", "testing", "http-api", "rpc", "server-fn", "route", "form", "machine", "machine-spec", "observability", "schema", "sql", "devices", "ffi"].map(reference),
   },
   {
     label: "Tools",
@@ -120,7 +121,7 @@ export const sidebar = [
       { slug: "play" },
       { slug: "repl" },
       { slug: "snippet" },
-      ...["cli", "repl", "project", "backends", "vm", "vm-graphics", "plugins", "commands", "editor", "codegen", "kernel", "iface"].map(reference),
+      ...["cli", "repl", "project", "backends", "fp-benchmarks", "vm", "vm-graphics", "plugins", "commands", "editor", "agents", "codegen", "kernel", "iface"].map(reference),
       { slug: "contributing/testing" },
       { slug: "contributing/implementation-decisions" },
     ],

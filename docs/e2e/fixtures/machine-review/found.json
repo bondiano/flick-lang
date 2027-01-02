@@ -1,0 +1,426 @@
+{
+  "format": "flick-evidence",
+  "version": 1,
+  "tool": {
+    "name": "flick",
+    "version": "0"
+  },
+  "unread": [],
+  "records": [
+    {
+      "claim": {
+        "machine": {
+          "module": "Main",
+          "name": "State",
+          "digest": "80112e2e7dca84d8211f4f3e57e01b3b31769c32d1f12e3466b378e2c9743531"
+        },
+        "system": null,
+        "property": {
+          "module": "Rules",
+          "spec": "Bounds",
+          "name": "byte budget",
+          "form": "every-state",
+          "digest": "d37a6cf4b210e2fb4730741d184c1e947ea5161828d290da6d86f8a064dd6f1f"
+        },
+        "fairness": [],
+        "semantics": 1,
+        "assumptions": [
+          "any-completion-any-time"
+        ]
+      },
+      "evidence": {
+        "kind": "bounded-search",
+        "graph": {
+          "inputs": 11,
+          "states": 26,
+          "steps": 65,
+          "depth": 5,
+          "digest": "12cac0a2ca9da360b241a949fed500ef0fe2551cf4b6702b4c6ed422c8428871"
+        },
+        "max-depth": null,
+        "sampled": [
+          {
+            "field": "Append.count",
+            "values": [
+              {
+                "lit": {
+                  "Int": 1
+                }
+              },
+              {
+                "lit": {
+                  "Int": 2
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "at": {
+        "file": "src/Rules.fl",
+        "line": 8,
+        "column": 3
+      }
+    },
+    {
+      "claim": {
+        "machine": {
+          "module": "Main",
+          "name": "State",
+          "digest": "80112e2e7dca84d8211f4f3e57e01b3b31769c32d1f12e3466b378e2c9743531"
+        },
+        "system": null,
+        "property": {
+          "module": "Rules",
+          "spec": "Bounds",
+          "name": "never in doubt",
+          "form": "every-state",
+          "digest": "898206d36d058b3ed80d11fcb856f9959d10d0a8b4f092839b90056185a4bf58"
+        },
+        "fairness": [],
+        "semantics": 1,
+        "assumptions": [
+          "any-completion-any-time"
+        ]
+      },
+      "evidence": {
+        "kind": "counterexample",
+        "steps": [
+          {
+            "occurrence": 1,
+            "channel": "event",
+            "transition": "Writing+Append",
+            "input": {
+              "con": [
+                {
+                  "module": "Main",
+                  "type": "Event",
+                  "name": "Append"
+                },
+                [
+                  {
+                    "record": [
+                      [
+                        "count",
+                        {
+                          "lit": {
+                            "Int": 1
+                          }
+                        }
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            },
+            "before": {
+              "state": "06d7cb347aa4c1148343e241b92f58856084a63ef90eac42343539ec6fb4dd6c",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 0
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Writing"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "after": {
+              "state": "983791faaf6da3ed748d9b6949a704e3d27993b7f53de99a6c444c643f85622c",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Writing"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "commands": []
+          },
+          {
+            "occurrence": 2,
+            "channel": "event",
+            "transition": "Writing+Seal",
+            "input": {
+              "con": [
+                {
+                  "module": "Main",
+                  "type": "Event",
+                  "name": "Seal"
+                },
+                []
+              ]
+            },
+            "before": {
+              "state": "983791faaf6da3ed748d9b6949a704e3d27993b7f53de99a6c444c643f85622c",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Writing"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "after": {
+              "state": "ad444903341e7b6eb331a08fded7e5e40738d17ac1d5e07a92e34a522b9077f4",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Sealed"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "commands": []
+          },
+          {
+            "occurrence": 3,
+            "channel": "event",
+            "transition": "Sealed+Publish",
+            "input": {
+              "con": [
+                {
+                  "module": "Main",
+                  "type": "Event",
+                  "name": "Publish"
+                },
+                []
+              ]
+            },
+            "before": {
+              "state": "ad444903341e7b6eb331a08fded7e5e40738d17ac1d5e07a92e34a522b9077f4",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Sealed"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "after": {
+              "state": "5f561898a2353837decc8e8a39b3ad34e7ed9781fcc0a1c1dfc099d75c8beec6",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Publishing"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "commands": [
+              {
+                "con": [
+                  {
+                    "module": "Main",
+                    "type": "Command",
+                    "name": "Audit"
+                  },
+                  []
+                ]
+              },
+              {
+                "con": [
+                  {
+                    "module": "Main",
+                    "type": "Command",
+                    "name": "Commit"
+                  },
+                  [
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "occurrence": 4,
+            "channel": "event",
+            "transition": "Publishing+Cancel",
+            "input": {
+              "con": [
+                {
+                  "module": "Main",
+                  "type": "Event",
+                  "name": "Cancel"
+                },
+                []
+              ]
+            },
+            "before": {
+              "state": "5f561898a2353837decc8e8a39b3ad34e7ed9781fcc0a1c1dfc099d75c8beec6",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Publishing"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "after": {
+              "state": "3049e1e690579389f6f805818e7c178dd8817213e2d4f331fe26adadf149bcf4",
+              "shown": {
+                "record": [
+                  [
+                    "bytes",
+                    {
+                      "lit": {
+                        "Int": 1
+                      }
+                    }
+                  ],
+                  [
+                    "phase",
+                    {
+                      "con": [
+                        {
+                          "module": "Main",
+                          "type": "Phase",
+                          "name": "Uncertain"
+                        },
+                        []
+                      ]
+                    }
+                  ]
+                ]
+              }
+            },
+            "commands": []
+          }
+        ]
+      },
+      "at": {
+        "file": "src/Rules.fl",
+        "line": 10,
+        "column": 3
+      }
+    }
+  ]
+}

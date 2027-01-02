@@ -12,7 +12,7 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::fields::FieldMode;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::sugar::on_use_application;
+use crate::syntax::sugar::{on_projection_section, on_use_application};
 use crate::types::handle::{arm_pattern, failed_pattern, operation_path};
 use crate::types::lang::{self, Lang};
 use crate::types::{
@@ -24,6 +24,9 @@ use crate::types::{
 impl Lower<'_> {
     /// An expression with the lift and the dictionaries its position gives it.
     pub(super) fn expr(&mut self, node: &Node) -> Expr {
+        if node.kind == K::ProjectionExpr {
+            return on_projection_section(node, |section| self.expr(section));
+        }
         // as the checker read it: `e (fun p -> rest)`
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.expr(app));
@@ -408,13 +411,16 @@ impl Lower<'_> {
         // the arguments that are the elements of the list the function takes last
         let gathered = self.typing.gathered.get(&(start, end)).copied();
         let alone = gathered.map_or(args.len(), |at| at.min(args.len()));
-        let (mut func, skip) = if alone >= 2
-            && let Some(borrow) = self.lower_storage_borrow(start, &args)
-        {
-            (borrow, 2)
-        } else {
-            (self.expr(head), 0)
-        };
+        let (mut func, skip) =
+            if let Some((sb, consumed)) = self.lower_stack_buffer_call(start, &args) {
+                (sb, consumed)
+            } else if alone >= 2
+                && let Some(borrow) = self.lower_storage_borrow(start, &args)
+            {
+                (borrow, 2)
+            } else {
+                (self.expr(head), 0)
+            };
         for (i, arg) in args[skip..alone].iter().enumerate() {
             let i = i + skip;
             let key = (start, arg.range().1);
@@ -477,12 +483,3 @@ include!("binary.rs");
 include!("block.rs");
 include!("expr_tail.rs");
 include!("record_expr.rs");
-
-pub(super) fn with_dicts(expr: Expr, dicts: Vec<Dict>) -> Expr {
-    if dicts.is_empty() {
-        return expr;
-    }
-    let span = expr.span;
-    let ty = expr.ty.clone();
-    Expr::with_ty(ExprKind::Dicts(Box::new(expr), dicts), span, ty)
-}

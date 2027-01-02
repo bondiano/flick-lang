@@ -188,7 +188,7 @@ import Platform
 import Result
 
 spin : Int -> Int -> Int
-let rec spin n acc =
+let spin n acc =
   if n <= 0 then acc else spin (n - 1) (acc + 1)
 
 main : Unit ->{State, Async, Host.Console, Host.Clock} Unit
@@ -348,7 +348,9 @@ let it = task {
     let flag = Arc::new(AtomicBool::new(false));
     let trigger = Arc::clone(&flag);
     let waiter = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(50));
+        // Long enough for a busy machine to reach the sleep: an earlier
+        // interrupt finds no finalizer to run.
+        thread::sleep(Duration::from_millis(500));
         trigger.store(true, Ordering::Release);
     });
 

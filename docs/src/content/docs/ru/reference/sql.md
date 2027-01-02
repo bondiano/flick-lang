@@ -1,19 +1,19 @@
 ---
 title: "Запросы SQL"
-source_hash: "fbb7d326067f8a32"
+source_hash: "6c8fb0fdd6d5d290"
 ---
 
 Flick проверяет запросы к PostgreSQL и SQLite по объявлениям таблиц
 в исходном коде. Запрос — чистое значение: ни его построение, ни связывание
 параметров не выполняют ввод-вывод. К базе данных обращаются только
-`Database.query` и `Database.execute`, а для SQLite — `Vm.Sqlite.fetch`
-и `Vm.Sqlite.apply`.
+`Database.query`, `Database.read` и `Database.execute`, а для SQLite —
+`Vm.Sqlite.fetch`, `Vm.Sqlite.fetch_read` и `Vm.Sqlite.apply`.
 
 Диалект задаётся ключом `[sql] dialect` в `flick.toml`
 (см. [проект](../project/)): `postgresql`, используемый по умолчанию,
 или `sqlite` (см. [SQLite](#sqlite)). Диалект определяет соответствие типов
 столбцов, доступные функции запросов и метку в типе шаблона
-(`Sql.Template Pg p r`).
+(`Sql.Template Pg contract p r`).
 
 ## Таблицы
 
@@ -45,7 +45,11 @@ sql table Users "users" {
 Столбец допускает `NULL`, если для него не задано `not null` и он
 не является первичным ключом. Столбец, допускающий `NULL` или имеющий
 значение по умолчанию, можно не указывать при вставке.
-Запись в столбец `generated always` никогда не выполняется.
+Запись в столбец `generated always` никогда не выполняется. Составные ключи
+задаются строками уровня таблицы внутри `sql table`: `primary key (a, b)` и
+`unique (a, b)`. Эти ограничения (вместе с `PRIMARY KEY`, `UNIQUE` и
+`CREATE UNIQUE INDEX` из `sql migration`) проверяют цель `on_conflict`
+(`std/Q018`).
 
 | Тип SQL | Тип Flick |
 | - | - |
@@ -90,7 +94,7 @@ sql table Users "users" {
 # }
 # type alias BalanceRow = { name : String; balance : Option BigDecimal }
 #
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances =
   sql params {
     from user in Users
@@ -100,7 +104,7 @@ let balances =
   }
 ```
 
-Блок `sql [p] { … }` имеет тип `Sql.Template Pg params row`; это блок
+Блок `sql [p] { … }` имеет тип `Sql.Template Pg contract params row`; это блок
 плагина `sql` из std, как и `sql table`, и `flick expand` показывает его код.
 Имя после `sql` позволяет обращаться к параметрам: `p.x` обозначает
 параметр `x`, тип которого определяется местами использования.
@@ -141,7 +145,7 @@ PostgreSQL определить тип параметра в отдельной 
 # }
 # type alias BalanceRow = { name : String; balance : Option BigDecimal }
 #
-balances_of : UserId -> Sql.Template Pg {} BalanceRow
+balances_of : UserId -> Sql.Template Pg Sql.ReadOnly {} BalanceRow
 let balances_of id =
   sql {
     from user in Users
@@ -164,16 +168,20 @@ let balances_of id =
 | `join x in T` / `left_join x in T`, затем `on e` | внутреннее и левое соединения |
 | `where e` | условие типа `Bool` без агрегатных функций |
 | `where_some $value, e` | добавляет условие только при `Some` |
+| `where_when $flag, e` | добавляет условие только когда `$flag : Bool` истинно |
+| `where_filter col, $filter` | трёхсостоятельный `Sql.Filter` (`Any \| IsNull \| Equal`) для nullable-столбца (`std/Q015` для `NonNull`) |
 | `join_some x in T, $value on e` | добавляет внутреннее соединение только при `Some`. Псевдоним `x` доступен лишь в этом `on` |
+| `use $(scope)`, `use x with $(scope)` | вставляет переиспользуемый `Sql.Scope` или `Sql.JoinScope` напрямую в `JOIN`/`WHERE` |
 | `group_by e, …` | ключи группировки |
 | `having e` | условие для групп |
 | `select { label = e; … }`, `select a.x, b.y`, `select a` | задаёт результат; в списке каждый столбец сохраняет своё имя, а отдельный псевдоним таблицы выбирает все её столбцы |
-| `order_by e, asc e, desc e` | задаёт порядок строк |
+| `order_by e, asc e, desc e, $(sort)` | задаёт порядок строк; для динамической сортировки подставляйте проверенный `Sql.Order` через `$(sort)` (`std/Q016` для голого `$param`) |
 | `limit e`, `offset e` | принимают значения `Int` |
 | `union (sql { … })`, `union_all (sql { … })` | объединяет с запросом, у которого такие же результирующие столбцы в том же порядке |
 | `insert_into T`, `values { column = e; … }` | вставка |
-| `update T`, `set { column = e; … }`, `where e` | обновление |
-| `delete_from T`, `where e` | удаление |
+| `on_conflict [(T.a, T.b)] [where pred] do_nothing \| do_update set { … } [where pred]` | upsert для PostgreSQL и SQLite; `excluded.<col>` читает предлагаемую строку, колонки цели проверяются по объявленным PK/UNIQUE (`std/Q018`) |
+| `update T`, `set { … }`, `set_some { … }`, `set_patch { … }`, `where e` / `where_all` | обновление; возвращает `Option (Sql.Template …)`, если все сеттеры условные; требует фильтр или явный `where_all` (`std/Q017`) |
+| `delete_from T`, `where e` / `where_all` | удаление; требует фильтр или явный `where_all` (`std/Q017`) |
 | `returning …` | результаты вставки, обновления или удаления, как у `select` |
 
 При вставке, обновлении или удалении имя таблицы служит её псевдонимом: `Users.id`.
@@ -187,7 +195,7 @@ let balances_of id =
 
 | Функция | Значение |
 | - | - |
-| `is_null e`, `is_not_null e` | `IS NULL`, `IS NOT NULL` |
+| `is_null e`, `is_not_null e` | `IS NULL`, `IS NOT NULL`; требует nullable-столбец/выражение или захват `Option` (`std/Q015` на `Sql.NonNull`) |
 | `is_not_distinct_from a b` | равенство, безопасное при `NULL` |
 | `coalesce a b` | первое значение, отличное от `NULL` |
 | `count e`, `count_all` | `COUNT(e)`, `COUNT(*)`: `BigInt`, никогда не `NULL` |
@@ -227,7 +235,7 @@ let balances_of id =
 #   user_id : bigint not null as UserId via user_id
 # }
 #
-search : Option String -> Option BigInt -> Sql.Template Pg {} { id : UserId; active : Bool }
+search : Option String -> Option BigInt -> Sql.Template Pg Sql.ReadOnly {} { id : UserId; active : Bool }
 let search name account = sql {
   from u in Users
   join_some a in Accounts, $account on a.user_id == u.id && a.id == $account
@@ -242,7 +250,7 @@ let search name account = sql {
   }
 }
 
-accounts_of : List UserId -> Sql.Template Pg {} { id : BigInt; user_id : UserId }
+accounts_of : List UserId -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt; user_id : UserId }
 let accounts_of ids = sql {
   from a in Accounts
   where in_list a.user_id $ids
@@ -269,12 +277,149 @@ PostgreSQL получает один массив в `= ANY($1)`, даже дл�
 Именованный параметр-список в SQLite вызывает `std/Q014`, поскольку длину
 списка нужно знать ещё при построении шаблона.
 
+## Переиспользуемые области, динамический `ORDER BY` и частичный `UPDATE`
+
+`sql scope` строит проверяемый фрагмент условий или соединений
+(`Sql.Scope d tags tables` для предикатов, `Sql.JoinScope d tags tables` при
+наличии `join`/`left_join`/`join_some`), который вставляется плоско в `from`,
+`update` или `delete_from` через `use $(scope)`. Псевдонимы таблиц задаются в
+заголовке (`sql scope (a in Articles, u in Users) { … }`), из сигнатуры
+(`Sql.Scope Pg {} { a : Articles; u : Users }`) или полиморфно по столбцам через
+`sql scope on row { … }` (подстановка `use $(scope)` для одной таблицы или
+`use a with $(scope)` в многотабличном соединении).
+
+Для композиции есть `Sql.Scope.empty`, `Sql.Scope.combine` (бинарный `AND`,
+сохраняющий и объединяющий proof-теги), `Sql.Scope.all` (`AND`), `Sql.Scope.any`
+(`OR`, отклоняет `Sql.JoinScope` на этапе компиляции) и `Sql.Scope.with_joins`.
+Чтобы навесить неподделываемый proof-тег (например, изоляцию тенанта),
+оберните область через `Sql.Scope.tag (Record.label : Record.Label "tenant") proof scope`, передав
+runtime-свидетельство `proof`. Подстановка тегированной области через `use $(...)`
+переносит её теги в `Sql.Contract op rows tags` (несколько `use` объединяются
+через `Row.Overlay`), так что исполнители могут требовать теги в любом порядке
+через `Record.HasField "tenant" tags TenantProof` или `Record.Project`.
+`Sql.Scope.all`, `Sql.Scope.any`, `union`, `Sql.unsafe_query` и
+`Sql.unsafe_execute` никогда не подделывают теги (их теги остаются `{}`).
+`where_when $flag, pred` включает условие по `Bool`, а `where_filter col, $f`
+применяет трёхсостоятельный `Sql.Filter` (`Any | IsNull | Equal v`) к
+`Sql.Nullable`-столбцу.
+
+`sql order` строит проверяемый `Sql.Order d tables` (`Sql.Order.empty`,
+`concat`, `all`), подставляемый через `order_by $(sort)`. Голые захваты,
+параметры и литералы в `order_by` отклоняются с `std/Q016`, защищая от
+бесполезной сортировки по константе `ORDER BY $1`.
+
+Частичный `update` поддерживает `set_some { col = $opt }` (`Option`) и
+`set_patch { col = $patch }` (`Sql.Patch`: `Keep | Set v | SetNull`, отклоняя
+`Sql.NonNull` с `std/Q015` и `Sql.Generated` с `std/Q008`). Когда все сеттеры
+условные, `sql { … }` возвращает `Option (Sql.Template d c p r)` и даёт `None`,
+если ни один столбец не меняется.
+
+```flick
+# import Sql exposing (Pg)
+# import Sql.Scope
+# import Sql.Order
+# sql table Users "users" {
+#   id : bigint primary key generated always as BigInt
+#   username : text not null as String
+#   bio : text as String
+# }
+# sql table Articles "articles" {
+#   id : bigint primary key generated always as BigInt
+#   author_id : bigint not null as BigInt
+#   title : text not null as String
+#   summary : text as String
+#   published : boolean not null as Bool
+#   created_at : text not null as String
+# }
+#
+matching : Option String -> Bool -> Sql.Filter String -> Sql.Scope Pg {} { a : Articles; u : Users }
+let matching author published_only summary = sql scope {
+  where_some $author, u.username == $author
+  where_when $published_only, a.published
+  where_filter a.summary, $summary
+}
+
+newest : Sql.Order Pg { a : Articles }
+let newest = sql order (a in Articles) { desc a.created_at, desc a.id }
+
+page_rows :
+  Option String -> Bool -> Sql.Filter String -> Sql.Order Pg { a : Articles } ->
+  Sql.Template Pg Sql.ReadOnly {} { id : BigInt; title : String }
+let page_rows author published_only summary sort = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(matching author published_only summary)
+  order_by $(sort)
+  select a.id, a.title
+}
+
+page_total : Option String -> Bool -> Sql.Filter String -> Sql.Template Pg Sql.ReadOnly {} { total : BigInt }
+let page_total author published_only summary = sql {
+  from a in Articles
+  join u in Users on u.id == a.author_id
+  use $(matching author published_only summary)
+  select { total = count_all }
+}
+
+patch_article :
+  BigInt -> Option String -> Sql.Patch String ->
+  Option (Sql.Template Pg Sql.WriteRows {} { id : BigInt })
+let patch_article id title summary = sql {
+  update Articles
+  set_some { title = $title }
+  set_patch { summary = $summary }
+  where Articles.id == $id
+  returning { id = Articles.id }
+}
+```
+
+## Upsert (`on_conflict`) и защита от массовой записи
+
+`insert_into` поддерживает `on_conflict` в PostgreSQL и SQLite:
+`on_conflict [(T.a, T.b)] [where pred] do_nothing` или
+`on_conflict (T.a, T.b) [where pred] do_update set { … } [where pred]`.
+Внутри `do_update` запись `excluded.<col>` читает вставляемую строку с типами
+колонок таблицы, а запись в `Sql.Generated` отклоняется с `std/Q008`. Когда на
+таблице объявлены первичные или уникальные ключи (через атрибуты колонок,
+строки `primary key (…)` / `unique (…)` или `PRIMARY KEY` / `UNIQUE` /
+`CREATE UNIQUE INDEX` в `sql migration`), колонки цели должны совпадать с
+объявленным ключом (`std/Q018`).
+
+`update` или `delete_from` без `where`, динамических фильтров (`use $(scope)`,
+`where_some`, `where_when`, `where_filter`) или явного `where_all` отклоняется
+на этапе компиляции с `std/Q017`. Если в `update` или `delete_from` указаны
+только динамические фильтры и в рантайме все они пусты, Flick генерирует
+`WHERE FALSE` (0 затронутых строк), не изменяя всю таблицу.
+
+```flick
+# import Sql exposing (Pg)
+# sql table Tags "tags" {
+#   id : bigint primary key generated always as BigInt
+#   name : text not null unique as String
+# }
+#
+ensure_tag : Sql.Template Pg Sql.WriteRows { name : String } { id : BigInt }
+let ensure_tag = sql p {
+  insert_into Tags
+  values { name = p.name }
+  on_conflict (Tags.name) do_update set { name = excluded.name }
+  returning { id = Tags.id }
+}
+
+clear_tags : Sql.Template Pg Sql.WriteOnly {} {}
+let clear_tags = sql {
+  delete_from Tags
+  where_all
+}
+```
+
 ## Повторное использование шаблонов
 
 `exists $(template)` и `is_in e $(template)` используют шаблон, построенный
 в другом месте, как некоррелированный подзапрос. Для имени подходит и
-`$template`. У шаблона не должно быть именованных параметров
-(`Sql.Template Pg {} row`); вместо этого захватывайте значения в функции.
+`$template`. Шаблон должен быть запросом чтения без именованных параметров
+(`Sql.Template Pg (Sql.Contract Sql.Read Sql.HasRows tags) {} row`); вместо
+этого захватывайте значения в функции.
 `is_in` требует ровно один результирующий столбец того же типа, что и `e`,
 возможно допускающий `NULL` (иначе `std/Q010`). `exists` принимает любую
 строку результата.
@@ -285,14 +430,14 @@ PostgreSQL получает один массив в `= ANY($1)`, даже дл�
 #   id : bigint primary key generated always as BigInt
 #   name : text not null as String
 # }
-matching : String -> Sql.Template Pg {} { id : BigInt }
+matching : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
 let matching name = sql {
   from u in Users
   where u.name == $name
   select u.id
 }
 
-page : String -> Sql.Template Pg { limit : Int } { id : BigInt }
+page : String -> Sql.Template Pg Sql.ReadOnly { limit : Int } { id : BigInt }
 let page name = sql p {
   from u in Users
   where is_in u.id $(matching name)
@@ -301,7 +446,7 @@ let page name = sql p {
   select u.id
 }
 
-total : String -> Sql.Template Pg {} { count : BigInt }
+total : String -> Sql.Template Pg Sql.ReadOnly {} { count : BigInt }
 let total name = sql {
   from u in Users
   where is_in u.id $(matching name)
@@ -357,6 +502,91 @@ Int` равно `Option Int`. Столбцы `id` (`Sql.NonNull`) и `nickname`
 `is_in`, ветви объединения и отдельно построенного шаблона свои псевдонимы.
 За пределами подзапроса его псевдонимы недоступны (`std/Q002`).
 
+## Расширяемые функции и выражения
+
+Специфичные для диалекта функции и операторы вне встроенного набора
+типизируются через `Sql.Fn d n args ret`, создаются функциями
+`Sql.unsafe_fn` (0-арный `Unit`, 1-арный `a` или N-кортеж) и
+`Sql.unsafe_infix` (бинарная пара `(a, b)`) и вызываются в `sql { … }` как
+`$fn(a, b)`. Nullability аргументов проверяется строго без автоматического
+проброса `NULL`: передача nullable-выражения в слот без `Option` — ошибка
+типов (оберните значение в `coalesce` или укажите `Option a` в `args`).
+Nullability результата задаётся явно параметром `n` (`Sql.NonNull` или
+`Sql.Nullable`), а диалект функции `d` (`Pg` или `Sqlite`) должен совпадать с
+диалектом блока.
+
+Переиспользуемые SQL-выражения над псевдонимами таблиц имеют тип
+`Sql.Expr d tables n t` и создаются блоками `sql expr (a in T) { … }`,
+кратким `sql expr { … }` при явной сигнатуре или таблично-полиморфным
+`sql expr on row { … }`. Подстановка `$(dim)` работает в `group_by`, `select`,
+`where`, `having` и `order_by` (включая `asc`/`desc $(dim)`), сохраняет
+проверку группировки `std/Q005`, отображает `Sql.NonNull` в `t` и
+`Sql.Nullable` в `Option t`, а также запрещает `is_null $(dim)` на
+`Sql.NonNull`-выражениях.
+
+## CTE, выражения и аналитика
+
+- **Обобщённые табличные выражения (CTE)**: `with name as (sql { … })`,
+  подстановка шаблона `with name as $(tpl)`, несколько CTE через запятую и
+  рекурсивные CTE `with recursive name as (sql { … union[_all] … })` работают
+  и в PostgreSQL, и в SQLite.
+- **Выражения `case`**: `case when cond then e1 [when …] [else e2] end`
+  требует условия типа `Bool` и совместимые ветки; отсутствие `else` или
+  nullable-ветка делает результат `Option`.
+- **Скалярные подзапросы**: одноколоночный `(sql { … })` в `select` может
+  обращаться к внешним псевдонимам; безусловный `count_all ()` остаётся
+  non-null, а остальные скалярные подзапросы читаются как `Option`.
+- **`distinct` и `distinct_on`**: `distinct` работает в PostgreSQL и SQLite;
+  `distinct_on (e1, …)` поддерживается только в PostgreSQL (`std/Q014` в
+  SQLite).
+- **`like` и `ilike`**: поддерживаются обе формы — префиксная
+  (`like a.title $p`, `ilike a.title $p`) и инфиксная (`a.title like $p`,
+  `a.title ilike $p`); `ilike` работает только в PostgreSQL (`std/Q014` в
+  SQLite).
+- **Фильтрация агрегатов**: `count_all () filter (where cond)` и
+  `sum a.x filter (where cond)` работают в PostgreSQL и SQLite.
+- **Оконные функции и рамки**: `row_number ()`, `rank ()`, `dense_rank ()`,
+  `lag`, `lead` и оконные агрегаты (`sum`, `count`, `count_all`, `avg`, `min`,
+  `max`) принимают `over (partition_by … order_by … [frame])` с поддержкой
+  подстановок `$(dim)` и `$(sort)`. Оконные функции допускаются только в
+  `select` и `order_by` (`std/Q006` в остальных клаузах). Рамки поддерживают
+  `rows`, `range` и `groups` в полной (`between <start> and <end>`) и короткой
+  (`<unit> <start>`) формах с SQL-границами через пробел
+  (`unbounded preceding`, `current row`, `unbounded following`,
+  `<N> preceding`, `<N> following`), проверяя порядок границ и неотрицательные
+  целые смещения при компиляции.
+
+```flick
+# import Sql exposing (Pg)
+# sql table Posts "posts" {
+#   id : bigint primary key generated always as BigInt
+#   category : text not null as String
+#   title : text not null as String
+#   views : integer not null as Int
+#   published : boolean not null as Bool
+# }
+pg_lower : Sql.Fn Pg Sql.NonNull String String
+let pg_lower = Sql.unsafe_fn "lower"
+
+cat_key : Sql.Expr Pg { p : Posts } Sql.NonNull String
+let cat_key = sql expr (p in Posts) { $pg_lower(p.category) }
+
+ranked : Sql.Template Pg Sql.ReadOnly {} { cat : String; title : String; rn : BigInt }
+let ranked = sql {
+  with live as (sql {
+    from p in Posts
+    where p.published && p.title ilike "%flick%"
+    select { id = p.id; cat = $(cat_key); title = p.title; views = p.views }
+  })
+  from l in live
+  select {
+    cat = l.cat
+    title = l.title
+    rn = row_number () over (partition_by l.cat order_by desc l.views rows between unbounded preceding and current row)
+  }
+}
+```
+
 ## Выполнение запросов
 
 ```flick
@@ -369,15 +599,21 @@ load : UserId ->{Async, Database; EncodeError, DbError, DecodeError} List Balanc
 let load id = Database.query (Sql.bind balances { user_id = id })
 ```
 
-`Sql.bind template params` создаёт `Sql.Query Pg row`, не выполняя ввод-вывод.
+`Sql.bind template params` создаёт `Sql.Query Pg contract row`, не выполняя ввод-вывод.
 `Sql.text` возвращает SQL запроса, а `Sql.template_text` — SQL шаблона.
 В тексте никогда нет значений: каждый параметр и литерал заменяется
 заполнителем `$n`, значение которого драйвер передаёт отдельно.
 Имена таблиц, псевдонимов и столбцов берутся из метаданных и заключаются
 в кавычки.
 
-`Database.query` возвращает строки результата, а `Database.execute` —
-число изменённых строк. Если кодек отклоняет параметр, возникает `EncodeError`.
+Каждый `Template` и `Query` несёт `Sql.Contract op rows tags` с псевдонимами
+`Sql.ReadOnly` (`Read` + `HasRows`), `Sql.WriteRows` (`Write` + `HasRows`,
+для записей с `returning`) и `Sql.WriteOnly` (`Write` + `NoRows`).
+`Database.query` принимает любой запрос с `HasRows` (`ReadOnly` или `WriteRows`)
+и отклоняет записи без `returning`; `Database.read` требует `Read` + `HasRows`
+и отклоняет записи на этапе компиляции; `Database.execute` требует `Write`
+(с `returning` или без), возвращает число изменённых строк и отклоняет `SELECT`.
+Если кодек отклоняет параметр, возникает `EncodeError`.
 Если ответ не соответствует запросу — у столбца другой тип SQL,
 пришёл недопустимый `NULL` или кодек отклонил значение, — возникает
 `DecodeError`. Ошибки сервера и драйвера передаются как
@@ -426,6 +662,18 @@ let transfer source target amount =
 Коммит ждёт ответа сервера. Если соединение обрывается раньше ответа, это
 `DbError` с кодом `"commit_unknown"`: транзакция могла быть зафиксирована, а могла и не быть;
 определить результат можно только по данным. Ничего не повторяется.
+
+`Database.transaction_with opts body` открывает транзакцию с явными опциями
+`TransactionOptions = { isolation : Isolation; read_only : Bool }`, где
+`Isolation` — это `ReadCommitted | RepeatableRead | Serializable`. Например,
+`{ isolation = Database.RepeatableRead; read_only = true }` позволяет читать
+страницу, общее число записей и связанные детали из одного согласованного
+снимка и отклоняет запись с PostgreSQL SQLSTATE `"25006"`. Внутри открытой
+транзакции вложенный `transaction_with` с тем же `isolation` и без ослабления
+`read_only` (`true` -> `false`) открывает `SAVEPOINT`; несовместимое
+изменение сразу завершается ошибкой `Sql.DbError` (`code = "25001"`) до
+отправки SQL. Обычный `Database.transaction` внутри любой открытой транзакции
+по-прежнему открывает `SAVEPOINT`.
 
 ## Миграции
 
@@ -519,7 +767,7 @@ dialect = "sqlite"
 ```
 
 При `dialect = "sqlite"` блоки `sql table` и `sql { … }` проекта
-проверяются для SQLite, а шаблон имеет тип `Sql.Template Sqlite p r`:
+проверяются для SQLite, а шаблон имеет тип `Sql.Template Sqlite contract p r`:
 его нельзя передать в `Database.query`, который принимает шаблоны
 PostgreSQL. Проверенные запросы выполняются на нативной ВМ через
 `Vm.Sqlite` из `packages/vm-host` (см. [справочник по ВМ](../vm/))
@@ -535,14 +783,14 @@ sql table Notes "notes" {
   score : real as Float
 }
 
-add : Sql.Template Sqlite { body : String; score : Option Float } { id : Int64 }
+add : Sql.Template Sqlite Sql.WriteRows { body : String; score : Option Float } { id : Int64 }
 let add = sql p { insert_into Notes; values { body = p.body; score = p.score }; returning Notes.id }
 
-recent : Sql.Template Sqlite { since : Int64 } { body : String; score : Option Float }
+recent : Sql.Template Sqlite Sql.ReadOnly { since : Int64 } { body : String; score : Option Float }
 let recent = sql p { from n in Notes; where n.id >= p.since; select { body = n.body; score = n.score } }
 
 load : Int64 ->{Async, Vm.Sqlite.Sqlite; Vm.Sqlite.SqliteError, Sql.EncodeError, Sql.DecodeError} List { body : String; score : Option Float }
-let load since = Vm.Sqlite.fetch (Sql.bind recent { since = since })
+let load since = Vm.Sqlite.fetch_read (Sql.bind recent { since = since })
 ```
 
 SQL-тип столбца задаёт класс хранения, а тот — тип значений во Flick:
@@ -572,9 +820,10 @@ SQL-тип столбца задаёт класс хранения, а тот �
 нумеруются как `?1`, `?2`, … и не приводятся к типам: SQLite определяет
 тип `?1 IS NULL` без приведения.
 
-`Vm.Sqlite.fetch query` выполняет связанный запрос и декодирует каждую
-строку по именам результатов; `Vm.Sqlite.apply query` возвращает число
-изменённых строк. Таблицы SQLite хранят значения любого класса в любом
+`Vm.Sqlite.fetch query` выполняет связанный запрос с `HasRows` (`ReadOnly` или
+`WriteRows`) и декодирует каждую строку по именам результатов;
+`Vm.Sqlite.fetch_read query` требует `Read` + `HasRows`; `Vm.Sqlite.apply query`
+требует `Write` и возвращает число изменённых строк. Таблицы SQLite хранят значения любого класса в любом
 столбце, поэтому каждое значение проверяется по своему результату:
 `Int64` читает только `INTEGER`, `Float` — `REAL` или `INTEGER`,
 `String` — `TEXT`, `Bytes` — `BLOB`, `Bool` — `INTEGER` 0 или 1,
@@ -585,20 +834,23 @@ TEXT`; параметр, отклонённый кодеком, — `Sql.EncodeE
 отклонил SQLite, — `Vm.Sqlite.SqliteError`. Инструкции используют одно
 соединение и транзакции `Vm.Sqlite.transaction`.
 
-Первая версия поддержки SQLite не включает `sum` и `avg`, `union`
-и `union_all`, шаблон программы в роли подзапроса (`exists $(t)`,
-`is_in e $(t)`) и `sql migration`, где используется DDL PostgreSQL:
-каждая из этих конструкций отклоняется с `std/Q014`. Произвольные
-инструкции выполняются через `Vm.Sqlite.query` и `Vm.Sqlite.execute`.
+Диалект SQLite поддерживает `union`, `union_all`, `with`, `with recursive`,
+`case`, коррелированные скалярные подзапросы, `distinct`, `like`,
+`filter (where …)` и оконные функции/рамки. Вне поддержки остаются `sum` и
+`avg`, `distinct_on`, `ilike`, шаблон программы в `exists $(t)` /
+`is_in e $(t)` и `sql migration` (DDL PostgreSQL): каждая из этих конструкций
+отклоняется с `std/Q014`. Произвольные инструкции выполняются через
+`Vm.Sqlite.query` и `Vm.Sqlite.execute`.
 
 <div id="непосредственный-sql"></div>
 
 ## Произвольный SQL
 
 Для запросов за пределами проверяемого подмножества есть
-`Sql.unsafe_query pieces decoder`. В нём части `Sql.unsafe_text` передаются
-как SQL без изменений, `Sql.param codec value` задаёт заполнитель,
-а `Sql.ident identifier` — идентификатор в кавычках.
+`Sql.unsafe_query pieces decoder` (возвращает `ReadOnly`-запрос) и
+`Sql.unsafe_execute pieces` (возвращает `WriteOnly`-инструкцию). В них части
+`Sql.unsafe_text` передаются как SQL без изменений, `Sql.param codec value`
+задаёт заполнитель, а `Sql.ident identifier` — идентификатор в кавычках.
 Для имени таблицы или столбца требуется `Sql.Identifier`,
 созданный через `Sql.identifier` из проверенного имени.
 `String` для этой цели никогда не используется.
@@ -614,13 +866,12 @@ TEXT`; параметр, отклонённый кодеком, — `Sql.EncodeE
 #
 # type alias Count = { n : Int }
 #   deriving Schema
-# count_rows : Sql.Identifier -> Sql.Query Sql.Pg Count
+# count_rows : Sql.Identifier -> Sql.Query Sql.Pg Sql.ReadOnly Count
 let count_rows table =
   Sql.unsafe_query
     [Sql.unsafe_text "select count(*)::int as n from ", Sql.ident table]
     (Codec.json Count.schema)
 ```
 
-Не поддерживаются коррелированные подзапросы, подзапросы `LATERAL`,
-рекурсивные CTE, оконные функции, соединения `RIGHT` и `FULL` и DDL вне
+Не поддерживаются подзапросы `LATERAL`, соединения `RIGHT` и `FULL` и DDL вне
 `sql migration`.

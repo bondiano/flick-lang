@@ -15,7 +15,7 @@ fn repl_time_alloc_and_profile_commands_work_end_to_end_on_vm() {
         .args([
             "repl",
             "--eval",
-            "fib : Int -> Int\nlet rec fib n =\n  if n <= 1 then n else fib (n - 1) + fib (n - 2)",
+            "fib : Int -> Int\nlet fib n =\n  if n <= 1 then n else fib (n - 1) + fib (n - 2)",
             "--eval",
             ":time fib 12",
             "--eval",

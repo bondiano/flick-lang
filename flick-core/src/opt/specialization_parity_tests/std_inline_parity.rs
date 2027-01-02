@@ -17,7 +17,7 @@ fn js_export<'a>(src: &'a str, name: &str) -> &'a str {
 }
 
 fn go_fn<'a>(src: &'a str, name: &str) -> &'a str {
-    let marker = format!("func F_App__{name}(");
+    let marker = format!("func F_Main__{name}(");
     let start = src
         .find(&marker)
         .unwrap_or_else(|| panic!("missing `{marker}` in:\n{src}"));
@@ -113,7 +113,7 @@ let is_empty _ = false
 ";
 
 const APP: &str = "\
-module App exposing (std_twice_or_zero, user_twice_or_zero, std_bind_chain, user_bind_chain, std_result_val, user_result_val, std_result_err, user_result_err, std_unknown_cb, user_unknown_cb, std_partial_map, user_partial_map, shadow_wd, shadow_list, main)
+module Main exposing (std_twice_or_zero, user_twice_or_zero, std_bind_chain, user_bind_chain, std_result_val, user_result_val, std_result_err, user_result_err, std_unknown_cb, user_unknown_cb, std_partial_map, user_partial_map, shadow_wd, shadow_list, main)
 
 import Host
 import Int
@@ -196,7 +196,7 @@ let shadow_list xs = (Shadow.head xs, Shadow.is_empty xs)
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
 let main () =
-  let raw = Option.with_default \"\" (List.get 0 (Platform.args ()))
+  let raw = Option.with_default \"\" (List.at 0 (Platform.args ()))
   let parsed = Int.parse raw
   let m =
     match parsed with
@@ -350,12 +350,12 @@ fn std_option_and_result_match_user_library_combinators_without_builtin_privileg
     let files = [
         ("src/UserOpt.fl", USER_OPT),
         ("src/Shadow.fl", SHADOW),
-        ("src/App.fl", APP),
+        ("src/Main.fl", APP),
     ];
-    let (_js_dbg, go_dbg) = build_project("App", "src/App.fl", &files, false);
-    let (js_rel, go_rel) = build_project("App", "src/App.fl", &files, true);
+    let (_js_dbg, go_dbg) = build_project("Main", "src/Main.fl", &files, false);
+    let (js_rel, go_rel) = build_project("Main", "src/Main.fl", &files, true);
 
-    assert_js_parity(find_artifact(&js_rel, "App.js"));
+    assert_js_parity(find_artifact(&js_rel, "Main.js"));
     // Both defining modules retain their exported callable implementations.
     assert!(
         find_artifact(&js_rel, "Option.js").contains("export const map_pure"),
@@ -365,7 +365,7 @@ fn std_option_and_result_match_user_library_combinators_without_builtin_privileg
         find_artifact(&js_rel, "UserOpt.js").contains("export const map_maybe"),
         "UserOpt.js must keep callable map_maybe"
     );
-    assert_go_parity(find_artifact(&go_rel, "m_App.go"));
+    assert_go_parity(find_artifact(&go_rel, "m_Main.go"));
 
     let cases: &[(&[&str], &str)] = &[
         (

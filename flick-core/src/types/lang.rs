@@ -9,7 +9,9 @@ use tracing::debug;
 
 use crate::clock::{micros, timed};
 use crate::iface::{Entity, Namespace};
+use crate::resolve::specializations::fresh_name;
 use crate::source::SourceMap;
+use crate::syntax::attr::{SpecializeMode, specialize_mode};
 use crate::syntax::{self, attr::attr_parts, cst::Node, kind::SyntaxKind as K};
 use crate::world::PerWorld;
 
@@ -231,6 +233,13 @@ impl Table {
         self.items[lang as usize].as_ref()
     }
 
+    /// The values among the lang items that `module` declares.
+    pub fn values_of(&self, module: &str) -> impl Iterator<Item = &str> {
+        (self.items.iter().flatten())
+            .filter(move |item| item.namespace == Namespace::Value && item.module == module)
+            .map(|item| item.name.as_str())
+    }
+
     pub fn get(&self, lang: Lang) -> &Item {
         self.find(lang)
             .unwrap_or_else(|| panic!("no built-in module declares `@lang {}`", lang.name()))
@@ -391,12 +400,20 @@ pub fn declared(tree: &Node, text: &str) -> Vec<(Lang, Namespace, Option<String>
     found
 }
 
+fn has_effect_annotation(node: &Node) -> bool {
+    node.kind == K::EffectAnnot || node.nodes().any(has_effect_annotation)
+}
+
 fn collect(node: &Node, text: &str, found: &mut Vec<(Lang, Namespace, Option<String>)>) {
     let mut pending: Option<Lang> = None;
+    let mut specialization = None;
     for child in node.nodes() {
         match child.kind {
             // `@derive` beside `@lang` marks the same declaration
-            K::Attribute => pending = lang_of(child, text).or(pending),
+            K::Attribute => {
+                pending = lang_of(child, text).or(pending);
+                specialization = specialize_mode(child, text).or(specialization);
+            }
             K::Members => collect(child, text, found),
             K::TypeDecl | K::KindDecl => {
                 let namespace = if child.kind == K::KindDecl {
@@ -421,8 +438,23 @@ fn collect(node: &Node, text: &str, found: &mut Vec<(Lang, Namespace, Option<Str
             continue;
         }
         if let Some(lang) = pending.take() {
-            found.push(marked(lang, child, text));
+            let (lang, namespace, mut name) = marked(lang, child, text);
+            // These roles denote the direct-call version of the unified
+            // function, including when its body is generated automatically.
+            let mode = specialization.or_else(|| {
+                (matches!(
+                    lang,
+                    Lang::OptionBind | Lang::ResultBind | Lang::ListFilter | Lang::ListFilterMap
+                ) && child.kind == K::Signature
+                    && has_effect_annotation(child))
+                .then_some(SpecializeMode::Pure)
+            });
+            if let (Some(mode), Some(owner)) = (mode, &name) {
+                name = Some(fresh_name(owner, mode, |_| false));
+            }
+            found.push((lang, namespace, name));
         }
+        specialization = None;
         if matches!(child.kind, K::ClassDecl | K::ServiceDecl) {
             collect(child, text, found);
         }

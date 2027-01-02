@@ -1,21 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
+use super::Session;
 use super::analysis::has_explicit_show;
-use super::errors::declared_modules;
-use super::let_bang::is_internal_binding;
-use super::project_scope::{collect_ir_evidence, collect_ir_global_deps, find_compiled_module};
-use super::render::{Layout, Name, Space, imported, name_of};
+use super::inline_modules::ExtractedInline;
+use super::project_scope::find_compiled_module;
+use super::render::{Layout, Name, Space};
 use super::value::TypePrintContext;
-use super::{Phrase, Session, UndoState};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Export, Namespace};
 use crate::ir::ItemKind;
 use crate::project::{Compilation, Host, ModuleCache, TargetOverride, normalize};
-use crate::resolve::{Import, declarations, module_syntax};
+use crate::resolve::Import;
 use crate::source::{FileId, Span};
-use crate::syntax::cst::Node;
-use crate::types::{Type, builtins};
+use crate::types::Type;
+
+/// Result of checking a REPL phrase: final layout, extracted inline modules,
+/// placed diagnostics, and lowered compilation.
+pub(super) type CheckedPhrase = (Layout, Vec<ExtractedInline>, Vec<Diagnostic>, Compilation);
 
 /// Names defined or imported by a phrase, used to avoid re-importing shadowed names.
 pub(super) struct PhraseOwn {
@@ -117,6 +119,35 @@ impl Session {
         layout: &Layout,
         input: FileId,
     ) -> Vec<Diagnostic> {
+        self.place_with_extras(diagnostics, path, layout, &[], input)
+    }
+
+    fn layout_for_file<'a>(
+        &self,
+        file: FileId,
+        module: FileId,
+        layout: &'a Layout,
+        extras: &'a [ExtractedInline],
+    ) -> Option<&'a Layout> {
+        if file == module {
+            return Some(layout);
+        }
+        for extra in extras {
+            if self.file_of(&extra.path) == Some(file) {
+                return Some(&extra.layout);
+            }
+        }
+        None
+    }
+
+    pub(super) fn place_with_extras(
+        &self,
+        diagnostics: Vec<Diagnostic>,
+        path: &Path,
+        layout: &Layout,
+        extras: &[ExtractedInline],
+        input: FileId,
+    ) -> Vec<Diagnostic> {
         let Some(module) = self.file_of(path) else {
             return diagnostics;
         };
@@ -129,18 +160,19 @@ impl Session {
         let phrase = phrase.replace('/', ".");
         let mut placed: Vec<Diagnostic> = Vec::new();
         for mut d in diagnostics {
-            match d.span {
-                Some(span) if span.file == module => match layout.place(span, input) {
-                    Some(span) => d.span = Some(span),
-                    None if d.severity == Severity::Error => d.span = Some(whole),
-                    None => continue,
-                },
-                // the loader writes the phrase's modules out as sources of their
-                // own; an error there fails the phrase, once per message
-                Some(span)
-                    if d.severity == Severity::Error
-                        && member_source(&self.sources.get(span.file).path, &phrase) =>
+            if let Some(span) = d.span {
+                if let Some(target_layout) = self.layout_for_file(span.file, module, layout, extras)
                 {
+                    match target_layout.place(span, input) {
+                        Some(span) => d.span = Some(span),
+                        None if d.severity == Severity::Error => d.span = Some(whole),
+                        None => continue,
+                    }
+                } else if d.severity == Severity::Error
+                    && member_source(&self.sources.get(span.file).path, &phrase)
+                {
+                    // the loader writes the phrase's modules out as sources of their
+                    // own; an error there fails the phrase, once per message
                     if placed
                         .iter()
                         .any(|p| p.code == d.code && p.message == d.message)
@@ -148,24 +180,46 @@ impl Session {
                         continue;
                     }
                     d.span = Some(whole);
+                } else {
+                    continue;
                 }
-                Some(_) => continue,
-                None => {}
             }
-            d.related.retain_mut(|r| {
-                self.place_span_any(r.span, module, layout, input)
-                    .map(|s| r.span = s)
-                    .is_some()
-            });
-            d.fixes.retain_mut(|f| {
-                f.edits.iter_mut().all(|e| {
-                    if e.span.file == module {
-                        layout.place(e.span, input).map(|s| e.span = s).is_some()
-                    } else {
-                        e.span.file == input
+            self.scrub_repl_module_names(&mut d, extras);
+            let mut related = Vec::with_capacity(d.related.len());
+            for mut r in d.related {
+                let mapped = self
+                    .layout_for_file(r.span.file, module, layout, extras)
+                    .map_or_else(
+                        || self.place_span_any(r.span, module, layout, input),
+                        |l| l.place(r.span, input),
+                    );
+                if let Some(s) = mapped {
+                    r.span = s;
+                    related.push(r);
+                }
+            }
+            d.related = related;
+            let mut fixes = Vec::with_capacity(d.fixes.len());
+            for mut f in d.fixes {
+                let mut ok = true;
+                for e in &mut f.edits {
+                    if let Some(l) = self.layout_for_file(e.span.file, module, layout, extras) {
+                        if let Some(s) = l.place(e.span, input) {
+                            e.span = s;
+                        } else {
+                            ok = false;
+                            break;
+                        }
+                    } else if e.span.file != input {
+                        ok = false;
+                        break;
                     }
-                })
-            });
+                }
+                if ok {
+                    fixes.push(f);
+                }
+            }
+            d.fixes = fixes;
             placed.push(d);
         }
         placed
@@ -216,21 +270,55 @@ impl Session {
     pub(super) fn check_and_sign_with(
         &mut self,
         path: &Path,
+        layout: Layout,
+        target_override: Option<&TargetOverride>,
+        external_cache: Option<&mut ModuleCache>,
+    ) -> (Layout, Vec<Diagnostic>, Compilation) {
+        let mut empty = Vec::new();
+        self.check_and_sign_with_extras(path, layout, &mut empty, target_override, external_cache)
+    }
+
+    pub(super) fn check_and_sign_with_extras(
+        &mut self,
+        path: &Path,
         mut layout: Layout,
+        extras: &mut [ExtractedInline],
         target_override: Option<&TargetOverride>,
         mut external_cache: Option<&mut ModuleCache>,
     ) -> (Layout, Vec<Diagnostic>, Compilation) {
+        for extra in extras.iter() {
+            self.files
+                .insert(normalize(&extra.path), extra.layout.text.clone());
+        }
         let (mut diagnostics, mut compilation) = self.check_with(
             path,
             &layout.text,
             target_override,
             external_cache.as_deref_mut(),
         );
+        for extra in extras.iter() {
+            self.suppress_signature_cascades(&extra.path, &mut diagnostics);
+        }
         // a function needs a signature: the one the checker inferred is written
+        let mut recheck = false;
         if let Some(signed) = self.signed(&layout, path, &diagnostics) {
             layout = signed;
+            recheck = true;
+        }
+        for extra in extras.iter_mut() {
+            if let Some(signed) = self.signed(&extra.layout, &extra.path, &diagnostics) {
+                extra.layout = signed;
+                self.files
+                    .insert(normalize(&extra.path), extra.layout.text.clone());
+                recheck = true;
+            }
+        }
+        if recheck {
             (diagnostics, compilation) =
                 self.check_with(path, &layout.text, target_override, external_cache);
+            for extra in extras.iter() {
+                self.suppress_signature_cascades(&extra.path, &mut diagnostics);
+            }
         }
         (layout, diagnostics, compilation)
     }
@@ -272,82 +360,6 @@ impl Session {
         }
     }
 
-    #[expect(clippy::too_many_arguments, reason = "phrase commit metadata fields")]
-    pub(super) fn commit_phrase(
-        &mut self,
-        path: &Path,
-        module: String,
-        input: FileId,
-        layout: &Layout,
-        compilation: &Compilation,
-        imports: &[Import],
-        brought: Vec<(Name, String, Option<Export>)>,
-        def_spans: BTreeMap<Name, Span>,
-    ) {
-        let compiled = find_compiled_module(compilation, &module);
-        let interface = compiled.map_or_default(|m| m.interface.clone());
-        let deps: BTreeSet<(String, String)> =
-            compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
-        let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
-        let mut names: Vec<Export> = interface
-            .exports
-            .iter()
-            .filter(|e| !is_internal_binding(&e.entity.name))
-            .cloned()
-            .collect();
-        self.save_undo(path);
-        self.clear_failed();
-        if let Some(mod_file) = self.file_of(path) {
-            self.module_layouts
-                .insert(mod_file, (input, layout.clone()));
-        }
-        let index = self.phrases.len();
-        for export in &names {
-            (self.scope.names).insert(name_of(export), (index, module.clone()));
-            if export.entity.namespace == Namespace::Value {
-                self.lost_bindings.remove(&export.entity.name);
-            }
-        }
-        for import in imports {
-            self.scope
-                .modules
-                .insert(import.module.clone(), import.alias.clone());
-        }
-        // a module the phrase declares is imported under its own name, and
-        // replaces whatever an earlier phrase bound to that name; an inline
-        // module compiles into the phrase itself and stays private to it
-        let declared = def_spans
-            .keys()
-            .filter(|(space, _)| *space == Space::Module);
-        for (_, name) in declared {
-            let path = format!("{module}.{name}");
-            if find_compiled_module(compilation, &path).is_some() {
-                let alias = Some(name.clone());
-                self.scope.modules.retain(|_, a| *a != alias);
-                self.scope.modules.insert(path, alias);
-            }
-        }
-        for (name, from, export) in brought {
-            names.extend(export);
-            if name.0 == super::render::Space::Value {
-                self.lost_bindings.remove(&name.1);
-            }
-            self.scope.names.insert(name, (index, from));
-        }
-        if let Some(focus) = self.active_module.clone() {
-            self.focused_phrases.insert(module.clone(), focus);
-        }
-        self.phrases.push(Phrase {
-            module,
-            input,
-            names,
-            interface,
-            def_spans,
-            deps,
-            evidence,
-        });
-    }
-
     #[expect(clippy::too_many_arguments, reason = "phrase check context")]
     pub(super) fn check_phrase(
         &mut self,
@@ -358,7 +370,7 @@ impl Session {
         expression: bool,
         imports: &[Import],
         own: &BTreeSet<Name>,
-    ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
+    ) -> Result<CheckedPhrase, Vec<Diagnostic>> {
         match self.check_phrase_inner(
             module, path, file, input, expression, imports, own, None, None,
         ) {
@@ -382,25 +394,30 @@ impl Session {
         own: &BTreeSet<Name>,
         target_override: Option<&TargetOverride>,
         mut external_cache: Option<&mut ModuleCache>,
-    ) -> Result<(Layout, Vec<Diagnostic>, Compilation), Vec<Diagnostic>> {
-        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
+    ) -> Result<CheckedPhrase, Vec<Diagnostic>> {
         let head = format!(
             "module {module} exposing (..)\n{}",
-            self.scope_imports(own, &again)
+            self.scope_imports(own, imports)
         );
         let previous_it = self
             .scope
             .names
             .get(&(Space::Value, "it".to_owned()))
             .map(|(_, m)| m.clone());
-        let initial_layout = if expression {
-            Layout::expression(&head, input, previous_it.as_deref())
+        let (initial_layout, mut extras) = if expression {
+            (
+                Layout::expression(&head, input, previous_it.as_deref()),
+                Vec::new(),
+            )
+        } else if let Some(pair) = self.extract_inline_modules(module, &head, input, file) {
+            pair
         } else {
-            Layout::declarations(&head, input)
+            (Layout::declarations(&head, input), Vec::new())
         };
-        let (mut layout, mut diagnostics, mut compilation) = self.check_and_sign_with(
+        let (mut layout, mut diagnostics, mut compilation) = self.check_and_sign_with_extras(
             path,
             initial_layout,
+            &mut extras,
             target_override,
             external_cache.as_deref_mut(),
         );
@@ -408,69 +425,65 @@ impl Session {
         // fail pure module initialization with E001; retry them wrapped in `task { ... }`.
         if expression && self.has_pure_init_error(path, &diagnostics) {
             let task_layout = Layout::task_expression(&head, input, previous_it.as_deref());
-            (layout, diagnostics, compilation) =
-                self.check_and_sign_with(path, task_layout, target_override, external_cache);
+            (layout, diagnostics, compilation) = self.check_and_sign_with(
+                path,
+                task_layout,
+                target_override,
+                external_cache.as_deref_mut(),
+            );
         }
-        let mut placed = self.place(diagnostics, path, &layout, file);
+        let mut placed = self.place_with_extras(diagnostics, path, &layout, &extras, file);
         self.attach_definition_labels(&mut placed, input, file, expression);
         if placed.iter().any(|d| d.severity == Severity::Error) {
             self.files.remove(path);
+            for extra in &extras {
+                self.files.remove(&normalize(&extra.path));
+            }
+            let again = self.defined_again(&placed, own);
+            if !again.is_empty() {
+                let own = own.iter().cloned().chain(again).collect();
+                return self.check_phrase_inner(
+                    module,
+                    path,
+                    file,
+                    input,
+                    expression,
+                    imports,
+                    &own,
+                    target_override,
+                    external_cache,
+                );
+            }
             return Err(placed);
         }
-        Ok((layout, placed, compilation))
+        Ok((layout, extras, placed, compilation))
     }
 
-    pub(super) fn phrase_own(
-        &self,
-        tree: &Node,
-        input: &str,
-        file: FileId,
-        expression: bool,
-    ) -> PhraseOwn {
-        let imports = if expression {
-            Vec::new()
-        } else {
-            module_syntax(tree, input, file).imports
-        };
-        let mut own: BTreeSet<Name> = BTreeSet::new();
-        let mut brought: Vec<(Name, String, Option<Export>)> = Vec::new();
-        if expression {
-            own.insert((Space::Value, "it".to_owned()));
-        } else {
-            let defined = declarations(tree, input, file).into_iter();
-            own.extend(defined.map(|d| (Space::of(d.namespace), d.name)));
-            let modules = declared_modules(tree, input, file).into_iter();
-            own.extend(modules.map(|(m, _)| (Space::Module, m)));
-            for import in &imports {
-                let exports = self
-                    .loaded_module_interface(&import.module)
-                    .or_else(|| builtins().iter().find(|i| i.module == import.module))
-                    .map_or(&[][..], |i| &i.exports[..]);
-                for (name, export) in imported(import, exports) {
-                    own.insert(name.clone());
-                    brought.push((name, import.module.clone(), export.cloned()));
-                }
+    /// The names of earlier phrases that the code of a plugin's block defines
+    /// again. Only its expansion knows them, so a check finds them.
+    fn defined_again(&self, placed: &[Diagnostic], own: &BTreeSet<Name>) -> Vec<Name> {
+        (placed.iter())
+            .filter(|d| d.code == codes::R009)
+            .filter_map(|d| d.message.split('`').nth(1))
+            .flat_map(|name| [Space::Value, Space::Con].map(|space| (space, name.to_owned())))
+            .filter(|name| self.scope.names.contains_key(name) && !own.contains(name))
+            .collect()
+    }
+
+    fn scrub_repl_module_names(&self, diag: &mut Diagnostic, extras: &[ExtractedInline]) {
+        if !diag.message.contains("Repl.P") {
+            return;
+        }
+        for (module, alias) in &self.scope.modules {
+            if module.starts_with("Repl.P")
+                && let Some(alias) = alias
+            {
+                diag.message = diag.message.replace(module, alias);
             }
         }
-        PhraseOwn {
-            imports,
-            own,
-            brought,
+        for extra in extras {
+            diag.message = diag.message.replace(&extra.module, &extra.local);
         }
-    }
-
-    pub(super) fn save_undo(&mut self, path: &Path) {
-        self.undo_stack.push(UndoState {
-            path: path.to_owned(),
-            mod_file: self.file_of(path),
-            prev_scope: self.scope.clone(),
-            prev_handled_len: self.handled_effects.len(),
-            prev_provided_len: self.provided_services.len(),
-            prev_phrase_log_len: self.phrase_log.len(),
-            prev_lost_bindings: self.lost_bindings.clone(),
-            prev_lost_modules: self.lost_modules.clone(),
-            prev_lost_only_modules: self.lost_only_modules.clone(),
-        });
     }
 }
 

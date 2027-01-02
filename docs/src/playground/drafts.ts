@@ -1,5 +1,8 @@
 import { buildReplShareUrl } from "../repl/share.ts";
-import { configuration, lessonKey } from "./dom.ts";
+import type { ProjectFile } from "./compiler.ts";
+import { tabs } from "./lesson-config.ts";
+import { tar } from "./tar.ts";
+import { configuration, lessonData, lessonKey } from "./dom.ts";
 
 /** Browser persistence and URL encoding for a single-file playground. */
 const isLesson = (): boolean => Boolean(document.getElementById("flick-playground")?.dataset.lesson);
@@ -105,6 +108,41 @@ export const clearDraft = (): void => {
   if (hashParams.has("code")) history.replaceState(null, "", location.pathname + location.search);
 };
 
+const readFiles = (storageKey: string): Readonly<Record<string, unknown>> => {
+  try {
+    const files: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
+    return typeof files === "object" && files !== null ? files as Readonly<Record<string, unknown>> : {};
+  } catch { return {}; }
+};
+const writeFiles = (storageKey: string, files: ReadonlyArray<ProjectFile>): void => {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(files.map((file) => [file.path, file.text]))));
+  } catch { /* Editing still works without storage. */ }
+};
+
+/** What a step of a project opens with (`"start"`), its reference answer (`"solution"`), or the learner's own code (`"draft"`). */
+export const stepFiles = (kind: string): Array<ProjectFile & { readonly edit: boolean }> => {
+  const step = lessonData()?.project;
+  if (step === undefined) return [];
+  const { edit, files, written } = step;
+  // Drafts hold only the learner's files, by name: a step whose given files change keeps them.
+  const own = kind === "draft" ? readFiles(lessonKey("draft")) : {};
+  const before = kind === "draft" && step.previous !== "" ? readFiles(lessonKey("passed", step.previous)) : {};
+  return tabs(kind === "solution" ? step.solution : files, edit).map((file) => {
+    const candidates = file.edit || written.includes(file.path) ? [own[file.path], written.includes(file.path) ? before[file.path] : undefined] : [];
+    return { ...file, text: candidates.find((one) => typeof one === "string") ?? file.text };
+  });
+};
+
+/** Keeps the learner's files, those of earlier steps too: the reference put in their place must outlive a reload. */
+export const saveStep = (files: ReadonlyArray<ProjectFile & { readonly edit: boolean }>): void => {
+  const written = lessonData()?.project?.written ?? [];
+  writeFiles(lessonKey("draft"), files.filter((file) => file.edit || written.includes(file.path)));
+};
+
+/** Keeps the code that passed a step, from which the next one starts. */
+export const passStep = (files: ReadonlyArray<ProjectFile>): void => writeFiles(lessonKey("passed"), files);
+
 export const encodeCodeParam = async (source: string): Promise<string> => {
   const input = new TextEncoder().encode(source);
   if (input.length > maxSourceBytes) throw new RangeError("Shared code is too large");
@@ -133,13 +171,30 @@ export const shareSource = async (
   }
 };
 
-export const downloadSource = (source: string): void => {
-  const url = URL.createObjectURL(new Blob([source], { type: "text/plain;charset=utf-8" }));
+const download = (blob: Blob, name: string): void => {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "Main.fl";
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+};
+
+export const downloadSource = (source: string): void =>
+  download(new Blob([source], { type: "text/plain;charset=utf-8" }), "Main.fl");
+
+/** The learner's project as `.tar.gz`, with a manifest and the step's tests. */
+export const downloadStep = async (files: ReadonlyArray<ProjectFile>): Promise<void> => {
+  const exercise = lessonData();
+  if (exercise?.project === undefined) return;
+  const name = (document.getElementById("flick-playground")?.dataset.lesson ?? "").replaceAll("/", "-");
+  const archive = tar(name, [
+    { path: "flick.toml", text: exercise.project.manifest },
+    ...files,
+    { path: "test/Suite.fl", text: exercise.check.suite ?? "" },
+  ]);
+  const packed = new Blob([archive]).stream().pipeThrough(new CompressionStream("gzip"));
+  download(await new Response(packed).blob(), `${name}.tar.gz`);
 };
 
 export const replPageUrl = (currentHref: string, ru: boolean): string => {
@@ -153,16 +208,23 @@ export const replPageUrl = (currentHref: string, ru: boolean): string => {
   return url.href;
 };
 
+const JS_ONLY_REPL_PACKAGES: ReadonlySet<string> = new Set(["ui", "js", "observability"]);
+const JS_ONLY_HTTP_CLIENT_RE = /\bHttp\.(?:Client|ClientRequest|ClientResponse|FetchClient)\b/;
+
 export const openReplSession = async (
   ru: boolean,
   phrases: ReadonlyArray<string>,
   packages: ReadonlyArray<string>,
 ): Promise<string> => {
   const baseUrl = replPageUrl(location.href, ru);
+  const needsJs =
+    packages.some((pkg) => JS_ONLY_REPL_PACKAGES.has(pkg)) ||
+    phrases.some((phrase) => JS_ONLY_HTTP_CLIENT_RE.test(phrase));
+  const backend = needsJs ? "js" : "vm";
   let url = baseUrl;
-  if (phrases.length > 0 || packages.join(",") !== "std") {
+  if (phrases.length > 0 || packages.join(",") !== "std" || backend !== "vm") {
     try {
-      url = await buildReplShareUrl(baseUrl, { backend: "vm", phrases, packages, source: "", watches: [] });
+      url = await buildReplShareUrl(baseUrl, { backend, phrases, packages, source: "", watches: [] });
     } catch (error) {
       return error instanceof RangeError ? "too-large" : "unavailable";
     }

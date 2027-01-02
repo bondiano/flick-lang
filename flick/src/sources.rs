@@ -34,6 +34,9 @@ pub struct FsHost {
     snapshot: Option<snapshot::Snapshot>,
     /// Texts that stand for files on disk, by normalized path.
     edits: HashMap<PathBuf, String>,
+    /// The Git revision whose files `cwd` holds, when they are not the
+    /// working tree's.
+    revision: Option<String>,
 }
 
 impl FsHost {
@@ -43,20 +46,43 @@ impl FsHost {
             load_backends: true,
             edits: HashMap::new(),
             snapshot: None,
+            revision: None,
         }
     }
 
     pub fn snapshot() -> Self {
+        Self::snapshot_in(env::current_dir().unwrap_or_default())
+    }
+
+    pub fn snapshot_in(cwd: PathBuf) -> Self {
         Self {
             snapshot: Some(snapshot::Snapshot::default()),
-            ..Self::new()
+            ..Self::in_dir(cwd)
         }
+    }
+
+    /// Rooted at `tree`, the files of `revision`: their paths are shown as
+    /// `git show` takes them, since the working tree has others there.
+    pub fn of_revision(tree: PathBuf, revision: String) -> Self {
+        Self {
+            revision: Some(revision),
+            ..Self::in_dir(tree)
+        }
+    }
+
+    pub fn has_edits(&self) -> bool {
+        !self.edits.is_empty()
     }
 
     pub fn inputs_current(&self) -> bool {
         self.snapshot
             .as_ref()
             .is_none_or(snapshot::Snapshot::current)
+    }
+
+    /// A hash of what a [snapshot](Self::snapshot) read, by paths from `top`.
+    pub fn digest(&self, top: &Path) -> Option<String> {
+        self.snapshot.as_ref().map(|s| s.digest(top))
     }
 
     /// This host, reading `edits` (by normalized path) instead of those files.
@@ -79,6 +105,7 @@ impl FsHost {
             load_backends: true,
             edits: HashMap::new(),
             snapshot: None,
+            revision: None,
         }
     }
 
@@ -89,6 +116,7 @@ impl FsHost {
             load_backends: false,
             edits: HashMap::new(),
             snapshot: None,
+            revision: None,
         }
     }
 
@@ -127,10 +155,11 @@ impl Host for FsHost {
     }
 
     fn display(&self, path: &Path) -> String {
-        path.strip_prefix(&self.cwd)
-            .unwrap_or(path)
-            .display()
-            .to_string()
+        match (path.strip_prefix(&self.cwd), &self.revision) {
+            (Ok(inside), Some(revision)) => format!("{revision}:{}", inside.display()),
+            (Ok(inside), None) => inside.display().to_string(),
+            (Err(_), _) => path.display().to_string(),
+        }
     }
 
     fn plugin(&self, package: &str, component: Option<&Path>) -> Result<Arc<dyn Expander>, String> {
@@ -237,6 +266,10 @@ impl Host for FsHost {
         let _ = (project, sources, stages_by_class);
         Vec::new()
     }
+
+    fn checks_programs(&self, backend: &str) -> bool {
+        options::checks_programs(backend)
+    }
 }
 
 pub fn load(sources: &mut SourceMap, path: &str) -> Result<FileId, Diagnostic> {
@@ -285,6 +318,23 @@ pub fn skip_dirs(project: Option<&Project>) -> Vec<String> {
 /// path is kept as given.
 pub fn source_files(path: &str, out: &mut Vec<String>) {
     source_files_skipping(path, &[], out);
+}
+
+/// The modules under the source, test and proof roots of `project`, as an
+/// analysis of the whole project reads them.
+pub fn project_files(project: &Project) -> Vec<PathBuf> {
+    let skip = skip_dirs(Some(project));
+    let mut files = Vec::new();
+    for root in [
+        project.source_root(),
+        project.test_root(),
+        project.proof_root(),
+    ] {
+        if root.is_dir() {
+            source_files_skipping(&root.to_string_lossy(), &skip, &mut files);
+        }
+    }
+    files.into_iter().map(PathBuf::from).collect()
 }
 
 /// Like [`source_files`], skipping top-level directory names in `skip`.

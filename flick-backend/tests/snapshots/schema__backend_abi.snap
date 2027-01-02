@@ -316,11 +316,15 @@ interface types {
   record javascript-file {
     module: string,
     output: string,
-    source-paths: u32,
+  }
+
+  variant javascript-source {
+    from-output(string),
+    named(string),
   }
 
   record javascript-source-paths {
-    tables: list<list<string>>,
+    paths: list<javascript-source>,
   }
 
   record javascript-projection {
@@ -560,10 +564,80 @@ interface session {
   emit-phrase: func(request: phrase-request) -> result<phrase-output, list<diagnostic>>;
 }
 
+interface spans {
+  begin: func(phases: list<string>, counters: list<string>) -> bool;
+
+  enter: func(phase: u32);
+
+  leave: func();
+
+  count: func(counter: u32, amount: u64);
+}
+
+interface units {
+  use types.{artifact, build-request, build-result, diagnostic};
+
+  record offer {
+    name: string,
+    value: list<u8>,
+  }
+
+  record module-outline {
+    summary: list<u8>,
+    offers: list<offer>,
+  }
+
+  record module-summary {
+    module: string,
+    summary: list<u8>,
+  }
+
+  record planned-unit {
+    module: string,
+    facts: list<u8>,
+  }
+
+  variant remainder {
+    known(build-result),
+    closing(list<u8>),
+  }
+
+  record emission-plan {
+    units: list<planned-unit>,
+    roots: list<string>,
+    rest: remainder,
+  }
+
+  record emitted-unit {
+    artifacts: list<artifact>,
+    needs: list<string>,
+    report: list<u8>,
+  }
+
+  variant conclusion {
+    finished(build-result),
+    more(emission-plan),
+  }
+
+  record unit-report {
+    module: string,
+    report: list<u8>,
+  }
+
+  summarize: func(request: build-request) -> result<module-outline, list<diagnostic>>;
+
+  plan: func(request: build-request, summaries: list<module-summary>) -> result<emission-plan, list<diagnostic>>;
+
+  emit: func(request: build-request, facts: list<u8>) -> result<emitted-unit, list<diagnostic>>;
+
+  conclude: func(request: build-request, facts: list<u8>, reports: list<unit-report>) -> result<conclusion, list<diagnostic>>;
+}
+
 world backend {
   import flick:command/types@0.1.0;
   import types;
   import inputs;
+  import spans;
   use types.{descriptor, target-request, target-support, build-request, build-result, diagnostic, project-file, packages, option-value};
   use flick:command/types@0.1.0.{dependency};
 
@@ -579,4 +653,11 @@ world repl-session {
   import types;
 
   export session;
+}
+world unit-emission {
+  import flick:command/types@0.1.0;
+  import types;
+  import inputs;
+
+  export units;
 }

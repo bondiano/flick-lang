@@ -27,10 +27,21 @@ test("perf measures the same standalone VM that release packages", () => {
   const release = read(".github/workflows/release.yml");
   assert.match(release, /node tools\/release\/vm-archives\.mjs stage/);
   assert.match(release, /--target "\$\{\{ matrix\.target \}\}"/);
+  const built = [...release.matchAll(/--distributions ([\w,]+)/g)].flatMap((found) => found[1].split(","));
+  assert.deepEqual(built.sort(), ["client", "dev", "server"]);
   const archivesScript = read("tools/release/vm-archives.mjs");
   assert.match(archivesScript, /`build-vm-\$\{distribution\}`/);
 
   const perf = read("justfile").match(/^perf:\n((?: +.+\n)+)/m)?.[1];
   assert.match(perf, /^ +cargo build-vm-release$/m);
   assert.match(read("tools/perf/index.mjs"), /execFileSync\("cargo", \["build-vm-release"\]/);
+});
+
+test("a release step that Windows runs too does not continue a line in PowerShell", () => {
+  const jobs = read(".github/workflows/release.yml").split(/^ {2}(?=[\w-]+:$)/m);
+  const windows = jobs.filter((job) => /os: windows-/.test(job));
+  assert.equal(windows.length, 2);
+  for (const step of windows.flatMap((job) => job.split(/^ {6}- /m))) {
+    if (/\\$/m.test(step)) assert.match(step, /^ {8}shell: bash$/m, step);
+  }
 });

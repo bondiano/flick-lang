@@ -11,6 +11,7 @@ use std::mem;
 
 use crate::Known;
 use crate::ir::{Expr, ExprKind, Lit, Pat, Stage, Stmt};
+use flick_ir::OptimizeMode;
 
 use super::candidates::CallLookup;
 use super::decision::decide_call_site;
@@ -41,7 +42,7 @@ pub(super) struct PassEnv<'a> {
 
 #[derive(Clone, Copy)]
 pub(in crate::opt) enum ItemMode {
-    Value,
+    Value(Option<OptimizeMode>),
     Destructure,
     InstanceMethod,
 }
@@ -64,6 +65,7 @@ pub(super) enum WalkMode {
 pub(super) struct WalkState<'p, 's> {
     pub env: &'p PassEnv<'p>,
     pub mode: WalkMode,
+    pub optimize: Option<OptimizeMode>,
     pub fresh: &'s mut usize,
     pub stats: &'s mut ModuleInlineStats,
     pub work: &'s mut InlineWorkState,
@@ -73,6 +75,17 @@ pub(super) struct WalkState<'p, 's> {
 }
 
 impl WalkState<'_, '_> {
+    /// Whether a call may be tried because it names a case. Such calls leave a
+    /// half of each budget of the module to hints and to the cost of the target.
+    pub(super) fn may_try_a_case(&self) -> bool {
+        let (size, work) = (&self.env.budget, &self.env.work_budget);
+        matches!(self.mode, WalkMode::Full | WalkMode::TrialNested)
+            && (self.trial_depth > 0
+                || self.work.trials_used < work.max_trials / 2
+                    && self.work.work_used < work.max_trial_work / 2
+                    && self.stats.inline_node_growth < size.max_module_growth / 2)
+    }
+
     #[inline(never)]
     pub(super) fn record_decision(&mut self, decision: InlineDecision) {
         if self.trial_depth != 0 || matches!(self.mode, WalkMode::ForeignOnly) {
@@ -100,10 +113,11 @@ pub(super) fn run_walk(
     if !contains_pure_app(body) {
         return false;
     }
-    let (res_ctx, at_value_root) = match mode {
-        ItemMode::Value => (ResultContext::Natural, true),
-        ItemMode::Destructure => (ResultContext::Natural, false),
-        ItemMode::InstanceMethod => (ResultContext::Erased, false),
+    let (res_ctx, at_value_root, optimize) = match mode {
+        ItemMode::Value(Some(OptimizeMode::None)) => return false,
+        ItemMode::Value(optimize) => (ResultContext::Natural, true, optimize),
+        ItemMode::Destructure => (ResultContext::Natural, false, None),
+        ItemMode::InstanceMethod => (ResultContext::Erased, false, None),
     };
     let mut active = Vec::new();
     if let Some(name) = enclosing {
@@ -112,6 +126,7 @@ pub(super) fn run_walk(
     let mut walker = WalkState {
         env,
         mode: walk_mode,
+        optimize,
         fresh,
         stats,
         work,

@@ -14,17 +14,20 @@ use flick_backend::{Mode, Profile};
 use flick_core::build;
 use flick_core::codegen;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::iface::{self, Target};
+use flick_core::iface::Target;
+use flick_core::parallel::{drop_apart, parallel};
 use flick_core::project::{self, Compilation, Host, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 
+use super::launch;
 use crate::artifact::Artifact;
 use crate::commands::build::BuildPlan;
 #[cfg(test)]
 use crate::commands::build::Purpose;
 use crate::commands::build::settings::with_settings;
 use crate::sources::FsHost;
+use crate::static_areas::StaticAreas;
 use crate::timings;
 
 mod assets;
@@ -46,6 +49,9 @@ mod interface_tests;
 mod interfaces;
 mod javascript;
 mod javascript_facts;
+mod memory_ir;
+#[cfg(test)]
+mod memory_ir_tests;
 mod plugin_effects;
 #[cfg(test)]
 mod plugin_projection_tests;
@@ -53,31 +59,39 @@ mod program;
 #[cfg(test)]
 mod projection_tests;
 mod projections;
+mod reachability;
 mod reached;
 mod resources;
 mod storage;
+#[cfg(all(test, feature = "vm"))]
+mod suspension_e2e_tests;
 mod target;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod units_tests;
 
-pub(super) use edges::builtin_edges_of;
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;
 pub(super) use plugin_effects::plugin_effects;
+use program::build_program;
 pub(super) use program::{PreparedProgram, check_program, reference_program};
-use program::{Reachability, build_program};
 pub(super) use projections::attach_plugin_projections_into;
+use reachability::Reachability;
 pub(crate) use resources::path_option_files;
 pub(super) use resources::resource_inputs;
 pub(super) use target::runtime_abis;
 use target::target;
 
 pub(super) struct Prepared {
+    /// The name of the program in every build of it.
+    pub root: String,
     pub request: BuildRequest,
     pub program: PreparedProgram,
     pub bytes: BTreeMap<String, Vec<u8>>,
     pub files: Vec<FileId>,
     pub shared: Vec<Artifact>,
+    pub static_areas: StaticAreas,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -108,16 +122,11 @@ impl Prepared {
             descriptor,
             declared_dependencies.as_deref(),
         );
-        let pruned;
-        let compilation = if preflight_diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error)
-        {
-            compilation
-        } else {
-            pruned = compilation.prune_for_environment(sources, output.stages_by_class);
-            &pruned
-        };
+        let root = launch::program_root(compilation, output);
+        let refused = (preflight_diagnostics.iter()).any(|d| d.severity == Severity::Error);
+        let pruned =
+            (!refused).then(|| compilation.prune_for_environment(sources, output.stages_by_class));
+        let compilation = pruned.as_ref().unwrap_or(compilation);
         if let Some(t) = t_preflight {
             timings::phase("backend prepare: preflight & prune", t.elapsed());
         }
@@ -154,6 +163,7 @@ impl Prepared {
                 )
             });
         let mut data = Self {
+            root,
             request: BuildRequest {
                 target: target_request,
                 backend: pin,
@@ -179,6 +189,7 @@ impl Prepared {
             bytes: BTreeMap::new(),
             files,
             shared: vec![],
+            static_areas: StaticAreas::new(),
             diagnostics: preflight_diagnostics,
         };
         timings::timed("backend prepare: source inputs", || {
@@ -206,7 +217,7 @@ impl Prepared {
             descriptor,
         );
         timings::timed("backend prepare: resources & environment", || match modules
-            .and_then(|()| data.path_option_resources(project, output, descriptor))
+            .and_then(|()| data.path_option_resources(host, project, output, descriptor))
         {
             Ok(()) => data.fill_environment_facts(descriptor, package.as_deref()),
             Err(error) => {
@@ -216,6 +227,8 @@ impl Prepared {
             }
         });
         storage::prepare(&mut data, descriptor);
+        data.static_areas = data.static_areas(&compilation.modules);
+        drop_apart(pruned);
 
         data
     }
@@ -249,7 +262,7 @@ impl Prepared {
     ) -> Result<(), String> {
         let started = timings::enabled().then(Instant::now);
         let wants_interfaces = descriptor.reads_interfaces();
-        let interfaces = build::published_interfaces(
+        let interfaces = build::published(
             compilation,
             package,
             project.map(|p| p.root.as_path()),
@@ -263,10 +276,12 @@ impl Prepared {
             .iter()
             .map(|(name, _)| *name)
             .collect();
+        let path = build::javascript_module_paths(compilation, output.typescript);
         let mut seen: HashSet<&str> = HashSet::with_capacity(compilation.modules.len());
-        for module in &compilation.modules {
-            let interface = &interfaces[module.name.as_str()];
-            let text = iface::write(interface)?;
+        let own: Vec<usize> = (0..compilation.modules.len()).collect();
+        let texts = parallel(&own, |at| interfaces.file(&compilation.modules[at].name));
+        for (module, text) in compilation.modules.iter().zip(texts) {
+            let text = text?;
             let input = wants_interfaces.then(|| {
                 self.input(
                     format!("interface/{}", module.name),
@@ -284,11 +299,11 @@ impl Prepared {
                 role: ModuleRole::Own,
                 package: module
                     .ir
-                    .package
-                    .clone()
+                    .package()
+                    .map(str::to_owned)
                     .or_else(|| module.package.clone())
                     .or_else(|| package.map(str::to_owned)),
-                output: codegen::module_path(&builtins, output.typescript, &module.name),
+                output: path(&module.name),
                 interface: input,
             });
         }
@@ -301,6 +316,11 @@ impl Prepared {
             timings::timed("backend prepare: Go facts", || {
                 self.go(host, project, compilation, output, descriptor);
             });
+        } else if self.request.backend.identity.id == "flick/native"
+            && output.release
+            && let Some(project) = project
+        {
+            self.go_templates(project, compilation, descriptor);
         }
         if wants("flick.javascript") || wants("flick.typescript") {
             timings::timed("backend prepare: JavaScript facts", || {
@@ -311,7 +331,11 @@ impl Prepared {
         {
             self.generic_foreign_bindings(compilation, &value_abi.abi);
         }
+        timings::timed("backend prepare: memory IR projection", || {
+            self.attach_memory_ir_projection(compilation, output, descriptor);
+        });
         self.attach_plugin_projections(compilation, descriptor);
+        drop(interfaces);
         Ok(())
     }
 
@@ -333,9 +357,8 @@ impl Prepared {
     fn generic_foreign_bindings(&mut self, compilation: &Compilation, abi: &Abi) {
         let mut seen = HashSet::new();
         for module in &compilation.modules {
-            for item in &module.ir.items {
-                if let flick_ir::ItemKind::Foreign(foreign) = &item.kind
-                    && let flick_ir::Binding::Module { from, .. } = &foreign.binding
+            for (_, foreign) in module.ir.foreign_items() {
+                if let flick_ir::Binding::Module { from, .. } = &foreign.binding
                     && !from.starts_with("flick:")
                     && seen.insert((module.name.as_str(), from.as_str()))
                 {

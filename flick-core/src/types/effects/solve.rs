@@ -185,11 +185,12 @@ impl Checker<'_> {
             {
                 continue;
             }
-            match declared.get(label) {
-                Some(bound) => {
+            match self.allowing(&declared, label, ty) {
+                Some((bound, true)) => {
                     let bound = bound.clone();
                     let _ = self.unify(ty, &bound);
                 }
+                Some((_, false)) => {}
                 None => {
                     if let Some(variable) = open.as_ref().filter(|_| !gone_excludes(&never, label))
                     {
@@ -335,9 +336,8 @@ impl Checker<'_> {
                 {
                     return true;
                 }
-                declared
-                    .get(label)
-                    .is_some_and(|bound| self.store.zonk(ty) == self.store.zonk(bound))
+                self.allowing(declared, label, ty)
+                    .is_some_and(|(bound, _)| self.store.zonk(ty) == self.store.zonk(bound))
             }
             _ => false,
         });
@@ -403,6 +403,22 @@ impl Checker<'_> {
         if self.settle_waiting_live() {
             self.grow();
         }
+        for m in self.open_row_metas() {
+            if self
+                .store
+                .meta_level(m)
+                .is_some_and(|l| level.is_none_or(|level| l > level))
+            {
+                self.store.set(m, Type::empty_row());
+            }
+        }
+        self.settle_waiting_live();
+        self.close_holds(level, level.is_some());
+    }
+
+    /// Only these tails receive a least solution when the declaration ends.
+    /// Unconstrained row parameters remain available for generalization.
+    pub(in crate::types) fn open_row_metas(&self) -> Vec<u32> {
         let mut open = Vec::new();
         for c in &self.cx.subrows {
             for side in [&c.actual, &c.declared] {
@@ -421,17 +437,7 @@ impl Checker<'_> {
                 open.extend(unknown(&t));
             }
         }
-        for m in open {
-            if self
-                .store
-                .meta_level(m)
-                .is_some_and(|l| level.is_none_or(|level| l > level))
-            {
-                self.store.set(m, Type::empty_row());
-            }
-        }
-        self.settle_waiting_live();
-        self.close_holds(level, level.is_some());
+        open
     }
 
     fn report_rows(&mut self) {

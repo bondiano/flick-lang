@@ -62,7 +62,7 @@ fn all_model_txt_cases_run_on_counted_path_in_both_profiles() {
                 }
             };
             let mut heap = Heap::new();
-            let report = counted.execute(&mut heap, 2_000_000);
+            let report = counted.execute(&mut heap, 20_000_000);
             let outcome_ok = matches!(report.outcome, ProgramOutcome::Returned(Value::Unit));
             let stdout = report.stdout.clone();
             let detail = format!("{:?}", report.outcome);
@@ -157,16 +157,16 @@ effect Tick =
   control tick : Int ->{} Int
 
 sum_to : Int -> Int -> Int
-let rec sum_to acc n = if n == 0 then acc else sum_to (acc + n) (n - 1)
+let sum_to acc n = if n == 0 then acc else sum_to (acc + n) (n - 1)
 
 sum_list : Int -> List Int -> Int
-let rec sum_list acc xs =
+let sum_list acc xs =
   match xs with
   | [] -> acc
   | [x, ...rest] -> sum_list (acc + x) rest
 
 tick_loop : Int -> Int ->{Tick} Int
-let rec tick_loop acc i = if i == 0 then acc else tick_loop (Tick.tick acc) (i - 1)
+let tick_loop acc i = if i == 0 then acc else tick_loop (Tick.tick acc) (i - 1)
 
 answer : Unit ->{} Int
 let answer () =

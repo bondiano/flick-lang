@@ -1,6 +1,7 @@
 //! What the server knows of a file: the analysis of its project, or of the
 //! built-in module it is, over the documents open in the editor.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -44,7 +45,7 @@ pub(super) static BUILTIN_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     temp.canonicalize().unwrap_or(temp).join("flick-lsp")
 });
 
-pub(super) fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     path.canonicalize()
         .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
             (Some(parent), Some(name)) => canonical(parent).join(name),
@@ -55,6 +56,20 @@ pub(super) fn canonical(path: &Path) -> PathBuf {
 /// Files read from the open buffers first.
 pub(crate) struct Overlay<'a> {
     docs: HashMap<PathBuf, (&'a Path, &'a str)>,
+    /// The canonical paths of the files a run read, which it then displays.
+    canonical: RefCell<HashMap<PathBuf, PathBuf>>,
+}
+
+impl Overlay<'_> {
+    /// The open buffer of the file at `path`, however the path is written.
+    fn doc(&self, path: &Path) -> Option<&(&Path, &str)> {
+        self.docs.get(path).or_else(|| {
+            let mut known = self.canonical.borrow_mut();
+            let path = known.entry(path.to_owned());
+            self.docs
+                .get(path.or_insert_with_key(|path| canonical(path)))
+        })
+    }
 }
 
 pub(crate) fn overlay(docs: &HashMap<PathBuf, String>) -> Overlay<'_> {
@@ -63,25 +78,20 @@ pub(crate) fn overlay(docs: &HashMap<PathBuf, String>) -> Overlay<'_> {
             .iter()
             .map(|(path, text)| (canonical(path), (path.as_path(), text.as_str())))
             .collect(),
+        canonical: RefCell::default(),
     }
 }
 
 impl Host for Overlay<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        match self
-            .docs
-            .get(path)
-            .or_else(|| self.docs.get(&canonical(path)))
-        {
+        match self.doc(path) {
             Some((_, text)) => Ok(text.as_bytes().to_vec()),
             None => fs::read(path),
         }
     }
 
     fn display(&self, path: &Path) -> String {
-        self.docs
-            .get(path)
-            .or_else(|| self.docs.get(&canonical(path)))
+        self.doc(path)
             .map_or(path, |(original, _)| *original)
             .display()
             .to_string()
@@ -196,12 +206,12 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// Enters the world of the implicit packages this was analyzed in.
-    pub(super) fn enter(&self) {
+    pub(crate) fn enter(&self) {
         world::enter_world(self.world);
     }
 
     /// An analyzed module (including aliases) or another source, such as a manifest.
-    pub(super) fn reads(&self, path: &Path) -> bool {
+    pub fn reads(&self, path: &Path) -> bool {
         self.sources
             .files()
             .any(|source| Path::new(&source.path) == path)
@@ -271,20 +281,10 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     }
     let world = world::current_world();
     let context = Context::of(docs, path);
-    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut roots = found.as_ref().map_or_else(Vec::new, sources::project_files);
     let directories = found
         .as_ref()
         .map(|p| [p.source_root(), p.test_root(), p.proof_root()]);
-    let skip = sources::skip_dirs(found.as_ref());
-    if let Some(directories) = &directories {
-        for root in directories {
-            let mut files = Vec::new();
-            if root.is_dir() {
-                sources::source_files_skipping(&root.to_string_lossy(), &skip, &mut files);
-            }
-            roots.extend(files.into_iter().map(PathBuf::from));
-        }
-    }
     roots.extend(
         docs.keys()
             .filter(|p| p.extension().is_some_and(|e| e == "fl"))
@@ -312,6 +312,9 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     roots.retain(|root| seen.insert(canonical(root)));
     let cache = caches.entry(context.clone()).or_default();
     let mut analysis = project::analyze_with(&host, &mut sources, found.as_ref(), &roots, cache);
+    for module in &analysis.modules {
+        module.add_recursion_fixes(&sources, &mut analysis.diagnostics);
+    }
     analysis.diagnostics.extend(unread);
     analysis.diagnostics.extend(unfit);
     #[cfg(feature = "wasm-backends")]
@@ -563,11 +566,12 @@ pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
                 package: None,
                 tree: parsed.tree.into(),
                 typing: typing.into(),
-                interface,
+                interface: interface.into(),
                 editing: Vec::new(),
                 expansion: None,
                 implicit: Vec::new(),
                 packages: None,
+                ids: resolve::Ids::default(),
             }],
             compilation: Compilation::default(),
             diagnostics,

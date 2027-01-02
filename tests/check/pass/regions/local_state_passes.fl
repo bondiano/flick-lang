@@ -15,7 +15,7 @@ let add c n = if c.value + n > 10 then Fail.fail (Full n) else c.value = c.value
 
 // takes no runtime step of its own: it passes `r` through
 each : (a ->{r; e} Unit)^c -> List a ->{r; e} Unit
-let rec each f xs =
+let each f xs =
   match xs with
   | [] -> ()
   | [x, ...rest] ->

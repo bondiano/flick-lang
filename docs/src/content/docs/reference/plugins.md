@@ -178,10 +178,11 @@ and with the span of the block it stands for:
 | declaration | `let`, signature, `type alias`, `type` with constructors and `deriving` (maybe `unboxed`), `type error` with constructor fields and `deriving`, `service` / `effect` with operations (`tail` / `abort` / `control`), `class` with optional context and functional dependencies, `instance` with members, a group of several or none, documentation of one, a function with the value that reads a constant given to it, hole |
 
 The compiler checks the arena before it uses it: names must lex as names,
-numbers be finite, holes lie in the body and not overlap, an expression or a
-declaration be used once (a type may stand in several places, as in a
-signature and an annotation, and a pattern too, as the props of a component
-its setup and its render bind), and its size and depth are bounded. A block
+numbers be finite, holes lie in the body and not overlap (except that a
+pattern hole may be one word of an expression hole, which it binds there), an
+expression or a declaration be used once (a type may stand in several places,
+as in a signature and an annotation, and a pattern too, as the props of a
+component its setup and its render bind), and its size and depth are bounded. A block
 is only the body of a `fun` or a `let`; its statements are `let`s,
 signatures, holes of them or expressions, and a hole of a declaration there is
 a `let` or a signature of the user's. A body with a module open names the
@@ -192,9 +193,7 @@ sight. With the type of a child, a call in that body gives a last parameter
 that is a list of the type element by element: each argument from that
 parameter on is one, none is the empty list, one argument that is a list is
 the list itself, and a list literal is refused (`FLICK-T073`). With a
-function to apply values through, a value in that body whose type is that of
-the function's first parameter is applied through it: `badge props` is
-`Ui.component badge props` inside `ui`. With a function of a list of the
+function to apply values through, matching values are passed to it. With a function of a list of the
 child, a body of lines with more than one expression line is that function
 applied to the list of them, after the statements, and a statement after
 the first of them is refused (`FLICK-T085`): a `ui` of the lines `a` and
@@ -237,10 +236,10 @@ is told of those is below.
 
 ```toml
 [package]
-name = "ui"
+name = "limit"
 version = "1.0.0"
-plugin = "ui.wasm"
-watch = ["Ui.Event.queue", "*.parse"]
+plugin = "limit.wasm"
+watch = ["Limit.positive", "*.parse"]
 ```
 
 `check-calls` then gets every place of a checked module that applies one of
@@ -262,22 +261,15 @@ top-level value it stands in (none for a function), the span of that
 declaration, whether its scheme takes a dictionary, whether the reference is
 inside a function, and the count of arguments it is applied to. An applied
 name is so two places: the application, with its arguments, and the name,
-with its `binding`. The UI plugin reads these facts of the serializable
-atoms for `FLICK-U003`; they do not change type inference.
+with its `binding`. These facts do not change type inference.
 
 A watched service that the signature of a top-level function names is a place
 too: at the function's name, with no arguments and with `binding` saying
 which function it is and, in `gives`, the type it gives when all its arrows
-are applied. The UI plugin warns (`FLICK-U007`) where a function reads atoms
-to give a `Ui`.
-
-A handler made of a `fun` inside the render of a `Ui.view` is found the same
-way: the calls of `Ui.view` and of the constructors of `Ui.Event` are watched,
-and the plugin warns (`FLICK-U002`) where a constructor given a `fun` stands
-inside the first argument of a view the module itself writes.
+are applied.
 
 A plugin may also watch a tag, the attribute that marks values of a kind, as
-`@maker` marks what makes an atom, an action or a view. Each place inside a
+`@maker` might mark a resource factory. Each place inside a
 function that names a value the tag reaches, itself or through the functions
 it calls, is then a place with `tagged`: the tag, the name as written, the
 marked value it ends at, and in `inside` the functions around the place from
@@ -285,10 +277,7 @@ the nearest outwards, each with the services of its arrow and whether its
 row is open. The task of a handler runs later, so the functions around a
 `task` are not around what is inside it. A function that needs a service
 marked `@owner` reaches nothing to those that name it: what is made under
-such a service belongs to its handler, as what a component's setup makes
-belongs to the instance (`Setup` is marked so). The UI plugin refuses
-(`FLICK-U006`) a maker named in a render, a function whose services are
-`Atom.Read` alone.
+such a service belongs to its handler.
 
 A watched service is also a place where the function expected names it and
 the code given there asks for more: a service or an error its row does not
@@ -296,9 +285,7 @@ allow. The place carries `lacking`: the function expected, what is not
 allowed as the compiler words it, the services as shown and by qualified
 name, and the errors. The compiler refuses such code itself (`FLICK-E002`);
 an error the plugin gives at the span of the place stands for the
-compiler's, so the plugin can say where the code belongs. The UI plugin
-does so for a render that does more than read atoms (`FLICK-U004`) and for
-the setup of a component.
+compiler's, so the plugin can say where the code belongs.
 
 The tag `@cell` marks a type whose values hold one value each. Where a
 value that is no function would hold such a type at every type its
@@ -306,7 +293,7 @@ variables stand for, the compiler refuses it (`FLICK-T072`) and the place is
 one with `tagged`: the tag, in `named` the value's type as shown, in
 `reaches` the marked type, and nothing in `inside`; `binding` names the
 value, if it has a name. An error the plugin gives there stands for the
-compiler's, as above: the UI plugin says it of an atom (`FLICK-U005`).
+compiler's.
 
 ```rust
 fn check_calls(&self, calls: &[CallSite], state: &[u8]) -> Vec<Diagnostic> {
@@ -322,9 +309,7 @@ The plugin is asked once per module, with the calls of the names its
 package watches and the state its `collect` made; a module with no such
 call does not reach it, and a package without `watch` is asked nothing.
 `check-calls` only adds errors: the call itself the compiler has checked
-already. The checks of `std` work so, and keep the compiler's own codes: a
-policy bound that is not a positive integer is `FLICK-U001`, and a constant
-that fails the check of its refined type is `FLICK-D006`.
+already. For example, `std` reports `FLICK-D006` for a constant that fails the check of its refined type.
 
 ## Target facts projections
 
@@ -610,15 +595,63 @@ it, in `flick build`, `run` and `test`, never in `flick check` or the editor.
 Its `transform` gives the program the build compiles instead. The compiler
 checks it for form and type consistency (`0.28.0`): the version of the IR,
 every module of the build and no other, the lang items as it got them, every
-local bound where it is used, every global of a module there is, every span of
-a file the build read, well-formed IR types and type argument counts, and
+local bound where it is used and with a name of letters, digits, `_` and `$`, every
+global of a module there is, every span of a file the build read, well-formed IR types and type argument counts, and
 agreement between layout type annotations and the terms they describe
 (constructor operands, binders, calls and results; erased nodes without
 annotations stay valid); anything else is `FLICK-P047`, naming the plugin. A build it rewrote says so with the note
 `FLICK-P048`: what the program does is then the plugin's to answer for,
-outside Flick's checks and its model of the language, and the build is not
-cached. Each version of the IR is a breaking change for such a plugin until
+outside Flick's checks and its model of the language. Each version of the IR is a breaking change for such a plugin until
 the IR is stable.
+
+### Evidence for a rewrite
+
+Such a plugin may also send evidence that each part it changed gives the same
+value as before. Flick checks the evidence, and takes the program only if all of it
+holds. The note `FLICK-P048` then names the functions, and says whether an earlier
+plugin rewrote the program without evidence. If a part has no evidence that holds,
+or if the program differs in a part that the plugin did not name, the build warns
+with `FLICK-P047` and goes on with the program it had. The same happens when a new
+part calls the function that it stands in, directly or through other functions: the
+new program might never end. A new part also has to be written as the compiler writes
+one: for example, it binds each name once, calls only what other modules export, and
+has a type on each expression that agrees with those around it. Some forms are not
+taken in a new part at all, such as a loop, a variable or a handler of operations.
+
+The plugin cannot choose what counts as evidence: it sends a proof, the steps of a
+computation with numbers, the states of a [machine](../machine/) whose step it
+replaced, or asks Flick to try every case. The bytes are described in
+[rewrites.md](https://github.com/bondiano/flick-lang/blob/main/docs/formal/rewrites.md#9-what-a-plugin-gives-back).
+
+### A result in a file
+
+A plugin that searches for better code may take long, or ask something that is not
+there on every machine. A project can keep what it found:
+
+```toml
+[plugins.meta]
+frozen = "optimized/meta.run"   # from the project's root
+```
+
+`flick build --freeze` runs the plugin, and writes the file if the evidence holds.
+Commit it. From then on `flick build`, `run` and `test` take the result from the
+file and do not run the plugin. They check all of the evidence again, so nobody has
+to trust the file.
+
+The file is for one program and for the plugin that made it. After any edit of the
+project's code, with another version of Flick or with another version of the plugin,
+it is old: the build warns with `FLICK-P047`, does not run the
+plugin, and compiles the program as you wrote it. It does the same when there is no
+file, or when it is damaged. With `frozen-required = true` the build stops instead,
+which suits a release build.
+
+`--freeze` also writes that the plugin found nothing to replace. Nobody can check such
+a file, so a build that uses it says so in a note, `FLICK-P048`, with the reason that
+the file gives. It also passes with `frozen-required = true`. So look at a change of
+this file as you look at a change of a lock file: it cannot make the program wrong, but
+it can keep it slow.
+
+A project's tests are not a part of that program, so `flick test` uses the same file.
 
 ## Rewriting what a build writes
 
@@ -931,8 +964,11 @@ A plugin warns only from `check` or beside a refusal: `expand` gives code or
 errors, not code and warnings. A
 built-in module the file hides by an alias, as `import Other as List`, is
 hidden from generated code too. `collect` sees the modules the run loads, so `flick check one.fl` gives it
-fewer blocks than a whole build. A package whose modules have plugin blocks
-is checked again in each build.
+fewer blocks than a whole build. A package is checked again in each build when
+a plugin keeps a state of its blocks or publishes names from it, or when a
+plugin loads some of its files: other blocks may ask about them. Any other
+package with plugin blocks is checked once, until its sources or the component
+of a plugin change.
 
 ### Source checks and refined predicates
 

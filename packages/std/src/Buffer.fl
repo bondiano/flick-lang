@@ -8,6 +8,7 @@ module Buffer exposing (
   Twice,
   Fin,
   Buffer,
+  RangeError(..),
   zero,
   one,
   next,
@@ -23,8 +24,8 @@ module Buffer exposing (
   offset,
   length,
   slice,
+  at,
   get,
-  get_proven,
   read,
   to_list,
 )
@@ -49,6 +50,17 @@ opaque unboxed type Fin (n : Nat) = Fin Int
 /// Only the initialized prefix has elements in the backing list.
 opaque type Buffer m (n : Nat) a =
   | Buffer { capacity : Int; items : List a; offset : Int; length : Int }
+
+/// Why the range of `count` elements from `start` was refused: a number below
+/// zero, an end past the `length` there is, a write that would skip elements
+/// after the first `length`, which are the initialized ones, or a copy between
+/// two ranges with `shared` elements in both.
+type RangeError =
+  | NegativeRange { start : Int; count : Int }
+  | RangeOutOfBounds { start : Int; count : Int; length : Int }
+  | RangeLeavesGap { start : Int; length : Int }
+  | RangesOverlap { shared : Int }
+  deriving Eq, Show
 
 /// The capacity zero.
 zero : Size 0
@@ -151,43 +163,48 @@ let length b =
 
 /// A subview starting at `start` within this view, with `count` elements.
 /// Check the remaining length before computing the new offset.
-slice : Int -> Int -> Buffer m n a -> Option (Buffer m n a)
+slice : Int -> Int -> Buffer m n a -> Result RangeError (Buffer m n a)
 let slice start count b =
   match b with
   | Buffer view ->
-    if start >= 0 && start <= view.length && count >= 0 && count <= view.length - start then
-      Some (Buffer { ...view; offset = view.offset + start; length = count })
+    if start < 0 || count < 0 then
+      Err (NegativeRange { start; count })
+    else if start > view.length || count > view.length - start then
+      Err (RangeOutOfBounds { start; count; length = view.length })
     else
-      None
+      Ok (Buffer { ...view; offset = view.offset + start; length = count })
 
 // Both callers establish the lower bound. Only the accessible length
 // remains to be checked before computing an absolute index.
-at : Int -> Buffer m n a -> Option a
-let at i b =
+slot_at : Int -> Buffer m n a -> Option a
+let slot_at i b =
   match b with
-  | Buffer view -> if i < view.length then List.get (view.offset + i) view.items else None
+  | Buffer view -> if i < view.length then List.at (view.offset + i) view.items else None
 
 /// Read by a run-time index relative to the beginning of the view.
-get : Int -> Buffer m n a -> Option a
-let get i b = if i < 0 then None else at i b
+at : Int -> Buffer m n a -> Option a
+let at i b = if i < 0 then None else slot_at i b
 
 @lang buffer_get_proven
 /// The element at `index`, where the code around the call proves that `index`
 /// is within the visible part of the view: `if i >= 0 && i < Buffer.length b then …`. Any other
-/// call is `FLICK-T142`; `get` answers for an index that is not proven.
-get_proven : Int -> Buffer m n a -> a
-let get_proven index b =
-  match get index b with
+/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+get : Int -> Buffer m n a -> a
+let get index b =
+  match at index b with
   | Some x -> x
   | None -> Proven.out_of_reach ()
 
 /// Read by a bounded index. A capacity proof does not authorize reading
 /// outside the visible initialized range.
 read : Fin n -> Buffer m n a -> Option a
-let read i b = at (index i) b
+let read i b = slot_at (index i) b
 
 /// The accessible elements, in order.
 to_list : Buffer m n a -> List a
 let to_list b =
   match b with
   | Buffer view -> List.slice view.offset (view.offset + view.length) view.items
+
+instance Index (Buffer m n a) Int none a =
+  let index_get b i = at i b

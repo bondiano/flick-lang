@@ -24,7 +24,7 @@ impl<'d> Gen<'_, 'd> {
         la: &[Expr],
         lb: &[Expr],
     ) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         if la.len() != lb.len() {

@@ -11,6 +11,34 @@ use crate::types::{
     AxisTagModel, BackendTagModel, ForeignBackendSpec, HostTagModel, NativeOverrideEnv,
 };
 
+const NATIVE_PLATFORMS: &[&str] = &[
+    "linux-x86_64",
+    "linux-aarch64",
+    "wasm32",
+    "wasm32-node",
+    "wasm32-browser",
+    "wasm32-wasi",
+    "wasm32-component",
+];
+
+fn native_backend_tags() -> BackendTags {
+    BackendTags {
+        id: "flick/native".into(),
+        short: "native".into(),
+        tags: vec!["native".into()],
+        axes: Vec::new(),
+        environments: NATIVE_PLATFORMS
+            .iter()
+            .map(|&platform| ("native".into(), platform.into()))
+            .collect(),
+        handled_services: Vec::new(),
+        foreign_adapters: Vec::new(),
+        type_form_attributes: Vec::new(),
+        #[cfg(not(slim))]
+        value_abi: None,
+    }
+}
+
 /// Built-in metadata for the official JS, Go, Wasm, and VM targets.
 /// `flick/js` and `flick/go` must stay in sync with `backends/js/src/component.rs`
 /// and `backends/go/src/component.rs`.
@@ -50,7 +78,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             )],
             foreign_adapters: js.adapters,
             type_form_attributes: js.type_form_attributes,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: js.value_abi,
         },
         BackendTags {
@@ -71,7 +99,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             )],
             foreign_adapters: go.adapters,
             type_form_attributes: go.type_form_attributes,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: go.value_abi,
         },
         BackendTags {
@@ -85,9 +113,10 @@ pub fn official_backends() -> Vec<BackendTags> {
             handled_services: Vec::new(),
             foreign_adapters: Vec::new(),
             type_form_attributes: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: None,
         },
+        native_backend_tags(),
         BackendTags {
             id: "flick/vm".into(),
             short: "vm".into(),
@@ -97,7 +126,7 @@ pub fn official_backends() -> Vec<BackendTags> {
             handled_services: Vec::new(),
             foreign_adapters: vm.adapters,
             type_form_attributes: vm.type_form_attributes,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: vm.value_abi,
         },
     ]
@@ -113,7 +142,7 @@ pub(super) fn select_foreign_backend(
     {
         return (found.foreign_spec(), true);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if let Some(env) = target_override.and_then(|o| o.environment.as_ref())
         && let Some(found) = backends
             .iter()
@@ -131,7 +160,7 @@ pub(super) fn select_foreign_backend(
                     backend_id: pkg.id.clone(),
                     adapters: Vec::new(),
                     type_form_attributes: Vec::new(),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     value_abi: None,
                 },
                 false,

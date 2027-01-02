@@ -1,12 +1,17 @@
-// A render that makes an atom without `Setup` is `FLICK-U004` alone: the
-// region of the atom, never known, is no region its view keeps live.
 module App.RenderSetup exposing (..)
 
-import Atom
-import Ui exposing (plugin ui, plugin component)
+import Ui.Node as N
 
-component again (n : Float) = ui {
-  let made = Atom.local n
-  text (show (Atom.value made))
+type File (s : Region)
+
+service Files =
+  open : forall s. String ->{Scope s} File s
+  read : forall s. File s ->{} String
+
+keep : Unit ->{Files} (Unit ->{Files} N.Node Unit)
+let keep () = scope s {
+  let file = Files.open "notes"
+  fun () -> N.text (Files.read file)
 }
-//~ ui/U004 @9:14-9:26 service `Setup _` is not allowed here
+
+//~ FLICK-G002 @14:21-14:36 this uses region `s`

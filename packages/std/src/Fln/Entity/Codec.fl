@@ -82,7 +82,7 @@ collect_components :
   List Fln.SpannedValue ->
   ComponentBag ->
   Result Fln.DecodeError ComponentBag
-let rec collect_components config idx rem bag =
+let collect_components config idx rem bag =
   match rem with
   | [] -> Ok bag
   | [item, ...rest] ->
@@ -147,7 +147,7 @@ let merge_record_extras extras val =
     match val with
     | Fln.Record fields ->
       add_extras : List (String, Fln.Value) -> List (String, Fln.Value) -> List (String, Fln.Value)
-      let rec add_extras rem acc =
+      let add_extras rem acc =
         match rem with
         | [] -> acc
         | [(k, v), ...rest] ->
@@ -207,7 +207,7 @@ let entity_known_fields = ["id", "name", "tags", "components", "children"]
 /// and children.
 decode_entity_spanned :
   SceneOptions -> Int -> Registry -> Fln.SpannedValue -> Result Fln.DecodeError Entity
-let rec decode_entity_spanned opts doc_ver registry node =
+let decode_entity_spanned opts doc_ver registry node =
   match node with
   | Fln.SpannedRecord rec_span fields ->
     let id_res =
@@ -256,7 +256,7 @@ let rec decode_entity_spanned opts doc_ver registry node =
                     List Fln.SpannedValue ->
                     List Entity ->
                     Result Fln.DecodeError (List Entity)
-                  let rec go idx rem acc =
+                  let go idx rem acc =
                     match rem with
                     | [] -> Ok (List.reverse acc)
                     | [h, ...t] ->
@@ -307,7 +307,7 @@ let decode_entity registry text = decode_entity_with default_scene_options 1 reg
 
 /// Encodes an `Entity` into a canonical `Fln.Value` record with sorted fields and components.
 encode_entity_value : Entity -> Result SchemaError Fln.Value
-let rec encode_entity_value (Entity e) =
+let encode_entity_value (Entity e) =
   match encode_bag_value e.components with
   | Err err -> Err err
   | Ok comps_val ->
@@ -407,7 +407,7 @@ let decode_scene_spanned opts registry node =
           match e_node with
           | Fln.SpannedList _ items ->
             go : Int -> List Fln.SpannedValue -> List Entity -> Result Fln.DecodeError (List Entity)
-            let rec go idx rem acc =
+            let go idx rem acc =
               match rem with
               | [] -> Ok (List.reverse acc)
               | [h, ...t] ->

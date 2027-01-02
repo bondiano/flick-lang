@@ -48,7 +48,7 @@ import Bytes
 import List
 
 sum_down : Int -> Int -> Int
-let rec sum_down i acc = if i == 0 then acc else sum_down (i - 1) (acc + i % 7)
+let sum_down i acc = if i == 0 then acc else sum_down (i - 1) (acc + i % 7)
 
 tail_calls : Int -> Int
 let tail_calls n = sum_down n 0
@@ -57,7 +57,7 @@ step : Int -> Int -> Int
 let step x y = if x > y then x - y else y - x + 1
 
 with_call : Int -> Int -> Int
-let rec with_call i acc = if i == 0 then acc else with_call (i - 1) (step (acc % 1000) i + step i 5)
+let with_call i acc = if i == 0 then acc else with_call (i - 1) (step (acc % 1000) i + step i 5)
 
 calls : Int -> Int
 let calls n = with_call n 0
@@ -66,7 +66,7 @@ pair_of : Int -> Int -> (Int, Int)
 let pair_of a b = (a + 1, b - 1)
 
 with_pair : Int -> Int -> Int
-let rec with_pair i acc =
+let with_pair i acc =
   if i == 0 then
     acc
   else
@@ -77,11 +77,11 @@ short_lived_pairs : Int -> Int
 let short_lived_pairs n = with_pair n 0
 
 high : Bytes.Bytes -> Int -> Int -> Int -> Int
-let rec high bytes n i total =
+let high bytes n i total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    high bytes (n - 1) (i + 1) (if Bytes.get_proven i bytes >= 128 then total + 1 else total)
+    high bytes (n - 1) (i + 1) (if Bytes.get i bytes >= 128 then total + 1 else total)
   else
     high bytes n 0 total
 
@@ -95,7 +95,7 @@ four : Size 4
 let four = Buffer.double (Buffer.double Buffer.one)
 
 rounds : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Int
-let rec rounds b n =
+let rounds b n =
   if n == 0 then
     0
   else if LocalBuffer.set b (n % 4) n && not (LocalBuffer.set b 9 n) then
@@ -151,7 +151,7 @@ let next mode tick =
 
 @no_alloc
 drive : Mode -> Mode -> Int -> Int -> Int
-let rec drive a b n total =
+let drive a b n total =
   if n == 0 then total else drive b a (n - 1) ((total + next a n) % limit)
 
 modes : Int -> Int
@@ -166,7 +166,7 @@ let shade colour n =
 
 @no_alloc
 paint : Colour -> Int -> Int -> Int
-let rec paint colour n total =
+let paint colour n total =
   if n == 0 then
     total
   else
@@ -178,7 +178,7 @@ let colours n = paint Blue n 0
 
 @no_alloc
 smooth : Reading -> Int -> Float -> Float
-let rec smooth reading n level =
+let smooth reading n level =
   if n == 0 || level == reading.level && reading.name == "none" then
     level
   else
@@ -193,11 +193,11 @@ let levels n =
 
 @no_alloc
 checksum : Bytes.Bytes -> Int -> Int -> UInt8 -> UInt8
-let rec checksum bytes i n total =
+let checksum bytes i n total =
   if n == 0 then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    checksum bytes (i + 1) (n - 1) (total + UInt8.wrapping_from_int (Bytes.get_proven i bytes))
+    checksum bytes (i + 1) (n - 1) (total + UInt8.wrapping_from_int (Bytes.get i bytes))
   else
     checksum bytes 0 n (total - 1u8)
 
@@ -212,7 +212,7 @@ let four = Buffer.double (Buffer.double Buffer.one)
 
 @no_alloc
 fill : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Int
-let rec fill b n =
+let fill b n =
   if n == 0 then
     0
   else if LocalBuffer.set b (n % 4) n && not (LocalBuffer.set b 9 n) then
@@ -235,7 +235,7 @@ let order a b big wide =
 
 @no_alloc
 sorted : (String, String) -> BigInt -> Int64 -> Int -> Int -> Int
-let rec sorted (a, b) big wide n total =
+let sorted (a, b) big wide n total =
   if n == 0 then
     total
   else
@@ -243,7 +243,7 @@ let rec sorted (a, b) big wide n total =
 
 @no_alloc
 sorted_next : String -> String -> BigInt -> Int64 -> Int -> Int -> Int
-let rec sorted_next a b big wide n total =
+let sorted_next a b big wide n total =
   if n == 0 then total else sorted_next b a big wide (n - 1) ((total + order a b big wide) % limit)
 
 @no_alloc
@@ -268,7 +268,7 @@ let real wide x y =
 
 @no_alloc
 measure : Int64 -> Int -> Int -> Int
-let rec measure wide n total =
+let measure wide n total =
   if n == 0 then
     total
   else
@@ -282,7 +282,7 @@ type Side = Left | Right
 
 @no_alloc
 nth : List Int -> Int -> Int
-let nth xs i = if i >= 0 && i < List.length xs then List.get_proven i xs else 0
+let nth xs i = if i >= 0 && i < List.length xs then List.get i xs else 0
 
 @no_alloc
 weigh : (Int, Int) -> Side -> Int
@@ -293,11 +293,11 @@ let weigh pair side =
 
 @no_alloc
 visit : List Int -> List (Int, Int) -> Int -> Int -> Int
-let rec visit xs pairs n total =
+let visit xs pairs n total =
   if n == 0 then
     total
   else
-    match List.get (n % 4) pairs with
+    match List.at (n % 4) pairs with
     | None -> visit xs pairs (n - 1) total
     | Some pair ->
       let side = if n % 3 == 0 then Left else Right
@@ -305,6 +305,27 @@ let rec visit xs pairs n total =
 
 places : Int -> Int
 let places n = visit [n, 2, 3, 5, 8, 13, 21] [(0, n), (n, 2), (3, n)] n 0
+
+wide : Size 256
+let wide = Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double (Buffer.double four)))))
+
+@no_alloc
+move : List (Int, Int) -> LocalBuffer.Mutable s Buffer.Managed 256 (Int, Int) -> Int ->{mut s} Int
+let rec move pairs b n =
+  if n == 0 then
+    0
+  else
+    match List.at (n % 256) pairs with
+    | None -> n
+    | Some pair -> if LocalBuffer.set b (n % 256) pair then move pairs b (n - 1) else n
+
+// the buffer keeps every pair it gets from the list
+moves : Int -> Int
+let moves n = mut {
+  match LocalBuffer.make wide 256 (0, 0) with
+  | None -> -1
+  | Some buffer -> move (List.initialize 256 (_, n)) buffer n
+}
 
 type error Low = Low Int
 
@@ -321,29 +342,29 @@ texts : Int -> Int
 let texts n = sorted ("ключ", "key") 0xAB54_A98C_EB1F_0AD2n 5i64 n 0
 "#;
 
-/// Runs each entry with each of the `rounds` and gives what it returned and
-/// how often it asked the system for memory: in the interpreter, or optimized,
-/// under limits and with native code next to it.
+/// Runs each entry with each number of rounds and its fuel, and gives how it
+/// ended, how often it asked the system for memory and how many objects it made:
+/// in the interpreter, or optimized, under limits and with native code next to it.
 fn allocations<const N: usize>(
     (module, text): (&str, &str),
     entries: &[&str],
     native: bool,
-    rounds: [i32; N],
-) -> Vec<[(Value, usize); N]> {
+    runs: [(i32, u64); N],
+) -> Vec<[(ProgramOutcome, usize, usize); N]> {
     let entries: Vec<_> = (entries.iter())
         .map(|entry| Name::new(module, entry))
         .collect();
     let compilation = support::compiled(module, text);
     let program = support::lowered(&compilation, &entries, native).expect("lowered");
     let limits = SandboxConfig::unrestricted()
-        .with_fuel(FUEL)
         .with_heap_bytes(1 << 24)
         .with_wall_time_ms(60_000)
         .with_max_stack_depth(1000);
     let measure = |entry: &Name| {
         let bytecode = prepare(&program, entry).expect("prepared");
         let compiled = compile_prepared(bytecode).expect("compiled");
-        rounds.map(|rounds| {
+        runs.map(|(rounds, fuel)| {
+            let limits = limits.clone().with_fuel(fuel);
             let mut heap = Heap::new();
             let (arguments, mode) = (vec![Value::Int(rounds)], HostMode::Deterministic);
             let before = ALLOCATIONS.with(Cell::get);
@@ -362,13 +383,12 @@ fn allocations<const N: usize>(
                     None,
                 )
             } else {
-                execute_prepared_outcome(&mut heap, &compiled.bytecode, arguments, FUEL, mode)
+                execute_prepared_outcome(&mut heap, &compiled.bytecode, arguments, fuel, mode)
             };
             let allocations = ALLOCATIONS.with(Cell::get) - before;
-            let ProgramOutcome::Returned(value) = run.outcome else {
-                panic!("{entry:?}: {:?}", run.outcome);
-            };
-            (value, allocations)
+            let objects = heap.stats().allocations;
+            heap.finish().expect("everything is given back");
+            (run.outcome, allocations, objects)
         })
     };
     entries.iter().map(measure).collect()
@@ -383,19 +403,35 @@ fn a_longer_loop_asks_the_system_for_no_more_memory() {
         "bytes_read",
         "buffer_writes",
     ];
-    let runs = allocations(("Rounds", ROUNDS), &entries, false, [300, 3000]);
+    let runs = [300, 3000].map(|rounds| (rounds, FUEL));
+    let runs = allocations(("Rounds", ROUNDS), &entries, false, runs);
     for (entry, [short, long]) in entries.iter().zip(runs) {
+        assert!(
+            returned(&short.0) && returned(&long.0),
+            "{entry}: {:?}",
+            long.0
+        );
         assert_eq!(short.1, long.1, "{entry}");
     }
+}
+
+fn returned(outcome: &ProgramOutcome) -> bool {
+    matches!(outcome, ProgramOutcome::Returned(_))
 }
 
 fn confirmed_loops_take_only_their_stack(native: bool) {
     let entries = [
         "modes", "colours", "levels", "sums", "writes", "texts", "guards", "numbers", "places",
+        "moves",
     ];
-    let runs = allocations(("Confirmed", CONFIRMED), &entries, native, [1, 2, 3000]);
+    let runs = [1, 2, 3000].map(|rounds| (rounds, FUEL));
+    let runs = allocations(("Confirmed", CONFIRMED), &entries, native, runs);
     for (entry, [one, two, many]) in entries.iter().zip(runs) {
+        for outcome in [&one.0, &two.0, &many.0] {
+            assert!(returned(outcome), "{entry}: {outcome:?}");
+        }
         assert_eq!((one.1, one.1), (two.1, many.1), "{entry}: {:?}", many.0);
+        assert_eq!((one.2, one.2), (two.2, many.2), "{entry}: objects");
     }
 }
 
@@ -407,4 +443,26 @@ fn a_confirmed_loop_takes_its_stack_on_entry_and_nothing_after() {
 #[test]
 fn a_confirmed_loop_takes_nothing_under_limits_and_beside_native_code() {
     confirmed_loops_take_only_their_stack(true);
+}
+
+/// The host stops the loop, early or late: the cleanup asks for as much, and
+/// nothing stays.
+#[test]
+fn a_confirmed_loop_that_is_stopped_takes_no_more_the_longer_it_ran() {
+    let entries = ["sums", "writes", "moves"];
+    for native in [false, true] {
+        let runs = [20_000, 200_000].map(|fuel| (1_000_000, fuel));
+        let runs = allocations(("Confirmed", CONFIRMED), &entries, native, runs);
+        for (entry, [early, late]) in entries.iter().zip(runs) {
+            for outcome in [&early.0, &late.0] {
+                let stopped = matches!(outcome, ProgramOutcome::Fault(_));
+                assert!(stopped, "{entry}, native {native}: {outcome:?}");
+            }
+            assert_eq!(
+                (early.1, early.2),
+                (late.1, late.2),
+                "{entry}, native {native}"
+            );
+        }
+    }
 }

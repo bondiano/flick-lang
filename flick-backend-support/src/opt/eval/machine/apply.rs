@@ -63,7 +63,8 @@ impl<'a> Machine<'a, '_> {
                     params,
                     body,
                     rec_group,
-                    export_safe,
+                    copying,
+                    ..
                 } => {
                     if !dict_params.is_empty() {
                         return Err(StopReason::UnsafeContext);
@@ -83,9 +84,9 @@ impl<'a> Machine<'a, '_> {
                         call_env = call_env.with(name, val);
                     }
                     if !rest.is_empty() {
-                        return self.make_closure(call_env, &[], rest, body, *export_safe);
+                        return self.make_closure(call_env, &[], rest, body, *copying);
                     }
-                    self.enter_call_boundary(*export_safe)?;
+                    self.enter_call_boundary(*copying)?;
                     self.record_body_enter(body);
                     Ok(Control::Eval {
                         expr: body,

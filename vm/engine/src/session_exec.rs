@@ -21,6 +21,8 @@ use crate::native::{BailoutHook, RegionBailoutHook};
 /// `native` is supplied), seeding any pre-initialized globals, cells, and
 /// lazies restored from a warm [`crate::image::VmImage`] and releasing every
 /// restored root cleanly on shutdown.
+///
+/// The caller has verified `image`; this runs it as it is.
 #[expect(
     clippy::too_many_arguments,
     reason = "standalone warm-image execution inputs"
@@ -56,13 +58,13 @@ pub fn execute_prepared_main_with_persistent(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             Vec::new(),
             effective_fuel,
             host_mode,
             program_args,
             true,
         );
-        machine.set_execution(execution);
         machine.console_sink = console_sink;
         machine.global_origin = if is_warm {
             GlobalOrigin::Warm
@@ -95,9 +97,7 @@ pub fn execute_prepared_main_with_persistent(
         (outcome, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     ExecutionReport {
         outcome,
         stdout,

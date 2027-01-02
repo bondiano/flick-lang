@@ -1,14 +1,13 @@
 //! Data aggregate, record field offset/label, dictionary, handler, and
 //! remaining expression lowering.
 
-use flick_ir::{
-    BinOp, Expr, ExprKind, Handler, IrType, Span, StorageExpr, StorageOp, StorageOwner, TypeRef,
-};
+use flick_ir::{BinOp, Expr, ExprKind, Handler, IrType, Span, StorageExpr, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::ir::{SpecArm, SpecExpr, SpecExprKind, SpecHandled, SpecHandler, SpecOpArm};
 use super::super::type_util::{contains_exists_or_module, contains_open_record};
 use super::super::types::ValueRep;
+use super::boxed_abi::{builtin_num_ty, infer_binary_ty};
 use super::{LowerCtx, LowerMode, coerce};
 
 impl LowerCtx<'_, '_> {
@@ -273,18 +272,34 @@ impl LowerCtx<'_, '_> {
         let mut spine = Vec::new();
         let mut cur = root;
         while let ExprKind::Binary(op, lhs, rhs) = &cur.kind {
-            let ty = self.subst_opt(cur.ty.as_ref());
-            let out_rep = self.rep_for_ty(ty.as_ref());
-            let (l_rep, r_rep) = if self.mode == LowerMode::Fallback {
+            let mut ty = self.subst_opt(cur.ty.as_ref());
+            let (mut l_rep, mut r_rep) = if self.mode == LowerMode::Fallback {
                 (ValueRep::Boxed, ValueRep::Boxed)
             } else {
                 let l_ty = self.subst_opt(lhs.ty.as_ref());
                 let r_ty = self.subst_opt(rhs.ty.as_ref());
                 (
-                    self.rep_for_ty(l_ty.as_ref()),
-                    self.rep_for_ty(r_ty.as_ref()),
+                    self.operand_rep(lhs, l_ty.as_ref()),
+                    self.operand_rep(rhs, r_ty.as_ref()),
                 )
             };
+            if self.mode == LowerMode::Specialized {
+                if ty.is_none() {
+                    ty = infer_binary_ty(*op, &l_rep, &r_rep);
+                }
+                if let BinOp::Arith(_, num) = *op {
+                    let num_rep = ty
+                        .clone()
+                        .map_or_else(|| ValueRep::Unboxed(builtin_num_ty(num)), ValueRep::Unboxed);
+                    if matches!(l_rep, ValueRep::Boxed) {
+                        l_rep = num_rep.clone();
+                    }
+                    if matches!(r_rep, ValueRep::Boxed) {
+                        r_rep = num_rep;
+                    }
+                }
+            }
+            let out_rep = self.rep_for_ty(ty.as_ref());
             spine.push(BinFrame {
                 op: *op,
                 lhs_span: lhs.span,
@@ -310,6 +325,17 @@ impl LowerCtx<'_, '_> {
             };
         }
         Ok(acc)
+    }
+
+    fn operand_rep(&mut self, expr: &Expr, ty: Option<&TypeRef>) -> ValueRep {
+        match &expr.kind {
+            ExprKind::Local(n) | ExprKind::Var(n) => self
+                .local_reps
+                .get(n)
+                .cloned()
+                .unwrap_or_else(|| self.rep_for_ty(ty)),
+            _ => self.rep_for_ty(ty),
+        }
     }
 
     pub(super) fn lower_handle(
@@ -378,51 +404,7 @@ impl LowerCtx<'_, '_> {
     ) -> Result<SpecExprKind, SpecializeError> {
         let mut op = storage.op.clone();
         let mut evidence = storage.evidence.clone();
-        let region = match &mut op {
-            StorageOp::RegionParam { region }
-            | StorageOp::ArrayMake {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayFromList {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayLoad {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayStore {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::ArrayToList {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::SlotLoad {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::SlotStore {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::SlotToList {
-                owner: StorageOwner::Local(region),
-            }
-            | StorageOp::Alloc {
-                owner: StorageOwner::Local(region),
-                ..
-            }
-            | StorageOp::Load {
-                owner: StorageOwner::Local(region),
-                ..
-            }
-            | StorageOp::Store {
-                owner: StorageOwner::Local(region),
-                ..
-            }
-            | StorageOp::Atomic {
-                owner: StorageOwner::Local(region),
-                ..
-            } => Some(region),
-            _ => None,
-        };
-        if let Some(region) = region
+        if let Some(region) = op.local_region_mut()
             && let Some(IrType::Var(replacement)) = self.type_subst.get(region).map(|ty| &**ty)
         {
             if let Some(contract) = &mut evidence {

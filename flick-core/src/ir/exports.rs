@@ -4,7 +4,7 @@
 
 use std::mem;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{
     Exported, Exports, InlineHint, Item, ItemKind, Module, Namespace as IrNamespace, NoAlloc,
@@ -18,7 +18,7 @@ use crate::types::{Type, Typing};
 /// its values are projections.
 pub fn exports(module: &Module, interface: &Interface) -> Exports {
     let mut out = Exports::default();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let plan = ModuleOwnershipPlan::for_module(module, &|_, _| None);
     for export in &interface.exports {
         let entity = &export.entity;
@@ -27,7 +27,7 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
                 let sync = export.scheme.as_ref().and_then(sync_stages);
                 let name = entity.name.clone();
                 let projection = projection(module, &name);
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 let ownership = {
                     let has_value = module.items.iter().any(
                         |item| matches!(&item.kind, ItemKind::Value { name: n, .. } if n == &name),
@@ -44,7 +44,7 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
                         })
                         .flatten()
                 };
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(slim)]
                 let ownership = None;
                 out.values.push(Exported {
                     name,
@@ -74,7 +74,7 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
             }
             let sync = sync_stages(scheme);
             let projection = projection(module, helper);
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             let ownership = {
                 let has_value = module.items.iter().any(
                     |item| matches!(&item.kind, ItemKind::Value { name: n, .. } if n == helper),
@@ -83,7 +83,7 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
                     .then(|| plan.summaries.get(helper).cloned())
                     .flatten()
             };
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(slim)]
             let ownership = None;
             out.values.push(Exported {
                 name: helper.clone(),
@@ -93,7 +93,7 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
             });
         }
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         out.ownership_evidence = plan.evidence;
     }
@@ -107,7 +107,7 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
 pub fn fill_exports(module: &mut Module, interface: &Interface) {
     let mut out = exports(module, interface);
     out.no_alloc = mem::take(&mut module.exports.no_alloc);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         out.host = mem::take(&mut module.exports.host);
         keep_lowered_evidence(&mut out, module);
@@ -118,7 +118,7 @@ pub fn fill_exports(module: &mut Module, interface: &Interface) {
 /// Keeps in `out` the ownership evidence the lowering of `module` recorded
 /// for its values, such as which loans are shared: [`exports`] does not
 /// derive it again.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn keep_lowered_evidence(out: &mut Exports, module: &Module) {
     for ev in &module.exports.ownership_evidence {
         let exists = module
@@ -134,7 +134,7 @@ pub fn keep_lowered_evidence(out: &mut Exports, module: &Module) {
 /// Builds the initial `Exports` table for a lowered module, keeping only
 /// `@export "name"` entries whose binding exists in `items`.
 pub(super) fn host_exports(typing: &Typing, items: &[Item]) -> Exports {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         let host = typing
             .host_exports
@@ -154,7 +154,7 @@ pub(super) fn host_exports(typing: &Typing, items: &[Item]) -> Exports {
             ..Exports::default()
         }
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     {
         Exports {
             no_alloc: no_alloc(typing, items),
@@ -189,7 +189,11 @@ fn projection(module: &Module, name: &str) -> Option<Projection> {
             inline,
             body,
             ..
-        } if n == name && dicts.is_empty() && *inline != Some(InlineHint::Never) => {
+        } if n == name
+            && dicts.is_empty()
+            && item.allows_optimization()
+            && *inline != Some(InlineHint::Never) =>
+        {
             Projection::of(type_params, body)
         }
         _ => None,
@@ -238,14 +242,14 @@ mod tests {
     #[test]
     fn a_module_lists_its_own_values_and_what_it_exports_of_others() {
         let text = "module App exposing (Enum, count, plain, doubled, scaled, wait)\n\n\
-                    import Enum exposing (Enum)\nimport Atom\n\n\
-                    count : Atom.Writable Float\nlet count = Atom.make 0\n\n\
+                    import Enum exposing (Enum)\n\n@sync reader\nservice Read =\n  value : Float -> Float\n\n\
+                    count : Float\nlet count = 0\n\n\
                     plain : Float -> Float -> Float\nlet plain a b = a + b\n\n\
-                    doubled : Unit ->{Atom.Read} Float\nlet doubled () = Atom.value count * 2\n\n\
-                    scaled : Float -> Unit ->{Atom.Read} Float\n\
-                    let scaled by () = Atom.value count * by\n\n\
+                    doubled : Unit ->{Read} Float\nlet doubled () = Read.value count * 2\n\n\
+                    scaled : Float -> Unit ->{Read} Float\n\
+                    let scaled by () = Read.value count * by\n\n\
                     wait : Float ->{Async;} Float\nlet wait n = n\n\n\
-                    hidden : Unit ->{Atom.Read} Float\nlet hidden () = Atom.value count\n";
+                    hidden : Unit ->{Read} Float\nlet hidden () = Read.value count\n";
         let exports = lower_text("App", text).expect("lowers").exports;
         let mut values = exports.values;
         sort_dyn(&mut values, &mut |a, b| a.name.cmp(&b.name));

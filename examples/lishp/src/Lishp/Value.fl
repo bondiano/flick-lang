@@ -84,12 +84,12 @@ let env_define (Env e) name value = Ref.update e.frame (HashMap.insert name valu
 
 /// Looks up `name` in the current frame only (without walking parents).
 env_get_local : Env -> String ->{State} Option Value
-let env_get_local (Env e) name = HashMap.get name (Ref.get e.frame)
+let env_get_local (Env e) name = HashMap.lookup name (Ref.get e.frame)
 
 /// Looks up `name` through the current frame and its enclosing parents.
 env_get : Env -> String ->{State} Option Value
-let rec env_get (Env e) name =
-  match HashMap.get name (Ref.get e.frame) with
+let env_get (Env e) name =
+  match HashMap.lookup name (Ref.get e.frame) with
   | Some value -> Some value
   | None ->
     match e.parent with
@@ -102,7 +102,7 @@ let env_contains env name = Option.is_some (env_get env name)
 
 /// Mutates the nearest existing binding of `name`, failing if undefined.
 env_set : Env -> String -> Value ->{State; EvalError} Unit
-let rec env_set (Env e) name value =
+let env_set (Env e) name value =
   if HashMap.has name (Ref.get e.frame) then
     Ref.update e.frame (HashMap.insert name value)
   else
@@ -207,27 +207,25 @@ let show_bool = fun
   | true -> "true"
   | false -> "false"
 
-rec {
-  show_fn : String -> Fn -> String
-  let show_fn label fn = "(\{label} (\{show_params fn}) \{show_value fn.body})"
+show_fn : String -> Fn -> String
+let show_fn label fn = "(\{label} (\{show_params fn}) \{show_value fn.body})"
 
-  /// Formats a value in readable Lishp syntax (strings include quotes).
-  show_value : Value -> String
-  let show_value = fun
-    | VNil -> "nil"
-    | VInt n -> BigInt.to_string n
-    | VFloat f -> show f
-    | VBool b -> show_bool b
-    | VString s -> quote_string s
-    | VSymbol name -> name
-    | VList [] -> "nil"
-    | VList items -> "(\{String.join " " (List.map show_value items)})"
-    | VLambda fn -> show_fn "lambda" fn
-    | VMacro fn -> show_fn "macro" fn
-    | VSpecial form -> special_name form
-    | VOp op -> op_name op
-    | VPred pred -> pred_name pred
-}
+/// Formats a value in readable Lishp syntax (strings include quotes).
+show_value : Value -> String
+let show_value = fun
+  | VNil -> "nil"
+  | VInt n -> BigInt.to_string n
+  | VFloat f -> show f
+  | VBool b -> show_bool b
+  | VString s -> quote_string s
+  | VSymbol name -> name
+  | VList [] -> "nil"
+  | VList items -> "(\{String.join " " (List.map show_value items)})"
+  | VLambda fn -> show_fn "lambda" fn
+  | VMacro fn -> show_fn "macro" fn
+  | VSpecial form -> special_name form
+  | VOp op -> op_name op
+  | VPred pred -> pred_name pred
 
 /// Text inserted by `_++_` (strings appear unquoted, other values use `show_value`).
 repr : Value -> String
@@ -237,25 +235,23 @@ let repr = fun
 
 // --- Structural equality ---
 
-rec {
-  /// Structural equality used by `_=_`.
-  eq_value : Value -> Value -> Bool
-  let eq_value = fun
-    | VNil, VNil -> true
-    | VInt x, VInt y -> x == y
-    | VFloat x, VFloat y -> x == y
-    | VBool x, VBool y -> x == y
-    | VString x, VString y -> x == y
-    | VSymbol x, VSymbol y -> x == y
-    | VList xs, VList ys -> eq_list xs ys
-    | VSpecial x, VSpecial y -> x == y
-    | VOp x, VOp y -> x == y
-    | VPred x, VPred y -> x == y
-    | _, _ -> false
+/// Structural equality used by `_=_`.
+eq_value : Value -> Value -> Bool
+let eq_value = fun
+  | VNil, VNil -> true
+  | VInt x, VInt y -> x == y
+  | VFloat x, VFloat y -> x == y
+  | VBool x, VBool y -> x == y
+  | VString x, VString y -> x == y
+  | VSymbol x, VSymbol y -> x == y
+  | VList xs, VList ys -> eq_list xs ys
+  | VSpecial x, VSpecial y -> x == y
+  | VOp x, VOp y -> x == y
+  | VPred x, VPred y -> x == y
+  | _, _ -> false
 
-  eq_list : List Value -> List Value -> Bool
-  let eq_list = fun
-    | [], [] -> true
-    | [x, ...xrest], [y, ...yrest] -> eq_value x y && eq_list xrest yrest
-    | _, _ -> false
-}
+eq_list : List Value -> List Value -> Bool
+let eq_list = fun
+  | [], [] -> true
+  | [x, ...xrest], [y, ...yrest] -> eq_value x y && eq_list xrest yrest
+  | _, _ -> false

@@ -110,7 +110,7 @@ let by_handle n = mut {
 recursive : Int -> Int
 let recursive n = mut {
   sum_to : Int ->{mut r} Int
-  let rec sum_to k =
+  let sum_to k =
     if k == 0 then
       0
     else

@@ -38,7 +38,8 @@ pub struct Region {
 pub struct Arena {
     pub owner: usize,
     pub slots: BTreeMap<usize, Term>,
-    /// The budget of an arena of `make_in`, detached with the slots.
+    /// The budget of an arena of `make_in`, detached with the slots or, if a
+    /// host operation works with it then, when the last one ends.
     pub block: Option<Block>,
 }
 
@@ -253,7 +254,9 @@ impl Machine<'_> {
             .iter()
             .map(|id| {
                 let arena = self.lambda.arenas.get_mut(id).expect("owned arena");
-                (mem::take(&mut arena.slots), arena.block.take())
+                // A host operation keeps the block until it ends.
+                let block = arena.block.take_if(|block| !block.in_flight());
+                (mem::take(&mut arena.slots), block)
             })
             .collect();
         drop(detached);

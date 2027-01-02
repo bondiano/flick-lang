@@ -86,7 +86,7 @@ fn a_warning_only_refusal_is_fatal_and_preserves_old_files() {
 
 #[test]
 #[ignore = "requires just wasm-backends"]
-fn successful_component_test_diagnostics_do_not_skip_assertions_or_enter_the_cache() {
+fn successful_component_test_diagnostics_are_repeated_and_do_not_skip_assertions() {
     for case in ["Fixture.Warning", "Fixture.Note"] {
         let root = fixture(&format!("backend_test_{case}"), case);
         fs::create_dir_all(root.join("test")).expect("tests");
@@ -102,8 +102,8 @@ fn successful_component_test_diagnostics_do_not_skip_assertions_or_enter_the_cac
             );
             assert_eq!(
                 fs::read_dir(root.join(".flick/cache")).map_or(0, Iterator::count),
-                0,
-                "diagnostic results stay uncached"
+                1,
+                "the build is cached with what it said"
             );
         }
         let result = flick_in(
@@ -338,7 +338,7 @@ fn third_party_backend_declares_its_own_help_toml_cli_options_cache_and_inspect(
     .expect("target config");
     let built_toml = flick_in(&root, &["build", "--offline"]);
     assert!(built_toml.status.success(), "{built_toml:?}");
-    let from_toml = fs::read_to_string(root.join("dist/_flick/App.js")).expect("App.js");
+    let from_toml = fs::read_to_string(root.join("dist/App.js")).expect("App.js");
     assert!(from_toml.starts_with("// from-toml\n"), "{from_toml}");
     let cache_after_toml = fs::read_dir(root.join(".flick/cache"))
         .expect("cache")
@@ -348,7 +348,7 @@ fn third_party_backend_declares_its_own_help_toml_cli_options_cache_and_inspect(
     // CLI `--banner` overrides TOML and invalidates the cache.
     let built_cli = flick_in(&root, &["build", "--offline", "--banner", "from-cli"]);
     assert!(built_cli.status.success(), "{built_cli:?}");
-    let from_cli = fs::read_to_string(root.join("dist/_flick/App.js")).expect("App.js");
+    let from_cli = fs::read_to_string(root.join("dist/App.js")).expect("App.js");
     assert!(from_cli.starts_with("// from-cli\n"), "{from_cli}");
     let cache_after_cli = fs::read_dir(root.join(".flick/cache"))
         .expect("cache")

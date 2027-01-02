@@ -2,7 +2,7 @@
 # checked by flick-core/tests/corpus.rs.
 # A new or edited example fails the test until its parse is reviewed and its line added.
 207af01e1f431aba  01-direct-calls:88  greet : String -> String -> String
-dc46fe9803ee28c4  01-direct-calls:111  import Atom
+768e3966373d96c1  01-direct-calls:111  @sync reader
 c07f96b57a1a65fd  02-computations:17  type UserId = UserId String
 950aba5088199a59  02-computations:47  type UserId = UserId String
 0da8e6bb19c9ac86  02-computations:94  type UserId = UserId String
@@ -10,6 +10,7 @@ c07f96b57a1a65fd  02-computations:17  type UserId = UserId String
 0132888d2341123b  03-types-and-classes:132  apply_twice :
 79fff19c5abba49b  03-types-and-classes:146  type alias User = { name : String }
 9bdd6c03c6da66f8  03b-records-and-instances:14  name :
+7db2952e975374b4  03b-records-and-instances:34  contact :
 b4436e6d7ab7b639  03b-records-and-instances:30  merged : { name : String; active : Bool }
 ed8ee388120ed3f8  03b-records-and-instances:62  type ConversionError = ConversionError String
 ecba8ed13060594d  03b-records-and-instances:73  class Collection c a | c -> a =
@@ -42,9 +43,8 @@ fc0a2efdd9333217  06-typescript-and-ffi:172  import JsError exposing (JsError)
 0027637b2b681c4e  07-schema:112  type alias Preferences = {
 23887e7d877f008c  07-schema:250  import Ref
 db39cdea80dbbc7c  07-schema:280  class Eq a => Hash a =
-390af6801f184082  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
-04138d4ea5628478  08-type-programming-and-edsl:93  import Atom
-8989a77404ec1fa2  08-type-programming-and-edsl:125  import Atom
+03f827bd6695cce8  08-type-programming-and-edsl:33  import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+5e6ceeca8bc28fae  08-type-programming-and-edsl:93  module App.Title exposing (title)
 9a8524522651a46a  08-type-programming-and-edsl:162  import Cli
 5fa4bf429dc34f4f  01-direct-calls:8  type UserId = UserId String
 c569a511e03870bd  01-direct-calls:57  type UserId = UserId String

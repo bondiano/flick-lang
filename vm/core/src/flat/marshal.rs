@@ -7,24 +7,45 @@ use std::mem;
 
 use crate::causes::CauseToken;
 use crate::heap::{
-    ArenaView, Data, DictionaryValue, Error, Heap, ObjectId, OwnerHandle, RecordFields, Value,
+    ArenaView, Data, DictionaryValue, Error, Heap, IteratorState, ObjectId, OwnerHandle,
+    RecordFields, Value,
 };
 
-use super::cold::{ColdObject, FlatDictVal};
+use super::cold::ColdObject;
+use super::dictionaries::DictShapeId;
 use super::heap::{FlatCause, FlatHeap, FlatId};
-use super::interners::{FieldId, ShapeId, TagId};
+use super::interners::{FieldId, ShapeId, TAG_LIST, TagId};
 use super::layout::{
-    OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64,
-    OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, OBJ_VAR_CELL, word0_flags,
-    word0_kind, word0_slot_count, word1_aux_id, word1_meta,
+    OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CELL, OBJ_CLOSURE, OBJ_DICT, OBJ_FLAG_COLD_PAYLOAD,
+    OBJ_FLAT_LIST, OBJ_I64, OBJ_LIST, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_TAGGED,
+    OBJ_U64, OBJ_UTF16, OBJ_VAR_CELL, object_slots, word0_flags, word0_kind, word0_slot_count,
+    word1_aux_id, word1_meta,
 };
 use super::marshal_cold::import_cold_object;
-use super::marshal_export::export_cold;
+use super::marshal_deep::{
+    MAX_DEPTH, data_fills_last, export_deep, fill_exported, fill_imported, fills_last, import_deep,
+};
+use super::marshal_export::{export_cell, export_cold, fill_later};
 use super::val::FlatVal;
 
 #[derive(Default)]
 pub struct MarshalInState {
     pub seen: HashMap<ObjectId, FlatVal>,
+    /// How many objects hold the one that is imported now.
+    pub(super) depth: usize,
+    /// Copies without their contents, which the outermost import fills.
+    pub(super) empty: Vec<(ObjectId, FlatVal)>,
+}
+
+impl MarshalInState {
+    /// Starts with the copies `seen` already names.
+    #[must_use]
+    pub fn new(seen: HashMap<ObjectId, FlatVal>) -> Self {
+        Self {
+            seen,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -32,6 +53,10 @@ pub struct MarshalOutState {
     pub seen: HashMap<u32, Value>,
     pub owned_slots: HashMap<u32, Value>,
     pub reverse_seen: HashMap<ObjectId, FlatVal>,
+    /// How many objects hold the one that is exported now.
+    pub(super) depth: usize,
+    /// Copies without their contents, which the outermost export fills.
+    pub(super) empty: Vec<(u32, ObjectId)>,
 }
 
 impl MarshalOutState {
@@ -137,14 +162,7 @@ pub fn import_value(
             if cold.object(c.id()).is_ok() {
                 import_object_id(cold, flat, c.id(), state)
             } else {
-                Ok(flat.alloc_cold(
-                    OBJ_CELL,
-                    0,
-                    ColdObject::Cell {
-                        execution: usize::MAX,
-                        contents: None,
-                    },
-                ))
+                Ok(flat.alloc_closed_cell())
             }
         }
         Value::Arena(a) => import_object_id(cold, flat, a.id(), state),
@@ -173,8 +191,27 @@ pub(crate) fn import_object_id(
     if let Some(&existing) = state.seen.get(&id) {
         return flat.dup(existing);
     }
-    let obj = cold.object(id)?;
-    let out = match &obj.data {
+    let data = &cold.object(id)?.data;
+    if state.depth == MAX_DEPTH && !data_fills_last(data) {
+        return import_deep(cold, flat, id, state);
+    }
+    state.depth += 1;
+    let out = import_object(cold, flat, id, data, state);
+    state.depth -= 1;
+    if state.depth == 0 && out.is_ok() && !state.empty.is_empty() {
+        fill_imported(cold, flat, state)?;
+    }
+    out
+}
+
+fn import_object(
+    cold: &Heap,
+    flat: &mut FlatHeap,
+    id: ObjectId,
+    data: &Data,
+    state: &mut MarshalInState,
+) -> Result<FlatVal, Error> {
+    let out = match data {
         Data::Tagged {
             tag,
             ordinary_fields,
@@ -237,33 +274,16 @@ pub(crate) fn import_object_id(
             flat.alloc_boxed_agg(v, layout.clone())
         }
         Data::Dictionary(entries) => {
-            let mut out_entries = Vec::with_capacity(entries.len());
-            for (lbl, dv) in entries {
-                let fdv = match dv {
-                    DictionaryValue::Value(v) => {
-                        FlatDictVal::Value(import_value(cold, flat, &v.representation(), state)?)
-                    }
-                    DictionaryValue::Getter(v) => {
-                        FlatDictVal::Getter(import_value(cold, flat, &v.representation(), state)?)
-                    }
-                };
-                out_entries.push((*lbl, fdv));
+            let mut labels = Vec::with_capacity(entries.len());
+            let mut values = Vec::with_capacity(entries.len());
+            for (label, entry) in entries {
+                labels.push((*label, matches!(entry, DictionaryValue::Getter(_))));
+                let (DictionaryValue::Value(value) | DictionaryValue::Getter(value)) = entry;
+                values.push(import_value(cold, flat, &value.representation(), state)?);
             }
-            flat.alloc_dict(out_entries)
+            flat.alloc_dict(DictShapeId::intern(&labels), &values)?
         }
-        Data::Var {
-            execution,
-            contents,
-        } => {
-            let flat_var = flat.alloc_var(*execution, FlatVal::UNIT);
-            state.seen.insert(id, flat_var);
-            if let Some(c) = contents {
-                let fv = import_value(cold, flat, &c.representation(), state)?;
-                flat.var_set(flat_var, *execution, fv)?;
-            }
-            return Ok(flat_var);
-        }
-        _ => return import_cold_object(cold, flat, id, &obj.data, state),
+        _ => return import_cold_object(cold, flat, id, data, state),
     };
     state.seen.insert(id, out);
     Ok(out)
@@ -368,28 +388,18 @@ pub(crate) fn alloc_cold_tagged(
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "exhaustive FlatHeap pointer export dispatch"
-)]
-#[expect(
     clippy::cast_possible_wrap,
     reason = "exact 64-bit i64 bitcast from OBJ_I64 payload"
 )]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "list slice length fits target usize"
-)]
-pub(crate) fn export_ptr(
+pub(super) fn export_ptr(
     flat: &FlatHeap,
     cold: &mut Heap,
     ptr: u32,
     state: &mut MarshalOutState,
 ) -> Result<Value, Error> {
-    let w0 = flat.word0(ptr);
-    let w1 = flat.word1(ptr);
-    let kind = word0_kind(w0);
+    let (w0, w1) = (flat.word0(ptr), flat.word1(ptr));
     // a number has no identity to remember
-    match kind {
+    match word0_kind(w0) {
         OBJ_I64 => return Ok(Value::Int64(w1 as i64)),
         OBJ_U64 => return Ok(Value::UInt64(w1)),
         OBJ_BOXED_F64 => return Ok(Value::Float(f64::from_bits(w1))),
@@ -398,101 +408,127 @@ pub(crate) fn export_ptr(
     if let Some(existing) = state.seen.get(&ptr) {
         return cold.dup(&existing.representation());
     }
-    let val = match kind {
-        OBJ_TAGGED => {
-            if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
-                match flat.cold_get(word1_aux_id(w1)) {
-                    Some(ColdObject::LargeTagged {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    }) => {
-                        let out = export_val_slice(flat, cold, fields, state)?;
-                        alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
-                    }
-                    Some(c @ ColdObject::CStruct(_)) => export_cold(flat, cold, ptr, c, state)?,
-                    _ => return Err(Error::ExpectedObject),
-                }
-            } else {
-                let tag = TagId::from_raw(word1_aux_id(w1)).as_str();
-                let sc = word0_slot_count(w0) as usize;
-                let ord = word1_meta(w1) as usize;
-                let out = export_ptr_slots(flat, cold, ptr, sc, state)?;
-                alloc_cold_tagged(cold, tag, ord, out)
-            }
+    if state.depth == MAX_DEPTH && !fills_last(flat, ptr) {
+        return export_deep(flat, cold, ptr, state);
+    }
+    state.depth += 1;
+    let out = export_object(flat, cold, ptr, (w0, w1), state);
+    state.depth -= 1;
+    if state.depth == 0 && out.is_ok() && !state.empty.is_empty() {
+        fill_exported(flat, cold, state)?;
+    }
+    out
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive FlatHeap pointer export dispatch"
+)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "list slice length fits target usize"
+)]
+fn export_object(
+    flat: &FlatHeap,
+    cold: &mut Heap,
+    ptr: u32,
+    (w0, w1): (u64, u64),
+    state: &mut MarshalOutState,
+) -> Result<Value, Error> {
+    let large = word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD != 0;
+    let val = match word0_kind(w0) {
+        OBJ_LIST => {
+            let len = object_slots(w0, w1);
+            let out = export_ptr_slots(flat, cold, ptr, len, state)?;
+            alloc_cold_tagged(cold, TAG_LIST.as_str(), len, out)
         }
-        OBJ_RECORD => {
-            if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
-                match flat.cold_get(word1_aux_id(w1)) {
-                    Some(ColdObject::LargeRecord { shape, fields }) => {
-                        let mut pairs = Vec::with_capacity(fields.len());
-                        for (fid, &fv) in shape.fields().iter().zip(fields.iter()) {
-                            pairs.push((
-                                fid.as_str().to_owned(),
-                                export_value(flat, cold, fv, state)?,
-                            ));
-                        }
-                        cold.allocate(Data::Record(RecordFields::Named(pairs)))
-                    }
-                    Some(c @ ColdObject::CStruct(_)) => export_cold(flat, cold, ptr, c, state)?,
-                    _ => return Err(Error::ExpectedRecord),
-                }
-            } else {
-                let shape = ShapeId::from_raw(word1_aux_id(w1));
-                let sc = word0_slot_count(w0) as usize;
-                let mut pairs = Vec::with_capacity(sc);
-                for (i, fid) in shape.fields().iter().enumerate().take(sc) {
-                    pairs.push((
-                        fid.as_str().to_owned(),
-                        export_value(flat, cold, flat.slot(ptr, i), state)?,
-                    ));
-                }
-                cold.allocate(Data::Record(RecordFields::Named(pairs)))
+        OBJ_FLAT_LIST => {
+            let len = word1_aux_id(w1) as usize;
+            let mut out = Vec::with_capacity(len);
+            for at in 0..len {
+                let (item, [w0, w1]) = flat.item_object(ptr, at).expect("an item of a flat list");
+                out.push(export_object(flat, cold, item, (w0, w1), state)?);
             }
+            alloc_cold_tagged(cold, TAG_LIST.as_str(), len, out)
         }
-        OBJ_CLOSURE => {
-            if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
-                match flat.cold_get(word1_aux_id(w1)) {
-                    Some(ColdObject::LargeClosure {
-                        execution,
-                        code,
-                        captures,
-                    }) => {
-                        let caps = export_val_slice(flat, cold, captures, state)?;
-                        cold.allocate(Data::Closure {
-                            execution: *execution,
-                            code: *code,
-                            captures: caps,
-                        })
-                    }
-                    _ => return Err(Error::ExpectedClosure),
-                }
-            } else {
-                let code = word1_aux_id(w1);
-                let execution = word1_meta(w1) as usize;
-                let sc = word0_slot_count(w0) as usize;
-                let caps = export_ptr_slots(flat, cold, ptr, sc, state)?;
-                cold.allocate(Data::Closure {
-                    execution,
-                    code,
-                    captures: caps,
-                })
+        OBJ_TAGGED
+            if large
+                && let Some(ColdObject::LargeAggregate {
+                    tag,
+                    ordinary_fields,
+                    fields,
+                }) = flat.cold_get(word1_aux_id(w1)) =>
+        {
+            let out = export_val_slice(flat, cold, fields, state)?;
+            alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
+        }
+        OBJ_TAGGED if !large => {
+            let tag = TagId::from_raw(word1_aux_id(w1)).as_str();
+            let sc = word0_slot_count(w0) as usize;
+            let ord = word1_meta(w1) as usize;
+            let out = export_ptr_slots(flat, cold, ptr, sc, state)?;
+            alloc_cold_tagged(cold, tag, ord, out)
+        }
+        OBJ_RECORD if !large => {
+            let shape = ShapeId::from_raw(word1_aux_id(w1));
+            let sc = word0_slot_count(w0) as usize;
+            let mut pairs = Vec::with_capacity(sc);
+            for (i, fid) in shape.fields().iter().enumerate().take(sc) {
+                pairs.push((
+                    fid.as_str().to_owned(),
+                    export_value(flat, cold, flat.slot(ptr, i), state)?,
+                ));
             }
+            cold.allocate(Data::Record(RecordFields::Named(pairs)))
         }
+        OBJ_CLOSURE if !large => {
+            let code = word1_aux_id(w1);
+            let execution = word1_meta(w1) as usize;
+            let sc = word0_slot_count(w0) as usize;
+            let caps = export_ptr_slots(flat, cold, ptr, sc, state)?;
+            cold.allocate(Data::Closure {
+                execution,
+                code,
+                captures: caps,
+            })
+        }
+        OBJ_DICT => {
+            let entries = DictShapeId::from_raw(word1_aux_id(w1)).entries();
+            let values = export_ptr_slots(flat, cold, ptr, entries.len(), state)?;
+            let entries = entries.iter().zip(values).map(|(&(label, getter), value)| {
+                let entry = if getter {
+                    DictionaryValue::Getter(value)
+                } else {
+                    DictionaryValue::Value(value)
+                };
+                (label, entry)
+            });
+            cold.allocate(Data::Dictionary(entries.collect()))
+        }
+        OBJ_CELL => return Ok(export_cell(flat, cold, ptr, state)),
         OBJ_VAR_CELL => {
-            let exec = word1_aux_id(w1) as usize;
             let allocated = cold.allocate(Data::Var {
-                execution: exec,
+                execution: word1_aux_id(w1) as usize,
                 contents: None,
             });
-            let var_id = allocated.object_id().expect("var object id");
-            state.seen.insert(ptr, allocated.representation());
-            state.reverse_seen.insert(var_id, flat.ptr_val_at(ptr));
-            let inner = export_value(flat, cold, flat.slot(ptr, 0), state)?;
-            if let Data::Var { contents, .. } = &mut cold.object_mut(var_id)?.data {
-                *contents = Some(inner);
-            }
+            fill_later(flat, ptr, &allocated, &allocated, state);
             return Ok(allocated);
+        }
+        OBJ_LIST_ITER if !large => {
+            let (items, next, end) = flat.list_iter(ptr);
+            let state = if items == FlatVal::UNIT {
+                IteratorState::Exhausted
+            } else {
+                IteratorState::List {
+                    backing: export_value(flat, cold, items, state)?,
+                    next,
+                    end,
+                }
+            };
+            cold.allocate(Data::Iterator {
+                execution: word1_aux_id(w1) as usize,
+                state,
+            })
         }
         OBJ_LIST_SLICE => {
             let bval = export_value(flat, cold, flat.slot(ptr, 0), state)?;

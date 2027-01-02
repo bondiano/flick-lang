@@ -41,7 +41,7 @@ does not read the new IR: the build stops with
 | Change | Automatic | What you see |
 | - | - | - |
 | [Effects name allocation, state and I/O](#effects-name-allocation-state-and-io) | mostly: `flick migrate unified-effects --write` | `FLICK-E001`, `FLICK-E002`, `FLICK-F001` |
-| [`ui` and `component` are imported](#ui-and-component-are-imported) | no | `FLICK-T001`, `FLICK-S007`, `FLICK-R011`, `FLICK-R022` |
+| [Migrating user interfaces](#migrating-user-interfaces) | no | `FLICK-T001`, `FLICK-S007`, `FLICK-R011`, `FLICK-R022` |
 | [Cells stay with their fiber](#cells-stay-with-their-fiber) | no | `FLICK-T120`, `FLICK-T121`, `FLICK-T117`, `FLICK-G001` |
 | [Nested `provide` is one list](#nested-provide-is-one-list) | yes: `flick check --fix` | `FLICK-T141` |
 | [Record fields are punned](#record-fields-are-punned) | yes: `flick fmt` | `flick fmt --check` fails |
@@ -95,14 +95,14 @@ One function now takes pure and effectful callbacks, so `List.map` replaces
 `List.map_effect`, and so on for the other `*_effect` names. The old names
 still work.
 
-### `ui` and `component` are imported
+### Migrating user interfaces
 
-The package `ui` now brings its own syntax. Name the type and the blocks a
-module uses:
-
-| 0.4 | 0.5 |
-| - | - |
-| `import Ui`, or no import | `import Ui exposing (Ui, plugin ui, plugin component)` |
+Add the `ui` dependency and import `plugin ui` in modules using
+`ui { … }` blocks. Replace component declarations with
+[MVU programs](../../reference/ui/). Move state into the model, changes
+into `update` and effects into commands. Use the [router](../../reference/route/)
+for navigation and [forms](../../reference/form/) for field validation.
+Remove the `ui` setting under `[target.js]` and the React dependencies.
 
 ```flick fail S007 T001
 greeting : String -> Ui
@@ -115,10 +115,6 @@ import Ui exposing (Ui, plugin ui)
 greeting : String -> Ui
 let greeting name = ui { text name }
 ```
-
-Without `plugin component` the parser does not know the block, so the first
-error is often `FLICK-S007: expected a declaration, found component`. The
-diagnostics of `ui` blocks are named `ui/U0…` instead of `std/U0…`.
 
 ### Cells stay with their fiber
 
@@ -553,7 +549,7 @@ effect `Async` in its row ([Effects](../../reference/effects/#what-may-suspend-a
 In `std` the functions that wait have it: `Effect.sleep`, `Fiber.join`,
 `Queue.take`, the operations of `Database`, `FileSystem` and `Terminal`,
 `Http.Client`, the servers and clients of `Http`, `Rpc` and `HttpApi`. The
-tasks of actions, events, atoms and tests take it, `Test.suite` takes a
+tasks run by UI commands and tests can use it. `Test.suite` takes a
 layer that may need it, and the `main` of a runner may have it.
 
 A `foreign` takes no `sync` or `async` word any more: without a mode word
@@ -827,11 +823,10 @@ the `flick-plugin` of the compiler it runs in.
 ## `CallSite` replaces the `_at` writes
 
 The core class `CallSite` gives a function the place of its use (see
-[Call sites](../../reference/classes/#call-sites)). `Atom.set`, `update` and
-`modify` take it themselves, so `Atom.set_at`, `update_at` and `modify_at`
-are gone (`FLICK-T001`): call `Atom.set atom value`, or give your own
-function `CallSite =>` to report its caller's place. A serializable atom's
-key is still `Module.name`, now its `CallSite.definition`.
+[Call sites](../../reference/classes/#call-sites)). Add a `CallSite =>`
+constraint to report the caller's location. Earlier UI code used explicit
+`_at` writes. In an MVU program, record the originating message and the
+commands returned by `update` with `Ui.Log.record` instead.
 
 ## Regions are checked by use
 
@@ -846,10 +841,6 @@ reads into the signature.
 
 - **`.iface` files** of the earlier discipline are rejected: their version is
   now 12. Rebuild the libraries.
-- **A component** may use its instance's region in its setup again: `Setup s`
-  keeps `s` live. Work that `Ui.on_mount` and `Ui.watch` start must use only
-  what outlives the instance (`FLICK-G003`); `Lifecycle` now names the
-  instance's region, `Lifecycle s`.
 - **A handler a program installs** for a service a region indexes needs the
   region live where it is installed (`FLICK-G002`).
 - **`Option.map`** returns `(Option b)^c`: what the callback returns holds
@@ -1032,7 +1023,7 @@ with `FLICK-P057` (exit code `2`) naming its exact replacement:
 | `[build] schema-aot = true` | `[target.js] schema-aot = true` |
 | `[build] effect = "rt"` | `[target.js] runtime = "rt"` (or omit; `"rt"` is default) |
 | `[build] effect = "effect"` | `[target.js] runtime = "effect"` |
-| `[build] ui = "./renderer.mjs"` | `[target.js] ui = "./renderer.mjs"` |
+| `[build] ui = "./renderer.mjs"` | Remove the setting and migrate to [MVU programs](../../reference/ui/) |
 
 Run `flick <cmd> --help` (or `flick <cmd> --target <name> --help`) to inspect
 the options declared by the selected backend for that command. Unknown or invalid

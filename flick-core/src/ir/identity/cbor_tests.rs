@@ -59,6 +59,7 @@ fn literal_item(name: &str, lit: Lit) -> Item {
             dict_constraints: vec![],
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr {
                 kind: ExprKind::Lit(lit),
                 ty: None,
@@ -304,6 +305,7 @@ fn type_interner_insertion_order_does_not_affect_canonical_body() {
                 dict_constraints: vec![],
                 ty: Some(pair_ty.clone()),
                 inline: None,
+                optimize: None,
                 body: Expr {
                     kind: ExprKind::Tuple(vec![
                         Expr {

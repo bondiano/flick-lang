@@ -3,6 +3,7 @@
 // sandbox defaults and cooperative interruptible stepping.
 
 import initCompiler, {
+  install_builtin_interfaces,
   ReplSession,
   compiler_version,
   format_repl_value,
@@ -14,6 +15,8 @@ import initVm, {
   image_compiler_hash,
   image_memory_ir_hash,
 } from "../playground/wasm/flick_vm_wasm.js";
+import { loadCompiler } from "../playground/builtin-interfaces.ts";
+import { registerBundled } from "../playground/bundled-packages.ts";
 import { createBrowserVmHost } from "./browser-host.ts";
 import type {
   BytecodeResult,
@@ -30,6 +33,7 @@ import type {
   RestoredLostBindingInfo,
   RestoredPhraseInfo,
   SaveReplImageResult,
+  SaveSourceResult,
   SubmitResult,
   VmInitResult,
   VmWorkerEvent,
@@ -55,6 +59,7 @@ import { handleMeasureAlloc, handleMeasureTime } from "./vm.worker.measure.ts";
 import { handleReloadSource, handleRunWatches, handleSaveSource } from "./vm.worker.watches.ts";
 
 const STEP_FUEL_SLICE = 50_000;
+const DEFAULT_REPL_VM_CAPABILITIES = ["clock", "random", "env"] as const;
 
 /** What a command that changes the session answers while a phrase is paused. */
 class PhrasePaused extends Error {}
@@ -69,6 +74,7 @@ const CHANGES_SESSION: ReadonlySet<string> = new Set([
   "load_image",
   "enter_lost_let_bang",
   "save_source",
+  "save_program",
 ]);
 
 let wasmLoaded = false;
@@ -86,6 +92,17 @@ const post = (event: VmWorkerEvent): void => {
 
 const yieldTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/**
+ * Lowers the built-in modules every phrase reaches, one between two messages:
+ * the worker is ready before that, and a phrase that comes first lowers the rest.
+ */
+const prepareBuiltins = async (): Promise<void> => {
+  let step = 0;
+  do {
+    await yieldTurn();
+  } while (ReplSession.prepare(step++));
+};
+
 const isInterruptFlagSet = (): boolean => {
   if (interruptRequested) return true;
   return interruptView !== undefined && Atomics.load(interruptView, 0) !== 0;
@@ -96,28 +113,39 @@ const clearInterruptFlag = (): void => {
   if (interruptView !== undefined) Atomics.store(interruptView, 0, 0);
 };
 
+let activeBackend: ReplBackend = "vm";
+
+const buildVmConfigJson = (config?: ReplSandboxConfig): string =>
+  JSON.stringify({ capabilities: [...DEFAULT_REPL_VM_CAPABILITIES], ...config });
+
 const ensureInit = async (
   config?: ReplSandboxConfig,
   interruptBuffer?: SharedArrayBuffer,
   packages?: ReadonlyArray<string>,
+  backend?: ReplBackend,
 ): Promise<void> => {
   if (!wasmLoaded) {
-    await Promise.all([initCompiler(), initVm()]);
+    await Promise.all([loadCompiler(initCompiler, install_builtin_interfaces), initVm()]);
     wasmLoaded = true;
   }
   if (interruptBuffer !== undefined) {
     interruptView = new Int32Array(interruptBuffer);
   }
   if (config !== undefined) sessionConfig = config;
+  if (backend !== undefined) activeBackend = backend;
   if (compiler === undefined) {
     compiler = new ReplSession();
-    if (packages !== undefined) compiler.select_packages([...packages]);
-    // Before "Ready", so the first phrase does not check and lower the standard library.
-    ReplSession.prepare();
+    if (activeBackend !== "vm") {
+      compiler.set_engine(activeBackend);
+    }
+    if (packages !== undefined) {
+      await registerBundled(compiler, packages);
+      compiler.select_packages([...packages]);
+    }
+    void prepareBuiltins();
   }
   if (vm === undefined) {
-    const cfgJson = config === undefined ? undefined : JSON.stringify(config);
-    vm = new ReplVmSession(cfgJson);
+    vm = new ReplVmSession(buildVmConfigJson(config));
     vm.set_host_callbacks(
       createBrowserVmHost({
         onStdout: (text) => post({ stream: "stdout", text }),
@@ -125,7 +153,7 @@ const ensureInit = async (
       }),
     );
   } else if (config !== undefined) {
-    vm.set_config(JSON.stringify(config));
+    vm.set_config(buildVmConfigJson(config));
   }
 };
 
@@ -172,6 +200,7 @@ const stepCooperativeVm = async (session: ReplVmSession): Promise<VmOutcomeJson>
         kind: "stopped",
         report: stepped.report ?? "",
         location: stepped.location ?? null,
+        step: stepped.step ?? null,
         stdout: stepped.stdout ?? "",
       };
     }
@@ -279,6 +308,7 @@ const finishPhrase = (
       outcome: debuggerOutcome(vmOutcome.report ?? "", vmOutcome.stdout ?? ""),
       warnings: raw.diagnostics,
       debugLocation: vmOutcome.location ?? null,
+      machineStep: vmOutcome.step ?? null,
     };
   }
   paused = undefined;
@@ -350,13 +380,13 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
   }
   switch (req.action) {
     case "init":
-      await ensureInit(req.config, req.interruptBuffer, req.packages);
+      await ensureInit(req.config, req.interruptBuffer, req.packages, req.backend);
       return {
         ready: true,
         compilerVersion: compiler_version(),
         compilerHash: image_compiler_hash(),
         memoryIrHash: image_memory_ir_hash(),
-        offeredPackages: offered_packages("vm"),
+        offeredPackages: offered_packages(activeBackend),
       } satisfies VmInitResult;
     case "submit":
       await ensureInit();
@@ -421,6 +451,9 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       if (compiler === undefined || vm === undefined) throw new Error("VM worker not initialized");
       return handleSaveSource(compiler, vm, req.text);
     }
+    case "save_program":
+      await ensureInit();
+      return JSON.parse(compiler!.save_program(req.module, req.text)) as SaveSourceResult;
     case "reload_source": {
       await ensureInit();
       if (compiler === undefined || vm === undefined) throw new Error("VM worker not initialized");
@@ -516,9 +549,17 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
       // the session starts again: its phrases saw other packages
       await ensureInit();
       paused = undefined;
+      if (req.backend !== undefined) {
+        activeBackend = req.backend;
+        compiler!.set_engine(activeBackend);
+      }
+      await registerBundled(compiler!, req.packages);
       const selected = compiler!.select_packages([...req.packages]);
       vm!.reset();
-      return selected;
+      return {
+        packages: selected,
+        offeredPackages: offered_packages(activeBackend),
+      };
     }
     case "set_fetch_enabled":
       await ensureInit();
@@ -582,14 +623,22 @@ const dispatch = async (req: VmWorkerRequest): Promise<unknown> => {
     case "phrase_source":
       await ensureInit();
       return { source: compiler!.phrase_source(req.phraseId) ?? null };
-    case "switch_backend":
+    case "switch_backend": {
       // The VM's paused phrase ends: other engines cannot run it on.
       if (req.backend !== "vm" && paused !== undefined && vm !== undefined) {
         vm.abandon();
         compiler?.drop_last();
         paused = undefined;
       }
-      return { backend: req.backend, debugging: vm?.debugging() ?? false };
+      activeBackend = req.backend;
+      const packages = compiler?.set_engine(req.backend);
+      return {
+        backend: req.backend,
+        debugging: vm?.debugging() ?? false,
+        offeredPackages: offered_packages(req.backend),
+        ...(packages !== undefined ? { packages } : {}),
+      };
+    }
     case "confirm_js_builtins": {
       await ensureInit();
       if (compiler !== undefined) {
@@ -613,10 +662,8 @@ onmessage = (event: MessageEvent<VmWorkerRequest>): void => {
   void dispatch(req).then(
     (result) => post({ id: req.id, ok: true, result }),
     (error: unknown) => {
-      const message = error instanceof PhrasePaused
-        ? error.message
-        : error instanceof Error ? (error.stack ?? error.message) : String(error);
-      post({ id: req.id, ok: false, error: message });
+      if (!(error instanceof PhrasePaused)) console.error(error);
+      post({ id: req.id, ok: false, error: error instanceof Error ? error.message : String(error) });
     },
   );
 };

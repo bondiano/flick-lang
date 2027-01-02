@@ -46,13 +46,13 @@ pub enum DataLift {
 pub struct AdtCtorLift {
     pub ctor: Constructor,
     pub fields: Vec<Option<DataLift>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub pat_fields: Vec<Type>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub out_fields: Vec<Type>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub pat_ir_fields: Vec<flick_ir::TypeRef>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub out_ir_fields: Vec<flick_ir::TypeRef>,
 }
 
@@ -437,9 +437,9 @@ impl Checker<'_> {
                 return None;
             }
             let mut field_lifts = Vec::with_capacity(field_tys.len());
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             let mut pat_fields = Vec::with_capacity(field_tys.len());
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             let mut out_fields = Vec::with_capacity(field_tys.len());
             for f in &field_tys {
                 let f1 = f.substitute(&subst1);
@@ -447,7 +447,7 @@ impl Checker<'_> {
                 let lifted = self.plan_lift_in(&f1, &f2, path, seen_adts);
                 any |= lifted.is_some();
                 field_lifts.push(lifted);
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 {
                     pat_fields.push(f1);
                     out_fields.push(f2);
@@ -466,13 +466,13 @@ impl Checker<'_> {
             ctors.push(AdtCtorLift {
                 ctor,
                 fields: field_lifts,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 pat_fields,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 out_fields,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 pat_ir_fields: Vec::new(),
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 out_ir_fields: Vec::new(),
             });
         }

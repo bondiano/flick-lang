@@ -1,0 +1,5 @@
+module App.Shipping exposing (may_ship)
+
+may_ship : Bool -> Bool -> Bool
+let may_ship paid held where ensure (fun ships -> not ships || paid) =
+  if paid then not held else false

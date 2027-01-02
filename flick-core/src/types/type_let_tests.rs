@@ -206,8 +206,9 @@ fn a_callback_result_cannot_capture_the_argument_of_a_type_function() {
                         params: vec![Pat::Var],
                         term: Term::Ty(template, vec![("a".to_owned(), 0)]),
                         at: None,
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(not(slim))]
                         branches: Vec::new(),
+                        calls: Vec::new(),
                     })),
                 },
             ),
@@ -253,6 +254,39 @@ fn published_kind(text: &str, name: &str) -> String {
         .expect("defined")
         .kind
         .to_string()
+}
+
+/// One `Down 60000` fits the budget and two do not, so `Twice 60000` fits only
+/// by sharing: where it is written, and where it is known once `n` is inferred
+/// and decided at the end of the module.
+#[test]
+fn a_goal_decided_late_costs_what_it_costs_where_it_is_written() {
+    let source = r"module App.Shared exposing (..)
+
+type Tag (n : Nat) = Tag
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+
+type Twice : Nat -> Nat
+type let Twice n = Down n + Down n
+
+written : Tag (Twice 60000) -> Tag 0
+let written t = t
+
+twice : forall (n : Nat). Tag n -> Tag (Twice n)
+let twice _ = Tag
+
+big : Tag 60000
+let big = Tag
+
+inferred : Unit -> Tag 0
+let inferred _ = twice big
+";
+    assert_eq!(diagnostics(source), Vec::<String>::new());
 }
 
 #[test]

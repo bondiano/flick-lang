@@ -16,7 +16,7 @@ fn js_export<'a>(src: &'a str, name: &str) -> &'a str {
 }
 
 fn go_fn<'a>(src: &'a str, name: &str) -> &'a str {
-    let marker = format!("func F_App__{name}(");
+    let marker = format!("func F_Main__{name}(");
     let start = src
         .find(&marker)
         .unwrap_or_else(|| panic!("missing `{marker}` in:\n{src}"));
@@ -95,7 +95,7 @@ let staged_div x =
 ";
 
 const APP_HINTED: &str = "\
-module App exposing (use_prefer, use_always, use_never, use_local_never, use_score_never, use_scores_never, use_mid_prefer, use_mid_always, use_private, maybe_known, maybe_runtime, shadowed, pipe_and_mut, main)
+module Main exposing (use_prefer, use_always, use_never, use_local_never, use_score_never, use_scores_never, use_mid_prefer, use_mid_always, use_private, maybe_known, maybe_runtime, shadowed, pipe_and_mut, main)
 
 import Host
 import Lib exposing (Maybe(..))
@@ -259,7 +259,7 @@ fn assert_go_hinted(go_app: &str) {
         "`@inline never` imported call must remain in Go:\n{go_main}"
     );
     assert!(
-        go_main.contains("F_App__local_never("),
+        go_main.contains("F_Main__local_never("),
         "`@inline never` local call must remain in Go:\n{go_main}"
     );
     assert!(
@@ -284,9 +284,9 @@ fn assert_go_hinted(go_app: &str) {
 
 #[test]
 fn inline_hints_drive_cross_module_js_and_go_release_decisions_and_preserve_semantics() {
-    let files = [("src/Lib.fl", LIB_HINTED), ("src/App.fl", APP_HINTED)];
-    let (_, go_dbg) = build_project("App", "src/App.fl", &files, false);
-    let (js_rel, go_rel) = build_project("App", "src/App.fl", &files, true);
+    let files = [("src/Lib.fl", LIB_HINTED), ("src/Main.fl", APP_HINTED)];
+    let (_, go_dbg) = build_project("Main", "src/Main.fl", &files, false);
+    let (js_rel, go_rel) = build_project("Main", "src/Main.fl", &files, true);
 
     let zero_expected = "\
 1
@@ -333,8 +333,8 @@ fn inline_hints_drive_cross_module_js_and_go_release_decisions_and_preserve_sema
     assert_eq!(run_emitted_go(&go_dbg, &["a", "b", "c"]), three_expected);
     assert_eq!(run_emitted_go(&go_rel, &["a", "b", "c"]), three_expected);
 
-    assert_js_hinted(find_artifact(&js_rel, "_flick/App.js"));
-    assert_go_hinted(find_artifact(&go_rel, "go/main/m_App.go"));
+    assert_js_hinted(find_artifact(&js_rel, "Main.js"));
+    assert_go_hinted(find_artifact(&go_rel, "go/main/m_Main.go"));
 }
 
 #[test]
@@ -353,7 +353,7 @@ twice_inline : Numeric a => a -> a
 let twice_inline x = x + x
 ";
     let app = "\
-module App exposing (keep_call, expand_call, main)
+module Main exposing (keep_call, expand_call, main)
 
 import Host
 import Lib
@@ -372,12 +372,12 @@ let main () =
   Platform.stdout_line (show (keep_call n))
   Platform.stdout_line (show (expand_call n))
 ";
-    let files = [("src/Lib.fl", lib), ("src/App.fl", app)];
-    let (js_rel, go_rel) = build_project("App", "src/App.fl", &files, true);
+    let files = [("src/Lib.fl", lib), ("src/Main.fl", app)];
+    let (js_rel, go_rel) = build_project("Main", "src/Main.fl", &files, true);
 
     assert_eq!(run_emitted_go(&go_rel, &["a", "b"]), "4\n4\n");
 
-    let js_app = find_artifact(&js_rel, "_flick/App.js");
+    let js_app = find_artifact(&js_rel, "Main.js");
     assert!(
         js_export(js_app, "keep_call").contains("twice_never"),
         "specialized `@inline never` copy must stay a call:\n{js_app}"
@@ -386,4 +386,194 @@ let main () =
         !js_export(js_app, "expand_call").contains("twice_inline"),
         "specialized `@inline` copy must inline:\n{js_app}"
     );
+}
+
+#[test]
+fn optimize_modes_control_imported_calls_in_release_only() {
+    let lib = "\
+module Lib exposing (mix)
+
+@inline
+mix : Int -> Int
+let mix x = x * 3 + x * 5 + x * 7
+";
+    let app = "\
+module Main exposing (fast, compact, trace, main)
+
+import Host
+import Lib
+import List
+import Platform
+
+@optimize(speed)
+@inline never
+fast : Int -> Int
+let fast x = Lib.mix x + 1
+
+@optimize(size)
+@inline never
+compact : Int -> Int
+let compact x = Lib.mix x + 1
+
+@optimize(none)
+trace : Int -> Int
+let trace x = Lib.mix x + 1
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  Platform.stdout_line (show (fast n + compact n + trace n))
+";
+    let files = [("src/Lib.fl", lib), ("src/Main.fl", app)];
+    for release in [false, true] {
+        let (js, go) = build_project("Main", "src/Main.fl", &files, release);
+        let js_app = find_artifact(&js, "Main.js");
+        let go_app = find_artifact(&go, "go/main/m_Main.go");
+        for name in ["fast", "compact", "trace"] {
+            let keeps_call = !release || name != "fast";
+            assert_eq!(
+                js_export(js_app, name).contains("Lib.mix"),
+                keeps_call,
+                "{name} in JS:\n{js_app}"
+            );
+            assert_eq!(
+                go_fn(go_app, name).contains("F_Lib__mix"),
+                keeps_call,
+                "{name} in Go:\n{go_app}"
+            );
+        }
+        assert_eq!(
+            go_app.contains("//go:noinline\nfunc F_Main__trace("),
+            release,
+            "{go_app}"
+        );
+        assert_eq!(run_emitted_go(&go, &["x"]), "48\n");
+    }
+}
+
+/// A callback keeps its defining function's policy even when a function
+/// with a different policy executes it. Test both a captured closure that
+/// escapes in a record and a callback passed directly across the module boundary.
+#[test]
+fn optimize_reaches_returned_and_directly_passed_closures() {
+    let lib = "module Lib exposing (mix, apply)
+
+@inline
+mix : Int -> Int
+let mix x = x * 3 + x * 5 + x * 7
+
+@optimize(none)
+apply : (Int -> Int) -> Int -> Int
+let apply f n = f n
+";
+    let app = "module Main exposing (fast, compact, trace, direct, main)
+
+import Host
+import Lib
+import List
+import Platform
+
+@optimize(speed)
+fast : Int -> { run : Int -> Int }
+let fast k = { run = fun x -> Lib.mix x + (2 * 3) + k }
+
+@optimize(size)
+compact : Int -> { run : Int -> Int }
+let compact k = { run = fun x -> Lib.mix x + (2 * 3) + k }
+
+@optimize(none)
+trace : Int -> { run : Int -> Int }
+let trace k = { run = fun x -> Lib.mix x + (2 * 3) + k }
+
+@optimize(speed)
+direct : Int -> Int
+let direct n = Lib.apply (fun x -> Lib.mix x + (2 * 3)) n
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  Platform.stdout_line (show ((fast n).run n, (compact n).run n, (trace n).run n, direct n))
+";
+    let files = [("src/Lib.fl", lib), ("src/Main.fl", app)];
+    for release in [false, true] {
+        let (js, go) = build_project("Main", "src/Main.fl", &files, release);
+        let js_app = find_artifact(&js, "Main.js");
+        let go_app = find_artifact(&go, "go/main/m_Main.go");
+        for name in ["fast", "compact", "trace", "direct"] {
+            let js_body = js_export(js_app, name);
+            let go_body = go_fn(go_app, name);
+            let keeps_call = !release || matches!(name, "compact" | "trace");
+            let folds = release && name != "trace";
+            assert_eq!(js_body.contains("Lib.mix("), keeps_call, "{js_body}");
+            assert_eq!(go_body.contains("F_Lib__mix("), keeps_call, "{go_body}");
+            assert_eq!(js_body.contains("Math.imul(2, 3)"), !folds, "{js_body}");
+            assert_eq!(go_body.contains("int32(6)"), folds, "{go_body}");
+        }
+        assert!(
+            js_export(js_app, "direct").contains("Lib.apply("),
+            "{js_app}"
+        );
+        assert!(
+            go_fn(go_app, "direct").contains("F_Lib__apply("),
+            "{go_app}"
+        );
+        assert_eq!(run_emitted_go(&go, &["x", "y"]), "(38, 38, 38, 36)\n");
+    }
+}
+
+/// A full call can bypass the curried wrapper in release. The importing
+/// module must agree with the exporting module about which workers exist.
+#[test]
+fn optimize_callee_controls_the_worker_and_its_imported_call() {
+    let lib = "module Lib exposing (fast, compact, trace)
+
+@optimize(speed)
+@inline never
+fast : Int -> Int -> Int
+let fast x y = x * 10 + y
+
+@optimize(size)
+@inline never
+compact : Int -> Int -> Int
+let compact x y = x * 10 + y
+
+@optimize(none)
+trace : Int -> Int -> Int
+let trace x y = x * 10 + y
+";
+    let app = "module Main exposing (total, main)
+
+import Host
+import Lib
+import List
+import Platform
+
+@optimize(speed)
+total : Int -> Int
+let total n = Lib.fast n 4 + Lib.compact n 4 + Lib.trace n 4
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  Platform.stdout_line (show (total n))
+";
+    let files = [("src/Lib.fl", lib), ("src/Main.fl", app)];
+    for release in [false, true] {
+        let (js, go) = build_project("Main", "src/Main.fl", &files, release);
+        let exports = find_artifact(&js, "Lib.js");
+        let body = js_export(find_artifact(&js, "Main.js"), "total");
+        for name in ["fast", "compact", "trace"] {
+            let worker = release && name == "fast";
+            assert_eq!(
+                exports.contains(&format!("export const {name}$2 ")),
+                worker,
+                "{exports}"
+            );
+            assert_eq!(body.contains(&format!("Lib.{name}$2(")), worker, "{body}");
+            assert_eq!(body.contains(&format!("Lib.{name}(")), !worker, "{body}");
+        }
+        let total = go_fn(find_artifact(&go, "go/main/m_Main.go"), "total");
+        assert!(total.contains("F_Lib__trace("), "{total}");
+        assert_eq!(run_emitted_go(&go, &["x", "y"]), "72\n");
+    }
 }

@@ -1,76 +1,99 @@
 //! Single-use `let` chain absorption inside blocks so `let ys = List.map …;
-//! List.filter … ys` fuses without ever absorbing multi-use bindings or
-//! reordering effects.
+//! List.filter … ys` (as well as `Bytes`, `OwnedArray`/`Slice`, and `Seq`
+//! chains) fuses without ever absorbing multi-use bindings or reordering
+//! observable mutation, aliasing, or effects (`#1053`, `#2561`).
 
 use std::collections::HashMap;
 use std::mem;
 
-use super::Step;
-use super::recognize::{
-    generated_total_ok, is_fusable_gen, is_fusable_take_gen, lambda2_total_with, match_range,
-    match_step,
-};
+use super::plan::{classify_list_producer, classify_producer, classify_seq_producer};
+use super::producers::{PipelineEval, is_fusable_ext_prefix};
+use super::recognize::{is_fusable_gen, is_fusable_take_gen, match_any_step, match_range};
+use super::report::{FusionReport, FusionSkipReason, PipelineProducerKind};
+use super::safety::{ExprSafety, classify_intervening_hazard};
 use super::zip::{match_zip, match_zip_with};
+use super::{Step, collect_chain_steps};
 use crate::Known;
 use crate::ir::{BinOp, Expr, ExprKind, Lit, Pat, Stmt};
 use crate::opt::walk::{droppable, each_strict_use, each_use, total};
 
 struct ChainInfo {
-    initial_total: bool,
-    step_totals: Vec<bool>,
+    initial_safety: ExprSafety,
+    step_safeties: Vec<ExprSafety>,
+    eval: PipelineEval,
+    producer: PipelineProducerKind,
 }
 
-fn inspect_chain(e: &Expr, lang: &Known<'_>) -> Option<ChainInfo> {
-    let mut rev_steps = Vec::new();
-    let mut cur = e;
-    while let Some(m) = match_step(cur, lang) {
-        if !rev_steps.is_empty() && m.kind.is_consumer() {
-            break;
-        }
-        let st = Step {
-            kind: m.kind,
-            args: m.args.into_iter().cloned().collect(),
-            sum_dict: m.sum_dict,
-            arg_first: m.arg_first,
-            span: cur.span,
-            out_ty: cur.ty.clone(),
-            elem_out_ty: None,
-        };
-        if !st.arg_first_safe() {
-            break;
-        }
-        rev_steps.push(st.is_total(lang));
-        cur = m.inner;
+fn classify_prefix_chain(e: &Expr, lang: &Known<'_>) -> Option<ChainInfo> {
+    let (steps, cur, eval, _) = collect_chain_steps(e, lang);
+    if !steps.is_empty() {
+        let first_is_seq = steps[0].is_seq;
+        let (prod, initial_safety, _) = classify_producer(cur, first_is_seq, lang);
+        let step_safeties = steps.iter().map(|s| s.safety(lang)).collect();
+        return Some(ChainInfo {
+            initial_safety,
+            step_safeties,
+            eval,
+            producer: prod.producer_kind(eval),
+        });
     }
-    if rev_steps.is_empty() {
-        return None;
+    let (list_prod, list_safety, list_known) = classify_list_producer(e, lang);
+    if list_known {
+        return Some(ChainInfo {
+            initial_safety: list_safety,
+            step_safeties: Vec::new(),
+            eval: PipelineEval::Strict,
+            producer: list_prod.producer_kind(PipelineEval::Strict),
+        });
     }
-    rev_steps.reverse();
-    let initial_total = if match_range(cur, lang).is_some() || match_zip(cur, lang).is_some() {
-        true
-    } else if let Some(zw) = match_zip_with(cur, lang) {
-        lambda2_total_with(&zw.func, lang)
-    } else if is_fusable_gen(cur) {
-        generated_total_ok(cur)
-    } else {
-        true
-    };
-    Some(ChainInfo {
-        initial_total,
-        step_totals: rev_steps,
-    })
+    let (seq_prod, seq_safety, seq_known) = classify_seq_producer(e, lang);
+    if seq_known {
+        return Some(ChainInfo {
+            initial_safety: seq_safety,
+            step_safeties: Vec::new(),
+            eval: PipelineEval::Lazy,
+            producer: seq_prod.producer_kind(PipelineEval::Lazy),
+        });
+    }
+    None
 }
 
-fn can_bridge(prefix: &ChainInfo, first_consumer: (bool, bool)) -> bool {
-    let prefix_total = prefix
-        .step_totals
+fn can_bridge(
+    prefix: &ChainInfo,
+    step_safety: ExprSafety,
+    short_circuit: bool,
+    consumer_is_seq: bool,
+) -> Result<(), FusionSkipReason> {
+    let prefix_safety = prefix
+        .step_safeties
         .iter()
-        .fold(prefix.initial_total, |acc, st| acc && *st);
-    let (step_total, short_circuit) = first_consumer;
+        .copied()
+        .fold(prefix.initial_safety, ExprSafety::max);
+    if !prefix_safety.is_pure() {
+        return Err(prefix_safety
+            .to_skip_reason()
+            .unwrap_or(FusionSkipReason::UnresolvedEffect));
+    }
+    if !step_safety.is_pure() {
+        return Err(step_safety
+            .to_skip_reason()
+            .unwrap_or(FusionSkipReason::UnresolvedEffect));
+    }
+    if prefix.eval == PipelineEval::Lazy && consumer_is_seq {
+        return Ok(());
+    }
+    let prefix_total = prefix_safety.is_total();
+    let step_total = step_safety.is_total();
     if short_circuit {
-        prefix_total
+        if prefix_total {
+            Ok(())
+        } else {
+            Err(FusionSkipReason::NonTotalCallback)
+        }
+    } else if prefix_total || step_total {
+        Ok(())
     } else {
-        prefix_total || step_total
+        Err(FusionSkipReason::ChangedFailureOrder)
     }
 }
 
@@ -115,7 +138,7 @@ fn find_chain_target<'a>(
     expr: &'a Expr,
     lang: &Known<'_>,
 ) -> Option<&'a Expr> {
-    if match_step(expr, lang).is_some() {
+    if match_any_step(expr, lang).is_some() {
         return Some(expr);
     }
     match &expr.kind {
@@ -147,66 +170,66 @@ fn find_chain_target<'a>(
     }
 }
 
-fn can_absorb_let_into(name: &str, value: &Expr, target: &Expr, lang: &Known<'_>) -> bool {
-    let prefix = if match_range(value, lang).is_some() || match_zip(value, lang).is_some() {
-        ChainInfo {
-            initial_total: true,
-            step_totals: Vec::new(),
-        }
-    } else if let Some(zw) = match_zip_with(value, lang) {
-        ChainInfo {
-            initial_total: lambda2_total_with(&zw.func, lang),
-            step_totals: Vec::new(),
-        }
-    } else if is_fusable_gen(value) {
-        ChainInfo {
-            initial_total: generated_total_ok(value),
-            step_totals: Vec::new(),
-        }
-    } else if let Some(info) = inspect_chain(value, lang) {
-        info
-    } else {
-        return false;
+fn try_absorb_let_into(
+    name: &str,
+    value: &Expr,
+    target: &Expr,
+    lang: &Known<'_>,
+) -> Result<(), Option<(PipelineProducerKind, FusionSkipReason)>> {
+    let Some(prefix) = classify_prefix_chain(value, lang) else {
+        return Err(None);
     };
-
     let Some(mut cur) = find_chain_target(name, value, target, lang) else {
-        return false;
+        return Err(None);
     };
-    let first_consumer: Option<(bool, bool)> = loop {
-        let Some(m) = match_step(cur, lang) else {
-            return false;
+    let first_consumer: Option<(ExprSafety, bool, bool)> = loop {
+        let Some(m) = match_any_step(cur, lang) else {
+            return Err(None);
         };
         if m.args.iter().any(|a| a.uses(name) > 0) {
-            return false;
+            return Err(None);
         }
         if !m.arg_first && !m.args.iter().all(|a| droppable(a)) {
-            return false;
+            return Err(Some((
+                prefix.producer,
+                FusionSkipReason::ArgumentEvaluationOrder,
+            )));
         }
         let step = Step {
             kind: m.kind,
             args: m.args.into_iter().cloned().collect(),
             sum_dict: m.sum_dict,
             arg_first: m.arg_first,
+            is_seq: m.is_seq,
             span: cur.span,
             out_ty: cur.ty.clone(),
             elem_out_ty: None,
         };
         if !step.arg_first_safe() {
-            return false;
+            return Err(Some((
+                prefix.producer,
+                FusionSkipReason::ArgumentEvaluationOrder,
+            )));
         }
-        let sig = (step.is_total(lang), m.kind.is_short_circuit());
+        let sig = (step.safety(lang), m.kind.is_short_circuit(), m.is_seq);
         if matches!(&m.inner.kind, ExprKind::Local(l) if l == name) {
             break Some(sig);
         }
         cur = m.inner;
     };
-    let Some(sig) = first_consumer else {
-        return false;
+    let Some((step_safety, short_circuit, consumer_is_seq)) = first_consumer else {
+        return Err(None);
     };
-    if sig.1 && matches!(&value.kind, ExprKind::Generate { .. } if !is_fusable_take_gen(value)) {
-        return false;
+    if short_circuit
+        && matches!(&value.kind, ExprKind::Generate { .. } if !is_fusable_take_gen(value))
+    {
+        return Err(Some((
+            prefix.producer,
+            FusionSkipReason::ChangedFailureOrder,
+        )));
     }
-    can_bridge(&prefix, sig)
+    can_bridge(&prefix, step_safety, short_circuit, consumer_is_seq)
+        .map_err(|reason| Some((prefix.producer, reason)))
 }
 
 fn substitute_local(e: &mut Expr, name: &str, replacement: &mut Option<Expr>) {
@@ -220,7 +243,7 @@ fn substitute_local(e: &mut Expr, name: &str, replacement: &mut Option<Expr>) {
     e.each_child_mut(&mut |c| substitute_local(c, name, replacement));
 }
 
-fn stmt_target_ref(stmt: &Stmt) -> Option<&Expr> {
+pub(super) fn stmt_target_ref(stmt: &Stmt) -> Option<&Expr> {
     match stmt {
         Stmt::Let { value, .. }
         | Stmt::Var { value, .. }
@@ -230,7 +253,7 @@ fn stmt_target_ref(stmt: &Stmt) -> Option<&Expr> {
     }
 }
 
-fn stmt_target_mut(stmt: &mut Stmt) -> Option<&mut Expr> {
+pub(super) fn stmt_target_mut(stmt: &mut Stmt) -> Option<&mut Expr> {
     match stmt {
         Stmt::Let { value, .. }
         | Stmt::Var { value, .. }
@@ -250,12 +273,13 @@ fn stmt_value_ref(stmt: &Stmt) -> &Expr {
     }
 }
 
-fn is_fusable_prefix(e: &Expr, lang: &Known<'_>) -> bool {
+pub(super) fn is_fusable_prefix(e: &Expr, lang: &Known<'_>) -> bool {
     match_range(e, lang).is_some()
         || match_zip(e, lang).is_some()
         || match_zip_with(e, lang).is_some()
         || is_fusable_gen(e)
-        || match_step(e, lang).is_some()
+        || match_any_step(e, lang).is_some()
+        || is_fusable_ext_prefix(e, lang)
 }
 
 fn count_strict_uses(e: &Expr, name: &str) -> usize {
@@ -268,9 +292,9 @@ fn count_strict_uses(e: &Expr, name: &str) -> usize {
     n
 }
 
-type BlockUses = (Vec<Option<(usize, usize)>>, Vec<usize>);
+pub(super) type BlockUses = (Vec<Option<(usize, usize)>>, Vec<usize>);
 
-fn collect_block_uses(stmts: &[Stmt], result: &Expr, lang: &Known<'_>) -> BlockUses {
+pub(super) fn collect_block_uses(stmts: &[Stmt], result: &Expr, lang: &Known<'_>) -> BlockUses {
     let n = stmts.len();
     let mut def_uses: Vec<Option<(usize, usize)>> = vec![None; n];
     let mut non_drop_prefix: Vec<usize> = Vec::with_capacity(n + 1);
@@ -334,7 +358,12 @@ fn collect_block_uses(stmts: &[Stmt], result: &Expr, lang: &Known<'_>) -> BlockU
     (def_uses, non_drop_prefix)
 }
 
-pub(super) fn fuse_block_lets(stmts: &mut Vec<Stmt>, result: &mut Expr, lang: &Known<'_>) -> bool {
+pub(super) fn fuse_block_lets_with_report(
+    stmts: &mut Vec<Stmt>,
+    result: &mut Expr,
+    lang: &Known<'_>,
+    mut report: Option<&mut FusionReport>,
+) -> bool {
     if !stmts.iter().any(|s| {
         matches!(
             s,
@@ -356,9 +385,6 @@ pub(super) fn fuse_block_lets(stmts: &mut Vec<Stmt>, result: &mut Expr, lang: &K
         let Some((1, c_idx)) = def_uses[i] else {
             continue;
         };
-        if non_drop_prefix[c_idx] != non_drop_prefix[i + 1] {
-            continue;
-        }
         let Stmt::Let {
             pat: Pat::Bind(name),
             value,
@@ -368,21 +394,41 @@ pub(super) fn fuse_block_lets(stmts: &mut Vec<Stmt>, result: &mut Expr, lang: &K
             continue;
         };
         let name = name.clone();
-        let (strict_ok, bridge_ok) = if c_idx == n {
-            (
-                count_strict_uses(result, &name) == 1,
-                can_absorb_let_into(&name, value, result, lang),
-            )
-        } else if let Some(target_expr) = stmt_target_ref(&stmts[c_idx]) {
-            (
-                count_strict_uses(target_expr, &name) == 1,
-                can_absorb_let_into(&name, value, target_expr, lang),
-            )
+        let target_opt = if c_idx == n {
+            Some(&*result)
         } else {
-            (false, false)
+            stmt_target_ref(&stmts[c_idx])
         };
-        if !strict_ok || !bridge_ok {
+        let Some(target_expr) = target_opt else {
             continue;
+        };
+        if non_drop_prefix[c_idx] != non_drop_prefix[i + 1] {
+            if let Some(rep) = report.as_deref_mut()
+                && find_chain_target(&name, value, target_expr, lang).is_some()
+                && let Some(info) = classify_prefix_chain(value, lang)
+            {
+                let reason = classify_intervening_hazard(&stmts[i + 1..c_idx], lang);
+                rep.record_skipped(
+                    value.span,
+                    info.producer,
+                    vec!["let_bridge".to_owned()],
+                    reason,
+                );
+            }
+            continue;
+        }
+        if count_strict_uses(target_expr, &name) != 1 {
+            continue;
+        }
+        match try_absorb_let_into(&name, value, target_expr, lang) {
+            Ok(()) => {}
+            Err(Some((prod, reason))) => {
+                if let Some(rep) = report.as_deref_mut() {
+                    rep.record_skipped(value.span, prod, vec!["let_bridge".to_owned()], reason);
+                }
+                continue;
+            }
+            Err(None) => continue,
         }
         let span = value.span;
         let Stmt::Let { value: prod, .. } = mem::replace(

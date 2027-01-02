@@ -18,12 +18,12 @@ let bump_counter c =
   c
 
 update_slice_with_table : List Int -> OwnedArray.Slice s Int -> Int ->{State} Int
-let rec update_slice_with_table table s i =
+let update_slice_with_table table s i =
   let len = OwnedArray.slice_length s
   if i >= len then
     len
   else
-    let scale = Option.with_default 1 (List.get (i % List.length table) table)
+    let scale = Option.with_default 1 (List.at (i % List.length table) table)
     let _ = OwnedArray.slice_update s i (* scale)
     update_slice_with_table table s (i + 1)
 

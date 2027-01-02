@@ -25,8 +25,8 @@ module List exposing (
   minimum,
   length,
   is_empty,
+  at,
   get,
-  get_proven,
   set,
   head,
   last,
@@ -85,6 +85,7 @@ module List exposing (
   union,
   group_with,
   group,
+  group_on,
   group_by,
   join,
   cartesian,
@@ -148,22 +149,6 @@ import List.Transform exposing (..)
 import Row exposing (Truth(..), Some, None)
 import Result exposing (Outcome(..))
 
-@lang list_map
-map_pure : (a -> b)^c -> List a -> List b
-let map_pure f xs =
-  match xs with
-  | [] -> []
-  | [first, ..._] ->
-    initialize (length xs) (fun i ->
-      match get i xs with
-      | Some x -> f x
-      | None -> f first
-    )
-  @native "flick:rt" "listMap" when js || go
-    arity 2
-    retention call
-
-@pure_impl map_pure
 /// Applies `f` to each element, one after another from the first; pure
 /// when `f` is pure, and short-circuits on typed errors when `f` is effectful.
 map :
@@ -173,6 +158,22 @@ foreign effect map from "flick:rt" "listMapEffect"
   retention call
   owned 1
   passes r
+
+@lang list_map
+@specialize pure
+map : (a -> b)^c -> List a -> List b
+let map f xs =
+  match xs with
+  | [] -> []
+  | [first, ..._] ->
+    initialize (length xs) (fun i ->
+      match at i xs with
+      | Some x -> f x
+      | None -> f first
+    )
+  @native "flick:rt" "listMap" when js || go || vm
+    arity 2
+    retention call
 
 /// Deprecated alias for `List.map`.
 map_effect :

@@ -42,6 +42,7 @@ impl Validator<'_> {
         expected: Option<&TypeRef>,
         bmap: &BTreeMap<&str, &TypeRef>,
     ) {
+        self.check_new_pattern(pat, expected);
         match pat {
             Pat::Wild => {}
             Pat::Bind(name) => {
@@ -50,6 +51,7 @@ impl Validator<'_> {
                 }
             }
             Pat::Lit(lit) => {
+                self.check_digits(lit);
                 if let Some(exp) = expected {
                     self.check_lit_type(lit, exp, "literal pattern");
                 }
@@ -131,6 +133,7 @@ impl Validator<'_> {
                 for alt in alts {
                     self.check_pat_structure(alt, expected, bmap);
                 }
+                self.check_dropped_names(pat, alts);
             }
             Pat::As(inner, name) => {
                 self.check_pat_structure(inner, expected, bmap);
@@ -141,16 +144,26 @@ impl Validator<'_> {
         }
     }
 
+    /// A name that only some of `alts` bind is in no scope, and a backend may
+    /// still print it.
+    fn check_dropped_names(&mut self, pat: &Pat, alts: &[Pat]) {
+        let mut common = Vec::new();
+        bind(pat, &mut common);
+        let mut names = Vec::new();
+        for alt in alts {
+            bind(alt, &mut names);
+        }
+        for name in names.iter().filter(|name| !common.contains(name)) {
+            self.check_name(name);
+        }
+    }
+
     pub(super) fn pat_is_gadt(&self, pat: &Pat) -> bool {
         match pat {
             Pat::Con(c, items) => {
-                let here = self
-                    .types
-                    .ctor_decls
-                    .get(&(c.module.as_str(), c.ty.as_str(), c.name.as_str()))
-                    .is_some_and(|(_, decl)| {
-                        decl.result_args.is_some() || !decl.existentials.is_empty()
-                    });
+                let here = self.types.constructor(c).is_some_and(|(_, decl)| {
+                    decl.result_args.is_some() || !decl.existentials.is_empty()
+                });
                 here || items.iter().any(|p| self.pat_is_gadt(p))
             }
             Pat::Tuple(items) | Pat::Or(items) => items.iter().any(|p| self.pat_is_gadt(p)),
@@ -165,11 +178,7 @@ impl Validator<'_> {
     }
 
     fn check_con_pat_type(&mut self, c: &Constructor, expected: &IrType) {
-        if let Some((tdecl, cdecl)) =
-            self.types
-                .ctor_decls
-                .get(&(c.module.as_str(), c.ty.as_str(), c.name.as_str()))
-        {
+        if let Some((tdecl, cdecl)) = self.types.constructor(c) {
             if c.type_args.len() == cdecl.type_params.len()
                 && (!c.type_args.is_empty() || cdecl.type_params.is_empty())
             {

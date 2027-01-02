@@ -192,7 +192,7 @@ pub enum Data {
     /// Exact UTF-16 code units for strings containing lone surrogates.
     Utf16(Vec<u16>),
     /// Immutable packed byte buffer (`packages/std/src/Bytes.fl`).
-    Bytes(Vec<u8>),
+    Bytes(SharedBytes),
     /// JSON `null` leaf value shared by `Json`, `JsonPatch`, `Schema`, and `Codec`.
     JsonNull,
     /// Exact decimal `value * 10^-scale` (`packages/std/src/BigDecimal.fl`).
@@ -349,15 +349,21 @@ pub enum Data {
     /// Mutable O(1) amortized ring-buffer queue (`packages/std/src/Queue.fl`).
     Queue(Box<QueueState>),
     /// Immutable HAMT collision leaf holding `(key, value)` entries in insertion order.
+    /// `edit_token == 0` marks a persistent node; a non-zero token identifies the
+    /// bounded transient session that allocated or copied this node.
     HamtLeaf {
         hash: u32,
+        edit_token: u64,
         entries: Vec<(Value, Value)>,
     },
     /// Immutable 32-way compressed HAMT branch (5-bit LSB-first fragments).
     HamtBranch {
         bitmap: u32,
+        edit_token: u64,
         children: Vec<Value>,
     },
+    /// Bounded edit-token transient collection session (`#2563`).
+    TransientSession(Box<TransientSessionData>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -371,6 +377,7 @@ pub enum AsciiState {
 #[derive(Debug)]
 pub struct Object {
     pub(crate) references: usize,
+    ref_handles: Option<Arc<()>>,
     owner_module: Option<u32>,
     pub ascii_state: AsciiState,
     bytes: usize,
@@ -423,6 +430,15 @@ pub struct Heap {
     pending_drop_items: usize,
     drop_budget: Option<usize>,
     live_eager_finalizers: usize,
+    ref_schedule: RefSchedule,
+    // Blocks of closed arenas, until the last host operation on them ends.
+    closed_blocks: Vec<(ObjectId, Box<ArenaBlock>)>,
+    // What the blocks of arenas take.
+    reserved: Count,
+    // The most that this heap took with those of finished runs beside it.
+    storage: StorageBytes,
+    // Monotonic generator for non-zero transient session edit tokens.
+    edit_token_gen: u64,
 }
 
 static NEXT_HEAP: AtomicUsize = AtomicUsize::new(0);

@@ -18,7 +18,7 @@ use crate::source;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal::split_number_suffix;
-use crate::syntax::sugar::on_use_application;
+use crate::syntax::sugar::{on_projection_section, on_use_application};
 use crate::types::lang::Lang;
 
 mod matching;
@@ -73,7 +73,19 @@ impl<'c> Checker<'c> {
             )
     }
 
+    /// Whether `node` names a value declared as a `Once`.
+    fn names_once(&self, node: &Node) -> bool {
+        let declared = match self.known_type(node).map(|t| self.whnf(&t)) {
+            Some(Type::Forall { body, .. }) => Some(*body),
+            declared => declared,
+        };
+        declared.is_some_and(|t| self.once_parts(&t).is_some())
+    }
+
     pub(super) fn check_value(&mut self, node: &Node, expected: &Type) -> Type {
+        if node.kind == K::ProjectionExpr {
+            return on_projection_section(node, |section| self.check_value(section, expected));
+        }
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.check_value(app, expected));
         }
@@ -124,8 +136,8 @@ impl<'c> Checker<'c> {
     // check_value recurses once per nesting level, so its rarer shapes live
     // apart: their locals would otherwise widen every level's stack frame
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn check_once_expected(&mut self, node: &Node, target: &Type, expected: &Type) -> Option<Type> {
         if matches!(
             node.kind,
@@ -133,23 +145,31 @@ impl<'c> Checker<'c> {
         ) {
             return None;
         }
-        let eligible = matches!(
-            node.kind,
-            K::FunExpr
-                | K::ClauseFunExpr
-                | K::SectionExpr
-                | K::OperatorSection
-                | K::AccessorExpr
-                | K::TaskExpr
-                | K::LazyExpr
-        ) || (node.kind == K::AppExpr && super::holes::has_hole(node))
-            || (node.kind == K::NameExpr
-                && self.cx.regions.pending_borrow.is_some()
-                && self.direct_local_target(node).is_none());
+        let named = node.kind == K::NameExpr;
+        let eligible = named
+            || matches!(
+                node.kind,
+                K::FunExpr
+                    | K::ClauseFunExpr
+                    | K::SectionExpr
+                    | K::OperatorSection
+                    | K::AccessorExpr
+                    | K::TaskExpr
+                    | K::LazyExpr
+            )
+            || (node.kind == K::AppExpr && super::holes::has_hole(node));
         if !eligible {
             return None;
         }
         let fn_ty = self.once_parts(target)?;
+        // a name fits `Once` as any function does, but a `forall` inside it
+        // only when checked against it; a `Once` value is passed on as it is
+        if named
+            && (!matches!(self.whnf_captured(&fn_ty).0, Type::Forall { .. })
+                || self.names_once(node))
+        {
+            return None;
+        }
         let borrow_cb = self.cx.regions.pending_borrow.is_some();
         let prev = mem::replace(&mut self.cx.ownership.expecting_once, true);
         let inner = self.check_value(node, &fn_ty);
@@ -157,8 +177,8 @@ impl<'c> Checker<'c> {
         Some(if borrow_cb { inner } else { expected.clone() })
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn check_compound_value(
         &mut self,
         node: &Node,
@@ -269,6 +289,7 @@ impl<'c> Checker<'c> {
         let mark = self.classes.givens.len();
         let (body, skolems, givens) = self.skolemize(target);
         self.note_leases(&skolems, &body);
+        self.open_handles(&skolems, &body, self.span(node));
         let is_borrow = self.cx.regions.pending_borrow.is_some();
         if let Some((call_range, region_name, exclusive)) = self.cx.regions.pending_borrow.take() {
             if let Some((_, Type::Skolem(id))) = skolems.first() {
@@ -297,12 +318,21 @@ impl<'c> Checker<'c> {
         self.classes.givens.extend(givens);
         let saved = mem::take(&mut self.cx.runtime);
         let perf_mark = self.cx.performed.len();
-        let (holds, held) = (self.cx.regions.holds.len(), self.cx.regions.held.len());
+        let (before, held) = (self.cx.regions.holds.len(), self.cx.regions.held.len());
         self.check(node, &body);
         if self.names_top_level(node) {
             // a top-level value has no environment: the regions its
             // instantiated type names under the `forall` it does not hold
-            self.cx.regions.holds.truncate(holds);
+            let mut holds = self.cx.regions.holds.split_off(before);
+            if skolems.iter().any(|(_, region)| self.is_lease(region)) {
+                // a lease shows only in what the parameter takes, so the
+                // parameter has to admit it
+                let value = self.capture_identity(&body);
+                holds.retain(|h| {
+                    (h.expected.as_ref()).is_some_and(|t| self.capture_identity(t) != value)
+                });
+                self.cx.regions.holds.extend(holds);
+            }
             self.cx.regions.held.truncate(held);
         }
         let raw_runtime = mem::replace(&mut self.cx.runtime, saved);
@@ -505,6 +535,9 @@ impl<'c> Checker<'c> {
     }
 
     fn infer_here(&mut self, node: &Node, hint: &StubHint<'_>) -> Type {
+        if node.kind == K::ProjectionExpr {
+            return on_projection_section(node, |section| self.infer(section));
+        }
         // `use p <- e` and the rest of its block are `e (fun p -> rest)`
         if node.kind == K::UseStmt {
             return on_use_application(node, |app| self.infer(app));
@@ -654,13 +687,15 @@ impl<'c> Checker<'c> {
         if let Some(parts) = parts(&head) {
             return Some(parts);
         }
-        if matches!(head, Type::Forall { .. } | Type::Fun { .. })
-            || !self.productive_type_head(&head)
-        {
+        if matches!(head, Type::Forall { .. } | Type::Fun { .. }) {
+            return None;
+        }
+        let mut next = self.whnf(&head);
+        // most types end here: only a head that still reduces needs the certificate
+        if next == head || !self.productive_type_head(&head) {
             return None;
         }
         loop {
-            let next = self.whnf(&head);
             if let Some(parts) = parts(&next) {
                 return Some(parts);
             }
@@ -668,6 +703,7 @@ impl<'c> Checker<'c> {
                 return None;
             }
             head = next;
+            next = self.whnf(&head);
         }
     }
 
@@ -690,6 +726,7 @@ impl<'c> Checker<'c> {
         let fact = fact.as_ref();
         let Some(&otherwise) = children.get(2) else {
             let before = self.ownership_snapshot();
+            let before_proof = self.proof_snapshot();
             let (unit, span) = (Type::lang(Lang::Unit), self.span(node));
             let keyword = node.child_tokens().find(|t| t.kind == K::IfKw);
             let keyword = keyword.map_or(span, |t| self.token_span(t));
@@ -699,39 +736,52 @@ impl<'c> Checker<'c> {
             let fits = self.expect(&unit, expected, span);
             self.explain_since(since, expected, keyword, &why);
             if let Some(then) = children.get(1) {
+                self.proof_push_fact(fact, true);
                 if fits {
                     let since = self.diagnostics.len();
-                    self.with_fact(fact, true, |this| this.check(then, &unit));
+                    self.check(then, &unit);
                     self.explain_since(since, &unit, keyword, &why);
                 } else {
-                    self.with_fact(fact, true, |this| this.infer(then));
+                    self.infer(then);
                 }
             }
+            let then_proof = self.proof_snapshot();
+            self.proof_restore(before_proof);
+            self.proof_push_fact(fact, false);
+            let else_proof = self.proof_snapshot();
+            self.proof_join_branches(before_proof, &[then_proof, else_proof]);
             let then_snap = self.ownership_snapshot();
             self.ownership_join_branches(&before, &[then_snap, before.clone()], span);
             return;
         };
         self.redundant_else(node, &children, otherwise);
         let before = self.ownership_snapshot();
+        let before_proof = self.proof_snapshot();
         let mut branch_snaps = Vec::new();
+        let mut proof_snaps = Vec::new();
         // an inferred `if` takes the type of its `then` branch
         let open = matches!(self.store.resolve(expected), Type::Meta(_));
-        if let Some(then) = children.get(1)
-            && self.with_fact(fact, true, |this| {
-                this.check_if_branch(node, then, expected)
-            })
-        {
-            branch_snaps.push(self.ownership_snapshot());
+        if let Some(then) = children.get(1) {
+            self.proof_push_fact(fact, true);
+            if self.check_if_branch(node, then, expected) {
+                branch_snaps.push(self.ownership_snapshot());
+                proof_snaps.push(self.proof_snapshot());
+            } else {
+                // Ambiguous braced branch: stay conservative so it never looks like an exit.
+                proof_snaps.push(before_proof);
+            }
         }
         for branch in children.iter().skip(2) {
             self.ownership_restore(&before);
+            self.proof_restore(before_proof);
+            self.proof_push_fact(fact, false);
             let since = self.diagnostics.len();
-            if !self.with_fact(fact, false, |this| {
-                this.check_if_branch(node, branch, expected)
-            }) {
+            if !self.check_if_branch(node, branch, expected) {
+                proof_snaps.push(before_proof);
                 continue;
             }
             branch_snaps.push(self.ownership_snapshot());
+            proof_snaps.push(self.proof_snapshot());
             if open {
                 let then = self.span(children[1]);
                 self.explain_since(since, expected, then, &|t| {
@@ -741,6 +791,11 @@ impl<'c> Checker<'c> {
         }
         if !branch_snaps.is_empty() {
             self.ownership_join_branches(&before, &branch_snaps, self.span(node));
+        }
+        if proof_snaps.is_empty() {
+            self.proof_restore(before_proof);
+        } else {
+            self.proof_join_branches(before_proof, &proof_snaps);
         }
     }
 
@@ -1021,7 +1076,7 @@ impl<'c> Checker<'c> {
             );
         }
         if inferred && let Some(stage) = stages.last_mut() {
-            stage.1 = Self::stage_effects(&inner);
+            stage.1 = self.stage_effects(&inner);
             if inner.runtime
                 && !inner.direct_runtime
                 && !inner.runtime_call_ranges.is_empty()

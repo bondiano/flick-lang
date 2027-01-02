@@ -1,11 +1,13 @@
 use std::collections::HashSet;
 
-use flick_ir::{Adapter, Constructor, ForeignMode, InlineHint, NoAlloc, StorageOwner};
+use flick_ir::{
+    Adapter, Constructor, ForeignMode, InlineHint, NoAlloc, OptimizeMode, StorageOwner,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{ForeignOwnerPolicy, Owner, Typing};
 use crate::diagnostics::Diagnostic;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::iface::Entity;
 use crate::source::Span;
 use crate::syntax::fields::FieldMode;
@@ -15,7 +17,7 @@ use crate::types::classes::{self, Dict};
 use crate::types::ffi::PendingForeign;
 use crate::types::gadt::branch::as_field_given;
 use crate::types::gadt::row_facts::Equation;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::ty::{Stage, Type};
@@ -24,7 +26,7 @@ use crate::types::ty::{Stage, Type};
 pub type Range = (u32, u32);
 
 /// A pending constructor use before the module is solved: `(range, ctor_entity, kinded_type_args)`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(in crate::types) type PendingConUse = (Range, Entity, Vec<(Kind, Type)>);
 
 #[cfg(feature = "ide")]
@@ -41,6 +43,8 @@ pub fn range(span: Span) -> Range {
 pub struct FunctionMarks {
     /// The `@inline` hint of each function that has one.
     pub inline: Vec<(String, InlineHint)>,
+    /// The explicit optimization mode of each annotated function.
+    pub optimize: Vec<(String, OptimizeMode)>,
     /// The `@no_alloc` demand of each function that has one.
     pub no_alloc: Vec<NoAlloc>,
 }
@@ -90,6 +94,8 @@ pub enum IndexWorker {
     LocalArrayGet,
     /// Checked `Local.Array.set` / `Local.Array.get` (`{mut s; IndexError}`).
     LocalArrayMut,
+    /// Proven direct read (`List.get`, `Bytes.get`, `Chunk.get`, `Buffer.get`, `HashMap.get`).
+    Proven(Lang),
 }
 
 /// Shape of a compiler-generated structural `Default` instance for tuples or
@@ -234,4 +240,23 @@ pub(in crate::types) struct PendingPureImpl {
     pub tag_id: Option<u32>,
     pub steps: Vec<(Range, Range, bool)>,
     pub givens: Vec<super::super::ty::Type>,
+}
+
+/// Which `Buffer.Stack` constructor a verified call site invokes (`#2038`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackBufferCallKind {
+    Make,
+    WithBuffer,
+    WithBudget,
+}
+
+/// Statically verified host-stack buffer allocation metadata recorded by
+/// `types::stack_buffers` and consumed by IR lowering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackBufferSite {
+    pub kind: StackBufferCallKind,
+    pub elem_width: u8,
+    pub align: u32,
+    pub count: u32,
+    pub region: Option<String>,
 }

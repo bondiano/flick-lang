@@ -4,18 +4,18 @@
 //! declares `CHECK_TARGET_CAPABILITY` checks every project this way.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use flick_backend::{
-    Backend, BackendPin, BuildRequest, CHECK_TARGET_CAPABILITY, DeclaredInputs, Descriptor, Entry,
-    Environment, Input, InputKind, Mode, ModuleInput, ModuleRole, OptionValue, Profile, Source,
-    Symbol, TargetRequest, TargetSupport, sha256,
+    Backend, BackendPin, BuildRequest, CHECK_TARGET_CAPABILITY, Capability, DeclaredInputs,
+    Descriptor, Entry, Environment, HostExport, Input, InputKind, Mode, ModuleInput, ModuleRole,
+    OptionValue, Profile, Source, Symbol, TargetRequest, TargetSupport, sha256,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir;
 use flick_core::project::{Compilation, Project, ResolvedEnvironment};
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_ir::{ItemKind, Program};
+use flick_ir::{Program, ProgramView, STORAGE_CAPABILITY_VERSION};
 
 use super::foreign::{load, selected_bytes};
 use super::{options, request};
@@ -36,22 +36,14 @@ pub(crate) fn check_target_for_project(
     environment: &ResolvedEnvironment,
     stages_by_class: bool,
 ) -> Vec<Diagnostic> {
-    if matches!(
-        environment.backend_id.as_str(),
-        options::OFFICIAL_JS | options::OFFICIAL_GO
-    ) {
+    if !options::checks_programs(&environment.backend_id) {
         return Vec::new();
     }
     let descriptor = options::descriptor_for_target(project, Some(&environment.backend_id));
     let has_foreign_or_exports = compilation.modules.iter().any(|m| {
         m.package.is_none()
             && compilation.module_available(&m.name)
-            && (!m.ir.preambles.is_empty()
-                || !m.ir.exports.host.is_empty()
-                || m.ir
-                    .items
-                    .iter()
-                    .any(|item| matches!(item.kind, ItemKind::Foreign(_))))
+            && (m.ir.facts().foreign || !m.ir.exports().host.is_empty())
     });
     let has_matching_projections = descriptor.as_ref().is_some_and(|desc| {
         !desc.projections.is_empty()
@@ -210,68 +202,85 @@ fn build_check_request(
         backend: environment.backend.clone(),
         platform: environment.platform.clone(),
     };
-    let (program_cbor, inline_foreign, exports, mut inputs, req_sources, mut input_bytes, files) =
-        if environment.backend_id == options::OFFICIAL_WASM {
-            let (program, files) = request::check_program(
-                sources,
-                &pruned,
-                stages_by_class,
-                &req_entries,
-                &env_wire,
-                descriptor,
-            );
-            let view = program.as_view();
-            let inline_foreign = super::request::collect_inline_foreign(&view);
-            let exports = super::request::collect_own_host_exports(&view, &pruned);
-            let (inputs, req_sources, input_bytes) = source_inputs(&program.files, &files, sources);
-            (
-                view.to_cbor(),
-                inline_foreign,
-                exports,
-                inputs,
-                req_sources,
-                input_bytes,
-                files,
-            )
-        } else {
-            let files = RefCell::new(Vec::new());
-            let ir_modules: Vec<_> = pruned.modules.iter().map(|m| (*m.ir).clone()).collect();
-            let own: Vec<&str> = pruned.modules.iter().map(|m| m.name.as_str()).collect();
-            let program = Program::new(
-                &format!("flick {}", toolchain::COMPILER),
-                ir_modules,
-                ir::lang_items_of(&own),
-                &|file| {
-                    files.borrow_mut().push(file);
-                    sources.get(file).path.clone()
-                },
-            );
-            let files = files.into_inner();
-            let view = program.as_view();
-            let inline_foreign = super::request::collect_inline_foreign(&view);
-            let exports = super::request::collect_own_host_exports(&view, &pruned);
-            let (inputs, req_sources, input_bytes) = source_inputs(&program.files, &files, sources);
-            (
-                program.to_cbor(),
-                inline_foreign,
-                exports,
-                inputs,
-                req_sources,
-                input_bytes,
-                files,
-            )
-        };
-    let modules = pruned
+    let modules: Vec<ModuleInput> = pruned
         .modules
         .iter()
         .map(|m| ModuleInput {
             name: m.name.clone(),
             role: ModuleRole::Own,
-            package: m.ir.package.clone().or_else(|| m.package.clone()),
+            package: (m.ir.package().map(str::to_owned)).or_else(|| m.package.clone()),
             output: format!("{}.out", m.name.replace('.', "/")),
             interface: None,
         })
         .collect();
+    let (
+        program_cbor,
+        inline_foreign,
+        exports,
+        required_capabilities,
+        mut inputs,
+        req_sources,
+        mut input_bytes,
+        files,
+    ) = if matches!(
+        environment.backend_id.as_str(),
+        options::OFFICIAL_WASM | options::OFFICIAL_NATIVE
+    ) {
+        let (program, files) = request::check_program(
+            sources,
+            &pruned,
+            stages_by_class,
+            &req_entries,
+            &env_wire,
+            descriptor,
+        );
+        let view = program.as_view();
+        let inline_foreign = super::request::collect_inline_foreign(&view);
+        let exports = super::request::collect_own_host_exports(&view, &pruned);
+        let required_capabilities =
+            collect_storage_capabilities(&modules, &req_entries, &exports, &view);
+        let (inputs, req_sources, input_bytes) = source_inputs(&program.files, &files, sources);
+        (
+            view.to_cbor(),
+            inline_foreign,
+            exports,
+            required_capabilities,
+            inputs,
+            req_sources,
+            input_bytes,
+            files,
+        )
+    } else {
+        let files = RefCell::new(Vec::new());
+        let ir_modules: Vec<_> = pruned.modules.iter().map(|m| (*m.ir).clone()).collect();
+        let own: Vec<&str> = pruned.modules.iter().map(|m| m.name.as_str()).collect();
+        let program = Program::new(
+            &format!("flick {}", toolchain::COMPILER),
+            ir_modules,
+            ir::lang_items_of(&own),
+            &|file| {
+                files.borrow_mut().push(file);
+                sources.get(file).path.clone()
+            },
+        );
+        let files = files.into_inner();
+        let view = program.as_view();
+        let inline_foreign = super::request::collect_inline_foreign(&view);
+        let exports = super::request::collect_own_host_exports(&view, &pruned);
+        let required_capabilities =
+            collect_storage_capabilities(&modules, &req_entries, &exports, &view);
+        let (inputs, req_sources, input_bytes) = source_inputs(&program.files, &files, sources);
+        (
+            program.to_cbor(),
+            inline_foreign,
+            exports,
+            required_capabilities,
+            inputs,
+            req_sources,
+            input_bytes,
+            files,
+        )
+    };
     let mut req_options = vec![
         OptionValue {
             key: "command".into(),
@@ -286,7 +295,10 @@ fn build_check_request(
         project,
         Some(&environment.backend_id),
     ));
-    if environment.backend_id == options::OFFICIAL_WASM {
+    if matches!(
+        environment.backend_id.as_str(),
+        options::OFFICIAL_WASM | options::OFFICIAL_NATIVE
+    ) {
         req_options.extend(request::plugin_effects(Some(project), compilation));
     }
     let headers = super::request::check_header_request(&req_options, &environment.backend_id);
@@ -314,7 +326,7 @@ fn build_check_request(
             host_package: environment.host_package.clone(),
             profile: Profile::Debug,
             mode: Mode::WholeProgram,
-            required_capabilities: Vec::new(),
+            required_capabilities,
             options: req_options,
         },
         backend: pin.clone(),
@@ -337,6 +349,49 @@ fn build_check_request(
         headers,
     };
     (request, files, input_bytes)
+}
+
+fn collect_storage_capabilities(
+    modules: &[ModuleInput],
+    entries: &[Entry],
+    exports: &[HostExport],
+    view: &ProgramView<'_>,
+) -> Vec<Capability> {
+    let own = modules
+        .iter()
+        .filter(|m| m.role == ModuleRole::Own)
+        .map(|m| m.name.as_str());
+    let roots = view
+        .lang
+        .iter()
+        .map(|l| (l.module.as_str(), l.name.as_str()))
+        .chain(
+            entries
+                .iter()
+                .map(|e| (e.symbol.module.as_str(), e.symbol.name.as_str())),
+        )
+        .chain(
+            exports
+                .iter()
+                .map(|e| (e.symbol.module.as_str(), e.symbol.name.as_str())),
+        );
+    let reached = view.reached_items_from(own, roots);
+    let mut names = BTreeSet::new();
+    for (module_view, items) in view.modules.iter().zip(reached) {
+        if !module_view.module.demands_storage() {
+            continue;
+        }
+        (module_view.module.read()).each_storage_requirement_in(&items, |name, _| {
+            names.insert(name);
+        });
+    }
+    names
+        .into_iter()
+        .map(|name| Capability {
+            name: name.into(),
+            version: STORAGE_CAPABILITY_VERSION.into(),
+        })
+        .collect()
 }
 
 fn source_inputs(

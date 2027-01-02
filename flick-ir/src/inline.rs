@@ -27,3 +27,35 @@ impl InlineHint {
         }
     }
 }
+
+/// The release optimization goal for one function, including its nested
+/// lambdas. An absent attribute leaves the target's normal policy in force.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OptimizeMode {
+    /// Favor fewer calls, even if the body grows.
+    Speed,
+    /// Favor compact code, even if a call remains.
+    Size,
+    /// Skip optional body optimizations and keep the function out of line.
+    None,
+}
+
+impl OptimizeMode {
+    pub const fn argument(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Size => "size",
+            Self::None => "none",
+        }
+    }
+
+    pub fn from_argument(argument: &str) -> Option<Self> {
+        match argument {
+            "speed" => Some(Self::Speed),
+            "size" => Some(Self::Size),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}

@@ -52,21 +52,19 @@ let apply_pair f v = f (f v)
 // Mutual recursion keeps `ping`/`pong` as real calls rather than a single
 // `Loop`, while the unused `String` parameter drops right before the tail call
 // so `opt_tail_fwd` promotes both calls to `TailCall` and reuses the frame.
-rec {
-  ping : String -> Int -> Int -> Int
-  let ping tag n acc =
-    if n <= 0 then acc
-    else
-      let next = apply_pair (clamp_step 1 3) acc
-      pong tag (n - 1) (next - 5)
+ping : String -> Int -> Int -> Int
+let ping tag n acc =
+  if n <= 0 then acc
+  else
+    let next = apply_pair (clamp_step 1 3) acc
+    pong tag (n - 1) (next - 5)
 
-  pong : String -> Int -> Int -> Int
-  let pong tag n acc =
-    if n <= 0 then acc
-    else
-      let next = apply_pair (clamp_step 1 2) acc
-      ping tag (n - 1) (next - 3)
-}
+pong : String -> Int -> Int -> Int
+let pong tag n acc =
+  if n <= 0 then acc
+  else
+    let next = apply_pair (clamp_step 1 2) acc
+    ping tag (n - 1) (next - 3)
 
 run_bench : Int -> Int
 let run_bench rounds =

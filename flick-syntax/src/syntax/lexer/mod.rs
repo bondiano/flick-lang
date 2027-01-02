@@ -10,6 +10,7 @@ use crate::diagnostics::{Code, Diagnostic, codes};
 use crate::source::{FileId, Span};
 
 mod numbers;
+mod packages;
 mod strings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +222,12 @@ impl Lexer<'_> {
             while p < len && is_ident_byte(bytes[p]) {
                 p += 1;
             }
+        }
+        if bytes.get(p) == Some(&b'-')
+            && let Some(end) = self.hyphenated_package(start)
+        {
+            self.pos = end;
+            return K::Ident;
         }
         self.pos = p;
         let text = &self.text[start..p];
@@ -436,6 +443,7 @@ impl Lexer<'_> {
             b',' => (1, K::Comma),
             b';' => (1, K::Semi),
             b':' => (1, K::Colon),
+            b'\\' => (1, K::Backslash),
             b'/' => match self.peek(1) {
                 b'=' => (2, K::SlashEq),
                 _ => (1, K::Slash),

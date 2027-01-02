@@ -1,0 +1,64 @@
+/// What part of a chart a pane shows: a place of the chart `p` is at
+/// `p * scale + (x, y)` of the pane.
+module Viewport exposing (Size, Viewport, fit, follow, near_middle, pan, reveal, start, zoom)
+
+import Layout exposing (Box, Point)
+
+type alias Viewport = { x : Float; y : Float; scale : Float }
+
+type alias Size = { width : Float; height : Float }
+
+start : Viewport
+let start = { x = 0.0; y = 0.0; scale = 1.0 }
+
+margin : Float
+let margin = 24.0
+
+/// The whole chart in the middle of the pane, no larger than it is.
+fit : Size -> Size -> Viewport
+let fit chart pane =
+  let across = pane.width / Float.max 1.0 chart.width
+  let down = pane.height / Float.max 1.0 chart.height
+  let scale = Float.clamp { minimum = 0.1; maximum = 1.0 } (Float.min across down)
+  {
+    x = (pane.width - chart.width * scale) / 2.0
+    y = Float.max 0.0 ((pane.height - chart.height * scale) / 2.0)
+    scale
+  }
+
+pan : Float -> Float -> Viewport -> Viewport
+let pan right down view = { ...view; x = view.x + right; y = view.y + down }
+
+/// Larger or smaller by `factor` around a point of the pane.
+zoom : Point -> Float -> Viewport -> Viewport
+let zoom at factor view =
+  let scale = Float.clamp { minimum = 0.1; maximum = 3.0 } (view.scale * factor)
+  let by = scale / view.scale
+  { x = at.x - (at.x - view.x) * by; y = at.y - (at.y - view.y) * by; scale }
+
+/// How far `size` at `at` has to go to be in the room.
+shift : Float -> Float -> Float -> Float
+let shift at size room =
+  let last = room - margin - size
+  if at < margin || last < margin then margin - at else if at > last then last - at else 0.0
+
+/// Moves no more than it takes to see a box, its start when it is too large.
+reveal : Box -> Size -> Viewport -> Viewport
+let reveal box pane view =
+  pan
+    (shift (box.x * view.scale + view.x) (box.width * view.scale) pane.width)
+    (shift (box.y * view.scale + view.y) (box.height * view.scale) pane.height)
+    view
+
+/// Keeps a box of a chart where it was when the chart changes.
+follow : Box -> Box -> Viewport -> Viewport
+let follow before after view =
+  pan ((before.x - after.x) * view.scale) ((before.y - after.y) * view.scale) view
+
+/// The box whose corner is the nearest to the middle of the pane.
+near_middle : List Box -> Size -> Viewport -> Option Box
+let near_middle boxes pane view =
+  let far box =
+    Float.abs (box.x * view.scale + view.x - pane.width / 2.0)
+      + Float.abs (box.y * view.scale + view.y - pane.height / 2.0)
+  List.head (List.sort_with far boxes)

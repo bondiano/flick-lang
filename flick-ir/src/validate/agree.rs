@@ -2,6 +2,7 @@
 
 use super::Validator;
 use super::decls::TypeIndex;
+use super::part::fits_any;
 pub(super) use super::scheme::matches_scheme;
 use crate::{IrType, Lang, TypeInterner, TypeRef};
 
@@ -45,7 +46,8 @@ const NON_ERROR_LANGS: &[Lang] = &[
 
 impl Validator<'_> {
     pub(super) fn expect_agree(&mut self, expected: &IrType, actual: &IrType, what: &str) {
-        if !types_agree(self.types, expected, actual, self.gadt_depth > 0) {
+        let fits = !self.in_part() || fits_any(expected, actual);
+        if !fits || !types_agree(self.types, expected, actual, self.gadt_depth > 0) {
             let module = self.module;
             self.problems.push(format!(
                 "`{module}` {what} has type `{actual}`, expected `{expected}`"
@@ -83,7 +85,7 @@ fn is_error_compatible(types: &TypeIndex<'_>, ty: &IrType) -> bool {
     let IrType::Named { module, name, .. } = ty else {
         return false;
     };
-    if let Some(decl) = types.type_decls.get(&(module.as_str(), name.as_str())) {
+    if let Some(decl) = types.type_decl(module, name) {
         return decl.error;
     }
     !NON_ERROR_LANGS
@@ -95,7 +97,7 @@ pub(super) fn unfold_opaque_alias(types: &TypeIndex<'_>, ty: &IrType) -> Option<
     let IrType::Named { module, name, args } = ty else {
         return None;
     };
-    let decl = types.type_decls.get(&(module.as_str(), name.as_str()))?;
+    let decl = types.type_decl(module, name)?;
     let body = decl.alias.as_ref()?;
     if args.len() != decl.params.len() {
         return None;

@@ -53,7 +53,7 @@ nominal : NonEmpty.NonEmpty String -> NonEmpty.NonEmpty String
 let nominal values = NonEmpty.map (++ "!") values
 
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 trap_int : Int -> Int
 let trap_int _ = spin ()
 trap_equal : Int -> Int -> Bool

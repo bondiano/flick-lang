@@ -39,21 +39,23 @@ type error Abandoned = Abandoned
 type alias Count = { n : Float }
   deriving Schema
 
-add_user : Sql.Template Pg { name : String } { id : UserId }
+add_user : Sql.Template Pg Sql.WriteRows { name : String } { id : UserId }
 let add_user = sql p {
   insert_into Users
   values { name = p.name }
   returning { id = Users.id }
 }
 
-open_account : Sql.Template Pg { owner : UserId; balance : BigDecimal } { id : BigInt }
+open_account :
+  Sql.Template Pg Sql.WriteRows { owner : UserId; balance : BigDecimal } { id : BigInt }
 let open_account = sql p {
   insert_into Accounts
   values { user_id = p.owner; balance = p.balance }
   returning { id = Accounts.id }
 }
 
-deposit : Sql.Template Pg { account : BigInt; amount : BigDecimal } { balance : BigDecimal }
+deposit :
+  Sql.Template Pg Sql.WriteRows { account : BigInt; amount : BigDecimal } { balance : BigDecimal }
 let deposit = sql p {
   update Accounts
   set { balance = Accounts.balance + p.amount }
@@ -61,7 +63,7 @@ let deposit = sql p {
   returning { balance = Accounts.balance }
 }
 
-balance_of : Sql.Template Pg { account : BigInt } { balance : BigDecimal }
+balance_of : Sql.Template Pg Sql.ReadOnly { account : BigInt } { balance : BigDecimal }
 let balance_of = sql p {
   from a in Accounts
   where a.id == p.account
@@ -69,12 +71,12 @@ let balance_of = sql p {
 }
 
 /// The server process of this connection.
-backend : Sql.Query Pg Count
+backend : Sql.Query Pg Sql.ReadOnly Count
 let backend =
   Sql.unsafe_query [Sql.unsafe_text "select pg_backend_pid()::int as n"] (Codec.json Count.schema)
 
 /// Whether the server process `pid` is still there.
-alive : Float -> Sql.Query Pg Count
+alive : Float -> Sql.Query Pg Sql.ReadOnly Count
 let alive pid =
   Sql.unsafe_query
     [
@@ -116,7 +118,7 @@ let nap ms =
 gone : Float ->{Async, Database; EncodeError, DbError, DecodeError} Bool
 let gone pid =
   wait : Int ->{Async, Database; EncodeError, DbError, DecodeError} Bool
-  let rec wait tries =
+  let wait tries =
     let left =
       match Database.query (alive pid) with
       | [count] -> count.n

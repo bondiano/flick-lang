@@ -7,7 +7,7 @@ use flick_vm_core::flat::layout::{
     OBJ_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD, OBJ_TAGGED, word0_flags, word0_kind, word1_aux_id,
 };
 use flick_vm_core::flat::{
-    FlatHeap, FlatId, FlatVal, TAG_LIST, TAG_NONE, TAG_ORDERING_EQ, TAG_ORDERING_GT,
+    FlatHeap, FlatId, FlatVal, ListOut, TAG_LIST, TAG_NONE, TAG_ORDERING_EQ, TAG_ORDERING_GT,
     TAG_ORDERING_LT, TAG_SOME, TAG_TUPLE, TagId,
 };
 use flick_vm_core::{Error, tagged_boundary};
@@ -32,9 +32,8 @@ fn flat_slot_at(heap: &FlatHeap, ptr: u32, idx: usize) -> Result<FlatVal, Error>
     let w0 = heap.word0(ptr);
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok(heap.slot(ptr, idx))
-    } else if let Some(
-        ColdObject::LargeTagged { fields, .. } | ColdObject::LargeAggregate { fields, .. },
-    ) = heap.cold_get(word1_aux_id(heap.word1(ptr)))
+    } else if let Some(ColdObject::LargeAggregate { fields, .. }) =
+        heap.cold_get(word1_aux_id(heap.word1(ptr)))
     {
         fields.get(idx).copied().ok_or(Error::PatternKind("list"))
     } else {
@@ -46,6 +45,7 @@ impl ListVmHeap for FlatHeap {
     type Val = FlatVal;
     type Id = FlatId;
     type Rep = FlatVal;
+    type Out = ListOut;
 
     #[inline]
     fn unit_val() -> FlatVal {
@@ -180,21 +180,8 @@ impl ListVmHeap for FlatHeap {
 
     fn slice_reps(&self, list: &FlatVal) -> Result<Vec<FlatVal>, Error> {
         let (backing, offset, len) = self.list_view(*list)?;
-        let ptr = backing.word_idx;
-        let w0 = self.word0(ptr);
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-            let mut out = Vec::with_capacity(len);
-            for i in offset..offset + len {
-                out.push(self.slot(ptr, i));
-            }
-            Ok(out)
-        } else if let Some(ColdObject::LargeTagged { fields, .. }) =
-            self.cold_get(word1_aux_id(self.word1(ptr)))
-        {
-            Ok(fields[offset..offset + len].to_vec())
-        } else {
-            Err(Error::PatternKind("list"))
-        }
+        let items = offset..offset + len;
+        Ok(items.map(|i| self.slot(backing.word_idx, i)).collect())
     }
 
     #[inline]
@@ -288,16 +275,82 @@ impl ListVmHeap for FlatHeap {
     }
 
     #[inline]
-    fn elem_dup(&mut self, backing: FlatId, index: usize) -> Result<FlatVal, Error> {
+    fn elem_dup(
+        &mut self,
+        backing: FlatId,
+        index: usize,
+        spare: &mut FlatVal,
+    ) -> Result<FlatVal, Error> {
         let ptr = self.check_id(backing)?;
+        if self.items_header(ptr).is_some() {
+            return self.lend_item(ptr, index, spare);
+        }
         let slot = flat_slot_at(self, ptr, index)?;
         FlatHeap::dup(self, slot)
+    }
+
+    fn list_of_objects(&mut self, list: FlatVal) -> Result<FlatVal, Error> {
+        FlatHeap::list_of_objects(self, list)
+    }
+
+    fn new_out(room: usize) -> ListOut {
+        ListOut::new(room)
+    }
+
+    #[inline]
+    fn push_out(&mut self, out: &mut ListOut, item: FlatVal) -> Result<(), Error> {
+        out.push(self, item)
+    }
+
+    fn push_elem(&mut self, out: &mut ListOut, backing: FlatId, index: usize) -> Result<(), Error> {
+        let ptr = self.check_id(backing)?;
+        if self.items_header(ptr).is_some() {
+            return out.push_from(self, ptr, index);
+        }
+        let slot = flat_slot_at(self, ptr, index)?;
+        let item = FlatHeap::dup(self, slot)?;
+        out.push(self, item)
+    }
+
+    fn finish_out(&mut self, out: &mut ListOut) -> Result<FlatVal, Error> {
+        out.finish(self)
+    }
+
+    fn drain_out(out: &mut ListOut, roots: &mut Vec<FlatVal>) {
+        out.drain_into(roots);
+    }
+
+    fn is_own_list(&self, list: &FlatVal) -> Result<bool, Error> {
+        FlatHeap::is_own_list(self, *list)
+    }
+
+    fn take_item(
+        &mut self,
+        list: &FlatVal,
+        at: usize,
+        spare: &mut FlatVal,
+    ) -> Result<FlatVal, Error> {
+        FlatHeap::take_item(self, *list, at, spare)
+    }
+
+    fn has_place_for(&self, list: &FlatVal, item: &FlatVal) -> bool {
+        self.list_fits(*list, *item)
+    }
+
+    fn put_item(
+        &mut self,
+        list: &FlatVal,
+        at: usize,
+        item: FlatVal,
+        spare: &mut FlatVal,
+    ) -> Result<(), Error> {
+        FlatHeap::put_item(self, *list, at, item, spare)
     }
 
     fn append_flat_map_row(
         &mut self,
         row: FlatVal,
-        out: &mut Vec<FlatVal>,
+        out: &mut ListOut,
         fuel: Fuel<'_>,
     ) -> Result<(), Error> {
         if row.is_ptr()
@@ -323,21 +376,11 @@ impl ListVmHeap for FlatHeap {
                 let _ = self.drop_val(row);
                 return Err(err);
             }
-            out.reserve(len);
+            let id = FlatId::from_ptr_val(row).expect("ptr");
             for i in 0..len {
-                let slot = match flat_slot_at(self, ptr, i) {
-                    Ok(v) => v,
-                    Err(err) => {
-                        let _ = self.drop_val(row);
-                        return Err(err);
-                    }
-                };
-                match FlatHeap::dup(self, slot) {
-                    Ok(v) => out.push(v),
-                    Err(err) => {
-                        let _ = self.drop_val(row);
-                        return Err(err);
-                    }
+                if let Err(err) = self.push_elem(out, id, i) {
+                    let _ = self.drop_val(row);
+                    return Err(err);
                 }
             }
             return self.drop_val(row);
@@ -354,14 +397,10 @@ impl ListVmHeap for FlatHeap {
             let _ = self.drop_val(row);
             return Err(err);
         }
-        out.reserve(len);
         for i in 0..len {
-            match self.elem_dup(backing, offset + i) {
-                Ok(v) => out.push(v),
-                Err(err) => {
-                    let _ = self.drop_val(row);
-                    return Err(err);
-                }
+            if let Err(err) = self.push_elem(out, backing, offset + i) {
+                let _ = self.drop_val(row);
+                return Err(err);
             }
         }
         self.drop_val(row)

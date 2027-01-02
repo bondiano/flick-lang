@@ -71,7 +71,7 @@ let joined node child =
 
 /// The heap of the pairs of both, merged along their right spines.
 merge : Ord p => Heap p a -> Heap p a -> Heap p a
-let rec merge h1 h2 =
+let merge h1 h2 =
   match (h1, h2) with
   | (Leaf, _) -> h2
   | (_, Leaf) -> h1
@@ -88,36 +88,34 @@ type Path p a =
   | LeftOf Int p Int a (Heap p a) (Path p a)
   | RightOf Int p Int a (Heap p a) (Path p a)
 
-rec {
-  /// `heap` with `by` added to every insertion number, then put in place on
-  /// `path`. A left spine can be as long as the queue, so the walk keeps its
-  /// way back in a `Path` instead of on the call stack.
-  descend : Int -> Heap p a -> Path p a -> Heap p a
-  let descend by heap path =
-    match heap with
-    | Leaf -> ascend by Leaf path
-    | Node n -> descend by n.left (LeftOf n.rank n.priority (n.order + by) n.value n.right path)
+/// `heap` with `by` added to every insertion number, then put in place on
+/// `path`. A left spine can be as long as the queue, so the walk keeps its
+/// way back in a `Path` instead of on the call stack.
+descend : Int -> Heap p a -> Path p a -> Heap p a
+let descend by heap path =
+  match heap with
+  | Leaf -> ascend by Leaf path
+  | Node n -> descend by n.left (LeftOf n.rank n.priority (n.order + by) n.value n.right path)
 
-  /// The renumbered heap `made` put in place on `path`.
-  ascend : Int -> Heap p a -> Path p a -> Heap p a
-  let ascend by made path =
-    match path with
-    | Top -> made
-    | LeftOf rank priority order value right up ->
-      descend by right (RightOf rank priority order value made up)
-    | RightOf rank priority order value left up ->
-      ascend
-        by
-        (Node {
-          rank
-          priority
-          order
-          value
-          left
-          right = made
-        })
-        up
-}
+/// The renumbered heap `made` put in place on `path`.
+ascend : Int -> Heap p a -> Path p a -> Heap p a
+let ascend by made path =
+  match path with
+  | Top -> made
+  | LeftOf rank priority order value right up ->
+    descend by right (RightOf rank priority order value made up)
+  | RightOf rank priority order value left up ->
+    ascend
+      by
+      (Node {
+        rank
+        priority
+        order
+        value
+        left
+        right = made
+      })
+      up
 
 /// The queue without pairs.
 empty : PriorityQueue p a

@@ -1,7 +1,7 @@
 #[test]
-fn importers_share_the_cached_package_interface_across_edits() {
+fn an_unchanged_package_interface_serves_its_importers_across_edits() {
     let mut cache = ModuleCache::default();
-    let mut previous = None;
+    cache.explain(true);
     for items in ["1", "1, 2"] {
         let base = format!(
             "module A.Base exposing (x)\nimport List exposing (..)\nx : Int\nlet x = length [{items}]\n"
@@ -12,14 +12,13 @@ fn importers_share_the_cached_package_interface_across_edits() {
         );
         let (_, diagnostics) = analyzed(&host, Some(&mut cache));
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let imports = cache.cached_imports("List");
-        assert_eq!(imports.len(), 2);
-        assert!(Arc::ptr_eq(imports[0], imports[1]));
-        if let Some(kept) = &previous {
-            assert!(Arc::ptr_eq(kept, imports[0]));
+        for reader in ["Base", "Use"] {
+            let read = cache.interfaces_read(&format!("/p/src/A/{reader}.fl"));
+            assert!(read.contains(&"List".to_owned()), "{read:?}");
         }
-        previous = Some(Arc::clone(imports[0]));
     }
+    let checked = cache.reasons();
+    assert!(checked.contains(&("A.Use".into(), "reused".into())), "{checked:?}");
 }
 
 /// Lowering reads the implementation while the consumer of the imported
@@ -44,7 +43,7 @@ fn body_edit_replaces_lowered_value_and_reuses_signature_reader() {
         assert_eq!(body, Some(&ir::ExprKind::Lit(ir::Lit::Int(value))));
         let reader = warm.1["A.Use"].1.as_ref().expect("lowered reader");
         let reader_reason = if let Some(kept) = previous.as_ref() {
-            assert!(Arc::ptr_eq(kept, reader), "the importer retained its IR");
+            assert!(reader.ptr_eq(kept), "the importer retained its IR");
             "reused"
         } else {
             "no earlier entry"
@@ -56,7 +55,7 @@ fn body_edit_replaces_lowered_value_and_reuses_signature_reader() {
                 ("A.Use".into(), reader_reason.into())
             ]
         );
-        previous = Some(Arc::clone(reader));
+        previous = Some(reader.clone());
     }
 }
 
@@ -150,7 +149,7 @@ fn adding_a_visible_instance_replaces_the_missing_dictionary() {
         {
             assert_eq!(Arc::ptr_eq(kept, reader), expect_reuse);
         }
-        previous = Some(Arc::clone(reader));
+        previous = Some(reader.clone());
     }
 }
 
@@ -204,7 +203,7 @@ fn a_value_reader_ignores_another_exports_scheme_in_memory_and_in_the_store() {
     let mut cache = ModuleCache::default();
     cache.explain(true);
     #[cfg(feature = "native-project")]
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     for (other_type, other_value, hit) in [("Int", "1", false), ("String", "\"one\"", true)] {
         let base = format!(
             "module A.Base exposing (read, spare)\nread : Int\nlet read = 9\nspare : {other_type}\nlet spare = {other_value}\n"
@@ -217,8 +216,7 @@ fn a_value_reader_ignores_another_exports_scheme_in_memory_and_in_the_store() {
         assert_eq!(reused, hit, "{:?}", cache.reasons());
         #[cfg(feature = "native-project")]
         {
-            let mut store = ModuleCache::stored(memory_store("T06", &saved, &taken));
-            store.explain(true);
+            let mut store = ModuleCache::of_process("T06", &saved);
             assert_eq!(said(&host, Mode::Compile, Some(&mut store)), clean);
             assert_eq!(
                 store
@@ -252,9 +250,8 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
         }
     }
 
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     let roots = [PathBuf::from("/p/src/Use.fl")];
-    let mut store_entries = Vec::new();
     for (selected, value, restored) in [("A", 1, false), ("B", 2, false), ("B", 2, true)] {
         let host = BranchHost {
             files: Memory(BTreeMap::from([
@@ -275,8 +272,7 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
         };
         let mut sources = SourceMap::default();
         let project = library(&mut sources);
-        let mut cache = ModuleCache::stored(memory_store("T27", &saved, &taken));
-        cache.explain(true);
+        let mut cache = ModuleCache::of_process("T27", &saved);
         let warm = run(
             &host,
             &mut sources,
@@ -293,25 +289,29 @@ fn stored_reads_follow_the_current_import_branch_after_a_file_is_removed() {
                 .contains(&("Use".into(), "taken from the store".into())),
             restored
         );
-        let objects = saved.lock().expect("module store");
-        let mut selected_trace = false;
-        for (key, bytes) in objects.iter().filter(|(k, _)| k.ends_with("-i")) {
-            let obj: serde_json::Value = serde_json::from_slice(bytes).expect("stored module JSON");
-            if obj["interface"]["module"] != "Use" || store_entries.contains(key) {
-                continue;
-            }
-            let trace = obj["reads"].as_array().expect("ordered interface reads");
-            let modules: Vec<_> = trace
-                .iter()
-                .map(|record| record[0]["module"].as_str().expect("module name"))
-                .collect();
-            assert!(modules.contains(&selected), "{modules:?}");
-            let inactive = if selected == "A" { "B" } else { "A" };
-            assert!(!modules.contains(&inactive), "{modules:?}");
-            store_entries.push(key.clone());
-            selected_trace = true;
-        }
-        assert_eq!(selected_trace, !restored);
+        let modules = cache.interfaces_read("/p/src/Use.fl");
+        assert!(modules.contains(&selected.to_owned()), "{modules:?}");
+        let inactive = if selected == "A" { "B" } else { "A" };
+        assert!(!modules.contains(&inactive.to_owned()), "{modules:?}");
+    }
+}
+
+/// A proof in a module inside another one reads the code of a third as any
+/// proof does.
+#[test]
+fn a_proof_of_an_inline_module_follows_the_code_it_unfolds() {
+    const PROOF: &str = "module A.Use\nimport A.Base exposing (truth)\nmodule Laws =\n  proof returns_true where equal (truth true) true = refl\n";
+    let roots = [PathBuf::from("/p/src/A/Use.fl")];
+    let mut cache = ModuleCache::default();
+    for (parameter, body, proves) in [("v", "v", true), ("_", "false", false), ("v", "v", true)] {
+        let base = format!(
+            "module A.Base exposing (truth)\ntruth : Bool -> Bool\nlet truth {parameter} = {body}\n"
+        );
+        let host = with_use(&base, PROOF);
+        let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+        let warm = said_for(&host, &roots, Mode::Compile, Some(&mut cache), 0, |_| {});
+        assert_eq!(clean.0.is_empty(), proves, "{:?}", clean.0);
+        assert_eq!(warm, clean);
     }
 }
 
@@ -379,6 +379,41 @@ fn unfolded_body_edit_invalidates_only_proofs_that_read_it() {
                 "{reasons:?}"
             );
         }
+    }
+}
+
+/// A module that applies a lemma replays its derivation, so it is checked
+/// again; one that only calls a function beside the proof is not.
+#[test]
+fn another_derivation_of_a_lemma_is_read_by_those_that_apply_it() {
+    const LEMMA_USER: &str = "module A.Use\nimport A.Base as Base\nproof back (x : Bool) where equal x (Base.same x) = symm (Base.same_is x)\n";
+    const CALLER: &str = "module A.Caller exposing (result)\nimport A.Base exposing (same)\nresult : Bool\nlet result = same true\n";
+    let roots = ["/p/src/A/Use.fl", "/p/src/A/Caller.fl"].map(PathBuf::from);
+    let mut cache = ModuleCache::default();
+    cache.explain(true);
+    for (at, (statement, derivation, fails)) in [
+        ("equal (same x) x", "refl", false),
+        ("equal (same x) x", "trans x refl refl", false),
+        // the same value, but no longer what the lemma is applied for
+        ("equal x x", "refl", true),
+        ("equal (same x) x", "trans false refl refl", true),
+        ("equal (same x) x", "symm refl", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let base = format!(
+            "module A.Base exposing (..)\nsame : Bool -> Bool\nlet same x = x\nproof same_is (x : Bool) where {statement} = {derivation}\n"
+        );
+        let mut host = with_use(&base, LEMMA_USER);
+        host.0.insert(roots[1].clone(), CALLER.to_owned());
+        let warm = said_for(&host, &roots, Mode::Compile, Some(&mut cache), 0, |_| {});
+        let clean = said_for(&host, &roots, Mode::Compile, None, 0, |_| {});
+        assert_eq!(warm, clean);
+        assert_eq!(!warm.0.is_empty(), fails, "{derivation}: {:?}", warm.0);
+        let reasons = cache.reasons();
+        let reused = |module: &str| reasons.contains(&(module.into(), "reused".into()));
+        assert_eq!((reused("A.Use"), reused("A.Caller")), (false, at > 0), "{reasons:?}");
     }
 }
 

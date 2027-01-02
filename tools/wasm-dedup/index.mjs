@@ -312,9 +312,29 @@ export const rustNameSortKey = (name) => {
   const parts = parseStrict() ?? parseFallback();
   return parts.length ? `${parts.join("::")}|${name}` : name;
 };
+// Section 3 lists a type index per defined function. Imported functions
+// occupy the first indices in the name section but have no entry here.
+const functionTypes = (bytes, module) => {
+  for (let pos = 8; pos < bytes.length;) {
+    const id = bytes[pos++];
+    const [len, body] = readLeb(bytes, pos);
+    if (id === 3) {
+      const imported = WebAssembly.Module.imports(module).filter((entry) => entry.kind === "function").length;
+      let [count, offset] = readLeb(bytes, body);
+      const types = Array.from({ length: imported + count });
+      for (let i = imported; i < types.length; i++) {
+        [types[i], offset] = readLeb(bytes, offset);
+      }
+      return types;
+    }
+    pos = body + len;
+  }
+  return [];
+};
+
 // Binaryen has assigned the shortest indices to the most frequently used
 // functions. Group related bodies for gzip within each LEB128 index width.
-const groupFunctionNames = (bytes) => {
+const groupFunctionNames = (bytes, types) => {
   const chunks = [bytes.subarray(0, 8)];
   let pos = 8;
   while (pos < bytes.length) {
@@ -344,7 +364,8 @@ const groupFunctionNames = (bytes) => {
               // Binaryen assigns numeric names to anonymous helpers. Sort
               // those after the one- and two-byte groups, before wider ones.
               const prefix = index.length <= 2 ? "!" : "~";
-              const encoded = Buffer.from(`${prefix}${index.length}|${rustNameSortKey(rawName)}`, "utf8");
+              const signature = types[idx] === undefined ? "" : `${types[idx]}|`;
+              const encoded = Buffer.from(`${prefix}${index.length}|${signature}${rustNameSortKey(rawName)}`, "utf8");
               entries.push(Buffer.from(index), Buffer.from(writeLeb(encoded.length)), encoded);
               fp = fp3 + fnLen;
             }
@@ -392,16 +413,19 @@ const stripComponentTypeSections = (bytes) => {
 
 const main = () => {
   const file = process.argv[2];
-  if (!file) throw new Error("usage: node tools/wasm-dedup/index.mjs <compiler.wasm>");
+  if (!file || process.argv.length > 4 || (process.argv[3] && process.argv[3] !== "--vm")) {
+    throw new Error("usage: node tools/wasm-dedup/index.mjs <module.wasm> [--vm]");
+  }
 
   const version = execFileSync("wasm-opt", ["--version"], { encoding: "utf8" }).trim();
   if (!/^wasm-opt version 133(?:\s|$)/.test(version)) {
     throw new Error(`expected Binaryen 133, got ${version}; nix develop provides the pinned tool`);
   }
 
-  // Allow small single-caller helpers to inline in both passes. Keeping
-  // larger helpers separate preserves enough repetition for gzip.
-  const singleCallerLimit = "40";
+  // The VM benefits from inlining more single-use helpers. Keep the
+  // compiler's smaller limit to preserve repetition for gzip.
+  const vm = process.argv[3] === "--vm";
+  const singleCallerLimit = vm ? "68" : "40";
   const before = readFileSync(file);
   const original = new WebAssembly.Module(before);
   const temporary = `${file}.${process.pid}.dedup`;
@@ -420,7 +444,10 @@ const main = () => {
       "-o", temporary,
     ], { stdio: "inherit" });
     if (hasNames) {
-      writeFileSync(temporary, groupFunctionNames(readFileSync(temporary)));
+      const named = readFileSync(temporary);
+      // Compiler helpers with the same signature often share prologues
+      // and call sequences, even across Rust modules.
+      writeFileSync(temporary, groupFunctionNames(named, vm ? [] : functionTypes(named, original)));
       execFileSync("wasm-opt", [
         temporary,
         "--vacuum", "--remove-unused-brs", "--merge-blocks",

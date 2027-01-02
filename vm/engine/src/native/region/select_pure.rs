@@ -1,68 +1,40 @@
-//! Pure instruction classification, entry-worthiness, and transitive dependency
-//! helpers for native regions, split from `select.rs` to stay under 20 KB.
+//! What makes a function worth an entry, the globals it reads and its unboxed
+//! 64-bit integers.
 
 #![cfg(feature = "wasm-region-emit")]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{
-    FixedWidthIntrinsic, FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic, Name,
-};
+use flick_core::ir::memory::{FixedWidthIntrinsic, Intrinsic, ListIntrinsic};
 use flick_core::numeric::{Arith, Num};
 
 use crate::opcode::{
     BitOp, CompiledFunction, Immediate, Instr, Prepared as EnginePrepared, ValueSource,
 };
-use crate::opcode_meta::Purity;
 
-pub(super) fn collect_transitive_deps(
-    bytecode: &EnginePrepared,
-    root_code: usize,
-    pure_funcs: &BTreeSet<usize>,
-    global_by_init: &BTreeMap<usize, Vec<usize>>,
-) -> (BTreeSet<Name>, Vec<usize>) {
-    let mut visited_codes = BTreeSet::new();
-    let mut visited_globals = BTreeSet::new();
-    let mut work = vec![root_code];
-    let mut deps = BTreeSet::new();
-    if let Some(gids) = global_by_init.get(&root_code) {
-        for &gid in gids {
-            if let Some(name) = bytecode.global_names.get(gid) {
-                deps.insert(name.clone());
-            }
-        }
-    }
-
+/// The globals that `root` and what it calls can read, but for what closures read.
+pub(super) fn globals_read(bytecode: &EnginePrepared, root: usize) -> Vec<usize> {
+    let mut codes = BTreeSet::new();
+    let mut globals = BTreeSet::new();
+    let mut work = vec![root];
     while let Some(code) = work.pop() {
-        if !visited_codes.insert(code) || !pure_funcs.contains(&code) {
+        if !codes.insert(code) {
             continue;
         }
         for instr in &bytecode.functions[code].instructions {
-            instr.for_each_code_ref(|target| {
-                if pure_funcs.contains(&target) && !visited_codes.contains(&target) {
-                    work.push(target);
-                }
-            });
+            instr.for_each_code_ref(|target| work.push(target));
             if let Instr::Global { global, .. } = instr
-                && visited_globals.insert(*global)
+                && globals.insert(*global)
             {
-                if let Some(name) = bytecode.global_names.get(*global) {
-                    deps.insert(name.clone());
-                }
-                if let Some(&init) = bytecode.globals.get(*global)
-                    && !visited_codes.contains(&init)
-                {
-                    work.push(init);
-                }
+                work.push(bytecode.globals[*global]);
             }
         }
     }
-
-    (deps, visited_globals.into_iter().collect())
+    globals.into_iter().collect()
 }
 
-pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
+pub(super) fn is_entry_worthy(instructions: &[Instr]) -> bool {
     if instructions.len() <= 4
         && instructions.iter().all(|instr| {
             matches!(
@@ -96,6 +68,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::IntBit { .. }
                 | Instr::Primitive { .. }
                 | Instr::ListCb { .. }
+                | Instr::ListSortBy { .. }
                 | Instr::StringPredicate { .. }
                 | Instr::HostIntrinsic { .. }
                 | Instr::Construct { .. }
@@ -124,10 +97,15 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::ReadCell { .. }
                 | Instr::WriteCell { .. }
                 | Instr::UpdateCell { .. }
+                | Instr::RefMake { .. }
+                | Instr::RefGet { .. }
+                | Instr::RefSet { .. }
+                | Instr::RefModify { .. }
                 | Instr::RefSame { .. }
                 | Instr::SeqOpen { .. }
                 | Instr::SeqNext { .. }
                 | Instr::Loop { .. }
+                | Instr::GenerateStrict { .. }
                 | Instr::Branch { .. }
                 | Instr::CompareBranch { .. }
                 | Instr::ListGetBranch { .. }
@@ -147,241 +125,6 @@ const fn is_plugin_call(instr: &Instr) -> bool {
 #[cfg(not(feature = "vm-plugins"))]
 const fn is_plugin_call(_instr: &Instr) -> bool {
     false
-}
-
-fn first_branch_target(instrs: &[Instr]) -> usize {
-    instrs
-        .iter()
-        .filter_map(|instr| match instr {
-            Instr::Branch {
-                then_pc, else_pc, ..
-            }
-            | Instr::CompareBranch {
-                then_pc, else_pc, ..
-            }
-            | Instr::MatchBranch {
-                then_pc, else_pc, ..
-            }
-            | Instr::ListGetBranch {
-                some_pc: then_pc,
-                none_pc: else_pc,
-                ..
-            }
-            | Instr::StringCharCodeAtBranch {
-                some_pc: then_pc,
-                none_pc: else_pc,
-                ..
-            }
-            | Instr::SeqNextBranch {
-                some_pc: then_pc,
-                none_pc: else_pc,
-                ..
-            } => Some((*then_pc).min(*else_pc)),
-            Instr::CompareOrdBranch {
-                lt_pc,
-                eq_pc,
-                gt_pc,
-                ..
-            } => Some((*lt_pc).min(*eq_pc).min(*gt_pc)),
-            Instr::SwitchTag(op) => Some(
-                op.arms
-                    .iter()
-                    .map(|arm| arm.target_pc)
-                    .fold(op.default_pc, usize::min),
-            ),
-            _ => None,
-        })
-        .filter(|&pc| pc > 0)
-        .min()
-        .unwrap_or(instrs.len())
-}
-
-pub(super) fn entry_applies_impure_closure(
-    bytecode: &EnginePrepared,
-    code: usize,
-    pure_funcs: &BTreeSet<usize>,
-) -> bool {
-    let instrs = &bytecode.functions[code].instructions;
-    let first_target = first_branch_target(instrs);
-
-    let mut impure_slots = BTreeSet::new();
-    let mut pc = 0;
-    while pc < first_target {
-        let instr = &instrs[pc];
-        if let Instr::GuardInlined { miss_pc, .. } = instr {
-            pc = *miss_pc;
-            continue;
-        }
-        match instr {
-            Instr::Closure {
-                dst, code: target, ..
-            } => {
-                if pure_funcs.contains(target) {
-                    impure_slots.remove(dst);
-                } else {
-                    impure_slots.insert(*dst);
-                }
-            }
-            Instr::ClosureSpec(op) => {
-                if pure_funcs.contains(&op.base_code) {
-                    impure_slots.remove(&op.dst);
-                } else {
-                    impure_slots.insert(op.dst);
-                }
-            }
-            Instr::Global { dst, global } => {
-                if global_returns_impure_closure(bytecode, *global, pure_funcs) {
-                    impure_slots.insert(*dst);
-                } else {
-                    impure_slots.remove(dst);
-                }
-            }
-            Instr::Dup { src, dst } | Instr::Move { src, dst } => {
-                if impure_slots.contains(src) {
-                    impure_slots.insert(*dst);
-                } else {
-                    impure_slots.remove(dst);
-                }
-            }
-            Instr::Apply { dst, function, .. } | Instr::TailApply { dst, function, .. } => {
-                if impure_slots.contains(function) {
-                    return true;
-                }
-                impure_slots.remove(dst);
-            }
-            Instr::ListCb { dst, args, .. } => {
-                if args.first().is_some_and(|cb| impure_slots.contains(cb)) {
-                    return true;
-                }
-                impure_slots.remove(dst);
-            }
-            _ if instr.meta().control.ends_block() => break,
-            _ => {}
-        }
-        pc += 1;
-    }
-    false
-}
-
-fn global_returns_impure_closure(
-    bytecode: &EnginePrepared,
-    global: usize,
-    pure_funcs: &BTreeSet<usize>,
-) -> bool {
-    let Some(&init) = bytecode.globals.get(global) else {
-        return false;
-    };
-    matches!(
-        bytecode.functions[init].instructions.as_slice(),
-        [
-            Instr::Closure {
-                dst,
-                code: target,
-                ..
-            },
-            Instr::Return { value }
-        ] if dst == value && !pure_funcs.contains(target)
-    )
-}
-
-pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
-    if matches!(instr, Instr::ListCb { .. }) {
-        return true;
-    }
-    // a region would build an ordinary object where the Engine keeps the C layout
-    if let Instr::Construct { rep, .. } | Instr::Record { rep, .. } = instr
-        && rep.c_struct().is_some()
-    {
-        return false;
-    }
-    match instr.meta().purity {
-        Purity::Pure => true,
-        Purity::Impure => false,
-        Purity::ConditionalIntrinsic => match instr {
-            Instr::HostIntrinsic {
-                kind: Intrinsic::Show,
-                ..
-            } => true,
-            Instr::Primitive { kind, .. } => is_supported_region_primitive(*kind),
-            _ => false,
-        },
-    }
-}
-
-pub(crate) const fn is_supported_region_primitive(kind: Intrinsic) -> bool {
-    matches!(
-        kind,
-        Intrinsic::Show
-            | Intrinsic::NumberToFloat
-            | Intrinsic::FloatMin
-            | Intrinsic::FloatMax
-            | Intrinsic::StringLength
-            | Intrinsic::StringStartsWith
-            | Intrinsic::StringIncludes
-            | Intrinsic::PrimitiveCompare
-            | Intrinsic::ArrayToList
-            | Intrinsic::ListRange
-            | Intrinsic::IntUnsafeDiv
-            | Intrinsic::IntUnsafeRem
-            | Intrinsic::List(
-                ListIntrinsic::Length
-                    | ListIntrinsic::Get
-                    | ListIntrinsic::Set
-                    | ListIntrinsic::Repeat
-                    | ListIntrinsic::Reverse
-                    | ListIntrinsic::Concat
-                    | ListIntrinsic::Take
-                    | ListIntrinsic::Drop
-                    | ListIntrinsic::Slice
-                    | ListIntrinsic::Zip
-                    | ListIntrinsic::Unzip
-                    | ListIntrinsic::TakeRight
-                    | ListIntrinsic::DropRight
-            )
-            | Intrinsic::Float(
-                FloatIntrinsic::ToString
-                    | FloatIntrinsic::IsNaN
-                    | FloatIntrinsic::IsFinite
-                    | FloatIntrinsic::IsInteger
-                    | FloatIntrinsic::IsSafeInteger
-                    | FloatIntrinsic::Abs
-                    | FloatIntrinsic::Floor
-                    | FloatIntrinsic::Ceil
-                    | FloatIntrinsic::Trunc
-                    | FloatIntrinsic::Sqrt
-                    | FloatIntrinsic::Log
-                    | FloatIntrinsic::Round
-            )
-            | Intrinsic::Int(
-                IntIntrinsic::Abs
-                    | IntIntrinsic::BitNot
-                    | IntIntrinsic::BitAnd
-                    | IntIntrinsic::BitOr
-                    | IntIntrinsic::BitXor
-                    | IntIntrinsic::ShiftLeft
-                    | IntIntrinsic::ShiftRight
-                    | IntIntrinsic::ShiftRightUnsigned
-            )
-            | Intrinsic::FixedWidth(
-                FixedWidthIntrinsic::ToInt8
-                    | FixedWidthIntrinsic::ToInt16
-                    | FixedWidthIntrinsic::ToInt32
-                    | FixedWidthIntrinsic::ToInt64
-                    | FixedWidthIntrinsic::ToUInt8
-                    | FixedWidthIntrinsic::ToUInt16
-                    | FixedWidthIntrinsic::ToUInt32
-                    | FixedWidthIntrinsic::ToUInt64
-                    | FixedWidthIntrinsic::ToFloat32
-                    | FixedWidthIntrinsic::ToFloat64
-                    | FixedWidthIntrinsic::Int64BitAnd
-                    | FixedWidthIntrinsic::Int64BitOr
-                    | FixedWidthIntrinsic::Int64BitXor
-                    | FixedWidthIntrinsic::Int64BitNot
-                    | FixedWidthIntrinsic::Int64ShiftLeft
-                    | FixedWidthIntrinsic::Int64ShiftRight
-                    | FixedWidthIntrinsic::Int64ShiftRightUnsigned
-            )
-    )
 }
 
 const fn is_unboxed_i64_binop(op: BinOp) -> bool {

@@ -156,7 +156,7 @@ pub struct Checker<'d> {
     /// `ρ ⊆ ρ'` whose left side waits for a meta to be solved.
     pending: Vec<(Row, Row, row_facts::Givens)>,
     /// `τ ≡ τ'` where a call of a `type let` waits for a meta to be solved.
-    calls: Vec<(Type, Type)>,
+    calls: Vec<(Type, Type, row_facts::Givens)>,
     /// Fresh open tails added when widening a closed row that fixed a type
     /// variable under subsumption; closed to `none` when settled.
     widened_rows: Vec<Row>,

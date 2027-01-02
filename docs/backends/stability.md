@@ -23,7 +23,7 @@ separation between binary build outputs / tool DAGs and the text plugin ABI.
   `check-target` or `generate`; a backend refuses a projection version it does
   not decode in `check-target` (`unsupported projection`).
 - **0.x compatibility rule.** Before `1.0.0`, any IR change that an older reader
-  could misread bumps `flick-ir` minor (`0.35.0` -> `0.36.0`), and descriptors
+  could misread bumps `flick-ir` minor (`0.36.0` -> `0.37.0`), and descriptors
   declare explicit half-open `[minimum, maximum_exclusive)` semver ranges
   (never implicitly accepting prereleases). Any breaking WIT change bumps
   `flick:backend` minor (`0.1.0` -> `0.2.0`).
@@ -50,7 +50,7 @@ components are never silently broken:
    - Because `BuildRequest.program` carries CBOR bytes whose header names
      `ir_version` (validated equal to `TargetRequest.ir_version`), adding
      ownership/unboxed-aggregate nodes or required semantic fields to `Program`
-     bumps `flick-ir` minor (`0.35.0` -> `0.36.0`, etc.).
+     bumps `flick-ir` minor (`0.36.0` -> `0.37.0`, etc.).
    - `flick:backend@0.1.0` does **not** need a WIT bump when `Program` evolves:
      the handshake checks `Descriptor.ir` against `TargetRequest.ir_version`
      before `check-target` or `generate` runs, cleanly refusing components built
@@ -107,7 +107,7 @@ ABI:
 | --- | --- | --- |
 | **Primary payload** | Opaque binary `Artifact` (`bytes: list<u8>`) tagged with `ArtifactKind` (`source`, `source-map`, `declaration`, `object`, `executable`, `resource`, `metadata`). Binary round-trips retain NUL and non-UTF-8 bytes without text conversion; executables retain executable permissions on Unix. | Source blocks, checker/call hooks, IR rewrites, and text emit hooks (`hooks = ["emit"]` sees source/declaration/metadata text while opaque object, executable and resource artifacts keep their raw bytes). |
 | **External tool execution** | Declarative `ToolchainStep` DAG (`id`, `dependencies`, pinned `toolchain`, `arguments`, `environment`, `inputs`, `outputs`). Validated topologically (cycles, duplicate IDs, undeclared producers/inputs, unapproved toolchains or env vars, and layout ownership violations are rejected before any step runs). Executed by the host in an isolated staging directory under explicit project `[tools]` grants (`FLICK-P051`/`FLICK-P050`), with executable SHA-256 rechecked before every step. | Plugins never spawn arbitrary build-graph toolchains inside code generation; plugin `fs-read`/`net`/`env` grants are scoped to `[plugins.<package>]`, and contributed commands use `flick:command/command` under `[tools]` grants. |
-| **Publication & caching** | Pure guest calls (`inputs.read` only; no WASI fs/clock/net/process). Reproducibility check (two identical generations) gates cache eligibility; final artifacts and step outputs are committed atomically by `flick/src/publish.rs`. | Plugin hooks participate in compiler checking/lowering/emit passes under host-managed plugin caching. |
+| **Publication & caching** | Pure guest calls (`inputs.read`, and `spans` that tells the guest nothing; no WASI fs/clock/net/process). Reproducibility check (two identical generations) gates cache eligibility; final artifacts and step outputs are committed atomically by `flick/src/publish.rs`. | Plugin hooks participate in compiler checking/lowering/emit passes under host-managed plugin caching. |
 
 See also: [Backend component contract](contract.md),
 [Backend extraction baseline](baseline.md),

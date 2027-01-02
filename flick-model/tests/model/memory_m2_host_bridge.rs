@@ -40,6 +40,22 @@ impl Drop for TempFixture {
 
 const LATE_CB_JS: &str = r#"
 let savedPromiseCb = null;
+let openGate;
+let gate;
+
+export function resetGate() {
+  gate = new Promise((resolve) => {
+    openGate = resolve;
+  });
+}
+
+export function passGate() {
+  return gate;
+}
+
+export function openTheGate() {
+  openGate();
+}
 
 export function savePromiseCb(cb) {
   savedPromiseCb = cb;
@@ -89,6 +105,15 @@ run_in_flight_promise_cb : (Js.PromiseCallback Unit String)^c ->{Async} String
 foreign run_in_flight_promise_cb from "./late_cb.mjs" "runInFlightPromiseCb"
   retention call
 
+reset_gate : Unit ->{IO} Unit
+foreign effect reset_gate from "./late_cb.mjs" "resetGate"
+
+pass_gate : Unit ->{Async} Unit
+foreign pass_gate from "./late_cb.mjs" "passGate"
+
+open_gate : Unit ->{IO} Unit
+foreign effect open_gate from "./late_cb.mjs" "openTheGate"
+
 nap : Float ->{Async} Unit
 let nap ms =
   match Duration.millis ms with
@@ -102,9 +127,11 @@ let main () =
     scope {
       let a = Arena.make ()
       let v = Arena.alloc a "c4-arena"
+      reset_gate ()
       let cb =
         Js.promise_callback
           (fun () ->
+            pass_gate ()
             nap 15
             let got = Arena.get v
             Scope.add_finalizer (task { Host.raw_stdout_line ("c5-from-c4 " ++ Arena.get v) })
@@ -119,6 +146,7 @@ let main () =
             "fast"
           })
       Host.raw_stdout_line ("race " ++ winner)
+      open_gate ()
     }
   Host.raw_stdout_line "after-c4-scope"
 

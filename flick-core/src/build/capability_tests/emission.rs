@@ -60,7 +60,7 @@ fn the_bindings_only_the_adapter_has_only_go_down() {
         }
         for item in &module.items {
             if let ItemKind::Foreign(foreign) = &item.kind
-                && needs_adapter(foreign, None)
+                && needs_adapter(foreign)
             {
                 let family = module.name.split('.').next().unwrap_or(&module.name);
                 computed
@@ -147,7 +147,7 @@ fn adapter_only_builtin_modules_emit_pure_lazy_stubs_without_adapter() {
         lang: &known,
         adapter_stubs: Some(&stubs),
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
 
     for module_name in &listed_modules {
@@ -246,7 +246,7 @@ let main () =
                 lang: &known,
                 adapter_stubs: None,
                 types: None,
-                sync_foreigns: None,
+                sync_calls: None,
             },
         )
         .code
@@ -305,9 +305,9 @@ let main () =
             test: false,
             package: None,
             imports: vec![],
-            ir: Arc::new(ir),
-            declarations: Arc::new(interface.clone()),
-            interface,
+            ir: ir.into(),
+            declarations: Arc::new(interface.clone()).into(),
+            interface: interface.into(),
             expansion: None,
             projections: vec![],
             #[cfg(not(target_arch = "wasm32"))]
@@ -331,7 +331,7 @@ let main () =
             root: None,
             backend: Backend::Rt,
             effect_bridge: bridge,
-            ui: None,
+
             runners: &[],
             environment: None,
         };

@@ -8,11 +8,14 @@ use flick_pretty::docvec;
 use super::bridge::Toward;
 use super::doc::{After, Before, Head, Js, Stmt, call};
 #[cfg(feature = "release-opt")]
-pub use super::foreign_classify::collect_sync_foreigns;
+pub use super::foreign_classify::{
+    SyncCandidate, collect_sync_calls, sync_candidate, sync_candidates,
+};
 #[cfg(feature = "release-opt")]
 pub(super) use super::foreign_classify::{
     plain_callback_foreigns, plain_foreigns, plain_with_callbacks, unbridged_callback_foreign,
 };
+use super::host_bytes::is_loan;
 use super::{Gen, names};
 use crate::effects::{
     belongs_to, bindings, effect_specifier, owned, requires_adapter, rt_export_file,
@@ -117,7 +120,8 @@ impl<'d> Gen<'_, 'd> {
             .checked_sub(1)
             .and_then(|i| f.stages.get(i))
             .copied()
-            .unwrap_or(false);
+            .unwrap_or(false)
+            && !is_loan(f);
         if f.arity == 0 && params.is_empty() && f.dicts == 0 && f.mode == ForeignMode::Pure {
             if self.kernel
                 && !self.options.effect_bridge.available()
@@ -130,7 +134,7 @@ impl<'d> Gen<'_, 'd> {
             let value = if bridged {
                 self.crossed(Toward::Flick, &info.result_shape, value)
             } else {
-                value
+                self.host_bytes(Toward::Flick, &info.result_shape, value)
             };
             return vec![self.export(&names::ident(&f.name), value)];
         }
@@ -143,7 +147,7 @@ impl<'d> Gen<'_, 'd> {
             return vec![self.export(&id, self.leaf(&target))];
         }
         let applied = self.foreign_call(f, &target, &dicts, &params, bridged);
-        let result = |g: &mut Self, v: Js<'d>| g.foreign_result(f, copy_result, v);
+        let result = |g: &mut Self, v: Js<'d>| g.flick_result(f, copy_result, v);
         let catch = f.catch.as_ref().map(|c| self.expr(c));
         let resolved = |g: &mut Self| {
             let value = result(g, g.leaf("$v"));
@@ -175,15 +179,7 @@ impl<'d> Gen<'_, 'd> {
                 call(a, foreign_async, &args)
             }
             (None, ForeignMode::Effect, true) => {
-                let thunk = self.thunk(applied);
-                let effect = self.guarded(("foreignEffect", "suspend"), thunk, catch);
-                if info.result.nullable || info.result.unit || copy_result {
-                    let then = resolved(self);
-                    let map = self.effect("map");
-                    call(a, map, &[effect, then])
-                } else {
-                    effect
-                }
+                self.effect_foreign(f, copy_result, applied, catch)
             }
         };
         #[cfg(feature = "release-opt")]
@@ -262,6 +258,36 @@ impl<'d> Gen<'_, 'd> {
         None
     }
 
+    /// A call that returns an effect, with what its result becomes.
+    fn effect_foreign(
+        &mut self,
+        f: &Foreign,
+        copy: bool,
+        applied: Js<'d>,
+        catch: Option<Js<'d>>,
+    ) -> Js<'d> {
+        let info = &f.adapter;
+        let thunk = self.thunk(applied);
+        let bytes = info.result_shape.has_bytes();
+        if !(info.result.nullable || info.result.unit || copy || bytes) {
+            return self.guarded(("foreignEffect", "suspend"), thunk, catch);
+        }
+        let value = self.flick_result(f, copy, self.leaf("$v"));
+        let then = self.arrow_to(self.a.text("($v) =>"), value);
+        match catch {
+            // bytes that are gone are a failure of the call
+            Some(catch) if bytes => {
+                let foreign = self.rt("foreignEffect");
+                call(self.a, foreign, &[thunk, catch, then])
+            }
+            catch => {
+                let effect = self.guarded(("foreignEffect", "suspend"), thunk, catch);
+                let map = self.effect("map");
+                call(self.a, map, &[effect, then])
+            }
+        }
+    }
+
     /// `$rt.<caught>(thunk, catch)` with a `catch`, `Effect.<plain>(thunk)`
     /// without.
     fn guarded(
@@ -295,6 +321,11 @@ impl<'d> Gen<'_, 'd> {
         let variadic = info.has_word("variadic");
         let mut args: Vec<Js<'d>> = dicts.iter().map(|d| self.leaf(d)).collect();
         for (i, param) in params.iter().take(f.arity).enumerate() {
+            if let Some(bytes) = self.lent_bytes(f, params, i) {
+                args.push(bytes);
+                continue;
+            }
+            let shape = info.shapes.get(i).unwrap_or(&Shape::Data);
             let copy = copies.is_some_and(|c| c.args.get(i) == Some(&true));
             let callback = copies.and_then(|c| c.callbacks.get(i).cloned().flatten());
             let value = self.leaf(param);
@@ -302,14 +333,11 @@ impl<'d> Gen<'_, 'd> {
                 _ if info.optional.contains(&i) => {
                     if bridged {
                         let value = self.copied(copy, value);
-                        let host = self.crossed(
-                            Toward::Host,
-                            info.shapes.get(i).unwrap_or(&Shape::Data),
-                            value,
-                        );
+                        let host = self.crossed(Toward::Host, shape, value);
                         let optional = self.rt("optionalArg");
                         call(a, optional, &[host])
                     } else {
+                        let value = self.host_bytes(Toward::Host, shape, value);
                         let optional = self.rt("optionalArg");
                         let arg = call(a, optional, &[value]);
                         self.copied(copy, arg)
@@ -317,11 +345,7 @@ impl<'d> Gen<'_, 'd> {
                 }
                 n if bridged => {
                     let value = self.copied(copy, value);
-                    let host = self.crossed(
-                        Toward::Host,
-                        info.shapes.get(i).unwrap_or(&Shape::Data),
-                        value,
-                    );
+                    let host = self.crossed(Toward::Host, shape, value);
                     match n {
                         Some(n) => {
                             let host = Js::code(
@@ -340,13 +364,19 @@ impl<'d> Gen<'_, 'd> {
                         None => host,
                     }
                 }
-                _ if receiver && i == 0 => self.copied(copy, value),
-                Some(n) => self.callback(value, n, callback.as_ref()),
-                None if variadic && i + 1 == f.arity => {
-                    let value = self.copied(copy, value);
-                    self.spread(value)
+                Some(n) if !(receiver && i == 0) => {
+                    let value = self.host_bytes(Toward::Host, shape, value);
+                    self.callback(value, n, callback.as_ref())
                 }
-                None => self.copied(copy, value),
+                _ => {
+                    let value = self.copied(copy, value);
+                    let value = self.host_bytes(Toward::Host, shape, value);
+                    if variadic && i + 1 == f.arity && !(receiver && i == 0) {
+                        self.spread(value)
+                    } else {
+                        value
+                    }
+                }
             };
             args.push(arg);
         }
@@ -360,6 +390,12 @@ impl<'d> Gen<'_, 'd> {
         } else {
             call(a, self.leaf(target), &args)
         }
+    }
+
+    /// [`Self::foreign_result`] with its bytes as Flick has them.
+    pub(super) fn flick_result(&mut self, f: &Foreign, copy: bool, v: Js<'d>) -> Js<'d> {
+        let value = self.foreign_result(f, copy, v);
+        self.host_bytes(Toward::Flick, &f.adapter.result_shape, value)
     }
 
     fn spread(&self, value: Js<'d>) -> Js<'d> {

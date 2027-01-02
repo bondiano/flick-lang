@@ -5,6 +5,9 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{env, fs, io};
 
 use flick_backend::{Launch, OptionValue, Toolchain, ToolchainStep};
@@ -12,28 +15,33 @@ use sha2::{Digest, Sha256};
 
 use super::stamps;
 
+#[path = "tools_llvm.rs"]
+pub(super) mod llvm;
+
+pub(crate) use llvm::{RecheckError, ToolSession};
+
 /// What the host knows of one tool.
-struct Adapter {
-    id: &'static str,
+pub(super) struct Adapter {
+    pub(super) id: &'static str,
     /// The arguments that print its version.
-    version: &'static [&'static str],
+    pub(super) version: &'static [&'static str],
     /// Whether the version may be on stderr, after what stdout has: Lua
     /// 5.1 writes it there.
-    version_on_stderr: bool,
-    parse: fn(&str) -> Option<String>,
+    pub(super) version_on_stderr: bool,
+    pub(super) parse: fn(&str) -> Option<String>,
     /// Variables a step inherits from the environment of `flick`.
-    inherit: &'static [&'static str],
+    pub(super) inherit: &'static [&'static str],
     /// Variables a step may set.
-    settable: &'static [&'static str],
+    pub(super) settable: &'static [&'static str],
     /// Variables a launch may set on this runtime.
-    launch_settable: &'static [&'static str],
+    pub(super) launch_settable: &'static [&'static str],
     /// Runtime flags a launch may pass before its artifact.
-    validate_launch_args: fn(&[String]) -> Result<(), String>,
+    pub(super) validate_launch_args: fn(&[String]) -> Result<(), String>,
     /// Variables the host pins for this tool on every run, version query included.
-    fixed: &'static [(&'static str, &'static str)],
+    pub(super) fixed: &'static [(&'static str, &'static str)],
 }
 
-fn no_launch_args(args: &[String]) -> Result<(), String> {
+pub(super) fn no_launch_args(args: &[String]) -> Result<(), String> {
     match args.first() {
         Some(arg) => Err(format!("launch refuses runtime argument `{arg}`")),
         None => Ok(()),
@@ -255,10 +263,66 @@ fn semver_after(out: &str, prefix: &str) -> Option<String> {
     .then(|| version.to_owned())
 }
 
+fn all_adapters() -> impl Iterator<Item = &'static Adapter> {
+    ADAPTERS.iter().chain(llvm::LLVM_ADAPTERS.iter())
+}
+
+fn adapter_by_id(id: &str) -> Option<&'static Adapter> {
+    all_adapters().find(|a| a.id == id)
+}
+
+/// What the steps of the tool `id` take from the user's environment besides
+/// where to find things: a step gives other outputs when it changes.
+pub(crate) fn inherited(id: &str) -> Vec<(&'static str, Vec<u8>)> {
+    let names = adapter_by_id(id).map_or(&[][..], |adapter| adapter.inherit);
+    let set = |&name: &&'static str| Some((name, env::var_os(name)?.into_encoded_bytes()));
+    let mut inherited: Vec<_> = names.iter().filter_map(set).collect();
+    if id == "go"
+        && let Some(settings) = go_settings().and_then(|path| fs::read(path).ok())
+    {
+        inherited.push(("go env -w", settings));
+    }
+    inherited
+}
+
+/// The file where `go env -w` keeps its settings, as a step finds it.
+fn go_settings() -> Option<PathBuf> {
+    let dir = if cfg!(windows) {
+        PathBuf::from(env::var_os("APPDATA")?)
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from(env::var_os("HOME")?).join("Library/Application Support")
+    } else {
+        PathBuf::from(env::var_os("HOME")?).join(".config")
+    };
+    Some(dir.join("go").join("env"))
+}
+
 pub(crate) struct Tool {
     pub pin: Toolchain,
     path: PathBuf,
+    invocation: PathBuf,
     adapter: &'static Adapter,
+    version_verified: bool,
+    verified: Mutex<Option<llvm::LiveStamp>>,
+    #[cfg(test)]
+    recheck_hashes: AtomicUsize,
+    #[cfg(test)]
+    recheck_versions: AtomicUsize,
+}
+
+fn invocation_path(path: &Path, canonical: &Path) -> PathBuf {
+    if path.file_name() == canonical.file_name() {
+        return canonical.to_path_buf();
+    }
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        env::current_dir().map_or_else(|_| path.to_path_buf(), |cwd| cwd.join(path))
+    }
+}
+
+fn spawn_command(invocation: &Path) -> Command {
+    Command::new(invocation)
 }
 
 impl Tool {
@@ -271,8 +335,7 @@ impl Tool {
     }
 
     fn on_path(id: &str, paths: &OsStr, expected: Option<&Toolchain>) -> Result<Self, String> {
-        let adapter = (ADAPTERS.iter())
-            .find(|a| a.id == id)
+        let adapter = adapter_by_id(id)
             .ok_or_else(|| format!("the host has no adapter for the tool `{id}`"))?;
         let names: Vec<String> = if cfg!(windows) {
             vec![format!("{id}.exe"), format!("{id}.cmd")]
@@ -292,9 +355,15 @@ impl Tool {
         adapter: &'static Adapter,
         expected: Option<&Toolchain>,
     ) -> Result<Self, String> {
-        let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
-        let key = format!("{} {}", adapter.id, path.display());
-        let stamp = fs::metadata(&path).ok().as_ref().and_then(stamps::of);
+        let canonical = fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let invocation = invocation_path(path, &canonical);
+        let key = format!(
+            "{} {} {}",
+            adapter.id,
+            canonical.display(),
+            invocation.display()
+        );
+        let stamp = fs::metadata(&canonical).ok().as_ref().and_then(stamps::of);
         let kept = (stamp.as_deref())
             .and_then(|stamp| stamps::recall("tool", &key, stamp))
             .and_then(|kept| {
@@ -312,9 +381,20 @@ impl Tool {
                     adapter.id
                 ));
             }
-            return Ok(Self { pin, path, adapter });
+            return Ok(Self {
+                pin,
+                path: canonical,
+                invocation,
+                adapter,
+                version_verified: false,
+                verified: Mutex::new(None),
+                #[cfg(test)]
+                recheck_hashes: AtomicUsize::new(0),
+                #[cfg(test)]
+                recheck_versions: AtomicUsize::new(0),
+            });
         }
-        let tool = Self::at(&path, adapter, expected)?;
+        let tool = Self::at(path, adapter, expected)?;
         if let Some(stamp) = stamp {
             let value = format!("{}\n{}", tool.pin.sha256, tool.pin.version);
             stamps::remember("tool", &key, &stamp, &value);
@@ -334,10 +414,11 @@ impl Tool {
                 adapter.id
             )
         };
-        let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let canonical = fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let invocation = invocation_path(path, &canonical);
         let mut hash = Sha256::new();
         io::copy(
-            &mut fs::File::open(&path).map_err(|e| e.to_string())?,
+            &mut fs::File::open(&canonical).map_err(|e| e.to_string())?,
             &mut hash,
         )
         .map_err(|e| e.to_string())?;
@@ -345,29 +426,30 @@ impl Tool {
         if expected.is_some_and(|pin| pin.id != adapter.id || pin.sha256 != digest) {
             return Err(differs());
         }
-        let mut query = Command::new(&path);
-        query.args(adapter.version);
-        for &(name, value) in adapter.fixed {
-            query.env(name, value);
-        }
-        let output = query.output().map_err(|e| e.to_string())?;
-        let mut printed = output.stdout;
-        if adapter.version_on_stderr {
-            printed.extend_from_slice(&output.stderr);
-        }
-        let version = (output.status.success())
-            .then(|| String::from_utf8(printed).ok())
-            .flatten()
-            .and_then(|out| (adapter.parse)(&out))
-            .ok_or_else(|| format!("cannot query the version of `{}`", adapter.id))?;
+        let version = llvm::query_version(&invocation, adapter)?;
+        let verified = fs::metadata(&canonical)
+            .ok()
+            .as_ref()
+            .and_then(llvm::live_stamp)
+            .map(|stamp| llvm::LiveStamp {
+                canonical: canonical.clone(),
+                stamp,
+            });
         let tool = Self {
             pin: Toolchain {
                 id: adapter.id.into(),
                 version,
                 sha256: digest,
             },
-            path,
+            path: canonical,
+            invocation,
             adapter,
+            version_verified: true,
+            verified: Mutex::new(verified),
+            #[cfg(test)]
+            recheck_hashes: AtomicUsize::new(0),
+            #[cfg(test)]
+            recheck_versions: AtomicUsize::new(0),
         };
         if expected.is_some_and(|expected| expected != &tool.pin) {
             return Err(differs());
@@ -377,17 +459,30 @@ impl Tool {
 
     /// The same tool, if its executable is unchanged since it was found.
     pub(crate) fn recheck(&self) -> Result<Self, String> {
-        Self::at(&self.path, self.adapter, Some(&self.pin))
+        self.recheck_detailed().map_err(RecheckError::into_message)
+    }
+
+    /// Session-scoped verified recheck; fails closed on missing, changed, or mismatched binaries.
+    pub(crate) fn recheck_detailed(&self) -> Result<Self, RecheckError> {
+        llvm::recheck_tool(self)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recheck_counts(&self) -> (usize, usize) {
+        (
+            self.recheck_hashes.load(Ordering::Relaxed),
+            self.recheck_versions.load(Ordering::Relaxed),
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn at_path(id: &str, path: &Path) -> Result<Self, String> {
-        let adapter = ADAPTERS.iter().find(|a| a.id == id).expect("an adapter");
+        let adapter = adapter_by_id(id).expect("an adapter");
         Self::at(path, adapter, None)
     }
 
     pub(crate) fn command(&self) -> Command {
-        Command::new(&self.path)
+        spawn_command(&self.invocation)
     }
 
     /// The tool as a build step runs it: in `dir`, with only the variables
@@ -420,7 +515,7 @@ impl Tool {
 
 /// The variables the steps of any tool may set.
 pub(crate) fn settable() -> Vec<String> {
-    (ADAPTERS.iter())
+    all_adapters()
         .flat_map(|a| a.settable)
         .map(|&name| name.to_owned())
         .collect()
@@ -428,14 +523,12 @@ pub(crate) fn settable() -> Vec<String> {
 
 /// A step sets only the variables of its own tool's adapter.
 pub(crate) fn authorize(step: &ToolchainStep) -> Result<(), String> {
-    let adapter = (ADAPTERS.iter())
-        .find(|a| a.id == step.toolchain.id)
-        .ok_or_else(|| {
-            format!(
-                "the host has no adapter for the tool `{}`",
-                step.toolchain.id
-            )
-        })?;
+    let adapter = adapter_by_id(&step.toolchain.id).ok_or_else(|| {
+        format!(
+            "the host has no adapter for the tool `{}`",
+            step.toolchain.id
+        )
+    })?;
     match (step.environment.iter()).find(|v| !adapter.settable.contains(&v.key.as_str())) {
         Some(v) => Err(format!(
             "step `{}` sets `{}`, which `{}` does not take",
@@ -472,8 +565,7 @@ pub(crate) fn authorize_launch_parts(
         }
         return Ok(());
     };
-    let adapter = (ADAPTERS.iter())
-        .find(|a| a.id == runtime.id)
+    let adapter = adapter_by_id(&runtime.id)
         .ok_or_else(|| format!("the host has no adapter for the tool `{}`", runtime.id))?;
     (adapter.validate_launch_args)(runtime_arguments)?;
     match (environment.iter()).find(|v| !adapter.launch_settable.contains(&v.key.as_str())) {
@@ -503,3 +595,7 @@ fn executable(path: &Path) -> bool {
 #[cfg(all(test, unix))]
 #[path = "tools_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "tools_llvm_tests.rs"]
+mod llvm_tests;

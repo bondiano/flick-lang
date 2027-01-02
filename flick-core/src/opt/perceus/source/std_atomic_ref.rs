@@ -437,7 +437,7 @@ impl Lower<'_> {
     }
 
     pub(super) fn atomic_tuple_rep(&self) -> ValueRep {
-        if self.aggregates.is_aggregate_tag("$tuple") {
+        if self.cx.aggregates.is_aggregate_tag("$tuple") {
             ValueRep::Aggregate
         } else {
             ValueRep::Cell

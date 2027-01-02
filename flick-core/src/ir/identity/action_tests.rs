@@ -5,8 +5,11 @@ mod compilation;
 mod directory;
 mod interrupted;
 mod keys;
+mod leases;
 
 use std::collections::BTreeMap;
+
+pub(super) use leases::lone_collector;
 
 use super::action::codec::encode_record;
 use super::manifest::ManifestError;

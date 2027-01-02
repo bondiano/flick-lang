@@ -12,7 +12,7 @@ use crate::source::FileId;
 use crate::syntax::cst::Token;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::{RawToken, lex};
-use crate::syntax::{parse_expr_at, parse_repl_phrase};
+use crate::syntax::{parse_expr_at, parse_repl_phrase, std_head_catalog};
 
 /// Commands whose trailing argument is a Flick phrase or expression that may
 /// span multiple lines.
@@ -183,7 +183,21 @@ fn ends_with_continuation_token(input: &str, significant: &[RawToken]) -> bool {
 /// Whether `significant` tokens begin a Flick top-level declaration or REPL `let!`.
 #[must_use]
 pub fn starts_declaration_tokens(input: &str, significant: &[RawToken]) -> bool {
-    let Some(first) = significant.first() else {
+    starts_declaration_head(
+        input,
+        significant.first().copied(),
+        significant.get(1).copied(),
+    )
+}
+
+/// Whether the leading two non-trivia tokens begin a Flick top-level declaration or REPL `let!`.
+#[must_use]
+pub(super) fn starts_declaration_head(
+    input: &str,
+    first: Option<RawToken>,
+    second_tok: Option<RawToken>,
+) -> bool {
+    let Some(first) = first else {
         return false;
     };
     match first.kind {
@@ -201,13 +215,40 @@ pub fn starts_declaration_tokens(input: &str, significant: &[RawToken]) -> bool 
         | K::At
         | K::LetKw => true,
         K::Ident => {
-            let second = significant.get(1).map(|t| t.kind);
+            let second = second_tok.map(|t| t.kind);
             if second == Some(K::Colon) {
                 return true;
             }
             let word = &input[first.start as usize..first.end as usize];
-            matches!(word, "effect" | "proof" | "unboxed" | "untagged")
+            if word == "private" && second == Some(K::ModuleKw) {
+                return true;
+            }
+            if matches!(word, "linear" | "affine") && second == Some(K::TypeKw) {
+                return true;
+            }
+            if matches!(word, "effect" | "proof" | "unboxed" | "untagged")
                 && matches!(second, Some(K::Con | K::TypeKw | K::Ident))
+            {
+                return true;
+            }
+            if word == "component" && second == Some(K::Ident) {
+                return true;
+            }
+            if let Some(rule) = std_head_catalog().get(word) {
+                if rule.top && matches!(second, Some(K::String | K::Dot | K::LBrace)) {
+                    return true;
+                }
+                if rule.named && second == Some(K::Ident) {
+                    return true;
+                }
+                if let Some(tok) = second_tok {
+                    let next_word = &input[tok.start as usize..tok.end as usize];
+                    if rule.declarations.iter().any(|d| d == next_word) {
+                        return true;
+                    }
+                }
+            }
+            false
         }
         _ => false,
     }

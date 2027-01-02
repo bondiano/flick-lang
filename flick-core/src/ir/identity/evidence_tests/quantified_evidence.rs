@@ -126,6 +126,7 @@ fn quantified_nested_lambda_shadowing_and_duplicate_param_rejection() {
             dict_constraints: vec![],
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(
                 ExprKind::Method {
                     dict: dup,

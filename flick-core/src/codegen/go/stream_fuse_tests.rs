@@ -12,7 +12,7 @@ use super::specialize_tests::run_emitted_go;
 use crate::build::{self, Artifact, Settings};
 use crate::codegen::Labels;
 use crate::diagnostics::Severity;
-use crate::project::config::{Build, Dependency, Kind, official_source};
+use crate::project::config::{Build, Dependency, Kind, TestConfig, official_source};
 use crate::project::{self, Config, Host, Project};
 use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
@@ -75,6 +75,7 @@ fn build_stream_go(src: &str, release: bool) -> Vec<Artifact> {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     };
     let (diags, compilation) = project::compile(&host, &mut sources, Some(&project), &[root]);
@@ -104,7 +105,7 @@ fn build_stream_go(src: &str, release: bool) -> Vec<Artifact> {
         root: None,
         backend: build::Backend::Rt,
         effect_bridge: flick_backend_support::EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };
@@ -366,4 +367,39 @@ fn fused_stream_stages_sinks_shadowing_take_and_queue_slices_match_debug() {
         rel_out,
         "39|3|0|0|[1, 3]|4|50|10|0|[1, 2, 3, 10, 20]|3|3|ITLHlhti|[Some 10, None, Some 30]\n"
     );
+}
+
+#[test]
+fn optimize_selects_stream_fusion_per_function() {
+    let source = "\
+module App.Main exposing (main)
+
+import Stream
+import Host
+import Platform
+
+@optimize(speed)
+@inline never
+fast : Int -> Int
+let fast n = Stream.range 1 n |> Stream.run_count
+
+@optimize(size)
+@inline never
+compact : Int -> Int
+let compact n = Stream.range 1 n |> Stream.run_count
+
+@optimize(none)
+trace : Int -> Int
+let trace n = Stream.range 1 n |> Stream.run_count
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (fast 4, compact 4, trace 4))
+";
+    let rel = build_stream_go(source, true);
+    let main_go = find_go(&rel, "m_App_Main.go");
+    for name in ["fast", "compact", "trace"] {
+        let body = fn_block(main_go, &format!("func F_App_Main__{name}("));
+        assert_eq!(body.contains("for "), name == "fast", "{body}");
+    }
+    assert_eq!(run_emitted_go(&rel), "(4, 4, 4)\n");
 }

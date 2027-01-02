@@ -138,7 +138,7 @@ instance Sized (List a) =
   let size xs = List.length xs
 
 instance Indexed (List a) a =
-  let at index xs = List.get index xs
+  let at index xs = List.at index xs
 
 instance Eq a => Member (List a) a =
   let member value xs = List.contains value xs
@@ -156,7 +156,7 @@ instance Sized (NonEmpty.NonEmpty a) =
   let is_empty _ = false
 
 instance Indexed (NonEmpty.NonEmpty a) a =
-  let at index xs = List.get index (NonEmpty.to_list xs)
+  let at index xs = List.at index (NonEmpty.to_list xs)
   let last xs = Some (NonEmpty.last xs)
 
 instance Eq a => Member (NonEmpty.NonEmpty a) a =
@@ -187,10 +187,6 @@ let each f xs = Seq.each f (to_seq xs)
 each_effect : ToSeq c a => (a ->{r; e} Unit)^f -> c^d ->{r; e} Unit
 let each_effect f xs = Seq.each f (to_seq xs)
 
-fold_pure : ToSeq c a => (b -> a -> b)^f -> b -> c^d -> b
-let fold_pure f init xs = Seq.fold f init (to_seq xs)
-
-@pure_impl fold_pure
 /// Folds elements in traversal order: pure when `f` is pure, and
 /// short-circuits on typed failure when `f` is effectful.
 fold : ToSeq c a => (b -> a ->{r; e} b)^f -> b -> c^d ->{r; e} b

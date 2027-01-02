@@ -40,8 +40,8 @@ def staticBlock (align code count : Nat) (fill : α) : Option (ArenaBlock α × 
 /-- The block a granted static area holds: one slot, the pool's first, at
 offset 0, filled, with no holder. -/
 def staticFilled (width count : Nat) (fill : α) : ArenaBlock α :=
-  ⟨staticBudget width count, count * width, 2,
-    [{ start := 0, elements := List.replicate count fill, role := .first }]⟩
+  { budget := staticBudget width count, offset := count * width, requests := 2
+    buffers := [{ start := 0, elements := List.replicate count fill, role := .first }] }
 
 theorem padding_zero (align : Nat) : padding 0 align = 0 := by
   simp [padding]

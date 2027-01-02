@@ -134,7 +134,7 @@ let boundaries_and_unicode () =
     let mut k = 0
     let n = List.length probes
     while k < n do
-      let idx = Option.with_default 0 (List.get k probes)
+      let idx = Option.with_default 0 (List.at k probes)
       let a = Option.with_default (-1) (String.char_code_at idx s)
       let b = match String.char_code_at idx s with
         | Some c -> c

@@ -13,6 +13,8 @@ use super::machine::{
     ColdEnd, Discard, End, GlobalState, LoopState, Machine, OwnerEvidence, RecoveryState,
     ScopeOutcome, TransferNext,
 };
+#[cfg(feature = "wasm-region-emit")]
+use super::machine_native_region::RegionResult;
 
 impl RecoveryHost for Machine<'_, '_> {
     type Id = FlatId;
@@ -177,33 +179,24 @@ impl Machine<'_, '_> {
         for &slot in args {
             call_args.push(self.take_reg(slot)?);
         }
-        let mut saved = Vec::with_capacity(call_args.len());
-        for arg in &call_args {
-            match self.dup_reg(*arg) {
-                Ok(dup) => saved.push(dup),
-                Err(err) => {
-                    let mut roots = Vec::new();
-                    for r in call_args.into_iter().chain(saved) {
-                        KernelValue::push_roots(r, &mut roots);
-                    }
-                    self.heap.drop_values(roots)?;
-                    return Err(err);
-                }
-            }
-        }
-        self.push_call(
+        self.restart_loop(LoopState {
+            id,
             code,
-            call_args,
-            End::cold(ColdEnd::Loop(LoopState {
-                id,
-                code,
-                args: saved,
-                dst,
-            })),
-        )
+            args: call_args,
+            dst,
+        })
     }
 
+    /// Runs the next turn of a loop.
     pub(super) fn restart_loop(&mut self, state: LoopState) -> Result<(), Error> {
+        #[cfg(feature = "wasm-region-emit")]
+        if let Some(result) = self.try_run_native_turns(&state)? {
+            if let RegionResult::Left(parts) = result {
+                self.push_left(parts, Some(End::cold(ColdEnd::Loop(state))))?;
+                return self.collect_refs();
+            }
+            return self.finish_native_region(result, state.args, Some(End::Store(state.dst)));
+        }
         let mut next_args = Vec::with_capacity(state.args.len());
         for arg in &state.args {
             match self.dup_reg(*arg) {
@@ -314,9 +307,9 @@ impl Machine<'_, '_> {
         self.heap.drop_values(roots)?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
         self.restore_evidence();
-        self.fail_end(frame.end)?;
+        let delivered = self.fail_end(frame.end);
         self.queue_discard_frames(gen_frames);
-        Ok(())
+        delivered
     }
 
     pub(super) fn fail_end(&mut self, end: End) -> Result<(), Error> {

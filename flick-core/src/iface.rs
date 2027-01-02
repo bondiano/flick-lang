@@ -5,31 +5,41 @@
 //! the data and dictionary ABI, summaries of values and fingerprints.
 
 use std::collections::BTreeMap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::Form;
 pub use crate::types::Variance;
 use crate::types::{Instance, Lends, ModuleSignature, Type, TypeDef};
 
 mod abi;
 mod certificate;
+mod file;
+mod flat_de;
 mod invariant;
+#[cfg(feature = "machines")]
+mod machine;
 mod strip;
 mod template;
 pub use abi::{Abi, ConstructorAbi, Data, Dictionary, Summary, Target};
 pub use certificate::{Certificate, certificates};
+#[cfg(feature = "native-project")]
+pub(crate) use file::Built;
+use file::publication_error;
+pub use file::{read, write, write_compact};
 pub use invariant::{CheckOf, Invariant};
+#[cfg(feature = "machines")]
+pub use machine::MachineModel;
 pub use template::{
     BindingOrigin, CalleeOrigin, ExpansionFrame, LexicalScope, ModuleTemplate, StaticArgument,
     StaticBinding, StaticCapture, StaticMember,
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 59;
+pub const IFACE_VERSION: u32 = 62;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -86,7 +96,7 @@ impl Decl {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Export {
     #[serde(flatten)]
     pub entity: Entity,
@@ -112,7 +122,7 @@ pub struct Export {
     /// Intermediate re-exporting modules through which this entity reached the
     /// exporting module (excluding `entity.module` and the exporting module
     /// itself), so environment preflight checks gated facades in re-export chains.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub via: Vec<String>,
 }
@@ -138,7 +148,7 @@ pub struct SupportType {
 /// A local `let` or `let rec` signature (or explicit annotation) kept on
 /// `Compiled.declarations` for the reference model (`flick-model`). Never
 /// written to published `.iface` files.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalScheme {
     /// Enclosing top-level item key (`name`, `instance <name>::<method>`,
@@ -180,7 +190,7 @@ pub struct Interface {
     #[serde(default, skip_serializing_if = "is_false")]
     pub private: bool,
     /// Environment condition declared by `@when "..."` before the module header.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
     /// The module's source did not parse in full, so a declaration may have
@@ -213,10 +223,8 @@ pub struct Interface {
     /// The arguments each foreign function borrows for the call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lends: Vec<Lends>,
-    /// Ordered pure-implementation fast paths attached to exported values via
-    /// `@pure_impl helper`: each `(owner, [(helper, scheme), ...])` lets callers
-    /// whose instantiated type matches `scheme` dispatch directly to `helper`
-    /// with zero runtime overhead.
+    /// Implementations of each exported function in dispatch order.
+    /// Their symbols are linkable without being in the source namespace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pure_impls: Vec<(String, Vec<(String, Type)>)>,
     /// The parameters each exported value's definition names, where it
@@ -238,9 +246,22 @@ pub struct Interface {
     /// as `M.name` (`docs/formal/proofs.md` §7). A proof is no value.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<String>,
+    /// The type of each of `proofs` that is a lemma: what it takes and proves.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lemmas: BTreeMap<String, Type>,
     /// Which of `proofs` certify a named dictionary, for module contracts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub certificates: Vec<Certificate>,
+    /// The exported declarations a tag marks, by tag, each with its path or
+    /// metadata: names of this module, or an imported module's name with its
+    /// defining module.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tags: BTreeMap<String, Vec<(String, Vec<String>)>>,
+    /// Local `let` / `let rec` schemes recorded only on `Compiled.declarations`
+    /// for the reference model; always empty in published `.iface` files.
+    #[cfg(not(slim))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_schemes: Vec<LocalScheme>,
     /// How compiled code represents what the module defines; written by a build.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abi: Option<Abi>,
@@ -251,20 +272,55 @@ pub struct Interface {
     /// a build, so editors find a declaration in a published package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// The exported declarations a tag marks, by tag, each with its path or
-    /// metadata: names of this module, or an imported module's name with its
-    /// defining module.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub tags: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// The targets a build compiled the module for; empty in an interface
     /// no build wrote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<Target>,
-    /// Local `let` / `let rec` schemes recorded only on `Compiled.declarations`
-    /// for the reference model; always empty in published `.iface` files.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// The state machines the module declares; written by a build. They have
+    /// a digest of their own and are no part of the fingerprint.
+    #[cfg(feature = "machines")]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub local_schemes: Vec<LocalScheme>,
+    pub machines: Vec<MachineModel>,
+}
+
+#[cfg(feature = "native-project")]
+impl Interface {
+    /// The interface without its types, instances and comments, for all that
+    /// asks only for names: `None` of one that says more than that by it.
+    pub(crate) fn outline(&self) -> Option<Self> {
+        let whole = self.modules.is_empty()
+            && self.parameterized.is_none()
+            && self.template.is_none()
+            && self.pure_impls.is_empty()
+            && self.abi.is_none()
+            && self.dependencies.is_empty()
+            && self.source.is_none()
+            && self.targets.is_empty();
+        let export = |export: &Export| Export {
+            entity: export.entity.clone(),
+            decl: export.decl,
+            parent: export.parent.clone(),
+            scheme: None,
+            definition: None,
+            blocked: export.blocked.clone(),
+            at: export.at,
+            #[cfg(not(slim))]
+            via: export.via.clone(),
+        };
+        whole.then(|| Self {
+            module: self.module.clone(),
+            package: self.package.clone(),
+            signature_explicit: self.signature_explicit,
+            member_of: self.member_of.clone(),
+            private: self.private,
+            when: self.when.clone(),
+            incomplete: self.incomplete,
+            exports: self.exports.iter().map(export).collect(),
+            qualifiers: self.qualifiers.clone(),
+            tags: self.tags.clone(),
+            ..Self::default()
+        })
+    }
 }
 
 // serde's predicate receives a reference to the serialized field.
@@ -277,17 +333,49 @@ fn is_false(value: &bool) -> bool {
 /// compiled against one are valid against the other.
 /// Returns an error when the projected interface contains a checker-local type.
 pub fn fingerprint(interface: &Interface) -> Result<String, String> {
+    Ok(Print::of(interface)?.with(&interface.targets))
+}
+
+/// The fingerprint of an interface but for its targets, which a build says
+/// last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Print(u64);
+
+impl Print {
+    pub fn of(interface: &Interface) -> Result<Self, String> {
+        let json = bare_json(interface)?;
+        Ok(Self(0xcbf2_9ce4_8422_2325).then(&json))
+    }
+
+    fn then(self, text: &str) -> Self {
+        Self(text.bytes().fold(self.0, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        }))
+    }
+
+    /// The fingerprint of the interface compiled for `targets`.
+    pub fn with(self, targets: &[Target]) -> String {
+        let named = serde_json::to_string(targets).expect("names of targets");
+        format!("{:016x}", self.then(&named).0)
+    }
+}
+
+/// What importers read of an interface, without its targets.
+fn bare_json(interface: &Interface) -> Result<String, String> {
     let mut bare = interface.clone();
     bare.dependencies.clear();
+    bare.targets.clear();
     // where declarations are written, and their comments, change nothing for importers
     bare.source = None;
     bare.docs.clear();
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     bare.local_schemes.clear();
+    #[cfg(feature = "machines")]
+    bare.machines.clear();
     for export in &mut bare.exports {
         export.at = None;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     for def in bare
         .exports
         .iter_mut()
@@ -302,11 +390,7 @@ pub fn fingerprint(interface: &Interface) -> Result<String, String> {
         }
     }
     strip::strip_param_names(&mut bare);
-    let json = serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))?;
-    let hash = json.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    Ok(format!("{hash:016x}"))
+    serde_json::to_string(&bare).map_err(|error| publication_error(&bare, &error))
 }
 
 /// The tag of the makers of an interface.
@@ -351,108 +435,40 @@ impl Interface {
             .is_some_and(|e| e.entity.module == self.module)
     }
 
+    fn implementation_names(&self) -> impl Iterator<Item = &str> {
+        self.pure_impls
+            .iter()
+            .flat_map(|(_, variants)| variants)
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Whether generated code in another module may refer to this symbol.
+    pub fn exports_runtime_value(&self, name: &str) -> bool {
+        self.exports_value(name) || self.implementation_names().any(|n| n == name)
+    }
+
+    /// Symbols for backend projections, including private specializations.
+    pub fn runtime_values(&self) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .exports
+            .iter()
+            .filter(|e| e.entity.namespace == Namespace::Value && e.entity.module == self.module)
+            .map(|e| e.entity.name.clone())
+            .collect();
+        for name in self.implementation_names() {
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_owned());
+            }
+        }
+        names
+    }
+
     /// Exported members of type `parent`.
     pub fn members<'a>(&'a self, parent: &'a str) -> impl Iterator<Item = &'a Export> {
         self.exports
             .iter()
             .filter(move |e| e.parent.as_deref() == Some(parent))
     }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct File<I> {
-    iface_version: u32,
-    /// Version of the compiler that wrote the file.
-    compiler: String,
-    #[serde(flatten)]
-    interface: I,
-}
-
-/// The file contents: pretty JSON with a trailing newline.
-pub fn write(interface: &Interface) -> Result<String, String> {
-    let file = File {
-        iface_version: IFACE_VERSION,
-        compiler: crate::VERSION.to_owned(),
-        interface,
-    };
-    let mut json = serde_json::to_string_pretty(&file)
-        .map_err(|error| publication_error(interface, &error))?;
-    json.push('\n');
-    Ok(json)
-}
-
-/// The serializers enforce the wire projection as they write it. Walk the
-/// types with the recovery predicates only on failure, to name the bad entry.
-fn publication_error(interface: &Interface, error: &serde_json::Error) -> String {
-    let field =
-        closed::open_field(interface).map_or_else(String::new, |field| format!(" ({field})"));
-    format!(
-        "cannot publish interface for `{}`{field}: {error}",
-        interface.module
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-struct FileHeader {
-    iface_version: u32,
-    #[serde(default)]
-    compiler: Option<String>,
-}
-
-fn check_header(iface_version: u32, compiler: Option<&str>) -> Result<(), String> {
-    if iface_version != IFACE_VERSION {
-        return Err(format!(
-            "`iface-version` {iface_version} is not supported; this compiler reads {IFACE_VERSION}"
-        ));
-    }
-    if let Some(compiler) = compiler
-        && compiler != crate::VERSION
-    {
-        return Err(format!(
-            "it was written by flick {compiler}, this is flick {}",
-            crate::VERSION
-        ));
-    }
-    Ok(())
-}
-
-/// Reads the interface of `module`; `Err` explains why the file is unusable.
-pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
-    let file: File<Interface> = match serde_json::from_slice(bytes) {
-        Ok(file) => file,
-        Err(error) => {
-            if let Ok(header) = serde_json::from_slice::<FileHeader>(bytes) {
-                check_header(header.iface_version, header.compiler.as_deref())?;
-            }
-            return Err(error.to_string());
-        }
-    };
-    check_header(file.iface_version, Some(file.compiler.as_str()))?;
-    if file.interface.module != module {
-        return Err(format!(
-            "it describes `{}`, not `{module}`",
-            file.interface.module
-        ));
-    }
-    if let Some(abi) = &file.interface.abi {
-        for value in &abi.values {
-            for evidence in &value.memory {
-                evidence.validate(&evidence.operation).map_err(|why| {
-                    format!("invalid memory requirement on '{}': {why}", value.name)
-                })?;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(ownership) = &value.ownership {
-                ownership.validate_shape().map_err(|why| {
-                    format!("invalid ownership summary on '{}': {why}", value.name)
-                })?;
-            }
-        }
-    }
-    support::validate(&file.interface)?;
-    Ok(file.interface)
 }
 
 #[cfg(test)]

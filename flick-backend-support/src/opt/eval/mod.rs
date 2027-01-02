@@ -18,9 +18,6 @@ pub mod value;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, DefaultHasher};
-
 use flick_ir::{Constructor, Expr};
 
 use crate::Known;
@@ -121,6 +118,9 @@ pub enum EvalOutcome<'a> {
 /// Stores only integer counts — never collects user input strings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EvalCounters {
+    /// Steps taken off the limit of the module, also by evaluations that only
+    /// learn the value of a local name and leave no record.
+    pub steps: u64,
     pub unknown_op: u64,
     pub unsafe_context: u64,
     pub budget: u64,
@@ -240,8 +240,8 @@ pub trait PrimitiveEval {
         budget: &mut EvalBudget,
     ) -> PrimitiveOutcome<'a>;
 
-    /// The reviewed `List.length` or `List.get` that `(module, name)` is,
-    /// which the folds of list literals apply instead of the evaluator.
+    /// The reviewed `List.length`, `List.get` or `List.map` that `(module, name)`
+    /// is, which the folds of list literals apply instead of the evaluator.
     fn list_primitive(&self, _module: &str, _name: &str) -> Option<NativePrimitive> {
         None
     }
@@ -293,7 +293,7 @@ impl PrimitiveEval for NoPrimitives {
 )]
 pub fn evaluate<'a>(
     expr: &'a Expr,
-    defs: &'a DefTable,
+    defs: &'a DefTable<'a>,
     env: Env<'a>,
     dict_env: DictEnv<'a>,
     lang: &'a Known<'a>,
@@ -309,15 +309,14 @@ pub fn evaluate<'a>(
 )]
 pub(crate) fn evaluate_with_telemetry<'a>(
     expr: &'a Expr,
-    defs: &'a DefTable,
+    defs: &'a DefTable<'a>,
     env: Env<'a>,
     dict_env: &DictEnv<'a>,
     lang: &'a Known<'a>,
     primitives: &dyn PrimitiveEval,
     budget: &mut EvalBudget,
-    body_labels: Option<&HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>>,
     telemetry: Option<&mut EvalTelemetry>,
 ) -> (EvalOutcome<'a>, u32) {
-    Machine::new_with_telemetry(defs, lang, primitives, budget, body_labels, telemetry)
+    Machine::new_with_telemetry(defs, lang, primitives, budget, telemetry)
         .run_with_peak(expr, env, dict_env)
 }

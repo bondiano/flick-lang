@@ -35,6 +35,77 @@ fn attribute_hover_explains_all_attributes_and_derive_providers() {
 }
 
 #[test]
+fn specialization_hover_keeps_the_host_symbol() {
+    for (definition, header) in [
+        (
+            r#"foreign effect apply from "./m" "run""#,
+            r#"@specialize pure "fast""#,
+        ),
+        (
+            "let apply f x = f x",
+            r#"@native pure "./m" "fast" when js"#,
+        ),
+    ] {
+        let source = format!(
+            "module App.Main exposing (apply)\n\napply : (a ->{{r; e}} b) -> a ->{{r; e}} b\n{definition}\n  {header}\n"
+        );
+        let f = fixture_of(&[("src/App/Main.fl", &source)]);
+        let ide = f.ide();
+        let start = u32::try_from(source.find("pure").expect("mode")).expect("small");
+        let (markdown, range) = ide.hover(f.file("App.Main"), start).expect("hover");
+        assert_eq!(range, (start, start + 4));
+        assert!(markdown.contains(header), "{markdown}");
+    }
+}
+
+#[test]
+fn specialize_hover_explains_the_attribute_and_mode() {
+    for mode in ["pure", "sync"] {
+        let attr = format!("@specialize {mode}");
+        let source = format!(
+            "module App.Main exposing (apply)\n\napply : (a ->{{r; e}} b) -> a ->{{r; e}} b\nlet apply f x = f x\n\n{attr}\napply : (a -> b) -> a -> b\nlet apply f x = f x\n"
+        );
+        let f = fixture_of(&[("src/App/Main.fl", &source)]);
+        let ide = f.ide();
+        for word in ["@specialize", mode] {
+            let start =
+                u32::try_from(source.find(word).expect("attribute or mode")).expect("small");
+            let (markdown, range) = ide.hover(f.file("App.Main"), start).expect("hover");
+            assert_eq!(
+                range,
+                (start, start + u32::try_from(word.len()).expect("small"))
+            );
+            assert!(
+                markdown.contains(&format!("```flick\n{attr}\n```")),
+                "{markdown}"
+            );
+            assert!(markdown.contains("general signature"), "{markdown}");
+        }
+    }
+}
+
+#[test]
+fn optimize_hover_explains_the_mode_and_preserves_its_spelling() {
+    let source =
+        "module App.Main exposing (inc)\n\n@optimize(speed)\ninc : Int -> Int\nlet inc x = x + 1\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    for word in ["@optimize", "speed"] {
+        let start = u32::try_from(source.find(word).expect("mode")).expect("small");
+        let (markdown, range) = ide.hover(f.file("App.Main"), start).expect("hover");
+        assert_eq!(
+            range,
+            (start, start + u32::try_from(word.len()).expect("small"))
+        );
+        assert!(
+            markdown.contains("```flick\n@optimize(speed)\n```"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("`@optimize(none)`"), "{markdown}");
+    }
+}
+
+#[test]
 fn attribute_hover_documents_every_known_lang_item() {
     // User modules cannot register lang items, but the editor still explains
     // them while a file is being edited, including when checking reports R016.

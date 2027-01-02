@@ -18,6 +18,12 @@ this crate's Rust interface. The `component` feature implements all three operat
 component through the registry. The browser loader remains separate work in
 the [backend contract](../../docs/backends/contract.md).
 
+`src/component/units.rs` implements the optional emission in units for debug
+builds of applications: `summary.rs` keeps what a plan reads of a module, and
+`plan.rs` tells each module what its code may know of the others. An emission
+sees nothing else of the program, so what it newly reads of another module has
+to become a fact there; the tests compare the result with the whole program's.
+
 Standalone checks:
 
 ```sh
@@ -32,7 +38,7 @@ otherwise request ambient randomness, which this world deliberately lacks.
 
 The component requires `flick.javascript@0.2.0` for export visibility,
 entry classification and physical output paths, and the shared
-`javascript/source-paths` input for the source-map paths they index. TS additionally
+`javascript/source-paths` input for the paths that source maps name. TS additionally
 requires `flick.typescript@0.2.0`; foreign bindings use
 `flick.javascript-ffi@0.1.0`. Release optimization and worker/direct-method
 exports are computed from reference IR and these facts, with explicit

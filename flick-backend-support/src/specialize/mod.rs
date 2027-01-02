@@ -27,24 +27,40 @@
 //! - enforces explicit instantiation and output-size budgets, reporting the
 //!   offending definition when exceeded.
 
+pub mod arena_infer;
 mod canonical_dict;
 mod classify;
+pub mod defunc;
+pub mod dense_loop;
 mod engine;
 mod ir;
 mod ir_walk;
+pub mod loop_range;
+mod loop_range_interval;
+mod loop_range_tail;
 mod lower;
+mod priority;
 pub mod templates;
+#[cfg(any(feature = "opt", test))]
+pub mod transient;
 mod type_util;
 mod types;
 mod work;
 
 #[cfg(test)]
+mod dense_loop_tests;
+#[cfg(test)]
+mod loop_range_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transient_tests;
 
 use std::collections::BTreeMap;
 use std::error;
 use std::fmt;
 
+use flick_ir::vm_profile::ValidatedVmProfile;
 use flick_ir::{LangItem, Module, Program, TypeRef};
 
 use crate::layout::{LayoutError, PrimitiveTable, TypeLayout};
@@ -61,6 +77,10 @@ pub use types::{
 
 /// Configuration and budgets for [`specialize`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent orthogonal specialization flags configured per backend"
+)]
 pub struct SpecializeConfig {
     /// Maximum number of distinct specialized instances allowed across the
     /// program before reporting [`SpecializeError::BudgetExceeded`].
@@ -78,6 +98,16 @@ pub struct SpecializeConfig {
     /// offsets on record projections/constructors) are computed (`true` by
     /// default; `false` skips `LayoutEngine` for struct-typed backends like Go).
     pub compute_layouts: bool,
+    /// Whether the backend keeps every value as the same kind of cell (`false`
+    /// by default). A function then crosses a generic boundary as it is, and
+    /// `compare`, `hash` and `show` of a known record or tuple type become
+    /// code over its fields, as `eq` always does.
+    pub uniform_cells: bool,
+    /// When `true`, polymorphic specializations beyond `max_instances` fall
+    /// back to uniform boxed `$boxed` definitions instead of returning
+    /// [`SpecializeError::BudgetExceeded`], and monomorphic definitions remain
+    /// unrestricted.
+    pub fallback_on_budget: bool,
 }
 
 impl Default for SpecializeConfig {
@@ -88,6 +118,8 @@ impl Default for SpecializeConfig {
             devirtualize_known_dicts: true,
             retain_fallback_bodies: true,
             compute_layouts: true,
+            uniform_cells: false,
+            fallback_on_budget: false,
         }
     }
 }
@@ -238,7 +270,19 @@ pub fn specialize(
     primitives: &PrimitiveTable,
     config: &SpecializeConfig,
 ) -> Result<SpecializedProgram, SpecializeError> {
-    engine::run(program, roots, primitives, config, None)
+    engine::run(program, roots, primitives, config, None, None)
+}
+
+/// Runs profile-guided deterministic whole-program specialization on `program`,
+/// prioritizing hot call sites from `vm_profile` within `config`'s budget.
+pub fn specialize_with_profile(
+    program: &Program,
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    vm_profile: &ValidatedVmProfile,
+) -> Result<SpecializedProgram, SpecializeError> {
+    engine::run(program, roots, primitives, config, None, Some(vm_profile))
 }
 
 /// Runs deterministic whole-program specialization over borrowed `modules` and
@@ -274,7 +318,20 @@ pub fn specialize_with_templates(
     config: &SpecializeConfig,
     templates: &templates::Templates,
 ) -> Result<SpecializedProgram, SpecializeError> {
-    engine::run(program, roots, primitives, config, Some(templates))
+    engine::run(program, roots, primitives, config, Some(templates), None)
+}
+
+/// Specializes a program using optional compatible leaf templates and an
+/// optional validated VM profile (`#2565`).
+pub fn specialize_with_templates_and_profile(
+    program: &Program,
+    roots: &[DefKey],
+    primitives: &PrimitiveTable,
+    config: &SpecializeConfig,
+    templates: Option<&templates::Templates>,
+    vm_profile: Option<&ValidatedVmProfile>,
+) -> Result<SpecializedProgram, SpecializeError> {
+    engine::run(program, roots, primitives, config, templates, vm_profile)
 }
 
 /// Streams each specialization, reusing compatible templates when requested.

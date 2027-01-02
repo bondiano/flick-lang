@@ -27,6 +27,9 @@ pub fn hoist_constants(module: &mut Module, preserve_types: bool) -> bool {
     };
 
     for item in &mut module.items {
+        if !item.allows_optimization() {
+            continue;
+        }
         match &mut item.kind {
             ItemKind::Value { dicts, body, .. } => {
                 hoister.visit(body, !dicts.is_empty());
@@ -64,6 +67,7 @@ pub fn hoist_constants(module: &mut Module, preserve_types: bool) -> bool {
                 dict_constraints: Vec::new(),
                 ty,
                 inline: None,
+                optimize: None,
                 body,
             },
             span,

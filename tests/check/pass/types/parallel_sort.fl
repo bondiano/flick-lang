@@ -23,8 +23,8 @@ let sort_by_immutable_priority xs =
   Parallel.sort_by
     (Parallel.workers 4 3)
     (fun a b ->
-      let pa = Option.with_default 99 (HashMap.get a prio)
-      let pb = Option.with_default 99 (HashMap.get b prio)
+      let pa = Option.with_default 99 (HashMap.lookup a prio)
+      let pb = Option.with_default 99 (HashMap.lookup b prio)
       compare pa pb
     )
     xs

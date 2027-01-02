@@ -118,6 +118,16 @@ impl Node {
     /// token before `=` (`label = expr`), or the sole `Ident` token inside a
     /// punned `NameExpr` (`{ label }`).
     pub fn record_field_label(&self) -> Option<Token> {
+        // A projection shares one label between the written field and
+        // the read inside it in its section view.
+        if self.kind == SyntaxKind::ProjectionField {
+            return self
+                .nodes()
+                .next()
+                .unwrap_or(self)
+                .child_tokens()
+                .find(|t| t.kind == SyntaxKind::Ident);
+        }
         if self.kind != SyntaxKind::RecordField {
             return None;
         }
@@ -275,6 +285,31 @@ pub fn foreign_entry_host_name(entry: &Node, src: &str) -> Option<(String, Token
     }
     let name = foreign_words(entry).1?;
     Some((name.text(src).to_owned(), name))
+}
+
+/// The alternate host symbols declared in a standalone binding or a group entry.
+pub fn foreign_specializations<'a>(
+    decl: &'a Node,
+    src: &'a str,
+) -> impl Iterator<Item = (&'a Node, super::attr::SpecializeMode, Token)> + 'a {
+    decl.nodes()
+        .filter(|n| n.kind == SyntaxKind::ForeignMeta)
+        .flat_map(Node::nodes)
+        .filter(|n| n.kind == SyntaxKind::Attribute)
+        .filter_map(move |attr| {
+            let (mode, symbol) = super::attr::specialization(attr, src)?;
+            Some((attr, mode, symbol?))
+        })
+}
+
+/// Whether this native override applies only to the generated pure body.
+#[must_use]
+pub fn native_is_pure(node: &Node, src: &str) -> bool {
+    node.kind == SyntaxKind::NativeOverride
+        && node
+            .child_tokens()
+            .nth(2)
+            .is_some_and(|t| t.kind == SyntaxKind::Ident && t.text(src) == "pure")
 }
 
 #[cfg(test)]

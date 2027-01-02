@@ -2,18 +2,47 @@
 //! source and test roots, the module ↔ path mapping and installed packages.
 //! File access goes through [`Host`], so the core stays free of I/O.
 
+pub(crate) mod abi;
 pub(crate) mod builtins;
 #[cfg(feature = "native-project")]
 pub mod cache;
+#[cfg(all(feature = "contracts", feature = "native-project"))]
+pub mod comparison;
 pub mod config;
+#[cfg(feature = "native-project")]
+mod deep_json;
 pub mod environment;
 #[cfg(feature = "native-project")]
 mod inherit;
+mod kept_interface;
 mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
+#[cfg(feature = "machines")]
+mod machine_claims;
+#[cfg(all(feature = "machines", feature = "ide"))]
+mod machine_drawing;
+#[cfg(all(
+    feature = "machines",
+    feature = "native-project",
+    feature = "contracts"
+))]
+pub mod machine_induction;
+#[cfg(all(feature = "machines", feature = "ide"))]
+mod machine_review;
+#[cfg(all(feature = "machines", feature = "ide"))]
+mod machine_run;
+#[cfg(feature = "machines")]
+mod machine_sim;
+#[cfg(feature = "machines")]
+mod machine_source;
+#[cfg(feature = "machines")]
+mod machine_system;
+#[cfg(feature = "machines")]
+mod machines;
 #[cfg(feature = "native-project")]
 pub mod memory;
+mod module_ir;
 #[cfg(feature = "native-project")]
 mod package_manifests;
 #[cfg(feature = "native-project")]
@@ -24,15 +53,16 @@ mod program_manifest;
 pub mod store;
 #[cfg(feature = "native-project")]
 pub mod target;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) mod target_preflight;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(slim)))]
 mod target_preflight_tests;
 #[cfg(feature = "native-project")]
 pub mod trust;
 #[cfg(feature = "native-project")]
 pub mod workspace;
 
+use std::collections::BTreeMap;
 #[cfg(feature = "native-project")]
 use std::env;
 use std::path::{Component, Path, PathBuf, is_separator};
@@ -40,27 +70,55 @@ use std::sync::Arc;
 
 use fln_literals::is_valid_con;
 
+use crate::types::Type;
+
+#[cfg(feature = "native-project")]
+pub use crate::query::{Gave, Values};
 pub use config::Config;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use environment::official_backends;
 pub use environment::{BackendAxis, BackendTags, ResolvedEnvironment, TargetOverride};
+pub use kept_interface::KeptInterface;
 pub(crate) use load::check_file;
 #[cfg(feature = "contracts")]
 pub(crate) use load::prove_file;
 #[cfg(feature = "ide")]
 pub use load::{
     Analysis, Analyzed, SourceTree, analysis_fingerprint, analyze, analyze_rt,
-    analyze_rt_editor_with, analyze_rt_with, analyze_with,
+    analyze_rt_editor_with, analyze_rt_with, analyze_with, check_for_fixes,
+};
+#[cfg(feature = "native-project")]
+pub use load::{
+    Asked, CheckReport, Dependencies, InterfaceChange, ModuleStore, PACKAGE_GRAPH, QueryCount,
+    Question, Renewed, SidecarMetadataMode, SidecarOptions, dependencies, graphs_of,
 };
 pub use load::{
     CachedModule, Compilation, Compiled, FormatPlugins, Fresh, MainKind, ModuleCache, PackageCache,
     check, check_for, check_with, compile, compile_for, compile_with, host_services, main_kind,
     stages_by_class,
 };
-#[cfg(feature = "native-project")]
-pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "contracts")]
-pub use load::{prove, prove_for, prove_with};
+pub use load::{Definitions, definitions, prove, prove_for, prove_with};
+#[cfg(feature = "machines")]
+pub use machine_claims::{Again, KnownSpec, Stale};
+#[cfg(all(feature = "machines", feature = "ide"))]
+pub use machine_drawing::{Drawing, Drawings, drawings};
+#[cfg(all(feature = "machines", feature = "ide"))]
+pub use machine_review::{Named, Opened, Review, Standing};
+#[cfg(all(feature = "machines", feature = "ide"))]
+pub use machine_run::{Led, Replayed, replayed};
+#[cfg(feature = "machines")]
+pub use machine_sim::{MachineSim, NotSimulated};
+#[cfg(feature = "machines")]
+pub use machine_source::{MachineSource, Position, Range, RuleRange};
+#[cfg(feature = "machines")]
+pub use machine_system::{Described, Domain, Input, Kind, Model, Source, SystemDescription};
+#[cfg(feature = "machines")]
+pub use machines::{
+    Descriptions, FoundMachine, FoundSpec, FoundSystem, Marked, machines,
+    published as published_machine,
+};
+pub use module_ir::ModuleIr;
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]
@@ -69,6 +127,10 @@ pub(crate) use packages::host_std;
 pub use packages::{library_dir, library_plugin, project_name};
 #[cfg(feature = "native-project")]
 pub use program_manifest::program_manifest;
+
+/// Value schemes changed by live replacements, by defining module and name.
+/// Phrases checked between two replacements share the same snapshot.
+pub(crate) type ReplSchemes = Arc<BTreeMap<String, BTreeMap<String, Type>>>;
 
 /// The libraries of `project` whose plugins take part in `hook`, as
 /// `hooks = ["emit"]` says, each with its component, in the order of the
@@ -100,15 +162,16 @@ mod tests;
 #[cfg(test)]
 pub(crate) use tests::check_allowing_let_assert;
 
-#[cfg(any(feature = "native-project", not(target_arch = "wasm32")))]
+#[cfg(any(feature = "native-project", not(slim)))]
 use crate::diagnostics::Diagnostic;
 #[cfg(feature = "native-project")]
 use crate::diagnostics::{Severity, codes};
 use crate::plugin::Expander;
 use crate::plugin::reach::Outside;
 use crate::source::FileId;
-#[cfg(any(feature = "native-project", not(target_arch = "wasm32")))]
+#[cfg(any(feature = "native-project", not(slim)))]
 use crate::source::SourceMap;
+use crate::types;
 
 #[cfg(feature = "native-project")]
 pub use crate::manifest::CONFIG_FILE;
@@ -225,7 +288,7 @@ pub trait Host {
     /// Whether `project`'s selected backend handles the gated service
     /// `service` at the root of `environment`; `None` when no backend
     /// descriptor is loaded.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn handles_service(
         &self,
         project: &Project,
@@ -250,7 +313,7 @@ pub trait Host {
     }
     /// Runs the selected backend's `check-target` validation during `flick check`
     /// and IDE analysis when a target/environment is selected.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn check_target(
         &self,
         project: &Project,
@@ -261,6 +324,13 @@ pub trait Host {
     ) -> Vec<Diagnostic> {
         let _ = (project, compilation, sources, environment, stages_by_class);
         Vec::new()
+    }
+    /// Whether [`Host::check_target`] has something to check of a program for
+    /// `backend`. Without it a check reads no code of modules that stand.
+    #[cfg(feature = "native-project")]
+    fn checks_programs(&self, backend: &str) -> bool {
+        let _ = backend;
+        true
     }
 }
 
@@ -433,9 +503,9 @@ pub fn module_name(relative: &Path) -> Option<String> {
     (relative.extension().is_some_and(|e| e == "fl") && !parts.is_empty()).then(|| parts.join("."))
 }
 
-/// `App.Users` → `App/Users.fl`.
+/// `App.Users` → `App/Users.fl`, of a module's path or its id.
 pub fn module_path(name: &str) -> PathBuf {
-    let mut path: PathBuf = name.split('.').collect();
+    let mut path: PathBuf = types::written(name).split('.').collect();
     path.set_extension("fl");
     path
 }

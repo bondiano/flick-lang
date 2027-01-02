@@ -13,7 +13,7 @@ use flick_vm_core::flat::{FlatCause, FlatHeap, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_host::PluginHostBridge;
 use flick_vm_core::sandbox::{SandboxConfig, check_program_capabilities};
-use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_kernel::plugins::PluginBridgeGuard;
 use flick_vm_kernel::sandbox_error_to_vm_error;
@@ -297,6 +297,7 @@ pub(super) fn execute_prepared_sandboxed_with_services<'p>(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             flat_args,
             fuel,
             host_mode,
@@ -329,9 +330,7 @@ pub(super) fn execute_prepared_sandboxed_with_services<'p>(
         (outcome, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     ExecutionReport {
         outcome,
         stdout,
@@ -439,16 +438,14 @@ fn finalize_measured(
     measured: MeasuredResult,
 ) -> (ExecutionReport, RunStats) {
     let outcome = export_outcome_preserving_error(flat, heap, measured.outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(flat);
     let mut stats = RunStats::from_parts(
         with_native,
         heap.stats(),
         measured.vm_metrics,
         &measured.t2_counters,
     );
-    stats.refresh_peak_bytes(heap.peak_live_bytes());
+    stats.refresh_peaks(heap);
     #[cfg(not(target_arch = "wasm32"))]
     stats.set_gpu(measured.gpu);
     (
@@ -537,6 +534,7 @@ fn execute_prepared_sandboxed_measured<'p>(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             flat_args,
             fuel,
             host_mode,
@@ -599,13 +597,13 @@ pub fn execute_prepared_main_with_persistent_measured(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             Vec::new(),
             effective_fuel,
             host_mode,
             program_args,
             true,
         );
-        machine.set_execution(execution);
         machine.console_sink = console_sink;
         machine.global_origin = if is_warm {
             GlobalOrigin::Warm

@@ -108,7 +108,7 @@ let fair_fill = fun
       | (_, Market) -> true
       | (Buy, Limit most) -> trade.price <= most
       | (Sell, Limit least) -> trade.price >= least
-    HashMap.get trade.maker prices == Some trade.price && within
+    HashMap.lookup trade.maker prices == Some trade.price && within
   | _, _, _ -> true
 
 /// Whether every fill is fair. An id may be placed again once its order is
@@ -158,7 +158,7 @@ let credited accounts events =
 opened : Accounts -> Order -> (Accounts, Bool)
 let opened accounts order =
   let over =
-    match HashMap.get order.id accounts with
+    match HashMap.lookup order.id accounts with
     | Some account -> account.seen == account.qty
     | None -> true
   (HashMap.insert order.id { qty = order.qty; seen = 0 } accounts, over)

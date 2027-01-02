@@ -7,7 +7,10 @@ use flick_core::ir::{BinOp, Lit};
 use flick_core::numeric::{Arith, Num};
 
 use super::heap_types::{HeapSnapError, HeapSnapshot, SnapNode, SnapObject, SnapValue};
-use super::{IMAGE_MAGIC, ImageError, VmImage, compiler_hash, format_hash, memory_ir_hash};
+use super::{
+    IMAGE_MAGIC, ImageError, VmImage, build_static_image, compiler_hash, format_hash,
+    memory_ir_hash,
+};
 use crate::reference::{Data, Heap, HostMode};
 use crate::session::{EvalOutcome, VmSession};
 
@@ -521,5 +524,20 @@ fn record_shape_snapshots_preserve_order_sharing_and_load_in_either_mode() {
             heap.drop_values(roots).expect("release restored roots");
             heap.finish().expect("empty destination");
         }
+    }
+}
+
+/// A changed byte can leave well-formed code that says something else.
+#[test]
+fn an_image_with_a_changed_byte_in_its_code_is_refused() {
+    for entry in [None, Some(Name::new("M", "tag"))] {
+        let image = build_static_image(adder_module_program("M"), Vec::new(), entry, None);
+        let mut bytes = image.and_then(|image| image.encode()).expect("image");
+        VmImage::decode(&bytes).expect("the image as it was written");
+        let literal = b"secret-payload";
+        let at = (bytes.windows(literal.len()).position(|w| w == literal)).expect("the literal");
+        bytes[at] = b'S';
+        let err = VmImage::decode(&bytes).expect_err("another literal");
+        assert!(err.to_string().contains("digest"), "{err}");
     }
 }

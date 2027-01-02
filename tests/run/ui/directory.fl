@@ -1,148 +1,36 @@
-// One whole UI path with React 19 in jsdom: a generic select inside typed
-// children (panel slots, non-empty tabs, an optional footer) renders as a
-// view of the state; choosing an item runs a task under its policy, which
-// handles a refused choice itself, and closing the scope unmounts at
-// once but releases the scope's resource only after the running task's
-// write has finished, which it can only do once the root has closed.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
-import Ui exposing (Ui, plugin ui)
-import Ui.Event
-import RawCause
-import Failure
-import Ui.Dom
-import NonEmpty
+import Ui.Node as N
+import Ui.Core as Core
+import Ui.Host as H
+import Ui.Log as Log
 
-type error Refused = Refused String
+type Msg = Search String | Select String
 
-type alias User = { id : Float; name : String }
+type alias Model = { query : String; selected : String }
 
-setup : Unit ->{IO} Unit
-foreign setup from "./dom.mjs" "setup"
-  arity 0
+update : Model -> Msg -> Core.Next Model Never
+let update model = fun
+  | Search query -> Core.stay { ...model; query }
+  | Select selected -> Core.stay { ...model; selected }
 
-choose : String ->{IO} Unit
-foreign choose from "./dom.mjs" "choose"
-  arity 1
+view : Model -> N.Node Msg
+let view model =
+  let options = List.filter (String.starts_with model.query) ["ada", "amy", "bob"]
+  let row = fun name -> N.keyed name (N.button [N.on_click (Select name)] [N.text name])
+  N.stack [
+    N.input model.query [N.on_input Search],
+    N.fragment (List.map row options),
+    if model.selected == "" then N.empty else N.text model.selected,
+  ]
 
-settle : Unit ->{Async} Unit
-foreign settle from "./dom.mjs" "settle"
-  arity 0
-
-text : Unit ->{IO} String
-foreign text from "./dom.mjs" "text"
-  arity 0
-
-markup : Unit ->{IO} String
-foreign markup from "./dom.mjs" "markup"
-  arity 0
-
-open_raw : String ->{IO} String
-foreign effect open_raw from "../runtime/resources.mjs" "open"
-
-write_on_release : String ->{Async} Unit
-foreign write_on_release from "./dom.mjs" "writeOnRelease"
-
-release : Unit ->{IO} Unit
-foreign release from "./dom.mjs" "release"
-  arity 0
-
-// Generic over the item: the items, key, render_item and on_change of the
-// props all speak of the same `a`.
-picker : String -> Ui.SelectProps a c -> Ui^c
-let picker title props = ui {
-  panel {
-    header = heading (text title)
-    body = select props
-    footer =
-      match props.selected with
-      | Some item -> Some (paragraph (text ("chosen " ++ props.key item)))
-      | None -> None
-  }
-}
-
-people : List User
-let people = [{ id = 1; name = "Ada" }, { id = 2; name = "Mallory" }, { id = 3; name = "Carol" }]
-
-// The handler task: nothing of it runs while rendering.
-save :
-  Atom.Writable (Option User) -> String -> User ->{Host.Console, Async, Atom.Write; Refused} Unit
-let save model log user =
-  if user.name == "Mallory" then
-    Fail.fail (Refused user.name)
-  else
-    let line = user.name ++ " saved to " ++ log
-    if user.name == "Carol" then write_on_release line else Platform.stdout_line line
-    Atom.set model (Some user)
-
-directory : Atom.Writable (Option User) -> String -> Option User -> Ui
-let directory model log selected = ui {
-  tabs
-    { selected = 0 }
-    (NonEmpty.cons
-      (tab
-        "People"
-        (picker "People" {
-          items = people
-          selected
-          key = fun (user : User) -> user.name
-          render_item = fun (user : User) -> text user.name
-          on_change =
-            Ui.Event.latest (fun user -> task {
-              try save model log user with
-              | Refused name -> Platform.stdout_line ("refused " ++ name)
-            })
-        }))
-      [tab "About" (paragraph (text "about"))])
-}
-
-report : Failure e ->{Host.Console} Unit
-let report failure =
-  Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
-
-// What the fiber of the root reports when the scope closes it: by then the
-// tree is unmounted, though the write of the task it interrupted is still
-// pending. Only now that write may finish, and the scope waits for it
-// before it releases the log.
-closed : Failure e ->{IO, Host.Console} Unit
-let closed failure =
-  Platform.stdout_line
-    ("root closed: " ++ RawCause.describe (Failure.inspect failure) ++ ", page [" ++ text () ++ "]")
-  release ()
-
-main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console, Alloc, State} Unit
 let main () =
-  setup ()
-  let model = Atom.make None
-  match Ui.Dom.container "app" with
-  | None -> Platform.stdout_line "no container"
-  | Some root ->
-    provide Atom.layer {
-      scope s {
-        let log = open_raw "log"
-        let _running =
-          Fiber.spawn
-            s
-            closed
-            (task {
-              Ui.Dom.mount
-                root
-                report
-                (Ui.render (Ui.view (fun () -> directory model log (Atom.value model))) ())
-            })
-        settle ()
-        Platform.stdout_line (markup ())
-        choose "Ada"
-        settle ()
-        Platform.stdout_line (text ())
-        choose "Mallory"
-        settle ()
-        choose "Carol"
-        settle ()
-        Platform.stdout_line "closing"
-      }
-    }
-    Platform.stdout_line ("after the scope: [" ++ text () ++ "]")
+  let root = H.mount { name = "Directory"; init = { query = ""; selected = "" }; update; view }
+  ignore (H.send root Log.FromHandler (Search "a"))
+  Platform.stdout_line (String.join " " (H.texts root))
+  ignore (H.send root Log.FromHandler (Select "amy"))
+  Platform.stdout_line (H.model root).selected
+  H.close root

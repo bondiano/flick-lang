@@ -10,6 +10,7 @@
     { "include": "#numbers" },
     { "include": "#attributes" },
     { "include": "#effect-row" },
+    { "include": "#projection" },
     { "include": "#definitions" },
     { "include": "#keywords" },
     { "include": "#names" },
@@ -112,7 +113,23 @@
     "attributes": {
       "patterns": [
         {
-          "match": "(@native)[ \\t]+(global|inline)\\b",
+          "match": "(@native)[ \\t]+(?:(pure)\\b(?:[ \\t]+(global|inline)\\b)?|(global|inline)\\b)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.flick" },
+            "2": { "name": "keyword.other.flick" },
+            "3": { "name": "keyword.other.flick" },
+            "4": { "name": "keyword.other.flick" }
+          }
+        },
+        {
+          "match": "(@specialize)[ \\t]+(pure|sync)\\b",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.flick" },
+            "2": { "name": "keyword.other.flick" }
+          }
+        },
+        {
+          "match": "(@optimize)(?:[ \\t]*\\([ \\t]*|[ \\t]+)(speed|size|none)\\b",
           "captures": {
             "1": { "name": "entity.other.attribute-name.flick" },
             "2": { "name": "keyword.other.flick" }
@@ -166,6 +183,20 @@
         { "include": "#effect-row" },
         { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#row-item" }] },
         { "include": "#names" },
+        { "include": "#operators" }
+      ]
+    },
+    "projection": {
+      "begin": "(?<![.\\w])(\\.)(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.operator.flick" },
+        "2": { "name": "punctuation.definition.projection.begin.flick" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.definition.projection.end.flick" } },
+      "patterns": [
+        { "include": "#comments" },
+        { "name": "variable.other.member.flick", "match": "\\b[a-z_][A-Za-z0-9_]*\\b" },
         { "include": "#operators" }
       ]
     },
@@ -304,13 +335,6 @@
           }
         },
         {
-          "match": "^[ \\t]*(component)[ \\t]+([a-z_][A-Za-z0-9_]*)",
-          "captures": {
-            "1": { "name": "keyword.other.flick" },
-            "2": { "name": "entity.name.function.flick" }
-          }
-        },
-        {
           "comment": "`require (` and `ensure (` at the start of a line, or right after `where`, are entries of a function's contract; elsewhere the words are names",
           "match": "(?:^[ \\t]*|\\bwhere[ \\t]+)(require|ensure)(?=[ \\t]*\\()",
           "captures": {
@@ -386,6 +410,15 @@
     },
     "keywords": {
       "patterns": [
+        { "name": "keyword.other.flick", "match": "\\\\" },
+        {
+          "comment": "the package of `import my-lib.Duration` is one name, whatever its parts spell",
+          "match": "(?<![.\\w])(import)[ \\t]+([a-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)+)(?=\\.)",
+          "captures": {
+            "1": { "name": "keyword.other.flick" },
+            "2": { "name": "variable.other.flick" }
+          }
+        },
         { "name": "constant.language.boolean.flick", "match": "(?<![.\\w])(?:true|false)\\b" },
         { "name": "keyword.control.flick", "match": "(?<![.\\w])(?:(?:loop|defer|errdefer|result)\\b(?=[ \\t]*\\{)|while\\b(?=[^,;\\r\\n]*\\bdo\\b))" },
         {

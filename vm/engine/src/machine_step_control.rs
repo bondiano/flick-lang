@@ -7,13 +7,14 @@ use flick_core::ir::memory::{self, HostServiceIntrinsic, Intrinsic};
 
 use flick_vm_core::flat::cold::{ColdObject, FlatExitData};
 use flick_vm_core::flat::{
-    FlatReason, FlatVal, MarshalInState, MarshalOutState, OBJ_ARENA, OBJ_CELL, OBJ_COLD, OBJ_LAZY,
-    OBJ_SERVICE_TAG, export_value, import_value, word0_kind, word1_aux_id,
+    FlatReason, FlatVal, MarshalInState, MarshalOutState, OBJ_COLD, export_value, import_value,
+    word0_kind, word1_aux_id,
 };
 use flick_vm_core::{Data, Error, Heap, Value};
 use flick_vm_kernel::value::KernelValue;
 use flick_vm_stdlib::{self as stdlib, HostContext, HostMode, VmHooks};
 
+use super::flat_persist_sync::remember_host_roots;
 use super::machine::{CachedEntry, ColdEnd, End, GlobalOrigin, Machine};
 
 enum AwaitTaskKind {
@@ -44,10 +45,7 @@ impl Machine<'_, '_> {
         self.heap.set_execution(self.execution);
         let mut tmp_heap = if full_env { None } else { Some(Heap::new()) };
         let cold: &mut Heap = if full_env {
-            if self.host_cold_heap.is_none() {
-                self.host_cold_heap = Some(Box::new(Heap::new()));
-            }
-            self.host_cold_heap.as_deref_mut().expect("host cold heap")
+            self.host_cold_heap.get_or_insert_default()
         } else {
             tmp_heap.as_mut().expect("tmp cold heap")
         };
@@ -57,16 +55,12 @@ impl Machine<'_, '_> {
             cold_args.push(export_value(self.heap, cold, a, &mut out_st)?);
         }
         if full_env {
-            for (oid, fv) in out_st.reverse_seen.drain() {
-                if let Ok(ptr) = self.heap.check_ptr(fv) {
-                    let kind = word0_kind(self.heap.word0(ptr));
-                    if matches!(kind, OBJ_CELL | OBJ_ARENA | OBJ_LAZY | OBJ_SERVICE_TAG) {
-                        self.host_cold_reverse.insert(oid, (kind, fv));
-                    }
-                }
-            }
-            self.host_cold_owned
-                .extend(out_st.owned_slots.drain().map(|(_, v)| v));
+            remember_host_roots(
+                self.heap,
+                &mut out_st,
+                &mut self.host_cold_owned,
+                &mut self.host_cold_reverse,
+            );
         }
         if offer_http
             && !self.sandbox.bounds_work()
@@ -111,7 +105,17 @@ impl Machine<'_, '_> {
             f(cold, &cold_args, &mut hooks)
         };
         let _ = cold.drop_values(cold_args);
-        if !full_env {
+        if full_env {
+            // The export memo holds borrowed handles until the call returns.
+            // Keep only mirrors still reachable by a registered host callback.
+            drop(out_st);
+            let before = self.host_cold_owned.len();
+            cold.collect_refs(&mut self.host_cold_owned)?;
+            if self.host_cold_owned.len() != before {
+                self.host_cold_reverse
+                    .retain(|id, _| cold.object(*id).is_ok());
+            }
+        } else {
             let _ = out_st.drain_owned(cold);
         }
         let cold_out = match res {

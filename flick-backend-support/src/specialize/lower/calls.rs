@@ -7,18 +7,24 @@ use flick_ir::{Constructor, Dict, Expr, ExprKind, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
 use super::super::classify::ItemEntry;
-use super::super::ir::{SpecDict, SpecExpr, SpecExprKind};
+use super::super::ir::{SpecExpr, SpecExprKind};
 use super::super::type_util::{
     contains_exists_or_module, contains_open_record, contains_quantified_forall,
-    has_free_type_vars, match_method_subst, subst_constructor, subst_dict, subst_type,
+    has_free_type_vars, subst_constructor, subst_dict, subst_type,
 };
-use super::super::types::{
-    CanonicalDict, DefKey, DictSpec, DirectMethodReq, FallbackReason, ValueRep,
-};
+use super::super::types::{CanonicalDict, DefKey, DictSpec, FallbackReason, ValueRep};
+use super::boxed_abi::{peel_forall_fun_stages, unwrap_task_body};
 use super::{LowerCtx, LowerMode, coerce};
 
 impl LowerCtx<'_, '_> {
     pub(crate) fn resolve_dict(&self, raw: &Dict) -> Dict {
+        if self.dict_env.is_empty() {
+            return if CanonicalDict::is_already_normal(raw) {
+                raw.clone()
+            } else {
+                normalize_dict(raw, &self.spec.index, NormLimits::default()).dict
+            };
+        }
         let substituted = subst_dict(raw, &self.dict_env);
         normalize_dict(&substituted, &self.spec.index, NormLimits::default()).dict
     }
@@ -82,6 +88,9 @@ impl LowerCtx<'_, '_> {
         span: Span,
         ty: Option<TypeRef>,
     ) -> Result<SpecExpr, SpecializeError> {
+        if module == "$transient" {
+            return self.lower_transient_marker_ref(module, name, resolved_dicts, span, ty);
+        }
         let def: DefKey = (module.to_owned(), name.to_owned());
         let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
 
@@ -111,14 +120,14 @@ impl LowerCtx<'_, '_> {
 
         let static_fallback = self.spec.classification.fallback_reason(&def);
         let non_concrete_arg = type_args.iter().find_map(|a| {
-            if contains_open_record(a) {
+            if self.spec.is_concrete(a) {
+                None
+            } else if contains_open_record(a) || has_free_type_vars(a) {
                 Some(FallbackReason::OpenRowPolymorphic)
             } else if contains_exists_or_module(a, &self.spec.index) {
                 Some(FallbackReason::PackedOrExistential)
             } else if contains_quantified_forall(a) {
                 Some(FallbackReason::HigherRankCallback)
-            } else if has_free_type_vars(a) {
-                Some(FallbackReason::OpenRowPolymorphic)
             } else {
                 None
             }
@@ -130,9 +139,15 @@ impl LowerCtx<'_, '_> {
         };
         let missing_type_args = expected_params > 0 && type_args.len() != expected_params;
 
+        let is_same_code = self.spec.config.uniform_cells
+            && expected_params > 0
+            && !(resolved_dicts.iter())
+                .any(|d| CanonicalDict::from_static_with(d, &self.spec.index).is_some());
+
         let fallback_reason = static_fallback
             .or(non_concrete_arg)
-            .or_else(|| missing_type_args.then_some(FallbackReason::HigherRankCallback));
+            .or_else(|| missing_type_args.then_some(FallbackReason::HigherRankCallback))
+            .or_else(|| is_same_code.then_some(FallbackReason::UniformCells));
 
         if let Some(reason) = fallback_reason {
             let sym = self.spec.enqueue_fallback(&def, reason);
@@ -151,7 +166,7 @@ impl LowerCtx<'_, '_> {
         let mut runtime_dicts = Vec::new();
         for d in resolved_dicts {
             if self.spec.config.devirtualize_known_dicts
-                && let Some(canon) = CanonicalDict::from_static_with(d, &self.spec.index)
+                && let Some(canon) = CanonicalDict::from_normalized(d)
             {
                 dict_specs.push(DictSpec::Known(canon));
             } else {
@@ -160,9 +175,23 @@ impl LowerCtx<'_, '_> {
             }
         }
 
-        let sym = self
-            .spec
-            .enqueue_specialized_value(&def, type_args.clone(), dict_specs)?;
+        let Some(sym) =
+            self.spec
+                .try_enqueue_specialized_value(&def, type_args.clone(), dict_specs)?
+        else {
+            let sym = self
+                .spec
+                .enqueue_fallback(&def, FallbackReason::ProfileBudgetFallback);
+            let spec_dicts = self.lower_runtime_dicts(resolved_dicts)?;
+            return Ok(SpecExpr::boxed(
+                SpecExprKind::CallFallback {
+                    target: sym,
+                    dicts: spec_dicts,
+                },
+                span,
+                ty,
+            ));
+        };
         let eff_ty = ty.or_else(|| {
             if let Some(ItemEntry::Value {
                 type_params,
@@ -190,87 +219,6 @@ impl LowerCtx<'_, '_> {
             ty: eff_ty,
             rep,
         })
-    }
-
-    pub(super) fn lower_method_ref(
-        &mut self,
-        raw_dict: &Dict,
-        method_name: &str,
-        raw_type_args: &[TypeRef],
-        extra_dicts: &[Dict],
-        span: Span,
-        ty: Option<TypeRef>,
-    ) -> Result<SpecExpr, SpecializeError> {
-        let resolved = self.resolve_dict(raw_dict);
-        let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
-
-        // Replace dictionary calls with direct calls ONLY when exact dictionary
-        // evidence is statically known!
-        if self.spec.config.devirtualize_known_dicts
-            && type_args.iter().all(|a| self.spec.is_concrete(a))
-            && let Some(canon) = CanonicalDict::from_static_with(&resolved, &self.spec.index)
-            && let Some((inst_key, ctx_dicts)) = self.spec.index.resolve_static_instance(&canon)
-            && let Some(type_subst) = match_method_subst(
-                &self.spec.index,
-                &inst_key,
-                method_name,
-                ty.as_ref(),
-                &mut self.spec.interner,
-            )
-        {
-            let mut method_dict_specs = Vec::with_capacity(extra_dicts.len());
-            let mut runtime_extra = Vec::new();
-            for d in extra_dicts {
-                if let Some(c) = CanonicalDict::from_static_with(d, &self.spec.index) {
-                    method_dict_specs.push(DictSpec::Known(c));
-                } else {
-                    method_dict_specs.push(DictSpec::Runtime);
-                    runtime_extra.push(self.lower_runtime_dict(d)?);
-                }
-            }
-            let req = DirectMethodReq {
-                instance: inst_key,
-                method: method_name.to_owned(),
-                context_dicts: ctx_dicts,
-                type_args,
-                type_subst,
-                method_dict_specs,
-                call_ty: ty.clone(),
-            };
-            if let Some(sym) = self.spec.enqueue_direct_method(req)? {
-                self.spec.direct_dict_calls += 1;
-                let rep = self.rep_for_ty(ty.as_ref());
-                return Ok(SpecExpr {
-                    kind: SpecExprKind::CallDirect {
-                        target: sym,
-                        dicts: runtime_extra,
-                    },
-                    span,
-                    ty,
-                    rep,
-                });
-            }
-        }
-
-        let spec_dict = self.lower_runtime_dict(&resolved)?;
-        let base = SpecExpr::boxed(
-            SpecExprKind::MethodCall {
-                dict: spec_dict,
-                name: method_name.to_owned(),
-            },
-            span,
-            ty.clone(),
-        );
-        if extra_dicts.is_empty() {
-            Ok(base)
-        } else {
-            let extra = self.lower_runtime_dicts(extra_dicts)?;
-            Ok(SpecExpr::boxed(
-                SpecExprKind::Dicts(Box::new(base), extra),
-                span,
-                ty,
-            ))
-        }
     }
 
     pub(super) fn lower_con_ref(
@@ -333,16 +281,38 @@ impl LowerCtx<'_, '_> {
         spine.reverse();
 
         let head = self.lower_expr(cur)?;
-        let head_is_boxed_abi = matches!(
-            head.kind,
-            SpecExprKind::CallFallback { .. }
-                | SpecExprKind::CallForeign {
-                    polymorphic: true,
-                    ..
-                }
-                | SpecExprKind::MethodCall { .. }
-        ) || matches!(head.rep, ValueRep::Boxed)
-            || matches!(&head.kind, SpecExprKind::Local(n) if self.boxed_local_funs.get(n).copied().unwrap_or(false));
+        let is_scope_run = matches!(
+            &head.kind,
+            SpecExprKind::CallForeign { module, name, .. }
+                if matches!(
+                    self.spec.index.items.get(&(module.clone(), name.clone())),
+                    Some(ItemEntry::Foreign { foreign })
+                        if foreign.binding.module_export() == Some(("flick:rt", "scopeRun"))
+                )
+        );
+        let is_concrete_ctor = self.mode == LowerMode::Specialized
+            && matches!(
+                &head.kind,
+                SpecExprKind::Construct { ctor, .. }
+                    if !self.spec.index.is_gadt_dict_or_existential(ctor)
+            )
+            && final_ty.is_some_and(|t| self.spec.is_concrete(t));
+        let mut head = head;
+        if is_concrete_ctor && let SpecExprKind::Construct { boxed, .. } = &mut head.kind {
+            *boxed = false;
+        }
+        let head_is_boxed_abi = !is_scope_run
+            && !is_concrete_ctor
+            && (matches!(
+                head.kind,
+                SpecExprKind::CallFallback { .. }
+                    | SpecExprKind::CallForeign {
+                        polymorphic: true,
+                        ..
+                    }
+                    | SpecExprKind::MethodCall { .. }
+            ) || matches!(head.rep, ValueRep::Boxed)
+                || matches!(&head.kind, SpecExprKind::Local(n) if self.boxed_local_funs.get(n).copied().unwrap_or(false)));
 
         let head_is_direct_unboxed = matches!(
             head.kind,
@@ -368,8 +338,7 @@ impl LowerCtx<'_, '_> {
         let mut acc = head;
         for (i, (arg_expr, stage, arg_first, app_span, step_ty)) in spine.into_iter().enumerate() {
             let lowered_arg = if head_is_boxed_abi {
-                let arg_val = self.lower_boxed_boundary_arg(arg_expr, head_param_tys.get(i))?;
-                coerce(arg_val, &ValueRep::Boxed, arg_expr.span)
+                self.lower_boxed_boundary_arg(arg_expr, head_param_tys.get(i))?
             } else if let Some(bf) = &gadt_boxed_fields {
                 let arg_val = self.lower_expr(arg_expr)?;
                 if bf.contains(&i) {
@@ -418,6 +387,9 @@ impl LowerCtx<'_, '_> {
             };
         }
 
+        if head_is_boxed_abi && final_ty.is_some_and(|t| !peel_forall_fun_stages(t).0.is_empty()) {
+            return Ok(acc);
+        }
         let final_rep = self.rep_for_ty(final_ty);
         Ok(coerce(acc, &final_rep, expr.span))
     }
@@ -445,7 +417,7 @@ impl LowerCtx<'_, '_> {
         if !is_higher_rank
             && self.mode == LowerMode::Specialized
             && let ExprKind::Lambda { params, body } = &arg_expr.kind
-            && params.iter().all(|p| p.stage == Stage::Pure)
+            && (params.iter().all(|p| p.stage == Stage::Pure) || params.len() == 1)
             && !matches!(
                 params.as_slice(),
                 [p] if matches!(p.pat, flick_ir::Pat::Lit(flick_ir::Lit::Unit))
@@ -456,77 +428,32 @@ impl LowerCtx<'_, '_> {
             let lowered = self.lower_expr(arg_expr)?;
             return Ok(self.adapt_lambda_for_boxed_abi(lowered, arg_expr.span));
         }
+        if !is_higher_rank
+            && self.mode == LowerMode::Specialized
+            && let Some(body) = unwrap_task_body(arg_expr)
+        {
+            let lowered_body = self.lower_expr(body)?;
+            let boxed_body = coerce(lowered_body, &ValueRep::Boxed, body.span);
+            return Ok(SpecExpr::boxed(
+                SpecExprKind::Task(Box::new(boxed_body)),
+                arg_expr.span,
+                self.subst_opt(arg_expr.ty.as_ref()),
+            ));
+        }
         let is_fn_literal = matches!(
             arg_expr.kind,
-            ExprKind::Lambda { .. } | ExprKind::Abstract(..)
+            ExprKind::Lambda { .. } | ExprKind::Abstract(..) | ExprKind::Task(..)
         );
         if is_higher_rank || (is_fn_literal && self.mode == LowerMode::Specialized) {
+            // Fallback already uses the boxed calling convention. Wrapping a
+            // dictionary abstraction again would reorder its arguments.
             let prev = self.mode;
             self.mode = LowerMode::Fallback;
-            let res = self.lower_expr(arg_expr);
+            let res = self.lower_as(arg_expr, &ValueRep::Boxed);
             self.mode = prev;
             return res;
         }
-        self.lower_expr(arg_expr)
-    }
-
-    pub(crate) fn lower_runtime_dicts(
-        &mut self,
-        dicts: &[Dict],
-    ) -> Result<Vec<SpecDict>, SpecializeError> {
-        dicts.iter().map(|d| self.lower_runtime_dict(d)).collect()
-    }
-
-    pub(crate) fn lower_runtime_dict(&mut self, dict: &Dict) -> Result<SpecDict, SpecializeError> {
-        match dict {
-            Dict::Instance { module, name, args } => {
-                let target = self.spec.enqueue_runtime_instance(module, name);
-                let spec_args = self.lower_runtime_dicts(args)?;
-                Ok(SpecDict::Instance {
-                    target,
-                    module: module.clone(),
-                    name: name.clone(),
-                    args: spec_args,
-                })
-            }
-            Dict::Given(name) => Ok(SpecDict::Given(name.clone())),
-            Dict::Value { module, name } => {
-                let def = (module.clone(), name.clone());
-                let target = self
-                    .spec
-                    .enqueue_specialized_value(&def, Vec::new(), Vec::new())?;
-                Ok(SpecDict::Value { target })
-            }
-            Dict::Opened { binder, field } => Ok(SpecDict::Opened {
-                binder: binder.clone(),
-                field: field.clone(),
-            }),
-            Dict::Field(local) => Ok(SpecDict::Field(local.clone())),
-            Dict::Super { dict: inner, class } => Ok(SpecDict::Super {
-                dict: Box::new(self.lower_runtime_dict(inner)?),
-                class: class.clone(),
-            }),
-            Dict::Lambda { params, body } => Ok(SpecDict::Lambda {
-                params: params.clone(),
-                body: Box::new(self.lower_runtime_dict(body)?),
-            }),
-            Dict::Apply { func, args } => Ok(SpecDict::Apply {
-                func: Box::new(self.lower_runtime_dict(func)?),
-                args: self.lower_runtime_dicts(args)?,
-            }),
-            Dict::Structural { class, fields } => Ok(SpecDict::Structural {
-                class: class.clone(),
-                fields: self.lower_runtime_dicts(fields)?,
-            }),
-            Dict::Primitive { constraint, labels } => Ok(SpecDict::Primitive {
-                constraint: constraint.clone(),
-                labels: labels.clone(),
-            }),
-            Dict::Site { place, definition } => Ok(SpecDict::Site {
-                place: place.clone(),
-                definition: definition.clone(),
-            }),
-            Dict::Error => Ok(SpecDict::Error),
-        }
+        let arg = self.lower_expr(arg_expr)?;
+        Ok(self.adapt_for_boxed_cell(arg, arg_expr.span))
     }
 }

@@ -119,6 +119,9 @@ fn retention_collects_abandoned_staging_and_keeps_a_live_writer() {
     assert!(active.is_file());
     assert!(!orphan.exists());
     assert!(dir.join("object").is_file());
+    // A child process that another test starts at this moment has a copy of the
+    // descriptor until its `exec`, so closing ours may not end the lock.
+    active_file.unlock().expect("unlock");
     drop(active_file);
     super::keep_newest(&dir, 1);
     assert!(!active.exists());

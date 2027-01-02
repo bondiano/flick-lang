@@ -4,8 +4,8 @@
 //! `constant`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 use std::rc::Rc;
+use std::{mem, slice};
 
 use super::dicts::at_args;
 use super::generalize::own_regions;
@@ -87,15 +87,30 @@ impl Checker<'_> {
     }
 
     /// (Once-In): a lambda, recursive function, or task checks directly
-    /// against `inner`; any other term infers and widens reusable callables
-    /// or tasks to `Once inner` via subsumption.
+    /// against `inner`, as a named value does against a `∀`, which it fits as
+    /// its eta expansion does; any other term infers and widens reusable
+    /// callables or tasks to `Once inner` via subsumption.
     fn check_once(&mut self, e: &Term, inner: &Type, full: &Type) -> Check<()> {
-        if matches!(e, Term::Lam(..) | Term::Fix(..) | Term::Task(_)) {
+        if matches!(e, Term::Lam(..) | Term::Fix(..) | Term::Task(_))
+            || (matches!(self.resolve(inner), Type::Forall(_)) && self.names_reusable(e))
+        {
             let target = self.rewrap_qualifiers(full, inner.clone());
             return self.check(e, &target);
         }
         let t = self.infer(e)?;
         self.fit(e, &t, full)
+    }
+
+    /// Whether `e` names a value whose type is no `Once`.
+    fn names_reusable(&self, e: &Term) -> bool {
+        let scheme = match e {
+            Term::Var(x) => (self.locals.iter().rev()).find_map(|(n, s)| (n == x).then_some(s)),
+            Term::Global(p) => self.decls.value(p),
+            _ => None,
+        };
+        scheme.is_some_and(
+            |s| !matches!(self.resolve(&s.body), Type::App(h, _) if *h == prelude("Once")),
+        )
     }
 
     /// (FuncRef-In): a term that names no local is a value of `FuncRef f`

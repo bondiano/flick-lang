@@ -9,7 +9,7 @@ use super::hamt_nodes::{
     NodeUpdate, alloc_option_none, alloc_option_some, inplace_update_collection,
 };
 use super::hamt_ops::{
-    MAP_TAG, dfs_entry_reps, extract_collection, find_leaf_id, is_unique_node, to_u32,
+    EditMode, MAP_TAG, dfs_entry_reps, extract_collection, find_leaf_id, is_unique_node, to_u32,
     wrap_collection,
 };
 use super::hamt_tree::{CollisionPolicy, InsertOp, insert_node, remove_node};
@@ -111,7 +111,16 @@ pub(super) fn prim_insert_coll(
         val,
         policy: policy_for_tag(tag),
     };
-    let (upd, added) = insert_node(heap, &root_rep, 0, hash, op, coll_unique, fuel)?;
+    let (upd, added) = insert_node(
+        heap,
+        &root_rep,
+        0,
+        hash,
+        op,
+        coll_unique,
+        EditMode::Persistent,
+        fuel,
+    )?;
     let next_size = if added { size.wrapping_add(1) } else { size };
     finish_coll_update(heap, tag, &w_rep, coll, coll_unique, upd, next_size)
 }
@@ -125,7 +134,16 @@ pub(super) fn prim_remove_coll(
     let hash = to_u32(numeric::hash(heap, key, fuel)?);
     let (tag, w_rep, root_rep, size) = extract_collection(heap, coll)?;
     let coll_unique = is_unique_node(heap, coll)?;
-    let upd = remove_node(heap, &root_rep, 0, hash, Some(key), coll_unique, fuel)?;
+    let upd = remove_node(
+        heap,
+        &root_rep,
+        0,
+        hash,
+        Some(key),
+        coll_unique,
+        EditMode::Persistent,
+        fuel,
+    )?;
     finish_coll_update(
         heap,
         tag,
@@ -147,15 +165,17 @@ fn fold_prim_inserts(
     fuel: Fuel<'_>,
 ) -> Result<Value, Error> {
     let policy = policy_for_tag(tag);
+    let tok = heap.next_edit_token();
+    heap.record_transient_session();
+    let mode = EditMode::Session(tok);
     let mut acc_root = heap.dup(root_rep)?;
     for (hash, kr, vr) in entries {
-        let unique = is_unique_node(heap, &acc_root)?;
         let op = InsertOp::Prim {
             key: kr,
             val: vr,
             policy,
         };
-        match insert_node(heap, &acc_root, 0, *hash, op, unique, fuel) {
+        match insert_node(heap, &acc_root, 0, *hash, op, true, mode, fuel) {
             Ok((NodeUpdate::Unchanged, _)) => {}
             Ok((NodeUpdate::MutatedInPlace, added)) => {
                 if added {
@@ -211,11 +231,11 @@ fn remove_step(
     heap: &mut Heap,
     acc_root: &Value,
     kr: &Value,
+    mode: EditMode,
     fuel: Fuel<'_>,
 ) -> Result<NodeUpdate, Error> {
     let hash = to_u32(numeric::hash(heap, kr, fuel)?);
-    let unique = is_unique_node(heap, acc_root)?;
-    remove_node(heap, acc_root, 0, hash, Some(kr), unique, fuel)
+    remove_node(heap, acc_root, 0, hash, Some(kr), true, mode, fuel)
 }
 
 pub(super) fn prim_remove_many(
@@ -230,9 +250,12 @@ pub(super) fn prim_remove_many(
         return heap.dup(coll);
     }
     charge(fuel, key_reps.len())?;
+    let tok = heap.next_edit_token();
+    heap.record_transient_session();
+    let mode = EditMode::Session(tok);
     let mut acc_root = heap.dup(&root_rep)?;
     for kr in &key_reps {
-        match remove_step(heap, &acc_root, kr, fuel) {
+        match remove_step(heap, &acc_root, kr, mode, fuel) {
             Ok(NodeUpdate::Unchanged) => {}
             Ok(NodeUpdate::MutatedInPlace) => {
                 size = size.wrapping_sub(1);

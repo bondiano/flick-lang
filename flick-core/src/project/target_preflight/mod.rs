@@ -13,16 +13,19 @@ mod locals;
 mod prune;
 mod refs;
 mod roots;
+mod taint;
+mod uses;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 use facades::{
-    FacadeUse, build_iface_map, eager_facade_uses, has_relevant_facades, item_facade_uses,
-    module_facade_uses,
+    FacadeUse, build_iface_map, eager_facade_uses, item_facade_uses, leading_through,
+    module_facade_uses, names_any,
 };
 pub(crate) use gated::needs_adapter;
 use gated::{GatedTable, scan_item_gated_services};
+#[cfg(not(target_arch = "wasm32"))]
 pub use gated::{
     gated_service, handled_services, handles, std_root_handlers, std_root_handlers_for,
 };
@@ -30,6 +33,10 @@ pub(crate) use prune::prune_compilation;
 #[cfg(feature = "native-js")]
 pub(crate) use prune::prune_compilation_for_env;
 use refs::{Reference, collect_item_references, initialization_refs, module_reexports};
+#[cfg(feature = "native-project")]
+pub(crate) use taint::Missing;
+use taint::{Taint, is_quiet, lacks_adapter};
+pub(crate) use uses::ModuleUses;
 
 pub use builtin::BuiltinPreflight;
 
@@ -43,7 +50,7 @@ use crate::project::Compilation;
 use crate::source::{SourceMap, Span};
 use crate::types::{builtins_of, implicit_package_of};
 
-/// A runner selected for an app entry, with its optional span in `flick.toml`.
+/// A runner selected for an app entry, with its span in `flick.toml`.
 #[derive(Debug, Clone)]
 pub(crate) struct RunnerRef {
     pub entry: String,
@@ -51,10 +58,10 @@ pub(crate) struct RunnerRef {
     pub span: Option<Span>,
 }
 
-/// Host lookup returning whether the selected backend handles a gated service.
+/// Whether the selected backend handles a gated service.
 pub(crate) type HandlesService<'a> = &'a dyn Fn(&str) -> Option<bool>;
 
-/// Options controlling which roots environment preflight starts from.
+/// Which roots the preflight starts from.
 pub(crate) struct CheckOptions<'a> {
     pub entries: &'a [(String, String, Option<Span>)],
     pub runners: &'a [RunnerRef],
@@ -102,7 +109,10 @@ struct Preflight<'a> {
     /// Package name and `[package] when` condition for each module in `compilation`.
     package_conditions: HashMap<String, (String, String)>,
     check_adapter: bool,
-    iface_map: Option<HashMap<&'a str, &'a Interface>>,
+    iface_map: HashMap<&'a str, &'a Interface>,
+    /// The modules whose exports lead through a facade that can matter: one
+    /// of the project's, which loads its initializers, or an unavailable one.
+    facades: HashSet<&'a str>,
     facade_cache: HashMap<String, Vec<FacadeUse>>,
     nodes: Vec<PathNode>,
     queue: VecDeque<WorkItem>,
@@ -130,6 +140,14 @@ pub(crate) fn check(
     env: &ResolvedEnvironment,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
+    let gated = GatedTable::from_backends(options.backends);
+    let taint = Taint::of(compilation, sources, options.by_class, env);
+    let quiet = is_quiet(compilation, options, env, &taint, &gated);
+    // a test asks the walk too
+    if quiet && !cfg!(test) {
+        return;
+    }
+    let reported = diagnostics.len();
     let modules: Vec<&Module> = compilation.modules.iter().map(|m| &*m.ir).collect();
     let index = reach::index(&modules);
 
@@ -141,7 +159,7 @@ pub(crate) fn check(
         }
     }
     for compiled in &compilation.modules {
-        if let Some(when) = &compiled.interface.when {
+        if let Some(when) = &compiled.interface.outline().when {
             module_conditions.insert(compiled.name.clone(), when.clone());
         }
         if let Some(pkg) = &compiled.package {
@@ -153,24 +171,26 @@ pub(crate) fn check(
         }
     }
 
-    let check_adapter = env.tags.contains("js")
-        && !env.tags.contains("effect")
-        && !env.tags.contains("effect-adapter");
-    let iface_map = has_relevant_facades(
-        compilation,
-        options.by_class,
-        env,
-        &module_conditions,
-        &package_conditions,
-    )
-    .then(|| build_iface_map(compilation, options.by_class));
+    let check_adapter = lacks_adapter(env);
+    let iface_map = build_iface_map(compilation, options.by_class);
+    let own: HashSet<&str> = compilation
+        .modules
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    let gated_out = |condition: Option<&String>| condition.is_some_and(|c| !env.matches(c));
+    let facades = leading_through(&iface_map, |name| {
+        own.contains(name)
+            || gated_out(module_conditions.get(name))
+            || gated_out(package_conditions.get(name).map(|(_, condition)| condition))
+    });
 
     let mut state = Preflight {
         compilation,
         sources,
         env,
         handles: options.handles,
-        gated: GatedTable::from_backends(options.backends),
+        gated,
         modules,
         index,
         builtins: builtin_preflight_of(options.by_class),
@@ -179,6 +199,7 @@ pub(crate) fn check(
         package_conditions,
         check_adapter,
         iface_map,
+        facades,
         facade_cache: HashMap::new(),
         nodes: Vec::new(),
         queue: VecDeque::new(),
@@ -192,6 +213,10 @@ pub(crate) fn check(
 
     state.seed_roots(options);
     state.run();
+    assert!(
+        !quiet || diagnostics.len() == reported,
+        "the walk reports what the summaries do not lead to: {diagnostics:?}"
+    );
 }
 
 impl Preflight<'_> {
@@ -298,19 +323,16 @@ impl Preflight<'_> {
     }
 
     fn facades_of(&mut self, compiled_idx: usize) -> Vec<FacadeUse> {
-        let Some(iface_map) = &self.iface_map else {
-            return Vec::new();
-        };
-        let name = &self.compilation.modules[compiled_idx].name;
-        if let Some(cached) = self.facade_cache.get(name) {
+        let module = &self.compilation.modules[compiled_idx];
+        if let Some(cached) = self.facade_cache.get(&module.name) {
             return cached.clone();
         }
-        let computed = module_facade_uses(
-            &self.compilation.modules[compiled_idx],
-            self.sources,
-            iface_map,
-        );
-        self.facade_cache.insert(name.clone(), computed.clone());
+        let computed = if names_any(module, self.sources, &self.facades) {
+            module_facade_uses(module, self.sources, &self.iface_map)
+        } else {
+            Vec::new()
+        };
+        (self.facade_cache).insert(module.name.clone(), computed.clone());
         computed
     }
 
@@ -449,7 +471,7 @@ impl Preflight<'_> {
         if !self.seen_builtins.insert(at) {
             return;
         }
-        if self.check_adapter && self.builtins.needs_adapter(at, self.env.ui.as_deref()) {
+        if self.check_adapter && self.builtins.needs_adapter(at) {
             let item = self
                 .builtins
                 .foreign_name(at)
@@ -488,7 +510,7 @@ impl Preflight<'_> {
             if first_visit
                 && self.check_adapter
                 && let ItemKind::Foreign(foreign) = &item.kind
-                && needs_adapter(foreign, self.env.ui.as_deref())
+                && needs_adapter(foreign)
             {
                 let item_name = foreign
                     .source_name

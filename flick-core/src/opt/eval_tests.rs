@@ -19,7 +19,7 @@ module App exposing (price, total)
 type Formula = Input | Number Int | Add Formula Formula | Times Formula Formula
 
 eval : Formula -> Int -> Int
-let rec eval formula x =
+let eval formula x =
   match formula with
   | Input -> x
   | Number n -> n
@@ -72,7 +72,7 @@ fn emit_js_with_config(
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     (js(&ir, &options).code, counters)
 }
@@ -217,11 +217,11 @@ fn large_data_deep_recursion_and_zero_budget_fallback_stay_bounded() {
 module App exposing (huge, deep, closed)
 
 grow : Int -> String -> String
-let rec grow n s =
+let grow n s =
   if n <= 0 then s else grow (n - 1) (s ++ s)
 
 depth : Int -> Int
-let rec depth n =
+let depth n =
   if n <= 0 then 0 else 1 + depth (n - 1)
 
 huge : String
@@ -291,7 +291,7 @@ fn release_source_map_preserves_call_site_span_and_go_folds_formula() {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     let output = js(&ir, &options);
     assert!(

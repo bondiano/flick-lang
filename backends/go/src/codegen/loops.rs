@@ -18,9 +18,10 @@ use super::transient_emit::ActiveSession;
 use super::{Gen, names};
 use flick_backend_support::opt::transient::expr_key;
 use flick_backend_support::tail::{
-    Calls, Target, binds, cycles, function, has_tail_call, jumpable, members, passed_on, self_call,
+    Calls, Target, binds, cycles, function, has_tail_call, in_region, jumpable, members, passed_on,
+    self_call,
 };
-use flick_ir::{BinOp, Expr, Item, Lit, Param, Pat, Stage};
+use flick_ir::{Expr, Item, Lit, Param, Pat, Stage};
 
 /// Where a tail call jumps: the members of the loop with their arity, the
 /// loop variables, and the local each parameter of the running member
@@ -128,6 +129,7 @@ impl<'a> Gen<'a> {
         types: &Types,
     ) -> (Vec<&'a str>, Vec<StmtItem<'a>>) {
         let a = self.a;
+        let body = in_region(body);
         // what the body returns is of the function's Go type, and nothing
         // of a function around this one is: a function inside starts anew
         let saved = (
@@ -197,7 +199,7 @@ impl<'a> Gen<'a> {
                 self.in_go_loop = true;
                 let (inner, ()) = self.block(|g| g.iteration(params, &vars, body, tail));
                 self.in_go_loop = false;
-                let body = checkpoint(a, self.fiber)
+                let body = checkpoint(a, self.fiber.filter(|_| steps(params)))
                     .into_iter()
                     .map(StmtItem::from)
                     .chain(inner);
@@ -360,6 +362,7 @@ impl<'a> Gen<'a> {
         self.context = Some("fb");
         let mut cases = Vec::new();
         for (k, (_, params, body)) in functions.iter().enumerate() {
+            self.optimize = items[self.groups[g].items[k]].optimize_mode();
             // local names are unique only within a definition
             self.go_types.clear();
             self.clear_schema_locals();
@@ -380,6 +383,7 @@ impl<'a> Gen<'a> {
             let stmts = a.concat(finish_stmts(a, stmts)).nest(a, INDENT);
             cases.push(statement(a, docvec![a, "case ", k, ":", stmts]));
         }
+        self.optimize = None;
         self.go_types.clear();
         self.clear_schema_locals();
         self.local_funcs.clear();
@@ -390,7 +394,8 @@ impl<'a> Gen<'a> {
             heads.push(param_list(&vars));
         }
         let switch = docvec![a, "switch state {", a.concat(cases), a.line(), "}"];
-        let body = checkpoint(a, fiber.then_some("fb"))
+        let stops = functions.iter().any(|(_, params, _)| steps(params));
+        let body = checkpoint(a, (fiber && stops).then_some("fb"))
             .into_iter()
             .chain([statement(a, switch)]);
         let body = single(a, docvec![a, "for ", block(a, body)]);
@@ -488,27 +493,12 @@ impl<'a> Gen<'a> {
             .as_ref()
             .is_some_and(|t| has_tail_call(rhs, &t.members, Calls::Direct))
     }
+}
 
-    /// `lhs && rhs` or `lhs || rhs` in tail position, its right operand a
-    /// jump: the left one decides first.
-    pub(super) fn tail_logic(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) {
-        let a = self.a;
-        let l = self.expr_bool(lhs);
-        let (not, value) = if op == BinOp::And {
-            ("!", "false")
-        } else {
-            ("", "true")
-        };
-        let test = docvec![a, not, l.doc];
-        self.emit(docvec![
-            a,
-            "if ",
-            test,
-            " ",
-            single(a, docvec![a, "return ", value])
-        ]);
-        self.tail_expr(rhs);
-    }
+/// Whether an interruption can stop a function of `params` between its steps:
+/// a Sync stage is atomic.
+fn steps(params: &[Param]) -> bool {
+    params.last().is_none_or(|p| p.stage != Stage::Sync)
 }
 
 /// The interruption checkpoint at the head of a loop of effectful code.

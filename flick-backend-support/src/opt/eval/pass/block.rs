@@ -4,7 +4,7 @@ use flick_ir::{Expr, ExprKind, Pat, Stmt};
 
 use super::{EvalAttempt, Hint, PassCtx};
 use crate::opt::eval::machine::{bind_poly_fun, bind_rec_group};
-use crate::opt::eval::value::{Env, rc_str, walk_pat};
+use crate::opt::eval::value::{Copying, Env, rc_str, walk_pat};
 
 impl<'a> PassCtx<'a, '_> {
     /// Walks a `Block(stmts, result)`, propagating known pure `let` and `Fun`
@@ -173,9 +173,16 @@ impl<'a> PassCtx<'a, '_> {
         'a: 'e,
     {
         let mut budget = self.new_trial_budget()?;
-        let res = bind_poly_fun(name, dicts, value, env, poly_types, true, &mut budget);
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        res.ok()
+        let res = bind_poly_fun(
+            name,
+            dicts,
+            value,
+            env,
+            poly_types,
+            Copying::Anywhere,
+            &mut budget,
+        );
+        self.learned(&budget, res)
     }
 
     fn bind_rec_group_in_env<'e>(&mut self, group: &'e [Stmt], env: &Env<'e>) -> Option<Env<'e>>
@@ -184,8 +191,7 @@ impl<'a> PassCtx<'a, '_> {
     {
         let mut budget = self.new_trial_budget()?;
         let res = bind_rec_group(group, env, &mut budget);
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        res.ok()
+        self.learned(&budget, res)
     }
 }
 

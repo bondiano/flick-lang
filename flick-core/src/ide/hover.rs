@@ -15,6 +15,7 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns;
 use crate::types::{
     EvalBudget, Form, Range, Ref, TypeDef, decl_param_names, format_markdown, show_signature,
+    written,
 };
 
 /// Returned by [`Ide::hover_with_options`] when cancellation stops an in-flight reduction.
@@ -37,7 +38,8 @@ mod written;
 
 use companions::enum_literal;
 use kinds::kind_description;
-use written::{as_written, signature_as_written};
+pub(super) use written::as_written;
+use written::signature_as_written;
 
 fn local_code(name: &str, ty: &str, mutable: bool) -> String {
     let mut code = String::from(if mutable { "mut " } else { "" });
@@ -105,7 +107,7 @@ impl Ide<'_> {
         Some((format!("{method} : {ty}"), Some(note)))
     }
 
-    fn operation_hover(
+    pub(in crate::ide) fn operation_hover(
         &self,
         module: &str,
         service: &str,
@@ -236,7 +238,9 @@ impl Ide<'_> {
         if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err(HoverCancelled);
         }
-        let result = self.hover_inner(file, offset, budget, cancelled);
+        let result = self
+            .hover_inner(file, offset, budget, cancelled)
+            .map(|(shown, range)| (written(&shown).into_owned(), range));
         if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
             return Err(HoverCancelled);
         }
@@ -376,7 +380,7 @@ impl Ide<'_> {
                 });
                 (local_code(name, &m.typing.shown(at, ty), mutable), None)
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Symbol::Proof { .. } => return None,
             Symbol::Entity(e) => {
                 let interface = self.interface(&e.module)?;

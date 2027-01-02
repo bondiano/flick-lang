@@ -70,7 +70,7 @@ let step_once env n store =
     | VNil -> XRes (PErr "nil" next_store)
 
 run_steps : EnvRef -> Int -> Store -> Int
-let rec run_steps env n store =
+let run_steps env n store =
   match step_once env n store with
   | XTail e k s _ -> run_steps e k s
   | XRes (POk (VInt x) _ _) -> x

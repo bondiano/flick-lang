@@ -45,6 +45,7 @@ mod foreign_inline;
 mod foreign_pkg;
 mod foreign_pkg_abi;
 mod foreign_pkg_conv;
+mod foreign_pkg_loan;
 mod foreign_pkg_spec;
 mod foreign_sig;
 mod fun_call;
@@ -86,6 +87,7 @@ mod list_typed_range;
 mod list_use;
 mod list_use_app;
 mod local_array;
+mod local_array_typed;
 mod local_fun;
 mod local_fun_plan;
 #[cfg(test)]
@@ -98,6 +100,7 @@ mod operands;
 mod opt_builtin;
 mod opt_repr;
 mod order;
+pub mod outline;
 mod own;
 mod pattern;
 mod pattern_or;
@@ -127,6 +130,7 @@ mod single_fiber;
 mod slot_ops;
 mod slot_opt_derive;
 mod slot_opt_ops;
+mod slot_typed;
 mod sources;
 mod stmt;
 mod storage;
@@ -143,6 +147,7 @@ mod tuple;
 mod tuple_emit;
 mod tuple_subst;
 mod typed;
+pub mod units;
 
 pub(crate) use adt_derive::{DerivedInstances, derived_instances};
 pub use compile::{go, go_release};
@@ -155,7 +160,7 @@ pub use inspect::{go_module, go_module_release};
 pub use list_conv::{ListConvDirection, ListConversionSite};
 pub use main_file::OPTIONAL;
 pub use runtime::{
-    GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, go_mod, go_mod_with_deps, merge_go_sum,
+    GO_MOD, GO_SUM, PACKAGES, Package, RUNTIME, RuntimeUse, go_mod, go_mod_with_deps, merge_go_sum,
     reachable_runtime,
 };
 pub(crate) use scalar_ops::is_scalar_method_head;
@@ -228,6 +233,8 @@ struct Gen<'a> {
     a: &'a DocumentArena<'a>,
     module: &'a str,
     specialized: bool,
+    /// The current definition's goal, independent of the module's calling convention.
+    optimize: Option<flick_ir::OptimizeMode>,
     ref_sync: RefSync,
     init_mode: InitMode,
     has_init: bool,
@@ -347,6 +354,7 @@ impl<'a> Gen<'a> {
         Gen {
             a,
             module,
+            optimize: None,
             specialized: false,
             ref_sync: RefSync::Concurrent,
             init_mode: InitMode::ModuleWhenNonEmpty,
@@ -520,5 +528,15 @@ impl<'a> Gen<'a> {
         let result = f(self);
         self.expr_depth = saved_depth;
         (mem::replace(&mut self.buf, saved), result)
+    }
+}
+
+impl Gen<'_> {
+    fn optimize_body(&self) -> bool {
+        self.specialized && self.optimize != Some(flick_ir::OptimizeMode::None)
+    }
+
+    fn expand_loops(&self) -> bool {
+        self.optimize_body() && self.optimize != Some(flick_ir::OptimizeMode::Size)
     }
 }

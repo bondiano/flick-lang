@@ -120,6 +120,8 @@ impl Checker<'_> {
         for p in &pending {
             self.check_abi(p.node, &p.name);
         }
+        let types: Vec<(&Node, &str)> = pending.iter().map(|p| (p.node, &*p.name)).collect();
+        self.check_unboxed_cycles(&types);
         for p in pending.iter().filter(|p| p.node.kind == K::TypeDecl) {
             self.check_opaque_decl_ownership(&p.name, &p.params, p.node);
         }
@@ -127,7 +129,7 @@ impl Checker<'_> {
         // type's body, and a type that applies a `type let` reduces when compared
         let type_lets = self.check_type_lets(decls);
         self.reduce_declared_types();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.populate_waits();
         self.close_type_lets(type_lets);
     }

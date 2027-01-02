@@ -4,7 +4,9 @@
 //! Prelude's, constructors included, those that fit the place first.
 
 mod imported;
+mod imports;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::iter;
 
@@ -19,7 +21,7 @@ use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang;
-use crate::types::{Form, Type, has_hole, show_signature, show_type};
+use crate::types::{self, Form, Type, has_hole, show_signature, show_type};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CompletionKind {
@@ -169,7 +171,7 @@ impl Ide<'_> {
         if interface.private
             && self
                 .analysis
-                .module(module)
+                .by_id(module)
                 .is_none_or(|owner| owner.package != from.package)
         {
             return None;
@@ -206,14 +208,18 @@ impl Ide<'_> {
         if !dotted && let Some(items) = self.foreign_meta_complete(file, offset) {
             return items;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(items) = self.proof_completion(file, offset, dotted) {
             return items;
         }
-        let mut items = if dotted {
+        let imports = self.import_completions(file, offset, dotted);
+        let calls = imports.is_none();
+        let mut items = if let Some(items) = imports {
+            items
+        } else if dotted {
             self.after_dot(file, offset)
         } else if let Some(items) = self
-            .import_group_modules(file, offset)
+            .projection_fields(file, offset)
             .or_else(|| self.update_fields(file, offset))
             .or_else(|| self.record_literal_fields(file, offset))
             .or_else(|| self.placeholder_names(file, offset))
@@ -227,7 +233,19 @@ impl Ide<'_> {
             }
             items
         };
-        self.enrich(&mut items);
+        self.enrich(&mut items, calls);
+        for item in &mut items {
+            let shown = [
+                Some(&mut item.label),
+                item.detail.as_mut(),
+                item.snippet.as_mut(),
+            ];
+            for text in shown.into_iter().flatten() {
+                if let Cow::Owned(path) = types::written(text) {
+                    *text = path;
+                }
+            }
+        }
         items
     }
 
@@ -257,7 +275,12 @@ impl Ide<'_> {
         };
         // a hole after a space, as at the end of `f x `, is in the scope of `x`
         let scope = hole(text, offset).unwrap_or(offset);
-        for (name, binder) in locals::in_scope(&m.tree, scope, text).into_iter().rev() {
+        for (name, binder) in locals::in_scope_with(&m.tree, scope, text, &|range| {
+            m.typing.recursive_lets.contains(&range)
+        })
+        .into_iter()
+        .rev()
+        {
             let ty = m
                 .typing
                 .types
@@ -348,7 +371,7 @@ impl Ide<'_> {
                     owner,
                     self.completion_interface(&self.unalias(m, module.to_owned()), m),
                 ),
-                None => (qualifier, Some(&m.interface)),
+                None => (qualifier, Some(&*m.interface)),
             };
             let companions = interface.map_or_default(|i| companions(i, owner));
             if !companions.is_empty() {
@@ -428,25 +451,29 @@ pub(super) fn exposed<'i>(
     interface: &'i Interface,
     text: &str,
 ) -> impl Iterator<Item = &'i Export> {
-    let exposing: Vec<String> = import
+    let items = import
         .nodes()
         .filter(|n| n.kind == K::Exposing)
-        .flat_map(Node::nodes)
+        .flat_map(Node::nodes);
+    let listed = exposure(items, text);
+    visible(interface).filter(move |e| listed(e))
+}
+
+fn exposure<'a>(items: impl Iterator<Item = &'a Node>, text: &str) -> impl Fn(&Export) -> bool {
+    let exposing: Vec<String> = items
         .map(|i| i.text(text).split_whitespace().collect())
         .collect();
     let all = exposing.iter().any(|e| e == "..");
-    (interface.exports.iter())
-        .filter(|e| !e.entity.name.contains('$'))
-        .filter(move |e| {
-            let label = &e.entity.name;
-            all || exposing.iter().any(|x| {
-                x == label
-                    || x.strip_suffix("(..)") == Some(label.as_str())
-                    || e.parent
-                        .as_ref()
-                        .is_some_and(|p| x.strip_suffix("(..)") == Some(p.as_str()))
-            })
+    move |e| {
+        let label = &e.entity.name;
+        all || exposing.iter().any(|x| {
+            x == label
+                || x.strip_suffix("(..)") == Some(label.as_str())
+                || e.parent
+                    .as_ref()
+                    .is_some_and(|p| x.strip_suffix("(..)") == Some(p.as_str()))
         })
+    }
 }
 
 /// The values, constructors and types an interface exports, without the

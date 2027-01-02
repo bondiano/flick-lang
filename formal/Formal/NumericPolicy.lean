@@ -1,6 +1,3 @@
-prelude
-import Init.Data.Int.DivMod.Basic
-
 /-!
 # The fixed-width numeric policy (`docs/backends/numeric-policy.md`)
 
@@ -9,9 +6,7 @@ agree with: two's-complement wrapping, total division and remainder, and
 masked shift counts. `Formal.FixedWidth` proves their properties.
 
 This is also the specification the VM's scalar code is verified against:
-the Anneal specifications in `flick-scalar/proof/` import this module, so it
-stays `prelude` with targeted `Init` imports, as Anneal requires of a
-specification module.
+the Aeneas specifications in `flick-scalar/proof/` import this module.
 -/
 
 namespace Flick.FixedWidth

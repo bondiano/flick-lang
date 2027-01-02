@@ -1,38 +1,55 @@
-//! `sql [params] { clauses }`: a query or statement over aliases of tables,
-//! checked clause by clause, its SQL text and how each parameter and result
-//! crosses the driver written as a `Sql.Template Pg p r`. What only the
-//! types say is the checker's: the code holds a function from the
-//! parameters to a row, never called, whose terms state the rules of SQL in
-//! Flick (`Sql.Derive.equal`, `value`, `param`, …), and the text takes the
-//! casts and kinds a value's type decides from the classes `Sql.Param` and
-//! `Sql.Numeric`, which a release build folds into one literal.
-//!
-//! A `LEFT JOIN` makes its alias nullable, so its columns read as `Option`
-//! once, however many joins make them nullable.
+//! `sql [params] { clauses }`, `sql scope [...] { clauses }`,
+//! `sql order [...] { items }`, and `sql expr [...] { expr }`: checked
+//! queries, reusable filter/join scopes, dynamic `ORDER BY`, and typed SQL
+//! expressions over table aliases. What only the types say is the checker's:
+//! the code holds a phantom typing function, never called, whose terms state
+//! the rules of SQL in Flick (`Sql.Derive.*` / `Sql.Derive.Ext.*`), and the
+//! text takes the casts and kinds a value's type decides from `Sql.Param`,
+//! `Sql.SqliteParam` and `Sql.Numeric`.
 
+mod check;
 mod code;
+mod complete;
+mod conflict;
+mod cte;
 mod expr;
+mod expr_call;
+mod expr_ext;
+mod filters;
 mod format;
+mod fragment;
+mod header;
 mod hover;
 mod list;
+mod null;
 pub mod parse;
+mod parse_expr;
+mod parse_window;
+mod projection;
 mod select;
 mod slots;
 mod text;
+mod types;
+mod window;
 mod write;
 
-use flick_plugin::{Arena, Block, Compiler, Diagnostic, Fact, Place, Span, TokenKind};
+use flick_plugin::{Arena, Block, Compiler, Diagnostic, Place, Span};
 
 use crate::UNSUPPORTED;
 use crate::dialect::Dialect;
-use crate::shown::{Shown, ShownColumn};
-use crate::table::MALFORMED;
+use crate::shown::ShownColumn;
+pub use check::check;
+pub use complete::complete;
 pub use format::format;
-pub use hover::{complete, hover};
-use parse::{E, Op, Tok};
-pub use text::{Piece, Sql};
+pub use header::{
+    BlockHeader, FragmentKind, FragmentTables, declared_fragment_tables, declared_types,
+    parse_header,
+};
+pub use hover::hover;
+pub use text::Sql;
+pub use types::*;
 
-/// A column given twice in a statement, or a name no table of the query has.
+/// Diagnostic codes owned by `flick-plugin-sql`.
 pub const NO_COLUMN: &str = "Q001";
 pub const NO_TABLE: &str = "Q002";
 pub const AMBIGUOUS: &str = "Q003";
@@ -42,203 +59,20 @@ pub const MISPLACED: &str = "Q006";
 pub const MISSING: &str = "Q007";
 pub const GENERATED: &str = "Q008";
 pub const UNDECLARED: &str = "Q009";
+pub const NON_NULL: &str = "Q015";
+pub const DYNAMIC_ORDER: &str = "Q016";
+pub const UNFILTERED_WRITE: &str = "Q017";
+pub const CONFLICT_TARGET: &str = "Q018";
 
-/// Whether `block` is a query: an expression.
+/// Whether `block` is a query, scope, order, or expr expression block.
 pub fn is_query(block: &Block) -> bool {
     block.place == Place::Expression
 }
 
-/// A table of the query, as the user names it, and its columns.
-pub struct Table {
-    pub written: String,
-    pub at: Span,
-    pub shown: Shown,
-}
-
-/// An alias of a table in the scope of a query.
-#[derive(Debug, Clone)]
-pub struct Alias {
-    pub name: String,
-    /// How diagnostics name the table.
-    pub table_name: String,
-    /// The table, by its index in the query's tables, and the variable of
-    /// the code that holds its columns.
-    pub table: usize,
-    pub var: usize,
-    /// Joined with `left_join`: every column may be `NULL`.
-    pub nullable: bool,
-}
-
-/// The aliases a query sees.
-#[derive(Debug, Clone, Default)]
-pub struct Scope {
-    pub aliases: Vec<Alias>,
-}
-
-/// An enclosing query visible inside an inline `exists`. Its grouping
-/// rules apply to the columns the subquery reads from it.
+/// An enclosing query visible inside an inline `exists` or scalar subquery.
 struct Outer {
     scope: Scope,
     bare: Vec<(String, String)>,
-}
-
-/// How a value crosses the driver, when a column decides it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Form {
-    pub table: usize,
-    pub column: String,
-    /// Whether the column holds another type than its SQL type's.
-    pub via: bool,
-}
-
-/// What the plugin knows of the type of a value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Known {
-    /// The runtime kind of a value of a SQL type, without a codec, and the
-    /// Flick type of the SQL type.
-    Kind(String, String),
-    /// A column with a codec, or of an enum.
-    Via,
-    Unknown,
-}
-
-impl Known {
-    /// The runtime kind, when the plugin knows it.
-    pub fn kind(&self) -> Option<&str> {
-        match self {
-            Known::Kind(kind, _) => Some(kind),
-            _ => None,
-        }
-    }
-}
-
-/// A placeholder: a parameter, a capture or a literal, by index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum At {
-    Param(usize),
-    Capture(usize),
-    Literal(usize),
-}
-
-/// A named parameter of the query.
-pub struct Param {
-    pub list: bool,
-    pub name: String,
-    pub span: Span,
-    pub slot: usize,
-    pub nullable: bool,
-    pub form: Option<Form>,
-    pub proxy: usize,
-}
-
-/// A value of the program, `$name`, `$name.field` or `$(e)`, passed beside
-/// the text: its expression and where its `$` is.
-pub struct Capture {
-    pub list: bool,
-    /// The capture controlling this clause, if this is the guard itself
-    /// or a use of its value. Each use can have its own column codec.
-    pub guard: Option<usize>,
-    pub text: String,
-    /// The whole capture, `$` with it.
-    pub span: Span,
-    pub inner: Span,
-    pub slot: usize,
-    pub form: Option<Form>,
-    pub proxy: usize,
-    /// A `Sql.Template` of the program, spliced into the text in its place.
-    pub template: bool,
-}
-
-/// A literal passed beside the text.
-pub struct Literal {
-    pub at: Span,
-    pub slot: usize,
-    pub proxy: usize,
-}
-
-/// The term of a value in the function of the query's types.
-#[derive(Debug, Clone)]
-pub enum W {
-    /// `Sql.Derive.value a.column` of the alias with that variable.
-    Column(usize, String),
-    Param(usize),
-    Capture(usize),
-    Literal(usize),
-    Boolean(bool),
-    /// A function of `Sql.Derive` applied.
-    Call(&'static str, Vec<W>),
-    /// `Sql.Derive.sum` or `avg` of a proxy.
-    Num(&'static str, usize, Box<W>),
-    /// `(w : _)`, its type a fact `check` reads at the span.
-    Fact(Box<W>, Span),
-    /// A term at the span of the user's expression it stands for.
-    At(Box<W>, Span),
-    /// The variable of a proxy.
-    Proxy(usize),
-    /// A variable of the code.
-    Raw(String),
-    Unit,
-    Error,
-}
-
-/// An elaborated SQL expression.
-#[derive(Debug, Clone)]
-pub struct Val {
-    pub sql: Sql,
-    pub w: W,
-    /// Whether it may be `NULL`.
-    pub null: bool,
-    /// Whether it contains an aggregate.
-    pub agg: bool,
-    /// Columns used outside any aggregate, as `(alias, column)`.
-    pub bare: Vec<(String, String)>,
-    pub form: Option<Form>,
-    /// The placeholder it is.
-    pub at: Option<At>,
-    pub known: Known,
-}
-
-impl Val {
-    pub fn plain(sql: Sql, w: W) -> Val {
-        Val {
-            sql,
-            w,
-            null: false,
-            agg: false,
-            bare: Vec::new(),
-            form: None,
-            at: None,
-            known: Known::Unknown,
-        }
-    }
-
-    pub fn error() -> Val {
-        Val::plain(Sql::default(), W::Error)
-    }
-}
-
-/// A result of a query.
-#[derive(Debug, Clone)]
-pub struct Out {
-    pub label: String,
-    pub w: W,
-    pub null: bool,
-    pub form: Option<Form>,
-    pub known: Known,
-}
-
-/// A checked query: its SQL and its results.
-pub struct Query {
-    pub sql: Sql,
-    pub columns: Vec<Out>,
-}
-
-/// Where an expression stands: aggregates belong to `select`, `having`
-/// and `order_by` only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    Row,
-    Grouped,
 }
 
 /// What a query and its subqueries share: the parameters and placeholders,
@@ -251,6 +85,10 @@ pub struct Cx<'b> {
     pub tables: Vec<Table>,
     /// The table of each alias variable.
     pub vars: Vec<usize>,
+    /// CTEs currently in scope (`with` / `with recursive`).
+    pub ctes: Vec<cte::CteEntry>,
+    /// Columns referenced on the polymorphic alias of `sql scope/order/expr on row`.
+    pub poly_columns: Vec<PolyCol>,
     outer: Vec<Outer>,
     pub params: Vec<Param>,
     pub captures: Vec<Capture>,
@@ -264,15 +102,23 @@ pub struct Cx<'b> {
 }
 
 impl Cx<'_> {
-    pub fn error(&mut self, code: &str, span: Span, message: impl Into<String>) {
+    #[cold]
+    #[inline(never)]
+    fn error_str(&mut self, code: &str, span: Span, message: &str) {
         self.wrong
             .push(Diagnostic::error(message, span).with_code(code));
     }
 
+    pub fn error(&mut self, code: &str, span: Span, message: impl AsRef<str>) {
+        self.error_str(code, span, message.as_ref());
+    }
+
     /// `what` at `span`, which the dialect does not support.
+    #[cold]
+    #[inline(never)]
     pub fn unsupported(&mut self, span: Span, what: &str) {
         let message = format!("{what} is not supported for {}", self.dialect.title());
-        self.error(UNSUPPORTED, span, message);
+        self.error_str(UNSUPPORTED, span, &message);
     }
 
     /// The term and the kind of `count`: a 64-bit integer in SQLite, a
@@ -291,30 +137,103 @@ impl Cx<'_> {
     pub fn columns(&self, table: usize) -> &[ShownColumn] {
         &self.tables[table].shown.columns
     }
+
+    /// Record a column accessed on the polymorphic alias `row`.
+    pub fn record_poly_column(&mut self, name: &str) {
+        if !self.poly_columns.iter().any(|c| c.name == name) {
+            self.poly_columns.push(PolyCol {
+                name: name.to_owned(),
+                nullable: false,
+            });
+        }
+    }
+
+    /// Mark a polymorphic alias column as requiring `Sql.Nullable`.
+    pub fn require_poly_nullable(&mut self, name: &str) {
+        if let Some(col) = self.poly_columns.iter_mut().find(|c| c.name == name) {
+            col.nullable = true;
+        } else {
+            self.poly_columns.push(PolyCol {
+                name: name.to_owned(),
+                nullable: true,
+            });
+        }
+    }
+
+    /// The Flick variable name holding capture `k` (or its enclosing guard).
+    pub fn capture_raw(&self, k: usize) -> String {
+        format!("c{}", self.captures[k].guard.unwrap_or(k))
+    }
+
+    /// Remap slots across multiple `Sql`s of `OptionalUpdate`, `ScopeDef`, or `OrderDef`.
+    fn share_captures_multi(&mut self, sqls: &mut [&mut Sql]) {
+        let mut slots = Vec::new();
+        let mut indices = Vec::new();
+        for &at in &self.slots {
+            let same = slots.iter().position(|&previous| match (at, previous) {
+                (At::Capture(i), At::Capture(j)) => {
+                    let (a, b) = (&self.captures[i], &self.captures[j]);
+                    matches!(a.role, CaptureRole::Value | CaptureRole::List)
+                        && a.role == b.role
+                        && a.guard.is_some() == b.guard.is_some()
+                        && (!a.text.starts_with("$(") || (a.guard.is_some() && a.guard == b.guard))
+                        && a.text == b.text
+                        && self.same_capture_encoding(a, b)
+                }
+                _ => false,
+            });
+            indices.push(same.unwrap_or_else(|| {
+                slots.push(at);
+                slots.len() - 1
+            }));
+        }
+        if slots.len() < self.slots.len() {
+            for sql in sqls {
+                sql.remap(&indices);
+            }
+            self.slots = slots;
+        }
+    }
+
+    fn same_capture_encoding(&self, a: &Capture, b: &Capture) -> bool {
+        let (Some(a), Some(b)) = (&a.form, &b.form) else {
+            return a.form == b.form;
+        };
+        if a.is_via() || b.is_via() {
+            return self.same_column(a, b);
+        }
+        let kind = |form: &Form| match form {
+            Form::Table { table, column, .. } => self
+                .columns(*table)
+                .iter()
+                .find(|c| c.name == *column)
+                .map(|c| c.kind.as_str()),
+            Form::Poly { .. } => None,
+        };
+        kind(a) == kind(b)
+    }
 }
 
-/// The code of the query `block`, or what is wrong with it.
+/// The code of the query, scope, order, or expr `block`, or what is wrong with it.
 pub fn expand(
     block: &Block,
     dialect: Dialect,
     compiler: &mut dyn Compiler,
 ) -> Result<Arena, Vec<Diagnostic>> {
+    let header = parse_header(block).map_err(|d| vec![d])?;
     let toks = parse::tokens(block, block.body().rest());
-    let binder = (block.arguments().first())
-        .filter(|t| t.kind == TokenKind::Ident)
-        .map(|t| Tok {
-            text: block.text_of(t.span).to_owned(),
-            span: t.span,
-            kind: t.kind,
-        });
-    let parsed = parse::query(binder, &toks, block.whole()).map_err(|d| vec![d])?;
     let mut cx = Cx {
         block,
         dialect,
         compiler,
-        binder: parsed.binder.as_ref().map(|b| b.text.clone()),
+        binder: match &header {
+            BlockHeader::Query(b) => b.as_ref().map(|t| t.text.clone()),
+            BlockHeader::Fragment(..) => None,
+        },
         tables: Vec::new(),
         vars: Vec::new(),
+        ctes: Vec::new(),
+        poly_columns: Vec::new(),
         outer: Vec::new(),
         params: Vec::new(),
         captures: Vec::new(),
@@ -325,204 +244,76 @@ pub fn expand(
         checks: Vec::new(),
         wrong: Vec::new(),
     };
-    let query = select::statement(&mut cx, &parsed);
-    let declared = declared(block);
-    if let Some(declared) = &declared {
-        for p in &cx.params {
-            if !declared.contains(&p.name) {
-                let message = format!("the template declares no parameter `{}`", p.name);
-                cx.wrong
-                    .push(Diagnostic::error(message, p.span).with_code(UNDECLARED));
-            }
-        }
-    }
-    match query {
-        Some(mut query) if cx.wrong.is_empty() => {
-            cx.share_captures(&mut query.sql);
-            Ok(code::arena(&mut cx, &query, declared.as_deref()))
-        }
-        _ => Err(cx.wrong),
-    }
-}
-
-/// The parameters the signature above the `let` declares, when it writes
-/// the template's parameters as a record: `Sql.Template Pg { x : T } r`.
-fn declared(block: &Block) -> Option<Vec<String>> {
-    declared_types(block).map(|ps| ps.into_iter().map(|(l, _)| l).collect())
-}
-
-/// The parameters the signature declares, each with its type as written.
-pub fn declared_types(block: &Block) -> Option<Vec<(String, String)>> {
-    let signature = block.signature.as_ref()?;
-    let text = |s: Span| &signature.text[s.start as usize..s.end as usize];
-    let tokens = &signature.tokens;
-    let at = tokens.iter().rposition(|t| text(t.span) == "Template")?;
-    // `Template Pg {` …
-    tokens.get(at + 2).filter(|t| text(t.span) == "{")?;
-    let mut depth = 0;
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut ty: Option<(String, Span)> = None;
-    let flush = |ty: &mut Option<(String, Span)>, end: u32, out: &mut Vec<(String, String)>| {
-        if let Some((label, start)) = ty.take() {
-            let written = signature.text[start.end as usize..end as usize].trim();
-            out.push((label, written.to_owned()));
-        }
-    };
-    for (i, t) in tokens.iter().enumerate().skip(at + 2) {
-        match text(t.span) {
-            "{" | "(" | "[" => depth += 1,
-            "}" | ")" | "]" => {
-                depth -= 1;
-                if depth == 0 {
-                    flush(&mut ty, t.span.start, &mut out);
-                    return Some(out);
+    match header {
+        BlockHeader::Query(binder) => {
+            let parsed = parse::query(binder, &toks, block.whole()).map_err(|d| vec![d])?;
+            let query = select::statement(&mut cx, &parsed);
+            let declared = header::declared(block);
+            if let Some(declared) = &declared {
+                for p in &cx.params {
+                    if !declared.contains(&p.name) {
+                        let message = format!("the template declares no parameter `{}`", p.name);
+                        cx.wrong
+                            .push(Diagnostic::error(message, p.span).with_code(UNDECLARED));
+                    }
                 }
             }
-            ";" if depth == 1 => flush(&mut ty, t.span.start, &mut out),
-            // a line break separates fields as `;` does: the next `label :`
-            // ends the field before it
-            ":" if depth == 1 => {
-                if let Some(label) = i.checked_sub(1).and_then(|j| tokens.get(j)) {
-                    flush(&mut ty, label.span.start, &mut out);
-                    ty = Some((text(label.span).to_owned(), t.span));
+            match query {
+                Some(mut query) if cx.wrong.is_empty() => {
+                    if let Some(opt) = &mut query.optional_update {
+                        let mut all_sqls: Vec<&mut Sql> = Vec::new();
+                        all_sqls.push(&mut opt.prefix);
+                        for s in &mut opt.sets {
+                            all_sqls.push(s);
+                        }
+                        all_sqls.push(&mut opt.suffix);
+                        cx.share_captures_multi(&mut all_sqls);
+                    } else {
+                        cx.share_captures(&mut query.sql);
+                    }
+                    Ok(code::arena(&mut cx, &query, declared.as_deref()))
                 }
+                _ => Err(cx.wrong),
             }
-            _ => {}
         }
-    }
-    None
-}
-
-/// What only the types of the code show: arithmetic on a type SQL cannot
-/// compute, and a template in `is_in` whose row is not one column of the
-/// value's type.
-pub fn check(block: &Block, dialect: Dialect, facts: &[Fact]) -> Vec<Diagnostic> {
-    let toks = parse::tokens(block, block.body().rest());
-    let Ok(parsed) = parse::query(None, &toks, block.whole()) else {
-        return Vec::new();
-    };
-    let mut operands = Vec::new();
-    let mut members = Vec::new();
-    for clause in &parsed.clauses {
-        for e in &clause.items {
-            arithmetic(e, &mut operands);
-            templates(e, &mut members);
-        }
-    }
-    let mut out = Vec::new();
-    let fact = |span: Span| facts.iter().find(|f| f.span == span);
-    for (word, at) in members {
-        let (Some(value), Some(row)) = (fact(word), fact(at)) else {
-            continue;
-        };
-        let Some(fields) = &row.fields else {
-            continue;
-        };
-        let [only] = &fields[..] else {
-            let message = format!(
-                "the template of `is_in` selects exactly one result, not {}",
-                fields.len()
-            );
-            out.push(Diagnostic::error(message, at).with_code(MALFORMED));
-            continue;
-        };
-        let (Some(a), Some(b)) = (&value.ty.exact, &only.ty.exact) else {
-            continue;
-        };
-        // a column that may be `NULL` is an `Option` in the row
-        let same =
-            a == b || *b == format!("Prelude.Option {a}") || *b == format!("Prelude.Option ({a})");
-        if !same {
-            let message = format!(
-                "`is_in` compares `{}` with a template of `{}`",
-                value.ty.shown, only.ty.shown
-            );
-            out.push(Diagnostic::error(message, at).with_code(MALFORMED));
-        }
-    }
-    for (span, op) in operands {
-        let Some(fact) = facts.iter().find(|f| f.span == span) else {
-            continue;
-        };
-        let Some(exact) = &fact.ty.exact else {
-            continue;
-        };
-        let (numeric, names) = match dialect {
-            Dialect::Postgres => (
-                matches!(
-                    exact.as_str(),
-                    "Prelude.Int" | "Prelude.Float" | "Prelude.BigInt" | "BigDecimal.BigDecimal"
-                ),
-                "`Float`, `BigInt` or `BigDecimal`",
-            ),
-            Dialect::Sqlite => (
-                matches!(
-                    exact.as_str(),
-                    "Prelude.Int" | "Prelude.Int64" | "Prelude.Float"
-                ),
-                "`Int64` or `Float`",
-            ),
-        };
-        if !numeric {
-            let message = format!("`{op}` in SQL takes {names}, not `{}`", fact.ty.shown);
-            out.push(Diagnostic::error(message, span).with_code(MALFORMED));
-        }
-    }
-    out
-}
-
-/// Each `is_in e $(t)`: the span of its word and of the template.
-fn templates(e: &E, out: &mut Vec<(Span, Span)>) {
-    match e {
-        E::Apply(name, args, _) => {
-            if let [_, sub] = &args[..]
-                && name.text == "is_in"
-            {
-                let sub = match sub {
-                    E::Paren(inner, _) => inner,
-                    other => other,
-                };
-                if let E::Capture { span, .. } = sub {
-                    out.push((name.span, *span));
+        BlockHeader::Fragment(FragmentKind::Scope, tables) => {
+            let parsed = parse::query(None, &toks, block.whole()).map_err(|d| vec![d])?;
+            let def = fragment::scope_block(&mut cx, &tables, &parsed);
+            match def {
+                Some(mut def) if cx.wrong.is_empty() => {
+                    let mut all_sqls: Vec<&mut Sql> = Vec::new();
+                    all_sqls.push(&mut def.joins);
+                    for p in &mut def.predicates {
+                        all_sqls.push(p);
+                    }
+                    cx.share_captures_multi(&mut all_sqls);
+                    Ok(code::scope_arena(&mut cx, &def))
                 }
-            }
-            for a in args {
-                templates(a, out);
+                _ => Err(cx.wrong),
             }
         }
-        E::Binary(_, l, r, _) => {
-            templates(l, out);
-            templates(r, out);
-        }
-        E::Not(inner, _) | E::Neg(inner, _) | E::Paren(inner, _) => templates(inner, out),
-        E::Record(fields, _) => fields.iter().for_each(|(_, v)| templates(v, out)),
-        E::Sub(q) => (q.clauses.iter())
-            .flat_map(|c| &c.items)
-            .for_each(|i| templates(i, out)),
-        E::Path(..) | E::Capture { .. } | E::Literal(_) => {}
-    }
-}
-
-/// The operands whose type arithmetic checks, with the operator.
-fn arithmetic(e: &E, out: &mut Vec<(Span, &'static str)>) {
-    match e {
-        E::Binary(op, l, r, _) => {
-            if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem) {
-                out.push((l.span(), op.text()));
+        BlockHeader::Fragment(FragmentKind::Order, tables) => {
+            let items = parse::order_items(&toks, block.whole()).map_err(|d| vec![d])?;
+            let def = fragment::order_block(&mut cx, &tables, &items);
+            match def {
+                Some(mut def) if cx.wrong.is_empty() => {
+                    let mut all_sqls: Vec<&mut Sql> = def.items.iter_mut().collect();
+                    cx.share_captures_multi(&mut all_sqls);
+                    Ok(code::order_arena(&mut cx, &def))
+                }
+                _ => Err(cx.wrong),
             }
-            arithmetic(l, out);
-            arithmetic(r, out);
         }
-        E::Neg(inner, _) => {
-            out.push((inner.span(), "-"));
-            arithmetic(inner, out);
+        BlockHeader::Fragment(FragmentKind::Expr, tables) => {
+            let expr = parse::expr_body(&toks, block.whole()).map_err(|d| vec![d])?;
+            let def = fragment::expr_block(&mut cx, &tables, &expr);
+            match def {
+                Some(mut def) if cx.wrong.is_empty() => {
+                    cx.share_captures(&mut def.sql);
+                    Ok(code::expr_arena(&mut cx, &def))
+                }
+                _ => Err(cx.wrong),
+            }
         }
-        E::Not(inner, _) | E::Paren(inner, _) => arithmetic(inner, out),
-        E::Apply(_, args, _) => args.iter().for_each(|a| arithmetic(a, out)),
-        E::Record(fields, _) => fields.iter().for_each(|(_, v)| arithmetic(v, out)),
-        E::Sub(q) => (q.clauses.iter())
-            .flat_map(|c| &c.items)
-            .for_each(|i| arithmetic(i, out)),
-        E::Path(..) | E::Capture { .. } | E::Literal(_) => {}
     }
 }

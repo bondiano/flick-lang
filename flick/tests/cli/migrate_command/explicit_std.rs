@@ -74,7 +74,7 @@ describe : List Int -> String
 let describe xs =
   let counts = HashMap.insert \"n\" (List.length xs) HashMap.empty
   let label = if Duration.is_zero Duration.zero then \"ok\" else \"no\"
-  label ++ \":\" ++ show (HashMap.get \"n\" counts)
+  label ++ \":\" ++ show (HashMap.lookup \"n\" counts)
 ";
 
 const LEGACY_COMPANION: &str = "\
@@ -507,6 +507,17 @@ fn workspace_migrates_each_member_independently() {
         ],
     );
 
+    // the members have other built-in modules, whose saved order a later run
+    // reads for each of them
+    for _ in 0..2 {
+        let out = release_cli(
+            &dir,
+            &store,
+            &seed,
+            &["migrate", "explicit-std", "--offline"],
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    }
     let out = release_cli(
         &dir,
         &store,

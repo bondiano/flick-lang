@@ -4,10 +4,11 @@
 use flick_backend_support::Known;
 use flick_ir::{IrType, Lang, Rep};
 use flick_pretty::{Document, DocumentArena, docvec};
+use serde::{Deserialize, Serialize};
 
 use super::adt::{AdtShape, align_up};
 use super::arith::Native;
-use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
+use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unboxed_scalar, unfold_head};
 use super::layout::{Code, call};
 use super::record::RecordShape;
 use super::tuple::{TupleShape, could_be_go_type_under_subst, is_ordering_type};
@@ -20,7 +21,7 @@ pub(super) enum OptCon {
 }
 
 /// The payload slot of a presence-flag `flickrt.Opt[T]`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum OptPayload {
     Int,
     Float,
@@ -76,7 +77,7 @@ impl OptPayload {
 }
 
 /// The allocation-free Go layout of a concrete `Option T`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum OptRepr {
     /// 1-byte sentinel `flickrt.OptBool` (`0 = None`, `1 = Some(false)`, `2 = Some(true)`).
     BoolSentinel,
@@ -178,6 +179,9 @@ impl OptRepr {
             }
             IrType::Fun { .. } => Some(OptRepr::RefSentinel),
             IrType::Named { module, name, args } => {
+                if let Some((field, _)) = unboxed_scalar(lang, decls, module, name, depth) {
+                    return Self::for_payload(lang, decls, field, depth + 1);
+                }
                 if lang.is(Lang::Option, module, name) {
                     if args.len() != 1 {
                         return None;

@@ -1,0 +1,331 @@
+/// A file about a run, opened beside the chart: what a search found or a
+/// program recorded, as the compiler holds it beside the machine, and the
+/// questions about this and about a run by hand.
+module Review exposing (
+  Asked,
+  At,
+  Difference,
+  Fair,
+  Facts,
+  File,
+  Named,
+  Recorded,
+  Reply,
+  Review,
+  Seen,
+  Standing,
+  Undone,
+  Wrong,
+  first_difference,
+  question,
+  read,
+)
+
+import Codec
+import Graph exposing (Unread, first_issue, unread_json)
+import Json
+import Result
+import Run exposing (
+  Answer,
+  Choice,
+  Moment,
+  Course,
+  answer_json,
+  choice_json,
+  empty,
+  moment_json,
+  quoted,
+  run_json,
+  texts,
+)
+import Schema
+
+/// A value of a module, as the compiler names it.
+type alias Named = { module_name : String; name : String }
+  deriving Schema
+
+/// A command that the program began to run, and the name of that try.
+type alias Sent = { place : Int; attempt : String }
+  deriving Schema
+
+/// What of a step is something else: the answer, the fields of the state with
+/// `phase` for its name, and the places of commands. The compiler compares the
+/// values, which their texts may hide.
+type alias Wrong = { answer : Bool; fields : List String; commands : List Int }
+  deriving Schema
+
+/// What a file says of one input. The first is the start and has none.
+type alias Recorded = {
+  input : Option String
+  line : Option Int
+  attempt : Option String
+  answer : Option Answer
+  after : Option Moment
+  /// None for a command that the file leaves out.
+  commands : List (Option String)
+  sent : List Sent
+  /// Why the file does not say something here.
+  left_out : List String
+  /// The machine does something else.
+  differs : Bool
+  wrong : Wrong
+} deriving Schema
+
+/// What the program decided in the state after a step, and did not keep.
+type alias Undone = { step : Int; why : String; said : Recorded }
+  deriving Schema
+
+/// `is` tells whether what the file says is so of this program.
+type alias Standing = { is : String; why : Option String }
+  deriving Schema
+
+type alias Size = { inputs : Int; states : Int; steps : Int; depth : Int }
+  deriving Schema
+
+type alias Fair = { action : String; is : String; step : Option Int }
+  deriving Schema
+
+type alias Seen = {
+  turns : Int
+  rejected : Int
+  commands : Int
+  sent : Int
+  late : Int
+  undone : Int
+  redacted : Int
+  open : List String
+} deriving Schema
+
+type alias Difference = { line : Int; what : String; recorded : String; expected : String }
+  deriving Schema
+
+/// What a check says besides its steps. `shape` is the kind of evidence.
+type alias Facts = {
+  shape : String
+  graph : Option Size
+  max_depth : Option Int
+  sampled : List String
+  fair : List Fair
+  seen : Option Seen
+  difference : Option Difference
+  /// The line up to which a trace was compared that does not say all.
+  line : Option Int
+  why : Option String
+} deriving Schema
+
+/// How a run without an end goes on: it stays, or repeats from a step on.
+type alias Again = { is : String; step : Option Int }
+  deriving Schema
+
+/// Where the source has the condition.
+type alias At = { file : String; line : Int }
+  deriving Schema
+
+type alias Review = {
+  titles : List String
+  at : Int
+  unread : List String
+  machine : Named
+  /// The system that got the inputs, and that of the claim if it is another.
+  system : Option Named
+  claimed : Option Named
+  systems : List Named
+  standing : Standing
+  facts : Facts
+  assumptions : List String
+  fairness : List String
+  place : Option At
+  choices : List Choice
+  recorded : List Recorded
+  undone : List Undone
+  again : Option Again
+} deriving Schema
+
+type alias Reply = {
+  run : Option Course
+  unsupported : Option Unread
+  review : Option Review
+  /// Why there is nothing to go through in the file.
+  refused : Option String
+} deriving Schema
+
+/// A file that the reader opened, and which of its records they picked.
+type alias File = { text : String; at : Option Int }
+
+/// What a machine is asked to run: the choices, or those of a file.
+type alias Asked = { choices : List Choice; system : Option Named; file : Option File }
+
+named_json : PureCodec Json Named
+let named_json = codec Named.schema {
+  module_name = field "module" String.json
+  name = field "name" String.json
+}
+
+sent_json : PureCodec Json Sent
+let sent_json = codec Sent.schema { place = field "place" Int.json; attempt = field "attempt" String.json }
+
+wrong_json : PureCodec Json Wrong
+let wrong_json = codec Wrong.schema {
+  answer = field "answer" Codec.bool
+  fields = field "fields" texts
+  commands = field "commands" (Codec.list Int.json)
+}
+
+recorded_json : PureCodec Json Recorded
+let recorded_json = codec Recorded.schema {
+  input = optional_field "input" String.json
+  line = optional_field "line" Int.json
+  attempt = optional_field "attempt" String.json
+  answer = optional_field "answer" answer_json
+  after = optional_field "after" moment_json
+  commands = field "commands" (Codec.list (Codec.json (Schema.option Schema.string)))
+  sent = field "sent" (Codec.list sent_json)
+  left_out = field "left_out" texts
+  differs = field "differs" Codec.bool
+  wrong = field "wrong" wrong_json
+}
+
+undone_json : PureCodec Json Undone
+let undone_json = codec Undone.schema {
+  step = field "step" Int.json
+  why = field "why" String.json
+  said = field "said" recorded_json
+}
+
+standing_json : PureCodec Json Standing
+let standing_json = codec Standing.schema {
+  is = field "is" String.json
+  why = optional_field "why" String.json
+}
+
+size_json : PureCodec Json Size
+let size_json =
+  codec Size.schema {
+    inputs = field "inputs" Int.json
+    states = field "states" Int.json
+    steps = field "steps" Int.json
+    depth = field "depth" Int.json
+  }
+  |> ignore_extra_fields
+
+fair_json : PureCodec Json Fair
+let fair_json = codec Fair.schema {
+  action = field "action" String.json
+  is = field "is" String.json
+  step = optional_field "step" Int.json
+}
+
+seen_json : PureCodec Json Seen
+let seen_json = codec Seen.schema {
+  turns = field "turns" Int.json
+  rejected = field "rejected" Int.json
+  commands = field "commands" Int.json
+  sent = field "sent" Int.json
+  late = field "late" Int.json
+  undone = field "undone" Int.json |> on_missing (fun () -> 0)
+  redacted = field "redacted" Int.json
+  open = field "open" texts
+}
+
+difference_json : PureCodec Json Difference
+let difference_json =
+  codec Difference.schema {
+    line = field "line" Int.json
+    what = field "what" String.json
+    recorded = field "recorded" String.json
+    expected = field "expected" String.json
+  }
+  |> ignore_extra_fields
+
+facts_json : PureCodec Json Facts
+let facts_json = codec Facts.schema {
+  shape = field "kind" String.json
+  graph = optional_field "graph" size_json
+  max_depth = optional_field "max_depth" Int.json
+  sampled = field "sampled" texts
+  fair = field "fair" (Codec.list fair_json)
+  seen = optional_field "seen" seen_json
+  difference = optional_field "difference" difference_json
+  line = optional_field "line" Int.json
+  why = optional_field "why" String.json
+}
+
+again_json : PureCodec Json Again
+let again_json = codec Again.schema {
+  is = field "is" String.json
+  step = optional_field "step" Int.json
+}
+
+at_json : PureCodec Json At
+let at_json =
+  codec At.schema { file = field "file" String.json; line = field "line" Int.json }
+  |> ignore_extra_fields
+
+review_json : PureCodec Json Review
+let review_json =
+  codec Review.schema {
+    titles = field "titles" texts
+    at = field "at" Int.json
+    unread = field "unread" texts |> on_missing empty
+    machine = field "machine" named_json
+    system = optional_field "system" named_json
+    claimed = optional_field "claimed" named_json
+    systems = field "systems" (Codec.list named_json)
+    standing = field "standing" standing_json
+    facts = field "facts" facts_json
+    assumptions = field "assumptions" texts
+    fairness = field "fairness" texts
+    place = optional_field "place" at_json
+    choices = field "choices" (Codec.list choice_json)
+    recorded = field "recorded" (Codec.list recorded_json)
+    undone = field "undone" (Codec.list undone_json) |> on_missing empty
+    again = optional_field "again" again_json
+  }
+  |> ignore_extra_fields
+
+reply_json : PureCodec Json Reply
+let reply_json =
+  codec Reply.schema {
+    run = optional_field "run" run_json
+    unsupported = optional_field "unsupported" unread_json
+    review = optional_field "review" review_json
+    refused = optional_field "refused" String.json
+  }
+  |> ignore_extra_fields
+
+/// Reads the answer of the compiler, or tells the first thing wrong in it.
+read : String -> Result String Reply
+let read text =
+  Json.parse text
+  |> Result.bind (Codec.decode_result reply_json)
+  |> Result.map_err first_issue
+
+/// The step where the machine first does something else than the file says.
+first_difference : Review -> Option Int
+let first_difference review = List.find_index .differs review.recorded
+
+choice : Choice -> String
+let choice one =
+  let of =
+    match one.of with
+    | Some { step; place } -> "\"of\":{\"step\":\{step},\"place\":\{place}},"
+    | None -> ""
+  let free = if one.free then "\"free\":true," else ""
+  "{\{of}\{free}\"input\":\{one.input}}"
+
+/// Asks for a run on a machine. A file has choices of its own.
+question : Named -> Asked -> String
+let question machine asked =
+  let named one = "{\"module\":\{quoted one.module_name},\"name\":\{quoted one.name}}"
+  let system =
+    match asked.system with
+    | Some one -> ",\"system\":\{named one}"
+    | None -> ""
+  let (file, choices) =
+    match asked.file with
+    | Some { text; at } ->
+      let picked = Option.map (",\"at\":\{_}") at |> Option.with_default ""
+      (",\"file\":{\"text\":\{quoted text}\{picked}}", [])
+    | None -> ("", asked.choices)
+  let all = String.join "," (List.map choice choices)
+  "{\"module\":\{quoted machine.module_name},\"name\":\{quoted machine.name},\"choices\":[\{all}]\{system}\{file}}"

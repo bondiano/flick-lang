@@ -1,0 +1,12 @@
+---
+source: flick-core/tests/compiler/steps.rs
+expression: "format!(\"{}\\nfetched_late: {late}\", said.join(\"\\n\"))"
+---
+report_refused: the evidence for `App.Upload.reported` does not hold: with state = State$Make Writing { bytes = 0 } the part gives Accepted (State$Make Writing { bytes = 0 }) [Progress 0], and the new one Rejected Unhandled
+report_forgets: the evidence for `App.Upload.reported` does not hold: with state = State$Make Writing { bytes = 1 } the part gives Accepted (State$Make Writing { bytes = 1 }) [Progress 1], and the new one Accepted (State$Make Writing { bytes = 1 }) [Progress 0]
+seal_renames: the evidence for `App.Upload.sealed` does not hold: with state = State$Make Writing { bytes = 0 } the part gives Rejected GuardFailed, and the new one Rejected Unhandled
+seal_starts_again: the evidence for `App.Upload.sealed` does not hold: with state = State$Make Writing { bytes = 1 } the part gives Accepted (State$Make Sealed { bytes = 1 }) [], and the new one Accepted (State$Make Writing { bytes = 0 }) []
+publish_reorders: the evidence for `App.Upload.published` does not hold: with state = State$Make Sealed { bytes = 1 } the part gives Accepted (State$Make Published { bytes = 1 }) [Audit, Commit 1], and the new one Accepted (State$Make Published { bytes = 1 }) [Commit 1, Audit]
+publish_repeats: the evidence for `App.Upload.published` does not hold: with state = State$Make Sealed { bytes = 1 } the part gives Accepted (State$Make Published { bytes = 1 }) [Audit, Commit 1], and the new one Accepted (State$Make Published { bytes = 1 }) [Audit, Commit 1, Commit 1]
+after_seal_lost: the evidence for `App.Upload.after_seal` does not hold: with state = State$Make Aborted { bytes = 0 } the part gives State$Make Aborted { bytes = 0 }, and the new one State$Make Writing { bytes = 0 }
+fetched_late: the evidence for `App.Upload.fetched` does not hold: with state = State$Make Waiting { turn = Second }, turn = First the part gives Rejected GuardFailed, and the new one Accepted (State$Make Done { turn = Second }) []

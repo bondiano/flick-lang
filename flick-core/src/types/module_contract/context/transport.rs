@@ -1,5 +1,6 @@
 //! Transport contextual occurrences along the same checked witness embedding.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::{Embedding, Invalid};
@@ -147,15 +148,16 @@ impl Embedding {
             coordinate.contract = self.transport_under(&coordinate.contract, &bound[..index])?;
             #[cfg(test)]
             coordinate.paired.project(self);
-            coordinate.dependencies = coordinate
-                .dependencies
-                .iter()
-                .map(|id| {
+            // `insert`, not `collect`: collecting compiles a sort of `ScopeId` into the wasm compiler.
+            let mut dependencies = BTreeSet::new();
+            for id in &coordinate.dependencies {
+                dependencies.insert(
                     self.mapped(*id)
                         .or_else(|| bound[..index].contains(id).then_some(*id))
-                        .ok_or(Invalid::Dependency)
-                })
-                .collect::<Result<_, _>>()?;
+                        .ok_or(Invalid::Dependency)?,
+                );
+            }
+            coordinate.dependencies = dependencies;
             target.0.push(Arc::new(coordinate));
         }
         let image = context

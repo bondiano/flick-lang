@@ -228,6 +228,10 @@ impl Machine<'_, '_> {
         {
             return false;
         }
+        let scratch = self.frame().scratch_scope();
+        if scratch.is_some() && callee != self.frame().code {
+            return false;
+        }
         let callee_fn = &self.image.functions[callee];
         if args.len() != callee_fn.params.len() {
             return false;
@@ -235,6 +239,9 @@ impl Machine<'_, '_> {
         let Some(vals) = self.take_fast_args(base, args) else {
             return false;
         };
+        if let Some(sid) = scratch {
+            let _ = self.heap.reset_scratch_scope(sid);
+        }
         if let Some(need) = callee_fn.reserve {
             self.reserve_stack(need, self.frames.len() - 1, base);
         }
@@ -303,6 +310,10 @@ impl Machine<'_, '_> {
         {
             return false;
         }
+        let scratch = self.frame().scratch_scope();
+        if scratch.is_some() && op.code != self.frame().code {
+            return false;
+        }
         let callee_fn = &self.image.functions[op.code];
         if op.args.len() != callee_fn.params.len() {
             return false;
@@ -310,6 +321,9 @@ impl Machine<'_, '_> {
         let Some(vals) = self.take_fast_args(base, &op.args) else {
             return false;
         };
+        if let Some(sid) = scratch {
+            let _ = self.heap.reset_scratch_scope(sid);
+        }
         if let Some(need) = callee_fn.reserve {
             self.reserve_stack(need, self.frames.len() - 1, base);
         }

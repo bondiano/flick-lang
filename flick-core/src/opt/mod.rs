@@ -2,6 +2,8 @@
 
 pub use flick_backend_support::js_fmt::{js_log, js_number, json_string};
 pub mod perceus;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod replay;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod portable {
@@ -13,11 +15,12 @@ mod portable {
     pub use flick_backend_support::opt::tuple_match;
     pub use flick_backend_support::opt::{
         Arity, BodyKey, BodyStats, CostScope, EvalDecision, EvalDecisionKind, EvalDecisionOutcome,
-        EvalTelemetry, Generic, InlineBudget, InlineCost, InlineDecision, InlineDecisionOutcome,
+        EvalTelemetry, FusedLoopKind, FusionDecision, FusionOutcome, FusionReport,
+        FusionSkipReason, Generic, InlineBudget, InlineCost, InlineDecision, InlineDecisionOutcome,
         InlinePolicy, InlineTelemetry, InlineWorkBudget, IrShapeCounts, LocalBinding,
         ModuleInlineStats, NoInlineCost, OptimizeContext, OptimizeReport, OptimizeTelemetry,
-        OptimizeTelemetryReport, ResultContext, arity, count_expr_ir_shape, count_module_ir_shape,
-        module_ir_nodes, names_only, rename, stop_reason_str,
+        OptimizeTelemetryReport, PipelineProducerKind, ResultContext, arity, count_expr_ir_shape,
+        count_module_ir_shape, module_ir_nodes, names_only, rename, stop_reason_str,
     };
     #[cfg(feature = "native-project")]
     pub use flick_backend_support::opt::{strip_legacy_bare_generic, strip_legacy_bare_types};
@@ -199,6 +202,7 @@ mod portable {
             primitives,
             inline_cost,
             instances: &NoInstanceLookup,
+            spans: &|_| {},
         };
         portable::optimize_with_telemetry(module, &ctx)
     }
@@ -232,6 +236,7 @@ mod portable {
             primitives,
             inline_cost,
             instances,
+            spans: &|_| {},
         };
         portable::optimize_with_cost(module, &ctx)
     }
@@ -289,10 +294,16 @@ mod eval_structural_tests;
 mod eval_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod fuse_list_tests;
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
+mod fuse_pipeline_tests;
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
+mod fuse_shared_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gadt_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod inline_tests;
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
+mod known_case_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod lazy_local_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
@@ -303,6 +314,8 @@ mod list_shape_tests;
 mod projection_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod record_shape_tests;
+#[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
+mod replay_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod resort_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]

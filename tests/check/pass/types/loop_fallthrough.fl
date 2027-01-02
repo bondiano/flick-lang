@@ -1,0 +1,79 @@
+// Carrying refinement facts past `break` and `continue` in structured loops (#2759).
+module App.LoopFallthrough exposing (..)
+
+import List
+
+read_at : Int -> List Int -> Option Int
+let read_at i values =
+  loop {
+    if i < 0 then break None
+    if i >= List.length values then break None
+    break (Some (List.get i values))
+  }
+
+reversed_and_negated : Int -> List Int -> Option Int
+let reversed_and_negated i values =
+  loop {
+    if not (i >= 0) then break None
+    if not (i < List.length values) then break None
+    break (Some (List.get i values))
+  }
+
+reversed_upper : Int -> List Int -> Option Int
+let reversed_upper i values =
+  loop {
+    if not (i >= 0) then break None
+    if List.length values <= i then break None
+    break (Some (List.get i values))
+  }
+
+swapped_else_break : Int -> List Int -> Option Int
+let swapped_else_break i values =
+  loop {
+    if i >= 0 then () else break None
+    if i < List.length values then () else break None
+    break (Some (List.get i values))
+  }
+
+continue_skips_read : Bool -> Int -> List Int -> Option Int
+let continue_skips_read retry i values =
+  loop {
+    if i < 0 then break None
+    if i >= List.length values then { if retry then continue else break None }
+    break (Some (List.get i values))
+  }
+
+both_arms_exit : Bool -> Int -> List Int -> Option Int
+let both_arms_exit flag i values =
+  loop {
+    if i < 0 then { if flag then break None else break None }
+    if i >= List.length values then break None
+    break (Some (List.get i values))
+  }
+
+// Binary Search guard fallthrough: `if low >= high then break None` proves `low < high`.
+binary_search_guard_strict : Int -> List Int -> Option Int
+let binary_search_guard_strict low values =
+  let high = List.length values
+  loop {
+    if low < 0 then break None
+    if low >= high then break None
+    break (Some (List.get low values))
+  }
+
+labeled_nested_exit : Int -> List Int -> Option Int
+let labeled_nested_exit i values =
+  'outer: loop {
+    if i < 0 then { loop { break 'outer None } }
+    if i >= List.length values then break 'outer None
+    break 'outer (Some (List.get i values))
+  }
+
+while_condition_in_body : Int -> List Int -> Int
+let while_condition_in_body i values =
+  let mut out = 0
+  while i >= 0 && i < List.length values do {
+    out = List.get i values
+    break
+  }
+  out

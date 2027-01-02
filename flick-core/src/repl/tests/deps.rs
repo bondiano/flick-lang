@@ -46,13 +46,11 @@ let render m = show m
 describe : Show a => a -> String
 let describe x = show x
 
-rec {
-  ping : Int -> Int
-  let ping n = if n == 0 then 0 else pong (n - 1)
+ping : Int -> Int
+let ping n = if n == 0 then 0 else pong (n - 1)
 
-  pong : Int -> Int
-  let pong n = if n == 0 then 1 else ping (n - 1)
-}
+pong : Int -> Int
+let pong n = if n == 0 then 1 else ping (n - 1)
 ";
 
 const SHOP: &str = "\

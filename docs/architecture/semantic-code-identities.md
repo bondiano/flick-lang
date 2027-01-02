@@ -202,7 +202,7 @@ body from being passed to an API expecting closed code or an action. Source
 and artifact producers supply the actual file or artifact bytes. A semantic
 producer owns its projection, stable ordering and dependency coverage. A
 typed digest alone cannot establish that the producer included all inputs.
-[Address API](../../flick-core/src/ir/identity/address.rs)
+[Address API](../../flick-core/src/canonical/address.rs)
 
 `project::cache::Key::action_key(provider)` encodes a labeled action's
 canonical octets as CBOR `[provider, pin, [[label, digest], ...]]`, with text
@@ -245,7 +245,7 @@ Semantic objects use a strict RFC 8949 §4.2.1 deterministic CBOR codec with no
 external CBOR decoder quirks, bounded decoding before allocation, and
 byte-for-byte round-trip invariance (`encode_canonical(&decode_canonical(bytes,
 limits)?) == bytes`). Map insertion order and `TypeInterner` entry order do not
-change emitted bytes or BLAKE3 digests. [Canonical CBOR codec](../../flick-core/src/ir/identity/cbor.rs)
+change emitted bytes or BLAKE3 digests. [Canonical CBOR codec](../../flick-core/src/canonical/cbor.rs)
 
 ### Major types and head encoding
 
@@ -556,7 +556,7 @@ cargo test --locked -p flick-core --doc ir::identity
 
 Closed checker types, quantified schemes, rows, qualifiers, constraints, and
 checked declaration contracts serialize under the D04 deterministic CBOR profile
-and hash into typed [`TypeHash`](../../flick-core/src/ir/identity/address.rs)
+and hash into typed [`TypeHash`](../../flick-core/src/canonical/address.rs)
 and `InterfaceHash` addresses. This captures checker-only facts that
 executable `IrType` lowering erases (service, error, capture and region rows,
 `Effects.direct`, `Effects.provides`, `Ownership`, static constraints such as
@@ -914,7 +914,7 @@ faster than a `Program` CBOR round-trip (~0.85–0.95 ms even unoptimized).
 
 Naive recursive Merkle hashing diverges on mutually recursive definitions such
 as `even` / `odd` and on value/instance mutual recursion. Closed code identity
-(`"flick:code-group:v1"`, schema `1`, [`CodeHash`](../../flick-core/src/ir/identity/address.rs)
+(`"flick:code-group:v1"`, schema `1`, [`CodeHash`](../../flick-core/src/canonical/address.rs)
 wire header `01 01 05 01`) therefore condenses the complete runtime
 code-reference graph into strongly connected components (SCCs) and addresses
 every member as `CodeRef { group: CodeHash, member: u32 }`.
@@ -967,7 +967,7 @@ target    = [0, slot_u32]                                  // internal SCC ref (
           | [1, group_digest_32b, member_u32]              // external pinned CodeRef
 ```
 
-- **Self-recursion:** a single self-recursive definition (`let rec fact n = ...`)
+- **Self-recursion:** a single self-recursive definition (`let fact n = if n <= 1 then 1 else n * fact (n - 1)`)
   condenses into a 1-member SCC at slot `0` with internal target `[0, 0]`.
 - **Local `Stmt::Fun rec`:** purely local recursive helpers canonicalize inside
   the enclosing `BodyHash` via De Bruijn locals (creating no spurious top-level
@@ -1624,8 +1624,8 @@ reads as a miss, and the clean compiler path produces the result again.
 | --- | --- | --- |
 | Content store (`DirectoryHost`) | BLAKE3 digest, then the domain and schema of the frame the address names | `StoreError::Corrupt(Digest)` or `Corrupt(Frame(…))`; the file moves to `cas/v1/quarantine` |
 | Action records | the record's frame and the action it names | `ActionError::Invalid(Record, …)`; the next publication replaces it |
-| Build cache, `.flick/cache/*.entry` | SHA-256 over kind, key and payload (`flick/src/cache/verified.rs`) | a miss; the next build replaces it |
-| Saved modules and their input records (`modules/`, `module-inputs/`) | the same checksum, kinds `module-json-v1` and `module-inputs-json-v1` | the module is checked again; the next save replaces the entry |
+| Build cache, `.flick/cache/*.entry` | SHA-256 over kind, key and payload (`flick/src/cache/verified.rs`); the files it names are objects of the content store | a miss; the next build replaces it |
+| Graphs of checks and outlines of texts (`graphs/`, those of packages in a directory in `package-graphs/`) | the same checksum, kind `module-graph-v1`, keyed by the file name; the values they name are objects of the content store | the modules are checked again; the next run replaces the file |
 | Built-in module files (`builtins-*.jsonl`, `.preflight.cbor`, `.ir.cbor`) | the same checksum, a kind each, keyed by the file name | the built-in modules are checked or lowered again and saved anew |
 | Plugin call results (`plugins/`) | the same checksum, kind `plugin-result-v1`, keyed by the file name | the plugin is called again |
 | Backend descriptors, package answers and file patterns (`descriptors/`, `backends/`) | the same checksum, a kind each, keyed by the component's digest (an answer also by its input) | the component is asked again |
@@ -1670,7 +1670,7 @@ event:
 
 ```text
 Rejected as damaged: store object 01010e01…: the bytes do not hash to the requested digest; set aside
-Rejected as damaged: module-json-v1 modules-….json: its checksum does not match: damaged, cut short or another entry
+Rejected as damaged: module-graph-v1 graph-…: its checksum does not match: damaged, cut short or another entry
 ```
 
 **Evidence.**
@@ -2206,3 +2206,47 @@ cargo test -p flick-core --lib ir::identity::program_tests -- --nocapture
 cargo test -p flick --test cli vm_pinned
 cargo test -p flick-vm --test shared_code_instances
 ```
+
+## Rewrite tasks and claims (v1)
+
+An optimizer experiment and a proof about a replacement both have to say what
+they looked at. Two frames in `flick-core/src/ir/identity/rewrite.rs` do:
+
+- A `RewriteTask`, `"flick:rewrite-task:v1"`, is fixed before the search. Its
+  address is a `ManifestHash`.
+- A `RewriteClaim`, `"flick:rewrite-claim:v1"`, is one replacement for the
+  region of one task. Its address is an `ActionKey`.
+
+| Field of a task | What it fixes |
+| - | - |
+| semantics | The version of the IR and of checked interfaces |
+| mode | `Optimize` keeps the region when nothing better is found; `Synthesize` has nothing to keep |
+| profile | The name and version of the [profile](../formal/rewrites.md) the region is admitted to |
+| obligation | That the replacement equals the region, or the digest of the contract it has to meet |
+| place | The code group of the definition, and the path to the region |
+| region | The expression, and the code it names |
+| interfaces | The digest of what each module of the program declares |
+| registry | The version of the [registry](../formal/rewrite-catalog.md) that admits the rules |
+| rules | Each rule a proof may use, in one version |
+| grammar, feasibility | Which replacements may be formed and which may be taken, each a name, a version and its numbers |
+| budget | How much logical work the search may do |
+| target | Backend, digest of its component, environment, build profile and options |
+
+An expression is addressed as a function of the locals it reads, so the names of
+the locals do not matter. Its `BodyHash` holds the names of the definitions and
+instances, and the list next to it their closed groups in the same order. An edit
+behind any number of calls therefore leaves the body alone and changes the list,
+and so does an exchange of two bodies. An expression that reaches a function of
+the host has no closed code, and so no task.
+
+A proof by cases reads all constructors of a type, and a body with a wildcard
+does not name them. So the task also has the `interfaces` digest. It is coarse: an
+edit of any declaration in the program changes it, while an edit of a body does
+not.
+
+A reader accepts at most 1 MiB, 65,536 items and a depth of 8, and the writer
+refuses what the reader would. Tables are sorted by name, and a name is not empty.
+
+The key of a claim says which question was asked. It is no answer: an answer found
+under it has to be a [proof](../formal/rewrites.md#7-the-stored-proof) that is
+checked again, whose address is a `ProofHash`. The two types do not convert into each other.

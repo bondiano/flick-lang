@@ -172,7 +172,7 @@ impl<'a> Printer<'a> {
             | K::ListType
             | K::Exposing
             | K::ImportGroup => self.bracket(n, &[]),
-            K::RecordExpr | K::RecordType | K::RecordPat => self.record(n, &[]),
+            K::RecordExpr | K::RecordType | K::RecordPat | K::ProjectionExpr => self.record(n, &[]),
             K::RecordField => self.field(n),
             K::RecordTypeField => self.record_type_field(n),
             K::ArrowType => self.arrow(n),
@@ -364,6 +364,7 @@ fn space((a, a_parent): (K, K), (b, b_parent): (K, K)) -> bool {
                 | K::StringMid
                 | K::LParen
                 | K::LBracket
+                | K::Backslash
                 | K::Caret
                 | K::Dollar
                 | K::At
@@ -373,7 +374,13 @@ fn space((a, a_parent): (K, K), (b, b_parent): (K, K)) -> bool {
     match (a, b) {
         // an accessor stands apart from what is before it, as an argument
         // does: `List.map .name`; its steps touch each other
-        (_, K::Dot) if b_parent == K::AccessorStep && a_parent != K::AccessorStep => !opener(a),
+        (_, K::Dot)
+            if b_parent == K::ProjectionExpr
+                || (b_parent == K::AccessorStep && a_parent != K::AccessorStep) =>
+        {
+            !opener(a)
+        }
+        (K::Ident, K::LParen) if b_parent == K::Attribute => false,
         // tight indexing `xs[i]` touches its `[` (unlike `f [1]` list application)
         (_, K::LBracket) if b_parent == K::IndexExpr => false,
         // the expression of a hole touches its `\{` and `}`

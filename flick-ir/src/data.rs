@@ -68,7 +68,6 @@ pub struct ConstructorDecl {
     pub record: Option<Vec<String>>,
     /// When the single field is declared as a closed record, its labels in
     /// written declaration order for position-sensitive ABIs (`@c "struct"`).
-    #[cfg(not(target_arch = "wasm32"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record_written_order: Option<Vec<String>>,
     /// For a GADT constructor (`| K ... : T args`), the result type's

@@ -148,13 +148,13 @@ pub(super) fn renumber_field_sites(prepared: &mut Prepared) {
     prepared.record_read_sites = next_site;
 }
 
-/// Removes unreachable instructions from `func` starting from PC `0` and
-/// remaps all surviving PC targets.
+/// Removes unreachable instructions from `func` starting from PC `0`, remaps all
+/// surviving PC targets and returns where the surviving instructions were.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn compact_reachable(func: &mut CompiledFunction) {
+pub(super) fn compact_reachable(func: &mut CompiledFunction) -> Vec<usize> {
     let len = func.instructions.len();
     if len == 0 {
-        return;
+        return Vec::new();
     }
     let mut reach = vec![false; len];
     let mut stack = vec![0usize];
@@ -173,8 +173,9 @@ pub(super) fn compact_reachable(func: &mut CompiledFunction) {
             }
         });
     }
-    if reach.iter().all(|&r| r) {
-        return;
+    let kept: Vec<_> = (0..len).filter(|&pc| reach[pc]).collect();
+    if kept.len() == len {
+        return kept;
     }
     let repls = func
         .instructions
@@ -192,6 +193,7 @@ pub(super) fn compact_reachable(func: &mut CompiledFunction) {
     let (new_instrs, new_spans) = rewrite_with_pc_map(repls, &[]);
     func.instructions = new_instrs;
     func.spans = new_spans;
+    kept
 }
 
 /// Returns `true` when `slot` is never read before being overwritten along any
@@ -271,6 +273,24 @@ impl Reachability {
         reached[target] || reached[caller]
     }
 
+    /// Whether `target` reaches itself through functions with two callers at most.
+    /// Otherwise splicing those ends at a function that stays one.
+    pub(super) fn repeats_among_arms(&self, target: usize, live_ref_counts: &[usize]) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![target];
+        while let Some(code) = pending.pop() {
+            for &callee in &self.callees[code] {
+                if callee == target {
+                    return true;
+                }
+                if live_ref_counts[callee] <= 2 && seen.insert(callee) {
+                    pending.push(callee);
+                }
+            }
+        }
+        false
+    }
+
     fn search(&self, from: usize) -> Vec<bool> {
         let mut reached = vec![false; self.callees.len()];
         let mut pending = vec![from];
@@ -298,7 +318,7 @@ fn referenced_code(instr: &Instr) -> Option<usize> {
     }
 }
 
-fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<usize>) {
+pub(super) fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<usize>) {
     let mut stack = vec![root_id];
     let mut seen = vec![false; prepared.dict_pool.len()];
     while let Some(id) = stack.pop() {
@@ -342,11 +362,11 @@ fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<u
 }
 
 /// Counts static incoming references to each function from live code reachable
-/// from `prepared.globals`. Direct `Call`/`TailCall` instructions contribute
+/// from `roots`. Direct `Call`/`TailCall` instructions contribute
 /// `1`, while globals, pool entries, closures, loops, handlers, and direct-call
 /// sites contribute `2` so only unique `Call`/`TailCall` helper targets score `1`.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-pub(super) fn compute_live_ref_counts(prepared: &Prepared) -> Vec<usize> {
+pub(super) fn compute_live_ref_counts(prepared: &Prepared, roots: &[usize]) -> Vec<usize> {
     let n = prepared.functions.len();
     let mut counts = vec![0usize; n];
     let mut visited = vec![false; n];
@@ -361,8 +381,8 @@ pub(super) fn compute_live_ref_counts(prepared: &Prepared) -> Vec<usize> {
                 }
             }
         };
-    for &init_code in &prepared.globals {
-        add(init_code, 2, &mut counts, &mut visited, &mut work);
+    for &root in roots {
+        add(root, 2, &mut counts, &mut visited, &mut work);
     }
     let mut pool_codes = Vec::new();
     while let Some(u) = work.pop() {

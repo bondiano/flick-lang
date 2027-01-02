@@ -170,7 +170,7 @@ opaque type alias UserId = Int
 type alias Acc = { n : Int; total : Float }
 
 sum_loop : Acc -> Float
-let rec sum_loop acc =
+let sum_loop acc =
   if acc.n <= 0 then acc.total
   else sum_loop { ...acc; n = acc.n - 1; total = acc.total + 1.5 }
 
@@ -398,7 +398,7 @@ make_record : Float -> Float -> Point
 let make_record x y = { x = x; y = y }
 
 step : Int -> Point -> Point
-let rec step n p =
+let step n p =
   if n <= 0 then p else step (n - 1) { ...p; x = p.x + 1.0 }
 
 main : Unit ->{Host.Arguments, Host.Console} Unit
@@ -409,7 +409,7 @@ let main () =
 ";
     let mut app = lower_text("App", source).expect("lowers");
     let exported = |name: &str| matches!(name, "main" | "make_record" | "step");
-    opt::optimize(&mut app, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut app, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let items = lang_items();
     let lang = Known::of(&items);
@@ -490,7 +490,7 @@ let main () =
     // Check release-optimized IR (where `make_box` inlines into `Block(..., Record)`).
     let mut app = lower_text("App", source).expect("lowers");
     let exported = |name: &str| name == "main";
-    opt::optimize(&mut app, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut app, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let items = lang_items();
     let lang = Known::of(&items);

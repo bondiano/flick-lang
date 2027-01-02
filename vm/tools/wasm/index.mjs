@@ -40,6 +40,7 @@ import {
   verifyCooperativeSteppingAndAbandon,
   verifyHostCallbacksLimitsAndImages,
 } from "./checks.mjs";
+import { verifyRegionsOverGrowingHeap } from "./region_heap_check.mjs";
 import { verifyBrowserWasmRegions } from "./regions_checks.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -355,6 +356,7 @@ async function main() {
     verifyCooperativeSteppingAndAbandon(runChecked, vmWasm, flickBin, workDir, env);
     verifyHostCallbacksLimitsAndImages(runChecked, vmWasm, flickBin, workDir, env);
     verifyBrowserWasmRegions(runChecked, vmWasm, flickBin, repoRoot, workDir, env);
+    verifyRegionsOverGrowingHeap(runChecked, vmWasm, flickBin, workDir, env);
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }

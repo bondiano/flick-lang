@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: errors(&body)
+---
+refused `Idle`: `Idle` is not inside `Open`, where the rule stands

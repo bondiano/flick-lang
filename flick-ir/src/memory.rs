@@ -9,7 +9,7 @@
 //! particular, a serialized typed [`crate::Program`] does not yet contain
 //! these blocks. See `docs/formal/memory.md` for the implementation boundary.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::{error, fmt, iter};
 
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,14 @@ mod debug_info;
 mod value_rep;
 pub use value_rep::{CField, CStructField, CStructForm, CStructLayout, CellLayout, ValueRep};
 mod evidence;
+mod typed;
 pub use debug_info::{DebugFunction, DebugFunctionKind, DebugInfo, DebugLocal, DebugSite};
+pub use typed::{
+    CodeIdentity, GlobalType, LocalFact, SuspensionClass, SuspensionFact, TYPED_MEMORY_IR_SCHEMA,
+    TYPED_MEMORY_IR_VERSION, TYPED_MEMORY_LAYOUT_VERSION, TargetMemoryProfile, TypedFunctionSig,
+    TypedMemoryError, TypedMemoryProgram, TypedParam, validate_typed_memory_program,
+    validate_typed_memory_program_with_externals,
+};
 
 pub type Local = u32;
 pub type CodeId = u32;
@@ -136,6 +143,11 @@ pub struct Program {
     /// [`ValueRep::CStruct`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub c_structs: Vec<CStructLayout>,
+    /// Tags of the constructors that are the only one of their type, in
+    /// order. An engine may store their values without a tag of each; no
+    /// result depends on this list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sole_tags: Vec<String>,
     /// The functions marked `@no_alloc`, whose engine confirms them or
     /// refuses the program.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

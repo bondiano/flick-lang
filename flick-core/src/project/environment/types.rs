@@ -4,11 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crate::iface::Interface;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::project::config::BackendEnvironment;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::syntax::when;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::ValueAbiSpec;
 use crate::types::{AdapterWordSpec, ForeignBackendSpec, TypeFormAttrSpec};
 
@@ -42,7 +42,7 @@ pub struct BackendTags {
     /// Backend-declared foreign type-form attributes (such as `@ts`, `@go`).
     pub type_form_attributes: Vec<TypeFormAttrSpec>,
     /// Versioned value-ABI table published by this backend, if any.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub value_abi: Option<ValueAbiSpec>,
 }
 
@@ -54,13 +54,13 @@ impl BackendTags {
             backend_id: self.id.clone(),
             adapters: self.foreign_adapters.clone(),
             type_form_attributes: self.type_form_attributes.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: self.value_abi.clone(),
         }
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl BackendTags {
     /// Whether `name` refers to this backend by short name, full id, or base tag.
     pub fn matches_name(&self, name: &str) -> bool {
@@ -98,7 +98,7 @@ pub struct TargetOverride {
     pub target: Option<String>,
     /// Explicit environment override (e.g. `--environment js/browser`), parsed
     /// from CLI flags without modifying `flick.toml`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub environment: Option<BackendEnvironment>,
     /// True when `--target` selected a different backend than the project default.
     pub target_overridden: bool,
@@ -108,8 +108,6 @@ pub struct TargetOverride {
     pub options: BTreeMap<String, Vec<String>>,
     /// Explicit JS runtime override (`Some(true)` = `rt`, `Some(false)` = `effect`).
     pub rt: Option<bool>,
-    /// Explicit UI renderer override (`--ui` or `[target.js] ui`).
-    pub ui: Option<String>,
     /// Explicit Effect-adapter availability override (when the caller already computed it).
     pub effect_adapter: Option<bool>,
     /// True during `flick test` so reachability checks test suites rather than app entries.
@@ -145,11 +143,9 @@ pub struct ResolvedEnvironment {
     pub tags: BTreeSet<String>,
     /// True when `[build] environment` was explicitly set (enables `FLICK-E020` gated-service checks).
     pub explicit_environment: bool,
-    /// Custom UI renderer specifier (`[target.js] ui` or `--ui`), if configured.
-    pub ui: Option<String>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl ResolvedEnvironment {
     /// Pair representation `(backend, platform)` for legacy APIs and diagnostics.
     pub fn pair(&self) -> BackendEnvironment {

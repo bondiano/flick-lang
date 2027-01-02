@@ -313,32 +313,8 @@
       "@flick-lang/runtime/rt/effect/http/UrlParams"
     ],
     [
-      "flick:reactivity/AsyncResult",
-      "@flick-lang/runtime/rt/effect/reactivity/AsyncResult"
-    ],
-    [
-      "flick:reactivity/Atom",
-      "@flick-lang/runtime/rt/effect/reactivity/Atom"
-    ],
-    [
       "flick:rpc/Rpc",
       "@flick-lang/runtime/rt/effect/rpc/Rpc"
-    ],
-    [
-      "flick:ui",
-      "@flick-lang/runtime/rt/ui"
-    ],
-    [
-      "flick:ui/react",
-      "@flick-lang/runtime/rt/ui/react"
-    ],
-    [
-      "flick:ui/html",
-      "@flick-lang/runtime/rt/ui/html"
-    ],
-    [
-      "flick:ui/server",
-      "@flick-lang/runtime/rt/ui/server"
     ],
     [
       "flick:runner/browser",
@@ -367,16 +343,6 @@
       false
     ],
     [
-      "flick:ui",
-      "@flick-lang/effect-ts/ui",
-      false
-    ],
-    [
-      "flick:ui/",
-      "@flick-lang/effect-ts/ui/",
-      true
-    ],
-    [
       "flick:runner/",
       "@flick-lang/effect-ts/runner/",
       true
@@ -388,17 +354,9 @@
     ]
   ],
   "owned_prefix": "@flick-lang/runtime",
-  "ui_requirements": [
-    "flick:ui/tracing withActionSpans"
-  ],
   "adapter_prefix": "@flick-lang/effect-ts",
-  "ui_renderer": [
-    "flick:ui",
-    "flick:ui/react"
-  ],
   "native_entry": "@flick-lang/runtime/rt",
   "adapter_bridge": "@flick-lang/effect-ts/bridge",
-  "adapter_ui": "@flick-lang/effect-ts/ui/react",
   "go_optional": [
     [
       "flickpg",

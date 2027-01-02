@@ -1,0 +1,80 @@
+/// An answer of the compiler about a file with two machines and one that it
+/// imports, and the file's text.
+module Fixture exposing (answer, failing, renamed, reply, text)
+
+text : String
+let text =
+  String.join "\n" [
+    "machine Door {",
+    "  Open {",
+    "    on Knock -> stay",
+    "    Ajar {",
+    "      on Push when wind > 1 -> Shut",
+    "      on Knock -> reject Busy",
+    "    }",
+    "  }",
+    "  Shut",
+    "}",
+    "machine Lamp { Dark }",
+  ]
+
+at : Int -> Int -> Int -> String
+let at line start end =
+  "{\"start\":{\"line\":\{line},\"character\":\{start}},\"end\":{\"line\":\{line},\"character\":\{end}}}"
+
+place : String -> Int -> Int -> Int -> String
+let place name line start end = "\"\{name}\":\{at line start end}"
+
+door : String -> String
+let door shut =
+  String.join "" [
+    "{\"module\":\"Main\",\"name\":\"Door$machine\",\"digest\":\"d1\",\"graph\":{",
+    "\"version\":1,\"name\":\"Door\",\"start\":\"Open.Ajar\",\"later\":{\"key\":1},",
+    "\"states\":[{\"name\":\"Open\",\"initial\":true},",
+    "{\"name\":\"Open.Ajar\",\"parent\":\"Open\",\"initial\":true,\"entry\":[{\"emit\":\"Creak\"}]},",
+    "{\"name\":\"\{shut}\",\"terminal\":true}],",
+    "\"events\":[{\"name\":\"Knock\"},{\"name\":\"Push\",\"holds\":[\"Int\"]}],",
+    "\"commands\":[{\"name\":\"Creak\"}],",
+    "\"rules\":[",
+    "{\"id\":\"Open+Knock\",\"state\":\"Open\",\"channel\":\"event\",\"input\":\"Knock\",\"target\":\"stay\"},",
+    "{\"id\":\"Open.Ajar+Push\",\"state\":\"Open.Ajar\",\"channel\":\"event\",\"input\":\"Push\",\"when\":true,\"target\":{\"enter\":\"\{shut}\"}},",
+    "{\"id\":\"Open.Ajar+Knock\",\"state\":\"Open.Ajar\",\"channel\":\"event\",\"input\":\"Knock\",\"target\":\"reject\"}],",
+    "\"transitions\":[{\"id\":\"Open.Ajar+Push\",\"from\":\"Open.Ajar\",\"channel\":\"event\",\"input\":\"Push\",",
+    "\"accepted\":[{\"to\":\"\{shut}\",\"commands\":[]}],\"rejected\":[\"GuardFailed\"]}]},",
+    "\"source\":{\"file\":\"Main.fl\",\"digest\":\"s1\",\"states\":{",
+    String.join "," [
+      place "Open" 1 2 6,
+      place "Open.Ajar" 3 4 8,
+      place shut 8 2 6,
+    ],
+    "},\"rules\":{",
+    place "Open+Knock" 2 4 20,
+    ",\"Open.Ajar+Push\":{\"start\":{\"line\":4,\"character\":6},\"end\":{\"line\":4,\"character\":35},",
+    "\"when\":\{at 4 19 27}},",
+    place "Open.Ajar+Knock" 5 6 29,
+    "}}}",
+  ]
+
+/// A machine without a place in this file: the public graph of a dependency.
+imported : String
+let imported =
+  "{\"module\":\"Store.Upload\",\"name\":\"State$machine\",\"graph\":{\"version\":1,\"states\":[{\"name\":\"Writing\",\"initial\":true},{\"name\":\"Done\"}],\"transitions\":[{\"id\":\"Writing+Seal\",\"from\":\"Writing\",\"channel\":\"event\",\"input\":\"Seal\",\"accepted\":[{\"to\":\"Done\"}]}]}}"
+
+lamp : String
+let lamp =
+  "{\"module\":\"Main\",\"name\":\"Lamp$machine\",\"unsupported\":{\"what\":\"a call of `wire`\"}}"
+
+reply : List String -> String
+let reply machines =
+  "{\"errors\":false,\"elsewhere\":false,\"machines\":[\{String.join "," machines}]}"
+
+answer : String
+let answer = reply [door "Shut", lamp, imported]
+
+/// A program that does not check.
+failing : String
+let failing = String.replace_all "\"errors\":false" "\"errors\":true" (reply [])
+
+/// The same file with one state named otherwise and without the second machine.
+renamed : String
+let renamed = reply [door "Closed", imported]

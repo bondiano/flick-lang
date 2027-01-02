@@ -6,6 +6,8 @@ mod bridge;
 pub mod bridge_select;
 pub mod effects;
 pub mod exports;
+#[cfg(any(feature = "specialize", feature = "suspension", test))]
+pub(crate) mod fast_hash;
 pub mod inline_span;
 pub mod js_fmt;
 pub mod kernel;
@@ -36,3 +38,6 @@ pub mod specialize;
 
 #[cfg(feature = "perceus")]
 pub mod perceus;
+
+#[cfg(any(feature = "suspension", test))]
+pub mod suspension;

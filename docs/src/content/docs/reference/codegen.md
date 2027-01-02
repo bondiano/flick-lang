@@ -199,7 +199,7 @@ because the addition still has to run after the call returns.
 
 ```flick
 sum : Float -> List Float -> Float
-let rec sum = fun
+let sum = fun
   | acc, [] -> acc
   | acc, [x, ...rest] -> sum (acc + x) rest
 ```
@@ -230,13 +230,11 @@ Pure top-level functions whose tail calls form a cycle share a loop with a
 member selector. Each public function enters that loop at its own member:
 
 ```flick
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 These parity functions expect a non-negative integer; the loop transform
@@ -248,9 +246,20 @@ self call that passes exactly its own class dictionaries. A recursive call
 with different dictionaries remains a call; this is not a general promise
 to eliminate every recursive call.
 
-A pure loop is synchronous: stack safety does not make a long computation
-cooperative or cancellable. Runtime recursion instead runs through Effect
-steps, preserving scheduling and interruption.
+A function over local state, whose last stage is `->{mut s}`, returns its
+value at once too, so its tail call to itself is a loop on both targets:
+
+```flick
+squares : Local.Array.Array s Int -> Int ->{mut s} Int
+let squares xs i =
+  if Local.Array.try_set xs i (i * i) then squares xs (i + 1) else i
+```
+
+A typed error in that stage makes it runtime recursion again.
+
+A pure loop is synchronous, and so is one over local state: stack safety does
+not make a long computation cooperative or cancellable. Runtime recursion
+instead runs through Effect steps, preserving scheduling and interruption.
 
 
 ## Services
@@ -337,6 +346,9 @@ the `flick/js` backend descriptor:
 | `layer` | `Layer ri e ro` | `Layer.Layer<RO, E, RI>` | `none` | `both` | Native Effect `Layer` representation of the pinned Effect version |
 | `exit` | `Exit e a` | `Exit.Exit<A, E>` | `none` | `both` | Native Effect `Exit` representation of the pinned Effect version |
 | `failure` | `Failure e` | `Cause.Cause<E>` | `none` | `both` | Native Effect `Cause` representation of the pinned Effect version |
+| `bytes` | `Bytes` | `Uint8Array` | `copy` | `both` | A copy of the visible bytes in both directions, also inside other data and in callbacks; from the host a `DataView` too. A view whose buffer is detached or cut off is an error `catch` gets |
+| `range` | `Range u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read until the call returns, when they are a whole buffer; a range of a larger one fails before the call |
+| `writer` | `Writer u UInt8` | `Uint8Array` | `view` | `in` | The bytes in place, to read and write until the call returns, when they are a whole buffer that no other range of the call has; else it fails before the call |
 | `func_ref` | `FuncRef (a -> b)` | `(a, …) => b` | `none` | `both` | The function itself, without captures; adapted to JS arity as a callback is |
 | `function` | `a -> b, a ->{r; e} b` | `(a, …) => b` | `none` | `both` | Callbacks adapted to JS arity across four families: pure, Effect, Promise, scoped event |
 
@@ -367,7 +379,7 @@ exported values with their projected types (see [Public TypeScript interfaces](.
 | `Option a`, `Result e a` | Effect `Option.Option<A>`, `Result.Result<A, E>` |
 | `a -> b` | `(arg: A) => B`, one arrow per stage |
 | `a ->{r; e} b`, `Eff r e a` | `(arg: A) => Effect.Effect<B, E, R>`, `Effect.Effect<A, E, R>`; an empty row is `never` |
-| an exported function whose last stage is Sync, `a ->{Atom.Read} b` | `(arg: A) => Effect.Effect<B, never, Atom.Read>`: a Flick caller still gets the value at once; a TypeScript one gets an Effect that reads the fiber's services, so a direct call no longer fails |
+| an exported function whose last stage is Sync, `a ->{App.Read} b` | `(arg: A) => Effect.Effect<B, never, App.Read>`: a Flick caller still gets the value at once; a TypeScript one gets an Effect that reads the fiber's services, so a direct call no longer fails |
 | `Stream r e a` | Effect `Stream.Stream<A, E, R>`, the value itself |
 | a variant type, an error | a union of `{ readonly _tag: "<constructor id>"; readonly _0: … }` |
 | an enum; an opaque one | the union of its literals, `"GET" \| "POST"`; `string` or `number` branded with its qualified name |
@@ -510,20 +522,21 @@ into `_flick/`.
 | Pass | What it does |
 | - | - |
 | constant folding | literal expressions with JS semantics bit for bit (`60 * 60 * 24` → `86400`); `show` of a literal `Bool`, `String`, `BigInt` or `Float`, spelled as JS `String` spells it (`"n" ++ show (10.0 + 10.01)` → `"n20.009999999999998"`); a non-finite result is the JS global `Infinity`, `-Infinity` or `NaN`, and `Float.infinity` and `Float.nan` fold as constants; a branch of a constant condition; a result JS might compute differently (`2 ** 0.5`) or would throw (`2n ** -1n`) stays a computation; `Int` arithmetic folds with its wrap-around |
-| evaluation | a pure call or top-level definition whose arguments are known (literals, data, functions written there) runs at compile time within fixed budgets of steps, depth and size, and its result, when it is data within a size budget, replaces it: `show (age "36")` of an `age` that matches on `Int.parse` is `"Ok 36"`. It runs the code of the module, of the other modules of the build and of the built-in ones, also code that names what its module keeps (`show` of `Result` calls the private `Instances.show_arg`): only the data it gives reaches the module. Pure top-level definitions and calls across modules that evaluate to a constructor, record or tuple holding residual closures and their distinct captured environments (such as composed `Optic` values or known-context dictionaries) materialize into residual IR data with closures so field reads and pattern matches extract and beta-reduce the underlying lambda directly, while dynamic reads keep the single module-ordered top-level initialization. `show` of a known tuple or record is its text as both runtimes write it, fields in UTF-16 order of their labels: `show (Some 2, { b = 1; a = "x" })` is `"(Some 2, { a = \"x\", b = 1 })"`. A call it cannot finish — through a service, `Ref`, effect, unknown `foreign`, unbounded recursion or failure — stays as it is |
+| evaluation | a pure call or top-level definition whose arguments are known (literals, data, functions written there) runs at compile time within fixed budgets of steps, depth and size, and its result, when it is data within a size budget, replaces it: `show (age "36")` of an `age` that matches on `Int.parse` is `"Ok 36"`. It runs the code of the module, of the other modules of the build and of the built-in ones, also code that names what its module keeps (`show` of `Result` calls the private `Instances.show_arg`): only the data it gives reaches the module. Pure top-level definitions and calls across modules that evaluate to a constructor, record or tuple holding residual closures and their distinct captured environments (such as composed `Optic` values or known-context dictionaries) materialize into residual IR data with closures so field reads and pattern matches extract and beta-reduce the underlying lambda directly (a top-level function of more than 24 nodes that the module may name is written as its name, not as its code), while dynamic reads keep the single module-ordered top-level initialization. `show` of a known tuple or record is its text as both runtimes write it, fields in UTF-16 order of their labels: `show (Some 2, { b = 1; a = "x" })` is `"(Some 2, { a = \"x\", b = 1 })"`. A call it cannot finish — through a service, `Ref`, effect, unknown `foreign`, unbounded recursion or failure — stays as it is. So does one whose result would hold the code of an `@inline never` function |
 | devirtualization | a default an instance takes becomes its own method when, with the instance and the dictionaries of its default signature known, its code is a function or data, so `deriving Default` through `Generic` compiles to the instance written by hand; a method of a known instance is its code where that is small data, or a function taking apart a known constructor; a `match` of data whose shape is known tries its arms in order: an arm whose pattern cannot match, or whose guard simplifies to `false`, is dropped, a guard that simplifies to `true` is dropped, and the first arm sure to match is the arm it takes; when what is left tests one unknown local, the `match` tests only it, so `match (Some 11, Ok flag)` with the arms `(Some n, Ok true) when n > 10` and `(Some n, Ok _)` is one test of `flag`. A guard that does not simplify to a literal stays where it is, and a part of the data that is not data itself is named first, so it is evaluated once, where it was |
 | specialization | a function with numeric, `Eq`, `Ord` or `Hash` class constraints, of the module or of another module of the build (a built-in one such as `List.sum` or `List.sort` included), gets a private copy for the primitive instances it is called with, whose methods become the operations of the type (`==`, total `compare`, runtime hash, and direct numeric comparators for `List.sort` / `List.sort_by` on primitive types); a function of another module is copied only when its body names what its module exports. On the Go target, reachable polymorphic functions and statically resolved class-instance methods across the program and built-in modules also get deterministic specialized Go copies per concrete type instantiation and static dictionary witness within per-program instance-count and output-byte budgets (`FLICK-P012`); see [Go target](#go-target) |
 | inlining | a single per-round call-site decision owns all release inlining: cheap fast paths expand a known full application of a small pure function of the module or of a built-in one (core, std) whose body names only what that module exports (`Int.min 3 5` is `3`), a projection (below), or a private function used once (whose definition is dropped when unreferenced) without speculative trial work; arguments are bound in source order first, preserving captured `let mut` values; beta reduction of `(fun x -> …) a` and of a runtime call of a function whose one stage runs its body stays an independent simplification; `x \|> f` is the call `f x` when evaluating `x` or `f` shows nothing, so `f` inlines and gets its worker; a composition `f >> g` applied is `g (f x)`; on targets with an erased-boundary cost hook (such as Go), a non-recursive pure function of the module or of a built-in module is also speculatively tried and inlined when concrete typed arguments or results cross fewer erased `flickrt.Value` boundaries after inlining (`Option.with_default 0 (find k tree)` tests `flickrt.Opt[int32]` directly without boxing or calling `F_Option__with_default`); speculative decision work (trial count, processed trial nodes, and bounded failed retries per call site) is budgeted separately from emitted code-size growth (per-call and per-module IR node limits); when a call yields no savings, exceeds a work or size budget, touches recursion, storage/owner barriers or a host-sensitive `foreign`, or passes an unknown callback that buys nothing, it stays a call and retains the runtime callee for remaining callers |
 | projections | a projection is a pure function of one parameter that reads a path of its fields, at most 8 deep: `.address.city` and `fun u -> u.address.city` alike. Applied, it is its reads (`fetch () \|> .address.city` calls `fetch` once, then reads two fields), whether written there, bound to a local, a top-level value of the module or exported by another module of the build, by the projection summary that module exports for it (a versioned path of labels with its types; without one the use stays a call). `List.map` of one, the built-in `List.map` and no other function of that name, is a loop that pushes the reads of each element: no function is called per element. Each field is read once per element, as the callback would; a longer path, or any function that computes, keeps the budgets of inlining |
-| known shapes | within the same call-site decision, a choosing function (built-in or private module helper) bigger than its call is inlined only where shape signals spare a closure, branch or object: given a function or callback record written there that it calls once (substituted directly at its call site), given a constructor or choice between constructors that it takes apart, given a small built-in forwarding wrapper over known data or a lambda, or when its result is taken apart at once; a stopped concrete evaluation trial still allows these dynamic inlining and fusion rules. `a \|> f x` is inlined as `f x a` is, with `a` evaluated first. A `match` of a local bound to a constructor reads the constructor, and a `match` of a choice (an `if`, a `match`, a block) every branch of which ends in a constructor moves into the branches, an arm more than one branch takes being copied only when small; the parts of a constructor are named first, so they are evaluated where they were. `value \|> Option.filter p \|> Option.map f \|> Option.with_default 0` with `p` and `f` written there is two tests: no function, no `Some`. An arm that only names what is taken apart, itself a name or a literal (`\| n when n % 3 == 0 -> …` of `match n`), reads it by the name it has. `List.length` and `List.get` of a list literal, the built-in ones and no other functions of those names, are what they give: `List.length [x, y]` is `2`, `List.get 1 [10, x, 20]` and `List.head [x, 10]` are `Some x`, and an index that is negative or past the end gives `None`; an element that is not data is named first, so it is evaluated once, where it was, whether it is selected or not. A field read of a record literal is that field, `{ a = x; b = s }.b` is `s`, and one of a block is read at its end, so `(summarize p).types` of a `summarize` that is inlined builds no record; each field that is not data is named first, so it too is evaluated once, where it was, selected or not. A tuple has no field read: a pattern takes it apart, as for a constructor. A saturated constructor with constant arguments, inside a repeatable body (a lambda, a loop, a `task`, a handler or a constrained definition), is hoisted to a private module-level constant `$c_<n>`, so a loop does not build it per iteration |
-| guarded reads | `if i >= 0 && i < List.length xs then … List.get_proven i xs … else e`, of two locals, is `match List.get i xs with \| Some x -> … x … \| _ -> e`: the bounds are checked once, and the element is read once however often the branch names it. The length may have a name, `let n = List.length xs`. A guard with one more condition, a computed index or another bound keeps the check of the read. No read without a check exists |
+| known shapes | within the same call-site decision, a choosing function (built-in or private module helper) bigger than its call is inlined only where shape signals spare a closure, branch or object: given a function or callback record written there that it calls once (substituted directly at its call site), given a constructor or choice between constructors that it takes apart, given a small built-in forwarding wrapper over known data or a lambda, or when its result is taken apart at once; a stopped concrete evaluation trial still allows these dynamic inlining and fusion rules. `a \|> f x` is inlined as `f x a` is, with `a` evaluated first. A `match` of a local bound to a constructor reads the constructor, and a `match` of a choice (an `if`, a `match`, a block) every branch of which ends in a constructor moves into the branches, an arm more than one branch takes being copied only when small; the parts of a constructor are named first, so they are evaluated where they were. `value \|> Option.filter p \|> Option.map f \|> Option.with_default 0` with `p` and `f` written there is two tests: no function, no `Some`. An arm that only names what is taken apart, itself a name or a literal (`\| n when n % 3 == 0 -> …` of `match n`), reads it by the name it has. `List.length` and `List.at` of a list literal, the built-in ones and no other functions of those names, are what they give: `List.length [x, y]` is `2`, `List.at 1 [10, x, 20]` and `List.head [x, 10]` are `Some x`, and an index that is negative or past the end gives `None`; `List.map Some [x, y]`, of a constructor with one argument, is `[Some x, Some y]`; an element that is not data is named first, so it is evaluated once, where it was, whether it is selected or not. A field read of a record literal is that field, `{ a = x; b = s }.b` is `s`, and one of a block is read at its end, so `(summarize p).types` of a `summarize` that is inlined builds no record; each field that is not data is named first, so it too is evaluated once, where it was, selected or not. A tuple has no field read: a pattern takes it apart, as for a constructor. A saturated constructor with constant arguments, inside a repeatable body (a lambda, a loop, a `task`, a handler or a constrained definition), is hoisted to a private module-level constant `$c_<n>`, so a loop does not build it per iteration |
+| known cases | a function of at most 320 nodes that takes a parameter apart is tried at a call that names the case of that parameter, `decide phase (Asked Send)`, and its code takes the place of the call when that adds no more than 32 nodes: what is left are the tests of what is not known. A small function that only hands the parameter on is seen through. This holds for the functions of the module and for those of other modules, with or without a hint. A function that calls itself, also through others, stays a call, and such calls take at most half of what a module may grow by, so that hints keep the rest. Without a hint, a summary of the other module says which parameters a function takes apart, and its code is read only for a call that names a case: the calling module is built again after a change of that code, and the other callers are not. A `match` of a tuple written there takes its parts one by one. A function that calls itself stays a call, and so do one marked `@inline never` and one whose code names what its module keeps |
+| guarded reads | `if i >= 0 && i < List.length xs then … List.get i xs … else e`, of two locals, is `match List.at i xs with \| Some x -> … x … \| _ -> e`: the bounds are checked once, and the element is read once however often the branch names it. The length may have a name, `let n = List.length xs`. A guard with one more condition, a computed index or another bound keeps the check of the read. No read without a check exists |
 | propagation | a local bound to a literal or a name is replaced by it, and so is a top-level value of the module bound to a literal; a pure value that cannot throw moves to its one use when that use surely runs; a function applied to names but not yet to all its arguments, which only builds a closure, moves into the function that completes the call, so `List.map f >> List.filter p` calls both with all their arguments |
-| fusion | `Seq.map`, `Seq.filter`, `Seq.flat_map` and `Seq.take` of a lazy `for`, and `List.map`, `List.filter` of a strict one, run in its loop; `Seq.to_list` of a lazy `for` is the strict one, a loop pushing into an array; a `for` over a `for` nests the inner clauses. Their functions are pure, so running them between the clauses is not observable; a known lambda is applied in place, another function is bound once before the loop. A `for` whose body makes Sync calls stays as it is. A pipeline of a `for`, a filter and a map to a list is one loop: 17× faster than the generators of debug (`tools/fusion-bench`). A strict `for` over lists known at compile time runs then, within fixed budgets of steps and size, and the list it builds replaces it; `show` of a known list is its text, so `show [for n <- [5, 3, 8, 1]; if n > 2 yield n * 10]` is `"[50, 30, 80]"`. An element that the pattern of a clause does not match is skipped; a `for` past the budgets stays a loop. Outside `for`, single-use chains and single-use `let` bindings of built-in `List.{range, zip, zip_with, map, filter, filter_map, take, fold_left, length, sum, all, any, count_by}` fuse into a single loop when adjacent steps preserve exception and divergence order (at least one step's callbacks cannot throw or diverge, and short-circuiting steps `take`, `all` and `any` require a non-throwing prefix); `List.zip` and `List.zip_with` walk both lists up to `min(len(xs), len(ys))` with direct element reads and pair destructuring (no intermediate list or pair tuple), and a list binding read more than once is never fused away |
+| fusion | `Seq.map`, `Seq.filter`, `Seq.flat_map` and `Seq.take` of a lazy `for`, and `List.map`, `List.filter` of a strict one, run in its loop; `Seq.to_list` of a lazy `for` is the strict one, a loop pushing into an array; a `for` over a `for` nests the inner clauses. Their functions are pure, so running them between the clauses is not observable; a known lambda is applied in place, another function is bound once before the loop. A `for` whose body makes Sync calls stays as it is. A pipeline of a `for`, a filter and a map to a list is one loop: 17× faster than the generators of debug (`tools/fusion-bench`). A strict `for` over lists known at compile time runs then, within fixed budgets of steps and size, and the list it builds replaces it; `show` of a known list is its text, so `show [for n <- [5, 3, 8, 1]; if n > 2 yield n * 10]` is `"[50, 30, 80]"`. An element that the pattern of a clause does not match is skipped; a `for` past the budgets stays a loop. Outside `for`, single-use chains and single-use `let` bindings of built-in `List.{range, zip, zip_with, map, filter, filter_map, take, fold_left, length, sum, all, any, count_by}` fuse into a single loop when adjacent steps preserve exception and divergence order (at least one step's callbacks cannot throw or diverge, and short-circuiting steps `take`, `all` and `any` require a non-throwing prefix); `List.zip` and `List.zip_with` walk both lists up to `min(len(xs), len(ys))` with direct element reads and pair destructuring (no intermediate list or pair tuple). A list binding that exactly two of `fold_left`, `length`, `sum` and `count_by` read, and nothing else, is not built either: one loop hands each element to both accumulators, if neither needs the result of the other, nothing observable runs between them, and at most one of the list and the two folds can throw or diverge. Any other list binding read more than once is built |
 | scalar replacement | a local record whose every use reads a field, or a local tuple only destructured, becomes one local per part: no object; a local variant only matched becomes a tag local and locals for the fields its arms read, and the constructor it holds is not built; on JS, a non-escaping local `List (Option Prim)` (`Int`, `Float`, `Bool`, `String`, `BigInt`) stores `Prim \| null` instead of `Some`/`None` wrappers and tests `!== null` |
 | dead code | unused pure bindings (an unused `task { … }` included) and private top-level values nothing reaches; a runtime call always stays, its result used or not, but the making of a lazy cell nothing reads (below) |
 | lazy cells | a lazy nothing reads is not made: `ignore (lazy { … })`, or one an inlined function takes and drops; `lazy { v }` of a value (a literal, a name, a constructor, a function, or a tuple, list or record of them) is a cell made done, whose `await` runs nothing; `await (lazy { … })` is `await (task { … })`, which runs its task there, once, and `await (lazy { v })` is `v`; a pure `lazy { e }` whose free variables are loop-invariant is hoisted out of a loop so iterations share one cell instead of making one per iteration; a `let l = lazy { … }` that never escapes its creating fiber/scope (never entering a `task`, closure, local function, lazy `Seq`, handler arm, data field, `Ref`/mutable, return value or non-inlined call) uses an unsynchronized local cell (`lazy_make_local`) without waiter tracking or locks. Each of the core rewrites is a contextual equivalence proved in Lean (`formal/Formal/Equiv/`). After `let a = await l`, a later `await l` is `a`: the cell is done with what the first gave, as both the core (`Equiv.o2a_all`) and the protocol (`formal/Formal/RT/LazyCell.lean`) prove. A `let lazy` awaited once, outside loops, functions, tasks and handlers other than a `try`, keeps no state: its `await` runs its task, as a lemma of the translation of `let mut` proves (`formal/Formal/LetMut/LazyOnce.lean`) |
 | typed equality | `==` and `!=` on closed types (`Float`, `Float32`, closed records, tuples, `Option`, `Result`, closed tagged ADTs, list literals and `List T` of a closed `T`) compare parts inline or through a module-local `$eq_<T>` helper, preserving SameValueZero and left-to-right single evaluation; every other type keeps `$rt.equals` |
-| list loops | on JS, full calls to built-in `List.{map, fold_left, filter, filter_map, any, all, find, map_accum}` with a pure-stage lambda callback (and fused `Option.all (List.map …)`) lower directly to inline `for` loops without calling a combinator or closure per element |
+| list loops | on JS, full calls to built-in `List.{map, fold_left, filter, filter_map, any, all, find, map_accum}` with a pure-stage lambda callback (and fused `Option.all (List.map …)`) lower directly to inline `for` loops without calling a combinator or closure per element. The operation of std decides this, not an `@inline` hint: a function of the same name in your own module is a call |
 | workers | a top-level function whose stages before the last are pure gets `f$n` taking its dictionaries first and then all `n` arguments; a known full application calls it, a partial one keeps the curried `f`; a private function only ever applied fully has no curried form, and a non-escaping local function only ever called fully is emitted uncurried (a pure self-tail-recursive local helper entered once at the end of a tail block inlines its `for (;;)` loop directly without allocating a closure). An exported function of two or more parameters (or with dictionaries), `foreign` included, exports `f$n` beside `f`, and a full application in another module calls it: the `stages` of its `.iface` summary give `n`. Built-in combinators that accept pure multi-argument callbacks also emit an uncurried-callback worker `f$u<n>`, selected when the callback argument is a pure-stage lambda of the callback's arity (not computing between stages) |
 | dictionaries | a method of an instance without a context, written, derived or a default made its own, is an exported constant `<instance>$<method>`; a method of an instance with a context whose methods are all written as functions, and that takes no default, is the constant `<instance>$<method>` of the context's dictionaries, which its dictionary is built with. A canonical use calls it directly, in the module or an importer, given the dictionaries of the context as resolved (`$i_Show_Option_a_…$show($i_Show_Int)(x)`): no dictionary of the instance is built, which runs none of the program's code. A closed dictionary expression or closed direct-method application that depends on no `given` is hoisted once per module as a `/*#__PURE__*/` constant (or computed lazily on first use when cycle order requires it). A dictionary passed as a value (an `EqHash` witness) is never replaced |
 | foreign | a pure `foreign` that passes its arguments and result as they are is the import itself: `export const div$2 = $f_div`, and a full application in the module calls `$f_div`; functions carrying a selected `@native` override lower as `foreign` bindings and are treated as opaque by the release optimizer (never inlined or constant-folded away); a pure-stage Flick lambda of the callback's arity (not computing between stages) given to such a call arrives at its JS arity |
@@ -532,14 +545,88 @@ into `_flick/`.
 | automatic transients | on targets declaring transient capabilities (`TransientCaps`, enabled on Go for `HashMap`, `HashSet`, `Trie`, and `HashRing`; disabled on JS/Wasm), dead-version update chains in `List.fold_left`, `List.fold_right`, self tail-recursive accumulator loops, uncaptured `let mut` loops, nested pipelines, and single-use `let` chains execute inside one edit-token transient session (`docs/formal/transients.md`, `formal/Formal/Equiv/Transient.lean`). Intermediate versions read after the next update, captured by a closure, stored in data, sent across a fiber, passed to unknown code, or crossing a handler stay persistent; `Finish` closes the token in O(1) and `Abort` preserves every still-reachable version on unwind or `try`-recovered failure |
 
 A function whose first stage computes or runs something gets no worker:
-joining the stages would move that work after the next argument. The loop
-lowerings above are available in both profiles; runtime recursion stays a
+joining the stages would move that work after the next argument. The
+[tail-call loops](#recursion-stack-safety-is-not-the-whole-cost) are available in both profiles; runtime recursion stays a
 chain of `Effect.gen` or `Effect.suspend` steps. Nothing reassociates
 arithmetic (`(a + b) + c`), folds `x * 0`, runs or memoizes a task,
 merges two `Layer` builds, moves a service lookup across `provide` or
 drops a schema check. The automatic fiber schedule, and so the winner of a
 race between branches ready at once, may differ between the profiles; the
 cancellation points, explicit yields and finalizers of the program do not.
+
+## Memory on JavaScript
+
+The engine decides where a JavaScript value lives and when it goes away. So a
+strict request is refused before a file is written, with both runtimes and for
+a browser as for Node: [`@no_alloc`](../syntax/#functions-that-do-not-allocate)
+with `FLICK-T145` and [`Buffer.Stack`](../buffers/) with `FLICK-T150`. A buffer
+in external RAM or another named place does not have the type of a managed one
+(`FLICK-T003`), and `Arena.allocator` answers `Unsupported` for these places.
+
+The rest has the same properties on Node and in a browser, with the RT runtime
+and with the Effect one:
+
+| Property | On JavaScript |
+| - | - |
+| reservation | an arena, with its budget, and a `Static.area` take one `ArrayBuffer` each, at once. It never grows; a request that does not fit is refused |
+| alignment | an element starts at a multiple of the requested alignment from the start of the block. In memory that holds up to 8 bytes, and `Arena.aligned` confirms no more |
+| direct views | each type of element has one typed array over the whole block, made at the first use. A buffer or a slot is that array with the index of its first element and its length |
+| leases | a new object for each loan. Its return, or the close of the owner, takes the array away from it, so an old lease reads nothing of the next holder |
+| release | when an arena closes, all its buffers and leases let go of the block. The garbage collector takes it back when it runs, not at that moment |
+| short views | `Bytes.slice` shares the storage of the whole: four bytes keep a block of a megabyte |
+
+### What a run took
+
+Node writes what a run took to the file `FLICK_MEMORY` names when the program
+ends. The code for it is loaded beside the program, which carries none of it:
+
+```sh
+flick build --target js
+FLICK_MEMORY=run.json node --import @flick-lang/runtime/rt/runner/memory dist/flick-main.js
+```
+
+```toml
+[target.js.memory]
+version = 1
+measured = "run.json"
+```
+
+Then [`flick build --memory-report`](../cli/#memory-profile-and-report) shows
+
+- `static` and `buffers`, the bytes of the static areas and of the arenas that
+  were open together, and `used of the buffers`, how much of these arenas was
+  given out;
+- `made`: the `blocks` (array buffers), `views` (typed arrays over one), `leases`
+  and `copies` (lists and texts copied to a block or from one) the runtime made
+  for arenas, pools, areas and `Bytes`;
+- `heap after the run`, what the engine still held once collected, and
+  `backing after the run`, the array buffers in it.
+
+These numbers belong to one program: the log names all its modules and the
+manifest of its build, which pins the runtime and the adapter. After a change of
+any of them the report does not show the run. `allocations` stays `null`,
+because no engine tells how many objects it made. In a browser there is no file
+to write; code of the host can read the same counters as `usage` from
+`@flick-lang/runtime/usage`.
+
+A block that does not grow does not mean that a loop allocates nothing. Below,
+only the leases of the last line show in `made`; the bytes come from the engine
+itself. They are for one round of a loop in a release build, with Node 24.22.3
+on Linux x86-64, and another version may answer otherwise:
+
+| In a round | RT | Effect |
+| - | -: | -: |
+| a call of a known function; the length of a short view | 0 | 0 |
+| a call of a function held in a value | 96 | 96 |
+| a function that returns a closure over the contents of a buffer | 256 | 256 |
+| a number behind a type that is hidden | 41 | 53 |
+| a list grown to 100 elements by `++ [x]` | 50,900 | 50,900 |
+| `Local.Array` of 8 elements, one read | 112 | 112 |
+| `Local.Array` of 100,000 elements, one read | 400,200 | 400,100 |
+| `Ok` of a number | 40 | 32 |
+| `Err` of a text it builds | 60 | 73 |
+| a write and a read of a slot that is lent, at an index checked in that round | 41 | 32 |
+| the claim, the loan and the release of a `Static.area` in a scope of its own | 3,400 | 3,900 |
 
 ## Go target
 
@@ -561,8 +648,8 @@ linked nor initialized at startup. The step
 runs on a copy that holds only what this build wrote, so a file an earlier
 build left in `go/<entry>/` never reaches the compiler. Only what `main` reaches is compiled, and a construct the
 target does not compile yet is `FLICK-P012` with what it names, never a
-runtime stub; for now that is a lazy `for` that reads services,
-schemas deriving `Form`, and a `foreign` binding without a
+runtime stub; for now that is a lazy `for` that reads services
+and a `foreign` binding without a
 Go implementation: in the runtime for the standard library, part of which
 has none yet beyond the core (most of `Stream`, queues, schedules beyond
 `recurs`, parts of `Codec`), or beside the program for its own bindings
@@ -596,6 +683,7 @@ Values have the representation of the JS target, in Go terms:
 | a tagged constructor without retained dictionaries, of a program or pure-Flick built-in type | a Go type of its own: `*T_Module__Name` holding the fields when it has fields, or a zero-size value type `T_Module__Name` (`struct{}`) constructed as `T_Module__Name{}` with no allocation when it has none. Fields declared with a concrete scalar type (`Int`, `Float`, `Bool`, `String`, `BigInt`, fixed-width scalars) are stored unboxed (`int32`, `float64`, `bool`, `string`, `*big.Int`, …), packed with pointer-bearing fields first; polymorphic and non-scalar fields stay `flickrt.Value`. A `match` asks Go for the type (`Is_T_Module__Name`), compares no tag, and reads unboxed scalar fields directly without boxing; derived `Eq`, `Ord`, `Hash`, `Show`, and `==` operate directly on those typed fields. The runtime reads any constructor value as `flickrt.Constructed` (`TagName()`, `Fields()`) and builds one with `flickrt.Construct(tag, fields...)`; a constructor of a runtime-marshaled built-in module (erased `Ordering`, erased `Option`, `Queue.Strategy`, …) and one holding a dictionary stay `*flickrt.Data` |
 | a concrete `Option T` on a typed Go path | an allocation-free by-value Go representation chosen from `T`: `flickrt.OptBool` (`uint8` sentinel: `0` = `None`, `1` = `Some false`, `2` = `Some true`) for `Option Bool`; `flickrt.OptRef` (`struct{ val flickrt.Value }` with `nil` sentinel for `None`) when the non-`Option` payload is an erased reference guaranteed non-nil (erased tuples, functions, erased `List`, erased `Result`, non-unboxed ADTs); `flickrt.Opt[T]` (`{ Val T; Ok bool }` presence flag) for `Int`, `Float`, `String`, `BigInt`, `Ordering` (`flickrt.Opt[int8]`), concrete `List U` (`flickrt.Opt[[]U]`, keeping `None` distinct from `Some []` without relying on nil vs empty slice headers), closed records (`flickrt.Opt[R_…]`), concrete tuples (`flickrt.Opt[Tup_…]`), nil-represented recursive pointer ADTs (`flickrt.Opt[*AR_…]`), `Unknown`/foreign-opaque payloads, and every nested `Option (Option U)` so `Some None` and deeper nestings stay distinct. Polymorphic `Option a` and open/polymorphic `Option { … }` stay tagged `*flickrt.Data`, and erased boundaries (polymorphic calls, generic runtime observers, `flickrt.Value` Go FFI) convert to and from the tagged `"Some"` / `"None"` `*flickrt.Data` form |
 | `opaque type alias T … = U` | the Go representation of `U` (scalars, `Ordering`, concrete `List` slices, concrete tuples, concrete `Option`, closed records, closed ADTs, and constructor fields unfold `opaque type alias` declarations across modules, so inside and outside the defining module agree on the same Go layout) |
+| `unboxed type T = C f` with a scalar field | the Go representation of the field, also as the payload of an `Option`: `Option (Buffer.Fin n)` is `flickrt.Opt[int32]`. The type keeps its own instances; with any other field it is a `flickrt.Value` |
 | a constructor declared over a record, `Node { left : Tree; key : Int }` | `*T_Module__Name` holding the closed record shape's Go struct `R_…` directly by value (`struct { rec R_… }`): one constructor allocation with unboxed scalar fields and direct `.rec.f…` access in `match`, no `*flickrt.Record` header. Labels lie in canonical sorted order (field expressions still evaluate in source order); an erased record passed whole (`Node r`) is converted via `As_R_…` |
 | a function | `func(*flickrt.Fiber, flickrt.Value) flickrt.Value` per stage; one of two or three arguments whose stages before the last are pure is `flickrt.Fn2` or `flickrt.Fn3`, which takes them at once. In release Go code, a concrete function value uses a curried typed Go signature `func(*flickrt.Fiber, T) R` per stage (taking `*flickrt.Fiber` and its parameter unboxed when `T` has a typed Go representation, and returning the next stage's typed function or typed result `R`), called directly without `flickrt.Apply` or boxing while polymorphic, higher-rank (`forall`), existential, and aggregate-field function values remain erased `flickrt.Value`. Bidirectional adapters convert between typed Go functions and erased `flickrt.Fn` / `DirectOp1` values at `flickrt.Value` boundaries, and typed `List` and `HashMap` callbacks adapt typed function values directly without `flickrt.Apply`, preserving strict left-to-right stage evaluation order, defects, captured `let mut` state, and invocation fiber |
 | a dictionary | `*flickrt.Dict`; superclasses and default methods made on first use |
@@ -771,7 +859,7 @@ dictionary precedence is preserved; polymorphic recursion under a `forall`
 signature, higher-rank callbacks, packed first-class modules and existentials,
 GADT constructors holding dictionaries or existentials, open-row polymorphic
 callbacks, and polymorphic `foreign` bindings stay on `flickrt.Value` with
-exact boundary coercions (recording each `[]T <-> []flickrt.Value` conversion site in the build report). A post-specialization pass inlines small specialized combinators and tiny `$s_` helpers (such as `Option.with_default` on concrete `Option` types) across built-in callers, beta-reduces callback lambdas, and fuses adjacent `match` trees. Exceeding the specialized-instance or Go output-byte
+exact boundary coercions (recording each `[]T <-> []flickrt.Value` conversion site in the build report). A post-specialization pass inlines small specialized combinators and tiny `$s_` helpers (such as `Option.with_default` on concrete `Option` types) across built-in callers, beta-reduces callback lambdas, and fuses adjacent `match` trees; a copy of an `@inline never` function stays a call there too. Exceeding the specialized-instance or Go output-byte
 budget reports `FLICK-P012`. The debug profile skips whole-program
 specialization as the reference lowering.
 
@@ -911,6 +999,64 @@ Pass `--sources-only` (or set `[target.go] sources-only = true`) to
 libraries or standalone files without a `main` entry write every own module
 and its reached runtime files to `go/lib/` with `init.go` (`flickInit()`).
 
+### What is known about memory on Go
+
+A strict request is refused, because neither the emitted source nor one run
+proves it for every path of a program:
+
+| Request | Answer on Go |
+| - | - |
+| [`@no_alloc`](../syntax/#functions-that-do-not-allocate) | `FLICK-T145`: the Go compiler decides what it puts on the heap |
+| [`Buffer.Stack`](../buffers/) | `FLICK-T150`: escape analysis does not say where a value will be |
+
+The rest is known from three sources, and each holds for something else:
+
+| Known from | What | Holds for |
+| - | - | - |
+| the generated code | the bytes of every `Static.area` the program reaches; the budget of an arena, reserved in one block without pointers; the width, the alignment and the offset of the elements in it | every build of the source |
+| one version of Go with its settings and architecture | what escapes to the heap (`go build -gcflags=-m` in `go/<entry>`, which names Flick lines), the sections and the size of the file | that toolchain: another version may answer otherwise |
+| one run of one file | how many objects it allocated, how large the heap grew, what it still held at the end | that file and the path the run took |
+| nothing | whether a value is on the stack of the system, the most memory of all possible runs, when the collector gives memory back | |
+
+[`flick build --memory-report`](../cli/#memory-profile-and-report) shows the
+first, the compiler with its settings, and a run of the very file it has built.
+A program writes what its run took to the file `FLICK_MEMORY` names, and
+`flick.toml` names that file:
+
+```sh
+flick build --target go
+FLICK_MEMORY=run.json dist/flick-main
+```
+
+```toml
+[target.go.memory]
+version = 1
+measured = "run.json"
+```
+
+`heap` is what Go took from the system for its heap, `buffers` the budgets of
+the arenas that were open together and `static` the static areas; both are in the
+Go heap as well. `allocations` counts the objects from the start of `main` to
+its end. A program that is killed writes nothing. Another version of Go or
+another setting makes another file, and the report does not show the run for it.
+Neither a build nor Go code from `--sources-only` needs a run.
+
+Some shapes of code that take memory from the heap and some that do not, counted by
+the Go runtime for one round of a loop with Go 1.27.5 on Linux x86-64:
+
+| In a round | debug | release |
+| - | -: | -: |
+| a call of a known function; of a Go function such as `math.Hypot` | 0 | 0 |
+| a call of a function held in a value | 3 | 1 |
+| a function that returns a closure over the contents of a buffer | 5 | 5 |
+| a number behind a type that is hidden | 2 | 2 |
+| a list grown to 100 elements by `++ [x]` | 16 | 15 |
+| `Local.Array` of 8 or of 100,000 elements, one read | 3 | 3 |
+| `Ok` of a number | 0 | 0 |
+| `Err` of a text it builds | 1 | 1 |
+| a write and a read of a slot that is lent | 0 | 0 |
+| the claim, the loan and the release of a `Static.area` in a scope of its own | 14 | 11 |
+
 ### Value ABI (`flick/go`)
 
 Direct Go package bindings (`foreign name from "pkg" "Sym"`) and Go package
@@ -933,6 +1079,9 @@ mismatches). Sibling `.go` files and `from inline` bindings keep the
 | `bytes` | `Bytes` | `[]byte` | `copy` | `both` | Freshly copied Go `[]byte` slice; host mutations never alias immutable Flick `Bytes` |
 | `list` | `List a` | `[]T` | `copy` | `both` | Freshly copied Go slice `[]T` with recursive element conversion; host mutations never alias Flick `List` |
 | `option` | `Option a` | `*T or (T, bool)` | `copy` | `both` | Go pointer `*T` when `nil` unambiguously represents `None` (parameters, slice elements, and `nullable` returns); presence flag `(T, bool)` / `struct{ Val T; Ok bool }` for comma-ok returns, nested `Option`, and opaque payloads; trailing `error` maps via `catch` and `Async` passes a leading `context.Context` cancelled on interruption |
+| `range` | `Range u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read until the call returns; the slice has no room after them, so an append copies |
+| `writer` | `Writer u UInt8` | `[]byte` | `view` | `in` | The bytes in place, to read and write until the call returns; a call whose writer shares bytes with another range fails before it starts |
+| `lease` | `Lease t m n UInt8` | `[]byte or []byte, func()` | `view` | `in` | The whole slot in place: until the call returns with `retention call`; with `owned i` also the function that returns the slot, which Go keeps until it calls it |
 
 Records and user-defined ADTs have no stable layout and are not in this table; direct bindings refuse them unless wrapped in an opaque nominal handle.
 <!-- value-abi:flick/go:en:end -->
@@ -962,8 +1111,26 @@ replaces one and returns Unit, and `ArrayToList` copies the slots into a
 list. Each evaluates its operands once, in order, and takes an index its
 caller checked: `Local.Array` binds them as `foreign` functions of the
 reserved module `flick:storage` and fails with `IndexError` before an index
-outside the array reaches one. JS keeps a JavaScript array, Go a `[]Value`,
-and the VM a list in a cell. A module the host adds to every program as a
+outside the array reaches one. JS keeps a JavaScript array and the VM a list
+in a cell. Go keeps a slice of the elements' own type for numbers of a fixed
+width and `Bool`, such as `[]uint8`, and a `[]Value` for any other.
+
+JS cannot tell the element types apart at run time, so in release the worker
+`name$n` of a function that makes arrays of one of its type parameters takes
+one argument more, the typed array for it: `make$2(n, 0, Uint8Array)`. A
+caller of any type passes on its own, and a call without the argument, as
+through the curried function, makes an ordinary array.
+
+A release build reads and writes at the call itself: a full call of
+`Local.Array.{length, get, get_option, set, try_set}` or of
+`BufferPool.{read, write}` becomes the check of the index and the access
+`a[i]`, and only an index outside the array reaches the function, which fails
+as in a debug build. So each access sees the one kind of array its own code
+works on: a program with six kinds reads an element in about 1 ns, where the
+shared functions took 7 to 15. A function marked `@optimize(size)` keeps the
+calls, and so does an access written as a pipe.
+
+A module the host adds to every program as a
 built-in is marked `builtin`: of its items, only those the program runs
 count toward the program's required capabilities. Once a module the program
 runs refers to it, its top-level values that are not functions, its
@@ -996,8 +1163,22 @@ backend reads no environment tags here. A program that runs such a function
 requires the capability `memory.no-alloc`. A backend that advertises it has to
 confirm the code it generates or refuse the build with `FLICK-T145`.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.35.0"`),
-checked against the `ir` version range (`[0.35.0, 0.36.0)`) in its descriptor.
+IR 0.37 adds two shapes of a value at a foreign call. `Shape::Bytes` is a `Bytes`
+the backend copies to the host's own form and back. `Shape::Lent` is a `Range` or
+a `Writer` of bytes that the host reads or writes in place until the call returns;
+`writes` tells the two apart. Both appear only at functions of a host outside the
+runtime, except that a loan to the runtime itself is `Lent` too: such a call needs
+no runtime, so it gives its result and no effect.
+
+The optional `optimize` field of `ItemKind::Value` carries a function's
+[optimization goal](../syntax/#optimization-goals). JS, Go and the VM use
+it in the shared optimizer. Direct Wasm runs simplification and inlining
+for `speed` and `size` functions before layout specialization. Required
+lowering and ownership checks still apply to `none` functions. Go release
+builds also mark those functions with `//go:noinline`.
+
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.37.0"`),
+checked against the `ir` version range (`[0.37.0, 0.38.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every
@@ -1224,10 +1405,11 @@ WebAssembly component (`backends/js/package/component.wasm`, pinned by
 `backends/js/package/backend.json`) over the `flick:backend@0.1.0` WIT world:
 
 - **Minimal import surface:** the official JS component imports only
-  `flick:backend/inputs@0.1.0#read` (no WASI, filesystem, clock, network, or
-  process imports). External hosts — native Wasmtime embedders or browser Web
+  `flick:backend/inputs@0.1.0#read` and `flick:backend/spans@0.1.0`, which says
+  what it works on (no WASI, filesystem, clock, network, or process imports).
+  External hosts — native Wasmtime embedders or browser Web
   Workers — verify the component's SHA-256 against its pin before compiling,
-  reject any import outside `inputs.read`, and instantiate a fresh guest
+  reject any other import, and instantiate a fresh guest
   instance per call so mutable linear memory never persists across calls.
 - **Browser host architecture:** the playground frontend (`flick-wasm`) builds
   and type-checks in memory without statically linking `flick-backend-js`. On

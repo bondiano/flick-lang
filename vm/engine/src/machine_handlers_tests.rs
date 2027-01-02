@@ -18,7 +18,7 @@ use crate::flat_cold_boundary::{export_outcome_preserving_error, new_flat_heap_l
 use crate::machine::Machine;
 use crate::opcode::Prepared;
 use flick_vm_core::flat::FlatVal;
-use flick_vm_core::{ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id};
 use flick_vm_stdlib::HostMode;
 
 fn execute_prepared_cache_stats(
@@ -31,6 +31,7 @@ fn execute_prepared_cache_stats(
         let mut machine = Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             Vec::new(),
             fuel,
             HostMode::Deterministic,
@@ -49,9 +50,7 @@ fn execute_prepared_cache_stats(
         )
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     let report = ExecutionReport {
         outcome,
         stdout,
@@ -262,7 +261,11 @@ fn handler_lookup_cache_hits_and_invalidates_on_epoch_change() {
         op_spans: BTreeMap::new(),
         ..Default::default()
     };
-    let prepared = engine::prepare(&program, &entry).expect("prepare");
+    let cache_opts = engine::PrepareOpts {
+        shared_tail_resume: false,
+        ..engine::PrepareOpts::all()
+    };
+    let prepared = engine::prepare_with_opts(&program, &entry, None, cache_opts).expect("prepare");
     let mut heap = Heap::new();
     let (report, hits, misses, epoch) = execute_prepared_cache_stats(&mut heap, &prepared, 10_000);
     // 10 + 10 + 10 + 1 + 10 = 41
@@ -284,6 +287,21 @@ fn handler_lookup_cache_hits_and_invalidates_on_epoch_change() {
     assert!(epoch > 0, "expected epoch advances, got {epoch}");
     report.outcome.release(&mut heap).expect("release");
     heap.finish().expect("zero leaks");
+
+    // With shared #2529/#2530 suspension pass enabled (default `prepare`), all 5 pure scalar
+    // tail performs are eliminated statically with identical result (41) and 0 runtime lookups.
+    let prepared_opt = engine::prepare(&program, &entry).expect("prepare opt");
+    let mut heap_opt = Heap::new();
+    let (report_opt, hits_opt, misses_opt, _epoch_opt) =
+        execute_prepared_cache_stats(&mut heap_opt, &prepared_opt, 10_000);
+    assert!(matches!(
+        report_opt.outcome,
+        ProgramOutcome::Returned(Value::Int(41))
+    ));
+    assert_eq!(hits_opt, 0);
+    assert_eq!(misses_opt, 0);
+    report_opt.outcome.release(&mut heap_opt).expect("release");
+    heap_opt.finish().expect("zero leaks");
 }
 
 #[test]
@@ -495,6 +513,7 @@ fn engine_construct_match_record_field_fieldslot_zero_string_allocs() {
     let mut machine = Machine::new(
         &mut flat,
         &prepared,
+        next_execution_id(),
         Vec::new(),
         100_000,
         HostMode::Deterministic,

@@ -14,6 +14,7 @@ use std::{io, process};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use flick_core::parallel::parallel;
 use flick_core::project::store::cache_dir;
 
 use crate::artifact::Artifact;
@@ -66,8 +67,10 @@ pub(crate) fn commit_if<'a>(
     let _lock = lock(out)?;
     let journal = out.join(JOURNAL);
     recover_locked(out, &journal)?;
-    let writes: Vec<&Artifact> = (writes.into_iter())
-        .filter(|a| !a.current(&out.join(&a.path)))
+    let all: Vec<usize> = (0..writes.len()).collect();
+    let current_files = parallel(&all, |i| writes[i].current(&out.join(&writes[i].path)));
+    let writes: Vec<&Artifact> = (writes.into_iter().zip(current_files))
+        .filter_map(|(artifact, current)| (!current).then_some(artifact))
         .collect();
     let removes: Vec<String> = (removes.iter())
         .filter(|p| fs::symlink_metadata(out.join(p)).is_ok())
@@ -120,18 +123,17 @@ fn owned(path: &str) -> bool {
 }
 
 /// Serializes the publications of processes into one directory, through a
-/// lock file in the cache, so the directory gets no file of its own.
+/// lock file in the cache, so the directory gets no file of its own. All
+/// directories share 256 of them, so no publication may start another.
 fn lock(out: &Path) -> io::Result<Option<File>> {
     let Some(dir) = cache_dir() else {
         return Ok(None);
     };
     let out = fs::canonicalize(out).unwrap_or_else(|_| out.to_path_buf());
-    let name = format!(
-        "{:x}.lock",
-        Sha256::digest(out.as_os_str().as_encoded_bytes())
-    );
+    let name = lock_name(&out);
     let dir = dir.join("publish");
     fs::create_dir_all(&dir)?;
+    remove_old_locks(&dir);
     let file = File::options()
         .create(true)
         .truncate(false)
@@ -139,6 +141,25 @@ fn lock(out: &Path) -> io::Result<Option<File>> {
         .open(dir.join(name))?;
     file.lock()?;
     Ok(Some(file))
+}
+
+fn lock_name(out: &Path) -> String {
+    let digest = Sha256::digest(out.as_os_str().as_encoded_bytes());
+    format!("{:02x}.lock", digest[0])
+}
+
+/// Removes some of the files Flick 0.5.0 and older left in `dir`, one for each
+/// directory they ever published into, but not one such a process holds.
+fn remove_old_locks(dir: &Path) {
+    let old = (fs::read_dir(dir).into_iter().flatten().flatten())
+        .filter(|entry| entry.file_name().len() > "00.lock".len())
+        .take(saved::REMOVED_AT_ONCE);
+    for entry in old {
+        let free = File::open(entry.path()).is_ok_and(|file| file.try_lock().is_ok());
+        if free {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn stage(journal: &Path, writes: &[&Artifact], record: &Journal) -> io::Result<()> {

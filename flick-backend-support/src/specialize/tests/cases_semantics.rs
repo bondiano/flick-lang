@@ -26,6 +26,7 @@ fn specialization_is_deterministic_across_runs_and_module_order() {
                 dict_constraints: Vec::new(),
                 ty: Some(fun(a.clone(), a.clone())),
                 inline: Some(InlineHint::Never),
+                optimize: None,
                 body: lam(
                     "x",
                     a.clone(),
@@ -46,6 +47,7 @@ fn specialization_is_deterministic_across_runs_and_module_order() {
                 dict_constraints: Vec::new(),
                 ty: Some(int_t.clone()),
                 inline: None,
+                optimize: None,
                 body: app(
                     Expr::with_ty(
                         ExprKind::Global {
@@ -176,6 +178,7 @@ fn polymorphic_foreign_boxes_at_boundary_while_monomorphic_foreign_does_not() {
                     dict_constraints: Vec::new(),
                     ty: Some(int_t),
                     inline: None,
+                    optimize: None,
                     body: call_poly,
                 },
                 span: span(),
@@ -257,6 +260,7 @@ fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
             dict_constraints: Vec::new(),
             ty: Some(fun(a.clone(), str_t.clone())),
             inline: None,
+            optimize: None,
             body: lam(
                 "x",
                 a.clone(),
@@ -286,6 +290,7 @@ fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(
                 ExprKind::Dictionary(vec![(
                     "tag".into(),
@@ -350,6 +355,7 @@ fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
             dict_constraints: Vec::new(),
             ty: Some(str_t.clone()),
             inline: None,
+            optimize: None,
             body: concat(
                 concat(
                     concat(static_call("tag_first"), static_call("tag_second")),
@@ -484,6 +490,7 @@ fn specialization_preserves_storage_region_and_ordered_initializers() {
             dict_constraints: vec![],
             ty: Some(int),
             inline: None,
+            optimize: None,
             body: region,
         },
     };

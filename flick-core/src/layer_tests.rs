@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 const LAYERS: &[&[&str]] = &[
     &[
         "source",
+        "canonical",
         "diagnostics",
         "clock",
         "parallel",
+        "query",
+        "scc",
         "world",
         "implicit_packages",
         "manifest",

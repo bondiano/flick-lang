@@ -55,3 +55,19 @@ fn lazy_builtin_lowering_matches_full_bundle() {
         );
     }
 }
+
+/// The browser lowers the built-in modules one at a time as they are needed:
+/// what the check of one leaves for a later one changes nothing.
+#[test]
+fn a_builtin_lowered_alone_is_the_same_in_any_order() {
+    let lower = |idx| {
+        types::check_one_for_lowering(idx, false, |module, typing, _| {
+            ir::lower(module, typing).expect("built-in modules compile")
+        })
+        .expect("built-in index checked")
+    };
+    let forward: Vec<ir::Module> = (0..30).map(lower).collect();
+    for (idx, expected) in forward.iter().enumerate().rev() {
+        assert_eq!(&lower(idx), expected, "`{}`", expected.name);
+    }
+}

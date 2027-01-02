@@ -2,10 +2,15 @@
 //! Recompute the request from reached operations in both check and generate.
 
 use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeSet;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::Capability;
 use crate::{BuildRequest, Diagnostic, ModuleRole, Severity, Span};
 use flick_ir::{
-    ARENA_MODULE, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION, Span as Site,
+    ARENA_MODULE, Module, ModuleRef, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION,
+    Span as Site,
 };
 
 fn roots<'a>(
@@ -90,12 +95,14 @@ pub fn storage_requirements_view(
     let roots = item_roots(request, &program.lang);
     let reached = program.reached_items_from(own_modules(request), roots);
     for (view, items) in program.modules.iter().zip(reached) {
-        view.module
-            .each_storage_requirement_in(&items, |name, site| {
-                requirements
-                    .entry(name)
-                    .or_insert_with(|| view.files.map_span(site));
-            });
+        if !view.module.demands_storage() {
+            continue;
+        }
+        (view.module.read()).each_storage_requirement_in(&items, |name, site| {
+            requirements
+                .entry(name)
+                .or_insert_with(|| view.files.map_span(site));
+        });
     }
     requirements
 }
@@ -107,12 +114,19 @@ pub fn location_requirements_view(
     program: &ProgramView<'_>,
 ) -> BTreeMap<&'static str, Site> {
     let mut requirements = BTreeMap::new();
-    let builtin = |view: &ModuleView<'_>| view.builtin && view.module.name == ARENA_MODULE;
+    let builtin = |view: &ModuleView<'_>| view.builtin && view.module.name() == ARENA_MODULE;
     if !program.modules.iter().any(builtin) {
         return requirements;
     }
+    let names_none = |module: ModuleRef<'_>| {
+        let globals = module.facts().map(|facts| &facts.globals);
+        globals.is_some_and(|globals| globals.iter().all(|(module, _)| module != ARENA_MODULE))
+    };
     for view in reached_views(request, program) {
-        view.module.each_location_requirement(|name, site| {
+        if names_none(view.module) {
+            continue;
+        }
+        view.module.read().each_location_requirement(|name, site| {
             requirements
                 .entry(name)
                 .or_insert_with(|| view.files.map_span(site));
@@ -165,15 +179,69 @@ pub fn check_storage(
     program: &Program,
     supported: &[&str],
 ) -> Result<(), Vec<Diagnostic>> {
-    for (module, items) in program.modules.iter().zip(reached_items(request, program)) {
+    check_items(
+        request,
+        program,
+        &reached_items(request, program),
+        supported,
+    )
+}
+
+/// [`check_storage`] of a unit, whose request does not tell which of its
+/// items the program runs: all of them count.
+pub fn check_unit_storage(
+    request: &BuildRequest,
+    program: &Program,
+    supported: &[&str],
+) -> Result<(), Vec<Diagnostic>> {
+    check_items(
+        request,
+        program,
+        &all_items(program.modules.iter()),
+        supported,
+    )
+}
+
+fn all_items<'a>(modules: impl Iterator<Item = &'a Module>) -> Vec<Vec<bool>> {
+    modules.map(|m| vec![true; m.items.len()]).collect()
+}
+
+/// The capabilities [`check_unit_storage`] demands of the request for `module`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn unit_capabilities(module: ModuleRef<'_>) -> Vec<Capability> {
+    if !module.demands_storage() {
+        return Vec::new();
+    }
+    let module = module.read();
+    let mut names = BTreeSet::new();
+    let items = vec![true; module.items.len()];
+    module.each_storage_requirement_in(&items, |name, _| {
+        names.insert(name);
+    });
+    let capability = |name: &str| Capability {
+        name: name.into(),
+        version: STORAGE_CAPABILITY_VERSION.into(),
+    };
+    names.into_iter().map(capability).collect()
+}
+
+fn check_items(
+    request: &BuildRequest,
+    program: &Program,
+    items: &[Vec<bool>],
+    supported: &[&str],
+) -> Result<(), Vec<Diagnostic>> {
+    for (module, items) in program.modules.iter().zip(items) {
         let mut missing = None;
-        module.each_storage_requirement_in(&items, |name, span| {
+        module.each_storage_requirement_in(items, |name, span| {
             if !declared(request, name) || !supported.contains(&name) {
                 missing.get_or_insert((name, span));
             }
         });
-        module.each_unsupported_private_storage_in(&items, |name, span| {
-            missing.get_or_insert((name, span));
+        module.each_unsupported_private_storage_in(items, |name, span| {
+            if !(name == flick_ir::HOST_STACK_CAPABILITY && supported.contains(&name)) {
+                missing.get_or_insert((name, span));
+            }
         });
         if let Some((name, span)) = missing {
             return Err(unsupported(name, Some(span)));

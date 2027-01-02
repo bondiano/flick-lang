@@ -14,6 +14,7 @@ pub(super) struct Scan {
     pub(super) help_subcommand: bool,
     pub(super) offline: bool,
     pub(super) target: Option<String>,
+    pub(super) profile: Option<String>,
     pub(super) emit: Option<String>,
     pub(super) project: Option<String>,
     pub(super) package: Option<String>,
@@ -30,6 +31,7 @@ impl Default for Scan {
             help_subcommand: false,
             offline: false,
             target: None,
+            profile: None,
             emit: None,
             project: None,
             package: None,
@@ -53,6 +55,7 @@ impl Scan {
             warnings_as_errors: false,
             offline: self.offline,
             allow_tool: Vec::new(),
+            session: None,
         }
     }
 }
@@ -72,13 +75,14 @@ fn scan_global_value(
     arg: &str,
     next: Option<&str>,
 ) -> Option<(&'static str, Option<String>, bool)> {
-    const FLAGS: [(&str, &str); 6] = [
+    const FLAGS: [(&str, &str); 7] = [
         ("--diagnostics", "diagnostics"),
         ("--color", "color"),
         ("--project", "project"),
         ("--package", "package"),
         ("-p", "package"),
         ("--allow-tool", "allow-tool"),
+        ("--session", "session"),
     ];
     for (prefix, key) in FLAGS {
         if arg == prefix {
@@ -184,6 +188,17 @@ fn scan_verb_flag(scan: &mut Scan, verb: Verb, arg: &str, next: Option<&str>) ->
     }
     if let Some(val) = arg.strip_prefix("--target=") {
         scan.target = Some(val.to_owned());
+        return Some(1);
+    }
+    if arg == "--profile" {
+        if let Some(val) = next {
+            scan.profile = Some(val.to_owned());
+            return Some(2);
+        }
+        return Some(1);
+    }
+    if let Some(val) = arg.strip_prefix("--profile=") {
+        scan.profile = Some(val.to_owned());
         return Some(1);
     }
     if arg == "--emit" {

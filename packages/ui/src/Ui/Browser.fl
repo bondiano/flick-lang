@@ -1,0 +1,65 @@
+/// Mount a portable program in a browser. Interrupting the owning fiber
+/// revokes handlers, aborts commands and releases the root.
+@when "js"
+module Ui.Browser exposing (mount, mount_with)
+
+import Effect
+import Function
+import Resource
+import Ui.Core as Core
+import Ui.Html as Html
+import Ui.Log as Log
+import Ui.Node as N
+import Ui.Web as Web
+
+type alias App model msg cmd = {
+  init : model
+  view : model -> N.Node msg
+  update : model -> msg -> (model, List cmd)
+  log : Log.MessageLog msg cmd
+  record : msg -> List cmd -> Log.MessageLog msg cmd -> Log.MessageLog msg cmd
+}
+
+type alias Config model msg cmd = {
+  id : String
+  app : App model msg cmd
+  project : Web.Renderer msg Unknown -> N.Node msg -> List Unknown
+  validate : String -> List N.Attr -> Bool -> Result String Unit
+  execute : cmd ->{Async} msg
+}
+
+attach : Config model msg cmd ->{IO} (Unit ->{IO} Unit)
+foreign attach from "flick:rt" "browserMount"
+  arity 1
+
+application : Core.Program model msg (N.Node msg) cmd -> App model msg cmd
+let application program = {
+  init = program.init
+  view = program.view
+  update = fun model msg ->
+    let next = program.update model msg
+    (Core.next_model next, Core.next_cmds next)
+  log = Log.empty
+  record = fun msg commands ->
+    Log.record {
+      path = Core.root_path program.name
+      source = Log.FromHandler
+      msg
+      commands
+    }
+}
+
+mount_with :
+  String -> (cmd ->{Async} msg) -> Core.Program model msg (N.Node msg) cmd ->{IO, Async} Unit
+let mount_with id execute program =
+  let config = {
+    id
+    app = application program
+    project = Web.project
+    validate = Html.validate
+    execute
+  }
+  Resource.bracket (task { attach config }) (fun _ -> Effect.never ()) (_ ())
+
+mount : String -> Core.Program model msg (N.Node msg) Never ->{IO, Async} Unit
+let mount id program = mount_with id Function.absurd program

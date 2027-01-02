@@ -19,11 +19,11 @@ use super::verify_bytecode_opt::function_return_arity;
 
 const MAX_SPLICED_CALLEE_INSTRS: usize = 48;
 
-/// True when `func` is a reserved `debug.helper` whose entry matches a
+/// True when `func` may join its caller and its entry matches a
 /// `Prelude.Option` constructor (`Some`/`None`), such as `Option.with_default`'s
 /// match helper.
 pub(super) fn is_option_match_helper(func: &CompiledFunction) -> bool {
-    func.debug.helper
+    func.debug.joins_caller
         && matches!(
             func.instructions.first(),
             Some(Instr::Match { pattern, .. } | Instr::MatchBranch { pattern, .. })
@@ -389,4 +389,29 @@ fn plan_direct_splices(
     }
 
     any_spliced.then(|| apply_chunk_plans(prepared, caller_code, plans, next_slots))
+}
+
+/// The longest arm that both the closure of a recursive function and its direct code
+/// get.
+const MAX_COPIED_ARM_INSTRS: usize = 64;
+
+/// Whether `target`, called with `args`, is a short arm that takes what `caller` found in
+/// a list. Next to the search the item needs no `Option`.
+pub(super) fn takes_found_item(
+    prepared: &Prepared,
+    caller: usize,
+    target: usize,
+    args: &[usize],
+) -> bool {
+    prepared.functions[target].instructions.len() <= MAX_COPIED_ARM_INSTRS
+        && (prepared.functions[caller].instructions.iter()).any(|instr| {
+            matches!(
+                instr,
+                Instr::Primitive {
+                    dst,
+                    kind: Intrinsic::List(ListIntrinsic::Get),
+                    ..
+                } if args.contains(dst)
+            )
+        })
 }

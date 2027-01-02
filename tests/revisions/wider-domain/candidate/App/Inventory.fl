@@ -1,0 +1,9 @@
+module App.Inventory exposing (consume)
+
+consume : Int -> Int -> Int
+let consume available used
+where
+  require (0 <= used && 0 <= available)
+  ensure (fun remaining -> remaining == (if available < used then 0 else available - used))
+=
+  if available < used then 0 else available - used

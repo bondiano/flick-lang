@@ -1,6 +1,6 @@
 // Tail recursion runs in constant stack on every target, ten million deep:
 // a function calling itself, through its own dictionaries, behind `&&`
-// and `||`, a local `rec` function, and a group of three functions calling
+// and `||`, a local function, and a group of three functions calling
 // each other. A list is walked by its rest without copying it. Functions
 // running effects recurse a million deep: the JS target keeps each step of
 // their recursion on the heap.
@@ -14,56 +14,52 @@ depth : Int
 let depth = 10000000
 
 sum_to : Int -> Int -> Int
-let rec sum_to acc n = if n == 0 then acc else sum_to (acc + n) (n - 1)
+let sum_to acc n = if n == 0 then acc else sum_to (acc + n) (n - 1)
 
 steps : Eq a => Int -> a -> Int
-let rec steps n x = if n == 0 then 0 else if x == x then steps (n - 1) x else n
+let steps n x = if n == 0 then 0 else if x == x then steps (n - 1) x else n
 
 all_below : Int -> Int -> Bool
-let rec all_below limit n = n == 0 || n < limit && all_below limit (n - 1)
+let all_below limit n = n == 0 || n < limit && all_below limit (n - 1)
 
-rec {
-  ping : Int -> Int -> Int
-  let ping acc n = if n == 0 then acc else pong (acc + 1) (n - 1)
+ping : Int -> Int -> Int
+let ping acc n = if n == 0 then acc else pong (acc + 1) (n - 1)
 
-  pong : Int -> Int -> Int
-  let pong acc n = if n == 0 then acc else pang acc (n - 1)
+pong : Int -> Int -> Int
+let pong acc n = if n == 0 then acc else pang acc (n - 1)
 
-  pang : Int -> Int -> Int
-  let pang acc n = if n == 0 then acc else ping (acc + 2) (n - 1)
-}
+pang : Int -> Int -> Int
+let pang acc n = if n == 0 then acc else ping (acc + 2) (n - 1)
 
 count_down : Ref Int -> Int ->{State} Unit
-let rec count_down cell n =
+let count_down cell n =
   if n == 0 then
     ()
   else
     Ref.set cell (Ref.get cell + 1)
     count_down cell (n - 1)
 
-rec {
-  tick : Ref Int -> Int ->{State} Int
-  let tick cell n =
-    if n == 0 then
-      Ref.get cell
-    else
-      Ref.set cell (Ref.get cell + 1)
-      tock cell (n - 1)
+tick : Ref Int -> Int ->{State} Int
+let tick cell n =
+  if n == 0 then
+    Ref.get cell
+  else
+    Ref.set cell (Ref.get cell + 1)
+    tock cell (n - 1)
 
-  tock : Ref Int -> Int ->{State} Int
-  let tock cell n = if n == 0 then Ref.get cell else tack cell (n - 1)
+tock : Ref Int -> Int ->{State} Int
+let tock cell n = if n == 0 then Ref.get cell else tack cell (n - 1)
 
-  tack : Ref Int -> Int ->{State} Int
-  let tack cell n =
-    if n == 0 then
-      Ref.get cell
-    else
-      Ref.set cell (Ref.get cell + 2)
-      tick cell (n - 1)
-}
+tack : Ref Int -> Int ->{State} Int
+let tack cell n =
+  if n == 0 then
+    Ref.get cell
+  else
+    Ref.set cell (Ref.get cell + 2)
+    tick cell (n - 1)
 
 sum_list : Int -> List Int -> Int
-let rec sum_list acc xs =
+let sum_list acc xs =
   match xs with
   | [] -> acc
   | [x, ...rest] -> sum_list (acc + x) rest
@@ -75,7 +71,7 @@ let main () =
   Platform.stdout_line (show (all_below (depth + 1) depth))
   Platform.stdout_line (show (ping 0 depth))
   count : Int -> Int -> Int
-  let rec count n acc = if n == 0 then acc else count (n - 1) (acc + 2)
+  let count n acc = if n == 0 then acc else count (n - 1) (acc + 2)
   Platform.stdout_line (show (count depth 0))
   Platform.stdout_line (show (sum_list 0 (List.range 0 1000000)))
   let cell = Ref.make 0

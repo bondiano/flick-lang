@@ -2,15 +2,14 @@
 //! with source maps and `.iface` files, the built-in modules they use, and
 //! for an app the runner that starts `main`.
 
-mod abi;
 mod bridge_select;
-#[cfg(not(target_arch = "wasm32"))]
-pub use crate::project::builtins::builtin_preflight_of;
 pub use crate::project::builtins::{
     BuiltinModules, BuiltinSource, BuiltinStore, LoweredBuiltin, builtin_bundle_of,
-    builtin_declarations, builtin_module_at, builtin_module_of, builtin_modules,
-    builtin_modules_of, keep_builtin_modules,
+    builtin_declarations, builtin_edges_cached, builtin_module_at, builtin_module_of,
+    builtin_modules, builtin_modules_of, keep_builtin_modules,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::project::builtins::{builtin_preflight_of, lower_builtins_at, try_builtin_bundle};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::project::target_preflight::BuiltinPreflight;
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "native-js"))]
@@ -19,34 +18,37 @@ mod capability_tests;
 pub mod go;
 #[cfg(test)]
 mod inline_tests;
+#[cfg(not(feature = "native-project"))]
 mod interfaces;
 mod javascript;
 mod no_alloc;
 mod paths;
+#[cfg(feature = "native-project")]
+mod published;
 #[cfg(all(test, feature = "native-js"))]
 mod shadowed_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod target_preflight;
 
 pub use crate::effects;
-pub(crate) use crate::effects::bindings;
-pub use abi::interface;
+pub use crate::project::abi::interface;
 pub use bridge_select::select as javascript_effect_bridge;
+#[cfg(not(feature = "native-project"))]
 pub use interfaces::published_interfaces;
 #[cfg(feature = "native-js")]
 pub use javascript::emit;
 pub use javascript::foreign_inputs as javascript_foreign_inputs;
 pub use javascript::foreign_specifier as javascript_foreign_specifier;
+pub use javascript::module_paths as javascript_module_paths;
 pub use javascript::shared_files as javascript_shared_files;
+#[cfg(feature = "native-project")]
+pub use javascript::source_from_output as javascript_source_from_output;
 pub use javascript::{
     EntryFacts, entry_facts as javascript_entries, preflight as javascript_preflight,
 };
+pub use no_alloc::{unconfirmed_host_stack, unconfirmed_no_alloc};
 #[cfg(feature = "native-project")]
-pub use javascript::{
-    map_dir as javascript_map_dir, source_path as javascript_source_path,
-    source_path_in as javascript_source_path_in,
-};
-pub use no_alloc::unconfirmed_no_alloc;
+pub use published::{Published, published, published_interfaces};
 
 use std::path::{Path, PathBuf};
 
@@ -136,9 +138,6 @@ pub struct Settings<'a> {
     pub backend: Backend,
     /// Whether the project has the optional Effect adapter for RT fallbacks.
     pub effect_bridge: EffectBridge,
-    /// The module that renders and mounts views in place of React's; a
-    /// relative one is relative to the project's root.
-    pub ui: Option<&'a str>,
     /// The module whose `run` starts an entry, by the entry's name; an entry
     /// without one starts the default way.
     pub runners: &'a [(String, String)],
@@ -177,15 +176,15 @@ fn generic_of(
     kept: bool,
 ) -> Option<opt::Generic> {
     if let Some(m) = modules.iter().find(|m| m.name == module) {
-        return opt::names_only(&m.ir, name, &|n| kept || m.interface.exports_value(n));
+        return opt::names_only(&m.ir, name, &|n| {
+            kept || m.interface.exports_runtime_value(n)
+        });
     }
-    let ir = builtin_modules_of(by_class)
-        .iter()
-        .find(|m| m.name == module)?;
+    let ir = &builtin_module_of(module, by_class)?.module;
     let interface = types::builtins_of(by_class)
         .iter()
         .find(|i| i.module == module)?;
-    opt::names_only(ir, name, &|n| kept || interface.exports_value(n))
+    opt::names_only(ir, name, &|n| kept || interface.exports_runtime_value(n))
 }
 
 /// How many arguments `name` of `module` takes before its body runs, for
@@ -194,12 +193,7 @@ fn generic_of(
 fn arity_of(modules: &[Compiled], module: &str, name: &str, by_class: bool) -> Option<usize> {
     let items = match modules.iter().find(|m| m.name == module) {
         Some(m) => &m.ir.items,
-        None => {
-            &builtin_modules_of(by_class)
-                .iter()
-                .find(|m| m.name == module)?
-                .items
-        }
+        None => &builtin_module_of(module, by_class)?.module.items,
     };
     (items.iter().filter_map(opt::arity)).find_map(|(n, arity)| (n == name).then_some(arity))
 }
@@ -224,8 +218,21 @@ pub fn optimized(modules: &[Compiled], module: &Compiled, by_class: bool) -> ir:
     let table = ir::lang_items();
     let known = Known::of_program(&table, &own);
     let is_builtin = |owner: &str| !modules.iter().any(|m| m.name == owner);
+    let mut prim_names: Vec<&str> = vec!["Int", "String", "List", "List.Core"];
+    if let Some((m, _)) = known.get(flick_ir::Lang::Instances) {
+        prim_names.push(m);
+    }
+    if let Some((m, _)) = known.get(flick_ir::Lang::Option) {
+        prim_names.push(m);
+    }
+    prim_names.sort_unstable();
+    prim_names.dedup();
+    let prim_modules: Vec<ir::Module> = prim_names
+        .into_iter()
+        .filter_map(|name| builtin_module_of(name, by_class).map(|b| b.module.clone()))
+        .collect();
     let primitives = ReviewedPrimitives::for_js(
-        builtin_modules_of(by_class),
+        &prim_modules,
         &is_builtin,
         &known,
         by_class,
@@ -304,7 +311,7 @@ pub(super) fn optimized_with_cost(
         let is_host = module.ir.exports.host.iter().any(|h| h.name == name);
         #[cfg(target_arch = "wasm32")]
         let is_host = false;
-        module.interface.exports_value(name)
+        module.interface.exports_runtime_value(name)
             || is_host
             || module
                 .ir
@@ -349,9 +356,7 @@ impl InstanceLookup for CompiledInstanceLookup<'_> {
         if let Some(found) = self.modules.iter().find(|m| m.name == module) {
             return instance_summary(&found.ir, name);
         }
-        let builtin = builtin_modules_of(self.by_class)
-            .iter()
-            .find(|m| m.name == module)?;
+        let builtin = &builtin_module_of(module, self.by_class)?.module;
         instance_summary(builtin, name)
     }
 
@@ -360,12 +365,10 @@ impl InstanceLookup for CompiledInstanceLookup<'_> {
             return true;
         }
         if let Some(found) = self.modules.iter().find(|m| m.name == module) {
-            return found.interface.exports_value(name);
+            return found.interface.exports_runtime_value(name);
         }
-        builtin_modules_of(self.by_class)
-            .iter()
-            .find(|m| m.name == module)
-            .is_some_and(|b| b.exports.values.iter().any(|v| v.name == name))
+        builtin_module_of(module, self.by_class)
+            .is_some_and(|b| b.module.exports.values.iter().any(|v| v.name == name))
     }
 }
 
@@ -467,7 +470,7 @@ mod tests {
              quad : Float -> Float\nlet quad x = double (double x)\n\
              adder : Float -> Float -> Float\nlet adder = (+)\n\
              add_one : Float -> Float\nlet add_one = adder 1\n\
-             loop : Float -> Float\nlet rec loop x = loop x\n\
+             loop : Float -> Float\nlet loop x = loop x\n\
              via_loop : Float -> Float\nlet via_loop x = double (loop x)\n\
              ratio : Float -> Float\nlet ratio = (/ 2)\n\
              via_alias : Float -> Float\nlet via_alias x = add_one (adder 2 x)\n\

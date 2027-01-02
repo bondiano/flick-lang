@@ -1,0 +1,32 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: once
+---
+module Main exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Editor {
+  limits { queue = 2; microsteps = 3 }
+  initial Open
+  terminal Closed
+  event Close { force : Bool } | Refresh
+  internal Save | Notify
+  command Stop | Flush | Start | Saved | Notified
+
+  state Open {
+    initial Dirty
+    state Clean | Dirty {
+      entry emit Start
+        raise Save
+
+      exit emit Stop
+    }
+    on Dirty + Close { force } when force -> Closed
+    on Dirty + Refresh -> reenter Dirty emit Flush
+  }
+  on Open + Close { force = _ } -> stay raise Save raise Notify
+  on Open + Save -> stay emit Saved
+  on Open + Notify -> stay emit Notified
+  otherwise reject
+}

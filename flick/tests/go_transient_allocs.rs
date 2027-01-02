@@ -35,7 +35,7 @@ persistent_snapshot : HashMap.HashMap EqHash.Canonical Int Int -> (Option Int, O
 let persistent_snapshot m =
   let a = HashMap.insert 1 10 m
   let b = HashMap.insert 2 20 a
-  (HashMap.get 2 a, HashMap.get 2 b)
+  (HashMap.lookup 2 a, HashMap.lookup 2 b)
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -105,7 +105,7 @@ let inspect_map m =
   m
 
 tail_fill_map : Int -> HashMap.HashMap EqHash.Canonical Int Int -> HashMap.HashMap EqHash.Canonical Int Int
-let rec tail_fill_map n acc =
+let tail_fill_map n acc =
   if n <= 0 then
     acc
   else if n == 3 then
@@ -144,12 +144,12 @@ let main () =
   let a = HashMap.insert 1 1 m_fl
   let b = HashMap.insert 99 99 a
   let snap_m = HashMap.insert 7 70 HashMap.empty
-  let read_snap = fun () -> HashMap.get 8 snap_m
+  let read_snap = fun () -> HashMap.lookup 8 snap_m
   let rec_snap = { saved = snap_m }
   let seen_unknown = inspect_map snap_m
   let after_snap = HashMap.insert 8 80 snap_m
   let fiber_seen = scope owner {
-    let child = Fiber.spawn owner quiet (task { HashMap.get 8 snap_m })
+    let child = Fiber.spawn owner quiet (task { HashMap.lookup 8 snap_m })
     Fiber.join child
   }
   let orig_map = HashMap.insert 0 100 HashMap.empty
@@ -163,34 +163,34 @@ let main () =
   Platform.stdout_line
     (show
       ( HashMap.size m_fl
-      , HashMap.get 3 m_fl
-      , HashMap.get 2 m_fr
+      , HashMap.lookup 3 m_fl
+      , HashMap.lookup 2 m_fr
       , HashSet.member 10 s_rem
       , HashSet.member 20 s_rem
       , HashMap.size tm
-      , HashMap.get 3 tm
+      , HashMap.lookup 3 tm
       , HashMap.size mut_m
-      , HashMap.get 4 mut_m
+      , HashMap.lookup 4 mut_m
       ))
   Platform.stdout_line
     (show
-      ( HashMap.get "a" piped
-      , HashMap.get "b" piped
+      ( HashMap.lookup "a" piped
+      , HashMap.lookup "b" piped
       , HashSet.member "p" c3
       , HashSet.member "q" c3
-      , HashMap.get 99 a
-      , HashMap.get 99 b
+      , HashMap.lookup 99 a
+      , HashMap.lookup 99 b
       ))
   Platform.stdout_line
     (show
       ( read_snap ()
-      , HashMap.get 8 rec_snap.saved
-      , HashMap.get 8 seen_unknown
+      , HashMap.lookup 8 rec_snap.saved
+      , HashMap.lookup 8 seen_unknown
       , fiber_seen
-      , HashMap.get 8 after_snap
+      , HashMap.lookup 8 after_snap
       , map_outcome
       , HashMap.size orig_map
-      , HashMap.get 1 orig_map
+      , HashMap.lookup 1 orig_map
       ))
 "#;
 

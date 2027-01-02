@@ -9,6 +9,10 @@ mod backend;
 mod damaged;
 #[path = "builtins_cache/go.rs"]
 mod go;
+#[path = "builtins_cache/one_pass.rs"]
+mod one_pass;
+#[path = "builtins_cache/seed.rs"]
+mod seed;
 
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Output};
@@ -388,25 +392,22 @@ fn a_build_lowers_the_built_in_modules_once() {
         let stderr = String::from_utf8(out.stderr).expect("utf-8 stderr");
         (
             stderr.contains("built-in modules lowered"),
-            stderr.contains("built-in modules read from their cache"),
+            stderr.contains("built-in IR index header read"),
         )
     };
-    assert_eq!(build(), (true, false), "the first build lowers them");
+    // a build that lowers them can go on to read what it saved
+    assert!(build().0, "the first build lowers them");
     assert_eq!(build(), (false, true), "the second reads them");
     let kept: Vec<_> = fs::read_dir(cache.join("flick"))
         .expect("cache")
         .map(|e| e.expect("entry").path())
-        .filter(|path| path.to_string_lossy().ends_with(".ir.cbor"))
+        .filter(|path| path.to_string_lossy().ends_with(".ir.v2.cbor"))
         .collect();
     assert!(!kept.is_empty(), "the lowered modules are a file");
     for path in &kept {
         fs::write(path, b"no program").expect("write");
     }
-    assert_eq!(
-        build(),
-        (true, false),
-        "what does not read is lowered again"
-    );
+    assert!(build().0, "what does not read is lowered again");
     assert_eq!(build(), (false, true), "and replaced");
 }
 

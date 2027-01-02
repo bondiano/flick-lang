@@ -114,6 +114,7 @@ fn value_item(name: &str, type_params: Vec<String>, params: Vec<Param>, body: Ex
             dict_constraints: vec![],
             ty: None,
             inline: None,
+            optimize: None,
             body: lam,
         },
         span: at(),
@@ -161,8 +162,8 @@ fn run_opt(module: &mut Module, cost: &dyn InlineCost) -> ModuleInlineStats {
     let eval_config = EvalConfig::default();
     let ctx = OptimizeContext {
         exported: &|_| true,
-        generics: &|_, _| None,
-        definitions: &|_, _| None,
+        generics: &|_: &str, _: &str| None,
+        definitions: &|_: &str, _: &str| None,
         arity: &|_, _| None,
         lang: &known,
         builtin: &|_| false,
@@ -170,6 +171,7 @@ fn run_opt(module: &mut Module, cost: &dyn InlineCost) -> ModuleInlineStats {
         primitives: &NoPrimitives,
         inline_cost: cost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     optimize_with_cost(module, &ctx).inline
 }

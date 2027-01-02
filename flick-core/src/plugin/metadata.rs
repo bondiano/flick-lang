@@ -364,8 +364,8 @@ fn is_qualified_type(name: &str) -> bool {
 }
 
 /// Whether `watched` names what a plugin is told of: a value of a module
-/// (`Ui.Event.queue`, or `*.parse` for the name of any module), a service
-/// (`Atom.Read`), or a tag the compiler follows (`@maker`, `@cell`).
+/// (`Jobs.Pending.queue`, or `*.parse` for the name of any module), a service
+/// (`Store.Read`), or a tag the compiler follows (`@maker`, `@cell`).
 #[must_use]
 pub fn is_watched(watched: &str) -> bool {
     if let Some(tag) = watched.strip_prefix('@') {

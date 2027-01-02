@@ -9,6 +9,7 @@ import Codec
 import Checks
 import Redacted
 import Host
+import Json
 import Platform
 import App
 
@@ -90,6 +91,8 @@ let main () =
   Platform.stdout_line (outcome (Codec.encode_result scoped_session profile))
   Platform.stdout_line (exported (Codec.json_schema "Profile" scoped_session))
   Platform.stdout_line (exported (Codec.json_schema "Tree" trees))
+  Platform.stdout_line (exported (Codec.json_schema "Any" Json.json))
+  Platform.stdout_line (exported (Codec.json_schema "All" (Codec.list Json.json)))
   Platform.stdout_line (show (Email.parse (String.trim " not an email ")))
   Platform.stdout_line (Email.value email)
   let late = scope {

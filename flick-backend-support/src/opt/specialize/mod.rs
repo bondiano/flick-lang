@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(feature = "typed-ir")]
 use flick_ir::IrType;
 use flick_ir::{Constraint, Dict, InlineHint, Projection, Span, TypeRef};
+use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "typed-ir")]
 use operators::PRIMITIVE_TYPES;
@@ -33,7 +34,7 @@ use crate::ir::{Expr, ExprKind, Item, ItemKind, Lit, Module};
 
 /// A generic function or method offered across modules: its quantified type
 /// parameters, dictionary parameters, dictionary constraints, and body.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Generic {
     pub type_params: Vec<String>,
     pub dicts: Vec<String>,
@@ -42,8 +43,12 @@ pub struct Generic {
     /// The projection summary its module exports for it, in a version
     /// this crate reads.
     pub projection: Option<Projection>,
+    /// Which parameters a function without a hint takes apart, when a call that
+    /// names the case of one may take its code.
+    pub cases: Vec<bool>,
     /// Its `@inline` hint, which a copy of it keeps; none when unannotated.
     pub inline: Option<InlineHint>,
+    pub optimize: Option<flick_ir::OptimizeMode>,
 }
 
 /// A copy still to make, for `dicts`, named `copy`; one of another module
@@ -76,9 +81,10 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                 dicts,
                 dict_constraints,
                 inline,
+                optimize,
                 body,
                 ..
-            } if !dicts.is_empty() => Some((
+            } if item.allows_optimization() && !dicts.is_empty() => Some((
                 name.clone(),
                 Generic {
                     type_params: type_params.clone(),
@@ -86,7 +92,9 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                     dict_constraints: dict_constraints.clone(),
                     body: body.clone(),
                     projection: None,
+                    cases: Vec::new(),
                     inline: *inline,
+                    optimize: *optimize,
                 },
             )),
             _ => None,
@@ -111,7 +119,12 @@ pub(super) fn specialize_with_types(
         }
         found
             .entry((m.to_owned(), name.to_owned()))
-            .or_insert_with(|| generics(m, name).filter(|g| !g.dicts.is_empty()))
+            .or_insert_with(|| {
+                let head = generics.head(m, name)?;
+                let wanted =
+                    head.optimize != Some(flick_ir::OptimizeMode::None) && !head.dicts.is_empty();
+                if wanted { generics.body(m, name) } else { None }
+            })
             .clone()
     };
     let mut made: HashSet<String> = HashSet::new();
@@ -175,6 +188,7 @@ pub(super) fn specialize_with_types(
                 dict_constraints: Vec::new(),
                 ty,
                 inline: generic.inline,
+                optimize: generic.optimize,
                 body,
             },
             span,
@@ -221,53 +235,65 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
             dict_constraints: Vec::new(),
             body,
             projection: None,
+            cases: Vec::new(),
             inline: None,
+            optimize: None,
         });
     }
     // `<instance>#<method>`: a method of an instance, over its context
     let method = name.split_once('#');
-    let (type_params, dicts, dict_constraints, inline, body) =
-        module
-            .items
-            .iter()
-            .find_map(|item| match (&item.kind, method) {
-                (
-                    ItemKind::Value {
-                        name: n,
-                        type_params,
-                        dicts,
-                        dict_constraints,
-                        inline,
-                        body,
-                        ..
-                    },
-                    None,
-                ) if n == name => Some((
-                    type_params.as_slice(),
-                    dicts.as_slice(),
-                    dict_constraints.as_slice(),
-                    *inline,
+    let (type_params, dicts, dict_constraints, inline, optimize, body) = module
+        .items
+        .iter()
+        .find_map(|item| match (&item.kind, method) {
+            (
+                ItemKind::Value {
+                    name: n,
+                    type_params,
+                    dicts,
+                    dict_constraints,
+                    inline,
+                    optimize,
                     body,
-                )),
-                (ItemKind::Instance { info, methods }, Some((instance, method)))
-                    if info.name == instance =>
-                {
-                    let (_, body) = methods.iter().find(|(m, _)| m == method)?;
-                    Some((&[][..], info.context.as_slice(), &[][..], None, body))
-                }
-                _ => None,
-            })?;
+                    ..
+                },
+                None,
+            ) if n == name => Some((
+                type_params.as_slice(),
+                dicts.as_slice(),
+                dict_constraints.as_slice(),
+                *inline,
+                *optimize,
+                body,
+            )),
+            (ItemKind::Instance { info, methods }, Some((instance, method)))
+                if info.name == instance =>
+            {
+                let (_, body) = methods.iter().find(|(m, _)| m == method)?;
+                Some((&[][..], info.context.as_slice(), &[][..], None, None, body))
+            }
+            _ => None,
+        })?;
     let projection = (module.exports.values.iter())
         .find(|e| e.name == name)
         .and_then(|e| e.projection.clone())
         .filter(Projection::readable);
+    let plain = method.is_none() && dicts.is_empty() && inline.is_none() && optimize.is_none();
+    let cases = match &body.kind {
+        ExprKind::Lambda { params, body } if plain && projection.is_none() => {
+            super::cost::cases(&module.name, name, params, body)
+        }
+        _ => Vec::new(),
+    };
     names_only_linkable(module, body, exported).then(|| Generic {
+        cases,
         type_params: type_params.to_vec(),
         dicts: dicts.to_vec(),
         dict_constraints: dict_constraints.to_vec(),
         body: body.clone(),
         projection,
         inline,
+        optimize,
     })
 }
 

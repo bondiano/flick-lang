@@ -510,9 +510,9 @@ fn intrinsic(prepared: &Prepared, kind: Intrinsic) -> Result<(), &'static str> {
 
 #[cfg(feature = "vm-plugins")]
 fn uses_plugins(prepared: &Prepared) -> bool {
-    (prepared.functions.iter())
-        .flat_map(|function| &function.instructions)
-        .any(|instr| matches!(instr, Instr::Plugin { .. }))
+    prepared.functions.looks().any(|function| {
+        (function.instructions.iter()).any(|instr| matches!(instr, Instr::Plugin { .. }))
+    })
 }
 
 #[cfg(not(feature = "vm-plugins"))]

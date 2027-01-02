@@ -1,67 +1,123 @@
 //! Type declaration index and well-formedness / declaration checks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use super::Validator;
 use crate::storage::malformed_storage_type;
 use crate::{
-    BUFFER_POOL_MODULE, Constraint, ConstructorDecl, IrType, ItemKind, Lang, Module, ProgramView,
-    TypeDecl, TypeRef, cmp_utf16,
+    BUFFER_POOL_MODULE, Constraint, Constructor, ConstructorDecl, IrType, Item, ItemKind, Lang,
+    Module, ModuleRef, ProgramView, TypeDecl, TypeRef, cmp_utf16,
 };
 
 /// Declared type parameters and body type of a top-level value or foreign.
 type GlobalScheme<'p> = (&'p [String], Option<&'p TypeRef>);
 
-/// Declaration index across all modules of a `Program`.
+/// Declaration index across all modules of a `Program`. What a module
+/// declares is read when something names the module.
 pub(super) struct TypeIndex<'p> {
-    pub type_decls: BTreeMap<(&'p str, &'p str), &'p TypeDecl>,
-    pub ctor_decls: BTreeMap<(&'p str, &'p str, &'p str), (&'p TypeDecl, &'p ConstructorDecl)>,
-    pub globals: BTreeMap<(&'p str, &'p str), GlobalScheme<'p>>,
+    modules: BTreeMap<&'p str, (ModuleRef<'p>, OnceLock<Declared>)>,
     pub lang: BTreeMap<Lang, (&'p str, &'p str)>,
     /// Whether the built-in `BufferPool` module is in the program or, as
     /// an external module, beside it.
     pub buffer_pool: bool,
 }
 
-impl<'p> TypeIndex<'p> {
-    pub(super) fn build_view(program: &'p ProgramView<'p>) -> TypeIndex<'p> {
-        let mut type_decls = BTreeMap::new();
-        let mut ctor_decls = BTreeMap::new();
-        let mut globals = BTreeMap::new();
-        for view in &program.modules {
-            let module = view.module;
-            for decl in &module.types {
-                type_decls.insert((module.name.as_str(), decl.name.as_str()), decl);
-                for ctor in &decl.constructors {
-                    ctor_decls.insert(
-                        (module.name.as_str(), decl.name.as_str(), ctor.name.as_str()),
-                        (decl, ctor),
-                    );
-                }
-            }
-            for item in &module.items {
-                match &item.kind {
-                    ItemKind::Value {
-                        name,
-                        type_params,
-                        ty,
-                        ..
-                    } => {
-                        globals.insert(
-                            (module.name.as_str(), name.as_str()),
-                            (type_params.as_slice(), ty.as_ref()),
-                        );
-                    }
-                    ItemKind::Foreign(f) => {
-                        globals.insert(
-                            (module.name.as_str(), f.name.as_str()),
-                            (f.type_params.as_slice(), f.ty.as_ref()),
-                        );
-                    }
-                    _ => {}
-                }
-            }
+/// The places of what one module declares, by name; of two that share a name
+/// the later one counts.
+struct Declared {
+    types: Vec<usize>,
+    /// Of a type and a constructor in it.
+    constructors: Vec<(usize, usize)>,
+    /// Of the items that are values, foreign ones too.
+    globals: Vec<usize>,
+}
+
+impl Declared {
+    fn of(module: &Module) -> Self {
+        let mut types: Vec<usize> = (0..module.types.len()).collect();
+        types.sort_by_key(|&at| &module.types[at].name);
+        let mut constructors: Vec<_> = (module.types.iter().enumerate())
+            .flat_map(|(at, decl)| (0..decl.constructors.len()).map(move |ctor| (at, ctor)))
+            .collect();
+        constructors.sort_by_key(|&at| constructor_name(module, at));
+        let mut globals: Vec<usize> = (0..module.items.len())
+            .filter(|&at| global_name(&module.items[at]).is_some())
+            .collect();
+        globals.sort_by_key(|&at| global_name(&module.items[at]));
+        Self {
+            types,
+            constructors,
+            globals,
         }
+    }
+}
+
+fn constructor_name(module: &Module, (ty, ctor): (usize, usize)) -> (&str, &str) {
+    let decl = &module.types[ty];
+    (&decl.name, &decl.constructors[ctor].name)
+}
+
+fn global_name(item: &Item) -> Option<&str> {
+    match &item.kind {
+        ItemKind::Value { name, .. } => Some(name),
+        ItemKind::Foreign(f) => Some(&f.name),
+        _ => None,
+    }
+}
+
+/// The last of the `sorted` places whose name is `name`.
+fn last_of<T: Copy, N: Ord>(sorted: &[T], name: &N, name_of: impl Fn(T) -> N) -> Option<T> {
+    let after = sorted.partition_point(|&at| name_of(at) <= *name);
+    let at = *sorted.get(after.checked_sub(1)?)?;
+    (name_of(at) == *name).then_some(at)
+}
+
+impl<'p> TypeIndex<'p> {
+    fn declared(&self, module: &str) -> Option<(&'p Module, &Declared)> {
+        let (module, declared) = self.modules.get(module)?;
+        let module = module.read();
+        Some((module, declared.get_or_init(|| Declared::of(module))))
+    }
+
+    pub(super) fn type_decl(&self, module: &str, name: &str) -> Option<&'p TypeDecl> {
+        let (module, declared) = self.declared(module)?;
+        let at = last_of(&declared.types, &name, |at| module.types[at].name.as_str())?;
+        Some(&module.types[at])
+    }
+
+    /// The declaration of a constructor and of its type.
+    pub(super) fn constructor(
+        &self,
+        c: &Constructor,
+    ) -> Option<(&'p TypeDecl, &'p ConstructorDecl)> {
+        let (module, declared) = self.declared(&c.module)?;
+        let name = (c.ty.as_str(), c.name.as_str());
+        let (ty, ctor) = last_of(&declared.constructors, &name, |at| {
+            constructor_name(module, at)
+        })?;
+        let decl = &module.types[ty];
+        Some((decl, &decl.constructors[ctor]))
+    }
+
+    pub(super) fn global(&self, module: &str, name: &str) -> Option<GlobalScheme<'p>> {
+        let (module, declared) = self.declared(module)?;
+        let at = last_of(&declared.globals, &Some(name), |at| {
+            global_name(&module.items[at])
+        })?;
+        match &module.items[at].kind {
+            ItemKind::Value {
+                type_params, ty, ..
+            } => Some((type_params, ty.as_ref())),
+            ItemKind::Foreign(f) => Some((&f.type_params, f.ty.as_ref())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn build_view(program: &'p ProgramView<'p>) -> TypeIndex<'p> {
+        let modules = (program.modules.iter())
+            .map(|view| (view.module.name(), (view.module, OnceLock::new())))
+            .collect();
         let mut lang = BTreeMap::new();
         for item in &program.lang {
             if let Some(role) = Lang::from_name(&item.lang) {
@@ -69,11 +125,9 @@ impl<'p> TypeIndex<'p> {
             }
         }
         let buffer_pool = (program.modules.iter())
-            .any(|view| view.builtin && view.module.name == BUFFER_POOL_MODULE);
+            .any(|view| view.builtin && view.module.name() == BUFFER_POOL_MODULE);
         TypeIndex {
-            type_decls,
-            ctor_decls,
-            globals,
+            modules,
             lang,
             buffer_pool,
         }
@@ -307,7 +361,7 @@ impl Validator<'_> {
                     self.problems
                         .push(format!("`{module}` malformed storage type evidence `{ty}`"));
                 }
-                if let Some(decl) = self.types.type_decls.get(&(m.as_str(), name.as_str())) {
+                if let Some(decl) = self.types.type_decl(m, name) {
                     let bad = if allow_partial {
                         args.len() > decl.params.len()
                     } else {

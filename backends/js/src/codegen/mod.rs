@@ -8,19 +8,23 @@ pub mod runner;
 pub mod ts;
 
 pub use flick_backend_support::{EffectBridge, Known, exports, loops, names, order, tail};
+#[cfg(feature = "release-opt")]
+pub use js::{
+    Maker, SyncCandidate, collect_sync_calls, direct_methods, exported_worker, exported_worker_for,
+    layouts_of, makers, program_layouts, sync_candidate, sync_candidates,
+};
 #[cfg(feature = "component")]
 pub use js::{ModuleFormat, js_with_format};
-pub use js::{collect_adapter_stubs, js, relative};
-#[cfg(feature = "release-opt")]
-pub use js::{collect_sync_foreigns, direct_methods, exported_worker, exported_worker_for};
-#[cfg(feature = "component")]
-pub use lexical::js_parts_with_format;
+pub use js::{StubItem, adapter_stubs, collect_adapter_stubs, js, relative, stub_items};
 pub use lexical::{RuntimeLayout, js_parts, prefix_key};
+#[cfg(feature = "component")]
+pub use lexical::{js_parts_with_format, lexical_rows};
 pub use names::{ident, instance as instance_export, qualified_id, tag};
 #[cfg(feature = "release-opt")]
-pub use reach::{ReachedBuiltins, reachable_builtin_items};
+pub use reach::{ReachModule, ReachedBuiltins, reachable_builtin_items};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use crate::effects::runtime_specifier;
 #[cfg(feature = "source-maps")]
@@ -30,8 +34,49 @@ use flick_ir::{Module, TypeDecl};
 /// All type declarations across a program, indexed by `(module_name, type_name)`.
 pub type TypeDecls<'a> = HashMap<(&'a str, &'a str), &'a TypeDecl>;
 
-/// Runtime-owned `ForeignMode::Sync` bindings `(module, name) -> (dicts, arity)`.
-pub type SyncForeigns = HashMap<(String, String), (usize, usize)>;
+/// The dictionaries and arity of the functions, by module and name, whose full
+/// call at a Sync stage gives its value at once.
+pub type SyncCalls = HashMap<(String, String), (usize, usize)>;
+
+/// What the modules of the program have by module and name: a whole table, or
+/// one that is looked up entry by entry where it is.
+pub trait Table<V> {
+    fn entry(&self, module: &str, name: &str) -> Option<V>;
+}
+
+impl<V: Clone, S: BuildHasher> Table<V> for HashMap<(String, String), V, S> {
+    fn entry(&self, module: &str, name: &str) -> Option<V> {
+        self.get(&(module.to_owned(), name.to_owned())).cloned()
+    }
+}
+
+/// The type declarations of the program by module and name.
+pub trait Types {
+    fn decl(&self, module: &str, name: &str) -> Option<&TypeDecl>;
+}
+
+impl Types for TypeDecls<'_> {
+    fn decl(&self, module: &str, name: &str) -> Option<&TypeDecl> {
+        self.get(&(module, name)).copied()
+    }
+}
+
+/// The methods each module exports as a constant of its instance.
+pub trait DirectMethods {
+    /// Whether `instance` of `module` has `method` as one, or any.
+    fn has(&self, module: &str, instance: &str, method: Option<&str>) -> bool;
+}
+
+impl<S: BuildHasher> DirectMethods for HashSet<(String, String, String), S> {
+    fn has(&self, module: &str, instance: &str, method: Option<&str>) -> bool {
+        match method {
+            Some(method) => {
+                self.contains(&(module.to_owned(), instance.to_owned(), method.to_owned()))
+            }
+            None => (self.iter()).any(|(m, i, _)| m == module && i == instance),
+        }
+    }
+}
 
 /// Collects every type declaration across `modules` for closed-type codegen.
 pub fn collect_type_decls(modules: &[Module]) -> TypeDecls<'_> {
@@ -65,6 +110,9 @@ pub struct Worker {
     /// For a pure unbridged foreign with multi-arg pure callbacks (#1070),
     /// the callback arities per argument (`name$u<arity>` = `$f_name`).
     pub raw_callbacks: Option<Vec<Option<usize>>>,
+    /// The type parameter of the elements of the arrays it makes: the worker
+    /// takes the typed array for them last (see `js::layout`).
+    pub layout: Option<usize>,
 }
 
 impl Worker {
@@ -88,7 +136,7 @@ pub struct Options<'a> {
     pub packages: &'a BTreeMap<String, String>,
     /// The import specifier the build gives a foreign module named in a
     /// module, by the two: one named relative to its module, shipped beside
-    /// it, or the renderer `[build] ui` stands for. Another is a package's,
+    /// it. Another is a package's,
     /// which the runtime decides (see [`Options::foreign`]).
     pub resolved: &'a [Resolved],
     /// Emit TypeScript (`--emit ts`) instead of JavaScript: with the types
@@ -100,12 +148,12 @@ pub struct Options<'a> {
     pub release: bool,
     /// In release, the worker shape that a module, this one included, exports
     /// for its value `name` (see [`exported_worker`]); a full application calls it.
-    pub workers: &'a HashMap<(String, String), Worker>,
+    pub workers: &'a dyn Table<Worker>,
     /// In release, the methods each module exports as a constant of its
     /// instance (see [`direct_methods`]): by module, instance and method.
-    pub direct: &'a HashSet<(String, String, String)>,
+    pub direct: &'a dyn DirectMethods,
     /// In release, which top-level values keep their label; debug labels
-    /// every atom, view and action.
+    /// every value whose type has a label annotation.
     pub labels: Labels,
     /// Compile for Flick's own runtime instead of Effect (see `js::kernel`).
     pub rt: bool,
@@ -117,25 +165,23 @@ pub struct Options<'a> {
     /// the program when `rt` runs without `@flick-lang/effect-ts`.
     pub adapter_stubs: Option<&'a HashMap<(String, String), String>>,
     /// Program-wide type declarations for closed-type equality in release (#1068).
-    pub types: Option<&'a TypeDecls<'a>>,
+    pub types: Option<&'a dyn Types>,
     /// Runtime-owned `ForeignMode::Sync` bindings `(module, name) -> (dicts, arity)`
     /// that return plain values directly on `rt` without yielding.
-    pub sync_foreigns: Option<&'a SyncForeigns>,
+    pub sync_calls: Option<&'a dyn Table<(usize, usize)>>,
 }
 
 #[cfg(feature = "release-opt")]
-impl<'a> Options<'a> {
+impl Options<'_> {
     /// In release, the worker shape `module` exports for `name`.
-    pub(crate) fn worker(&self, module: &str, name: &str) -> Option<&'a Worker> {
-        let key = (module.to_owned(), name.to_owned());
-        self.workers.get(&key)
+    pub(crate) fn worker(&self, module: &str, name: &str) -> Option<Worker> {
+        self.workers.entry(module, name)
     }
 
     /// In release, whether `module` exports `method` of `instance` as a
     /// constant.
     pub(crate) fn is_direct(&self, module: &str, instance: &str, method: &str) -> bool {
-        let key = (module.to_owned(), instance.to_owned(), method.to_owned());
-        self.direct.contains(&key)
+        self.direct.has(module, instance, Some(method))
     }
 }
 
@@ -182,9 +228,7 @@ impl Options<'_> {
     /// In release, whether `module` exports any direct method for `instance`
     /// (meaning constructing the instance dictionary runs no program code).
     pub(crate) fn has_direct_instance(&self, module: &str, instance: &str) -> bool {
-        self.direct
-            .iter()
-            .any(|(m, i, _)| m == module && i == instance)
+        self.direct.has(module, instance, None)
     }
 }
 
@@ -205,11 +249,10 @@ pub fn module_path(builtins: &[&str], typescript: bool, module: &str) -> String 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Labels {
-    /// Atoms, views and actions.
+    /// Every declared label.
     #[default]
     All,
-    /// Those of kind `component`, views and actions; an atom's label
-    /// costs a stack trace when it is made.
+    /// Only labels declared as `@label component`.
     Components,
     None,
 }

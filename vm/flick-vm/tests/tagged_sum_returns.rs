@@ -129,13 +129,13 @@ mk_either : Int -> Either String Int
 let mk_either i = if i % 2 == 0 then Left ("L" ++ show i) else Right (i * 5)
 
 rec_find_opt : Int -> Int -> Option Int
-let rec rec_find_opt cur limit =
+let rec_find_opt cur limit =
   if cur >= limit then None
   else if cur % 7 == 5 then Some cur
   else rec_find_opt (cur + 1) limit
 
 rec_find_res : Int -> Int -> Result Int String
-let rec rec_find_res cur limit =
+let rec_find_res cur limit =
   if cur >= limit then Err limit
   else if cur % 5 == 3 then Ok ("hit" ++ show cur)
   else rec_find_res (cur + 1) limit
@@ -233,7 +233,7 @@ let mixed_escaping_and_indirect n =
   String.join "," [show esc_len, show direct_len, show ind_len]
 
 mk_pair : (Int, Int) -> Int -> (Int, Int)
-let rec mk_pair p n =
+let mk_pair p n =
   let (x, y) = p
   if n == 0 then (x, y) else mk_pair (x + 1, y + 2) (n - 1)
 

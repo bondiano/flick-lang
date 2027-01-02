@@ -91,7 +91,7 @@ same_shape : Shape -> Shape -> Bool
 let same_shape a b = a == b
 
 loop_status : Int -> Status -> Int
-let rec loop_status n acc =
+let loop_status n acc =
   if n <= 0 then
     match acc with
     | Pending -> 0
@@ -341,6 +341,8 @@ let id_poly x = x
 make_shape : Float -> Shape
 let make_shape r = if r > 0.0 then Circle r else Dot
 
+// a call of it would leave no shape
+@inline never
 area : Shape -> Float
 let area s =
   match s with
@@ -382,7 +384,7 @@ let main () =
             "main" | "make_shape" | "area" | "make_res" | "read_res"
         )
     };
-    opt::optimize(&mut ir, &exported, &|_, _| None, &|_, _| None);
+    opt::optimize(&mut ir, &exported, &|_: &str, _: &str| None, &|_, _| None);
     let builtins: Vec<&Module> = builtin_modules().iter().collect();
     let rel_out = go(&Input {
         own: &[&ir],

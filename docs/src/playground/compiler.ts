@@ -1,9 +1,10 @@
 // Compiler/worker interoperability only. Widget state and presentation live in Flick.
-import type { BackendPortRequest, Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, HostControlMessage, Hover, InlayHint, Operation, Reply, Request, Result } from "./compiler.worker.ts";
+import type { BackendPortRequest, Built, CompiledExercise, Completion, DefinitionTarget, Diagnostic, Generated, HostControlMessage, Hover, InlayHint, Operation, Reply, Request, Result, VmBuilt } from "./compiler.worker.ts";
 import type { BackendWorkerRequest } from "./backend.worker.ts";
 import type { Action, Signature, Tokens } from "./ide-worker.ts";
-import { packages } from "./loader.ts";
+import { needsPreview } from "./loader.ts";
 import type { BrowserTestOptions, Message, Program } from "./runtime.ts";
+import type { VmRunnerReply, VmRunnerRequest } from "./vm-runner.worker.ts";
 import { notify } from "./dom.ts";
 
 export type CompilerChannel = "main" | "release";
@@ -43,14 +44,32 @@ const createSlot = (): ChannelSlot => ({
   pending: new Map<number, Pending>(),
 });
 
-const channels: Record<CompilerChannel, ChannelSlot> = {
+/** The reader of machines is a worker beside the compilers, with a queue of its own. */
+type Slot = CompilerChannel | "machines";
+
+const channels: Record<Slot, ChannelSlot> = {
   main: createSlot(),
   release: createSlot(),
+  machines: createSlot(),
 };
 
 let activeChannel: CompilerChannel = "main";
 // the official packages the module sees, which every request names
 let selectedPackages: ReadonlyArray<string> = ["std"];
+
+/** A file of a project, by its path from the project's root. */
+export interface ProjectFile {
+  readonly path: string;
+  readonly text: string;
+}
+// a project's files with the one in the editor; none for a single module
+let project: { readonly files: ReadonlyArray<ProjectFile>; readonly active: string } = { files: [], active: "" };
+
+/** The modules a request about `path` sees beside it; every module for a path the project has not. */
+const beside = (path: string): Record<string, string> =>
+  Object.fromEntries(project.files
+    .filter((file) => file.path !== path && file.path.startsWith("src/") && file.path.endsWith(".fl"))
+    .map((file) => [file.path.slice("src/".length), file.text]));
 
 const normalizeChannel = (channel: string): CompilerChannel => (channel === "release" ? "release" : "main");
 
@@ -173,15 +192,16 @@ const dispatch = (slot: ChannelSlot, worker: Worker): void => {
   }
 };
 
-const spawnWorker = (channel: CompilerChannel): Worker =>
-  channel === "release"
-    ? new Worker(new URL("./release-compiler.worker.ts", import.meta.url), { type: "module" })
-    : new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" });
+const SPAWN: Readonly<Record<Slot, () => Worker>> = {
+  main: () => new Worker(new URL("./compiler.worker.ts", import.meta.url), { type: "module" }),
+  release: () => new Worker(new URL("./release-compiler.worker.ts", import.meta.url), { type: "module" }),
+  machines: () => new Worker(new URL("./machines.worker.ts", import.meta.url), { type: "module" }),
+};
 
-const instance = (channel: CompilerChannel): Worker => {
+const instance = (channel: Slot): Worker => {
   const slot = channels[channel];
   if (slot.worker !== undefined) return slot.worker;
-  const worker = spawnWorker(channel);
+  const worker = SPAWN[channel]();
   slot.worker = worker;
   worker.onmessage = (event: MessageEvent<Reply | BackendPortRequest>) => {
     if (slot.worker !== worker) return;
@@ -197,12 +217,12 @@ const instance = (channel: CompilerChannel): Worker => {
       dispatch(slot, worker);
     }
   };
-  worker.onerror = (event) => fail(slot, worker, new Error(event.error instanceof Error ? detail(event.error) : event.message));
+  worker.onerror = (event) => fail(slot, worker, new Error(event.error instanceof Error ? detail(event.error) : event.message || "Its worker could not be loaded"));
   worker.onmessageerror = () => fail(slot, worker, new Error("The compiler returned an unreadable message"));
   return worker;
 };
 
-const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: AbortSignal): Promise<T> => {
+const requestOn = <T>(channel: Slot, operation: Operation, signal?: AbortSignal, path = project.active): Promise<T> => {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
   const slot = channels[channel];
   let worker: Worker;
@@ -239,7 +259,7 @@ const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: A
     reject(signal?.reason ?? new DOMException("The operation was aborted", "AbortError"));
   };
   slot.pending.set(id, {
-    message: { ...operation, id, packages: selectedPackages },
+    message: { ...operation, id, packages: selectedPackages, ...(project.files.length > 0 ? { modules: beside(path) } : {}) },
     resolve: (result) => { cleanup(); resolve(result as T); },
     reject: (error) => { cleanup(); reject(error); },
   });
@@ -248,8 +268,8 @@ const requestOn = <T>(channel: CompilerChannel, operation: Operation, signal?: A
   return promise;
 };
 
-const request = <T>(operation: Operation, signal?: AbortSignal): Promise<T> =>
-  requestOn<T>(activeChannel, operation, signal);
+const request = <T>(operation: Operation, signal?: AbortSignal, path?: string): Promise<T> =>
+  requestOn<T>(activeChannel, operation, signal, path);
 
 /** Selects which compiler worker (`main` or `release`) subsequent calls use. */
 export const setCompilerChannel = (channel: string): void => {
@@ -288,13 +308,36 @@ export const selectPackages = (selected: ReadonlyArray<string>): void => {
   selectedPackages = [...selected];
 };
 
+/** The official packages that the editor's module sees, and whether it has no other modules beside it. */
+export const surroundings = (): { readonly packages: ReadonlyArray<string>; readonly alone: boolean } =>
+  ({ packages: selectedPackages, alone: project.files.length === 0 });
+
+/** Whether the editor has a file of the project that is no module. */
+const isData = (): boolean => project.active !== "" && !project.active.endsWith(".fl");
+
+/** Selects a project's files and the one in the editor, whose text later requests carry themselves. */
+export const selectProject = (files: ReadonlyArray<ProjectFile>, active: string): void => {
+  project = { files, active };
+};
+
+/** The diagnostics of each module of the selected project, with its path. */
+export const checkProject = async (signal: AbortSignal): Promise<ReadonlyArray<{ readonly path: string; readonly diagnostics: ReadonlyArray<Diagnostic> }>> => {
+  const modules = project.files.filter((file) => file.path.startsWith("src/") && file.path.endsWith(".fl"));
+  const checked = [];
+  // one after another: the worker has one session, which each of them changes
+  for (const { path, text } of modules) {
+    checked.push({ path, diagnostics: await request<Array<Diagnostic>>({ action: "check", source: text }, signal, path) });
+  }
+  return checked;
+};
+
 /** The diagnostics of `source`: an analysis, which is quick, and no emit. */
-export const check = (source: string, signal: AbortSignal): Promise<Array<Diagnostic>> =>
-  request<Array<Diagnostic>>({ action: "check", source }, signal);
+export const check = async (source: string, signal: AbortSignal): Promise<Array<Diagnostic>> =>
+  isData() ? [] : request<Array<Diagnostic>>({ action: "check", source }, signal);
 
 /** What the compiler writes for `source` in `profile`: its JavaScript, `.d.ts` and diagnostics. */
-export const compile = (source: string, profile: string, signal: AbortSignal): Promise<Generated> =>
-  request<Generated>({ action: "compile", source, profile }, signal);
+export const compile = async (source: string, profile: string, signal: AbortSignal): Promise<Generated> =>
+  isData() ? { code: "", dts: "", diagnostics: [] } : request<Generated>({ action: "compile", source, profile }, signal);
 
 /** Declaration graph is requested only for explicit exercise checks. */
 export const compileExercise = (source: string, signal: AbortSignal): Promise<CompiledExercise> =>
@@ -342,6 +385,14 @@ export const codeActions = (source: string, from: number, to: number, signal?: A
 /** `source` formatted, or the same text when it does not parse. */
 export const formatSource = async (source: string): Promise<string> =>
   (await request<{ readonly text?: string }>({ action: "format", source })).text ?? source;
+
+/** The state machines of `source` and of what it imports, as the JSON that `flick inspect` writes. */
+export const machines = (source: string, signal: AbortSignal): Promise<string> =>
+  requestOn<string>("machines", { action: "machines", source }, signal);
+
+/** What one of these machines makes of the choices in `run`. */
+export const simulate = (source: string, run: string, signal: AbortSignal): Promise<string> =>
+  requestOn<string>("machines", { action: "simulate", source, run }, signal);
 
 const EXPLAIN_SPELLING: Readonly<Record<string, string>> = {
   "E-AWAITABLE-MISSING": "E021",
@@ -417,23 +468,202 @@ const openFrame = async (generation: number): Promise<HTMLIFrameElement> => {
   return frame;
 };
 
-/** A single compiled result and the preview generation that requested it. */
-export interface PreparedRun {
+/** A single compiled JS result and the preview generation that requested it. */
+export interface PreparedJsRun {
+  readonly engine?: "js";
   readonly built: Built;
   readonly generation: number;
   readonly tests?: BrowserTestOptions;
 }
 
-/** Preparation stays cancelable without spending the program's execution budget. */
-export const prepareRun = async (source: string, profile: string, signal: AbortSignal): Promise<PreparedRun> => {
-  closePreview();
-  const generation = previewGeneration;
-  const built = await request<Built>({ action: "build", source, profile }, signal);
-  return { built, generation };
+/** A single lowered Flick VM CBOR program and the preview generation that requested it. */
+export interface PreparedVmRun {
+  readonly engine: "vm";
+  readonly built: VmBuilt;
+  readonly generation: number;
+  readonly filter?: string;
+}
+
+export type PreparedRun = PreparedJsRun | PreparedVmRun;
+
+/** The file a project runs. */
+const MAIN = "src/Main.fl";
+
+let vmRunnerWorker: Worker | undefined;
+let vmRunSeq = 0;
+let activeVmRun:
+  | {
+      readonly revision: number;
+      readonly onReply: (reply: VmRunnerReply) => void;
+      readonly onError: (message: string) => void;
+    }
+  | undefined;
+
+const resetVmRunner = (message?: string): void => {
+  const worker = vmRunnerWorker;
+  vmRunnerWorker = undefined;
+  worker?.terminate();
+  const active = activeVmRun;
+  activeVmRun = undefined;
+  if (message !== undefined) active?.onError(message);
 };
 
-/** Execute one prepared result in the existing isolated, terminable runner. */
+const ensureVmRunner = (): Worker => {
+  if (vmRunnerWorker !== undefined) return vmRunnerWorker;
+  const worker = new Worker(new URL("./vm-runner.worker.ts", import.meta.url), { type: "module" });
+  vmRunnerWorker = worker;
+  worker.onmessage = (event: MessageEvent<VmRunnerReply>) => {
+    if (vmRunnerWorker !== worker) return;
+    const reply = event.data;
+    if (activeVmRun === undefined || reply.revision !== activeVmRun.revision) return;
+    activeVmRun.onReply(reply);
+  };
+  worker.onerror = (event) => {
+    if (vmRunnerWorker !== worker) return;
+    resetVmRunner(event.error instanceof Error ? detail(event.error) : (event.message || "VM worker crashed"));
+  };
+  worker.onmessageerror = () => {
+    if (vmRunnerWorker !== worker) return;
+    resetVmRunner("The VM worker returned an unreadable message");
+  };
+  return worker;
+};
+
+/** Preparation stays cancelable without spending the program's execution budget. */
+export const prepareRun = async (source: string, profile: string, signal: AbortSignal): Promise<PreparedJsRun> => {
+  closePreview();
+  const generation = previewGeneration;
+  const main = project.files.find((file) => file.path === MAIN);
+  if (main === undefined || project.active === MAIN) return { built: await request<Built>({ action: "build", source, profile }, signal), generation };
+  // the editor has another file of the project: what is wrong in the main one names it
+  const built = await request<Built>({ action: "build", source: main.text, profile }, signal, MAIN);
+  const diagnostics = built.diagnostics.map((one) => ({ ...one, at: one.start < 0 ? one.at : `${MAIN}:${one.at}`, start: -1, end: -1, fixes: [], related: [] }));
+  return { built: { ...built, diagnostics }, generation };
+};
+
+/** Lower the current module to Flick VM CBOR without downloading LLVM or invoking the JS backend. */
+export const prepareVmRun = async (source: string, profile: string, signal: AbortSignal): Promise<PreparedVmRun> => {
+  closePreview();
+  const generation = previewGeneration;
+  const main = project.files.find((file) => file.path === MAIN);
+  if (main === undefined || project.active === MAIN) {
+    return {
+      engine: "vm",
+      built: await request<VmBuilt>({ action: "build_vm", source, profile, mode: "main" }, signal),
+      generation,
+    };
+  }
+  const built = await request<VmBuilt>({ action: "build_vm", source: main.text, profile, mode: "main" }, signal, MAIN);
+  const diagnostics = built.diagnostics.map((one) => ({ ...one, at: one.start < 0 ? one.at : `${MAIN}:${one.at}`, start: -1, end: -1, fixes: [], related: [] }));
+  return { engine: "vm", built: { ...built, diagnostics }, generation };
+};
+
+/** Lower the current module's test suites for Flick VM execution with optional substring filter. */
+export const prepareVmTests = async (
+  source: string,
+  profile: string,
+  filter: string,
+  signal: AbortSignal,
+): Promise<PreparedVmRun> => {
+  closePreview();
+  const generation = previewGeneration;
+  const built = await request<VmBuilt>({ action: "build_vm", source, profile, mode: "tests" }, signal);
+  return { engine: "vm", built, generation, filter };
+};
+
+const runPreparedVm = (prepared: PreparedVmRun, signal: AbortSignal): Promise<Execution> => {
+  const { built: result, generation } = prepared;
+  const problems = result.diagnostics;
+  if (signal.aborted || generation !== previewGeneration) {
+    return Promise.resolve({ lines: [], status: "stopped", detail: "", diagnostics: problems });
+  }
+  if (!result.ok) {
+    if (result.unsupportedReason !== null) {
+      return Promise.resolve({ lines: [], status: "unsupported", detail: result.unsupportedReason, diagnostics: problems });
+    }
+    if (problems.some((one) => one.severity === "error")) {
+      return Promise.resolve({ lines: [], status: "invalid", detail: "", diagnostics: problems });
+    }
+    if (result.entry === null) {
+      return Promise.resolve({
+        lines: [],
+        status: result.mode === "tests" ? "no-tests" : "no-main",
+        detail: "",
+        diagnostics: problems,
+      });
+    }
+    return Promise.resolve({ lines: [], status: "failure", detail: "VM build failed", diagnostics: problems });
+  }
+  if (result.blob === undefined || result.module === null || result.entry === null) {
+    return Promise.resolve({ lines: [], status: "failure", detail: "VM build produced no program blob", diagnostics: problems });
+  }
+
+  const lines: Array<Line> = [];
+  const { promise, resolve } = Promise.withResolvers<Execution>();
+  const revision = ++vmRunSeq;
+  let settled = false;
+  let stopTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const finish = (status: string, message: string): void => {
+    if (settled) return;
+    settled = true;
+    if (stopTimer !== undefined) clearTimeout(stopTimer);
+    signal.removeEventListener("abort", abort);
+    if (activeVmRun?.revision === revision) activeVmRun = undefined;
+    resolve({ lines, status, detail: message, diagnostics: problems });
+  };
+
+  const abort = (): void => {
+    stopTimer = setTimeout(() => {
+      resetVmRunner();
+      finish("stopped", "cleanup did not finish within 1000 ms");
+    }, 1000);
+    try {
+      vmRunnerWorker?.postMessage({ action: "cancel", revision } satisfies VmRunnerRequest);
+    } catch {
+      resetVmRunner();
+      finish("stopped", "");
+    }
+  };
+
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const worker = ensureVmRunner();
+    activeVmRun = {
+      revision,
+      onReply(reply) {
+        if (reply.stream === "stdout" || reply.stream === "stderr") {
+          lines.push({ stream: reply.stream, text: reply.text });
+        } else {
+          finish(reply.status, reply.detail);
+        }
+      },
+      onError(message) {
+        finish("failure", message);
+      },
+    };
+    const msg: VmRunnerRequest = {
+      action: "run",
+      revision,
+      blob: result.blob,
+      module: result.module,
+      entry: result.entry,
+      rootModule: result.rootModule,
+      rootName: result.rootName,
+      mode: result.mode,
+      ...(prepared.filter ? { filter: prepared.filter } : {}),
+    };
+    worker.postMessage(msg, [result.blob]);
+  } catch (error) {
+    resetVmRunner();
+    finish("failure", detail(error));
+  }
+  return promise;
+};
+
+/** Execute one prepared result in the existing isolated, terminable runner or lazy VM worker. */
 export const runPrepared = async (prepared: PreparedRun, signal: AbortSignal): Promise<Execution> => {
+  if (prepared.engine === "vm") return runPreparedVm(prepared, signal);
   const { built: result, generation } = prepared;
   const problems = result.diagnostics;
   if (signal.aborted || generation !== previewGeneration) return { lines: [], status: "stopped", detail: "", diagnostics: problems };
@@ -441,8 +671,7 @@ export const runPrepared = async (prepared: PreparedRun, signal: AbortSignal): P
   const entry = prepared.tests !== undefined ? result.tests?.entry : result.entry;
   if (entry == null) return { lines: [], status: prepared.tests !== undefined ? "no-tests" : "no-main", detail: "", diagnostics: problems };
   const program: Program = { files: result.files, entry, ...(prepared.tests !== undefined ? { tests: { module: result.tests!.module, options: prepared.tests } } : {}) };
-  const ui = prepared.tests === undefined && packages(program.files, program.entry).some((spec) =>
-    spec.startsWith("@flick-lang/runtime/rt/ui") || spec.startsWith("@flick-lang/effect-ts/ui"));
+  const ui = prepared.tests === undefined && needsPreview(program.files, program.entry);
   const lines: Array<Line> = [];
   const { promise, resolve } = Promise.withResolvers<Execution>();
   let settled = false;
@@ -529,12 +758,16 @@ export const runTestsBuilt = (built: Built, options: BrowserTestOptions, signal:
 };
 
 /** Configure a prepared emit without a second compilation. */
-export const prepareTests = async (source: string, profile: string, filter: string, list: boolean, signal: AbortSignal): Promise<PreparedRun> =>
+export const prepareTests = async (source: string, profile: string, filter: string, list: boolean, signal: AbortSignal): Promise<PreparedJsRun> =>
   ({ ...await prepareRun(source, profile, signal), tests: { filter, list, timeout: 1000 } });
 
 /** Shared exercise consumers can supply source containing their hidden suites. */
 export const runTestSuites = async (source: string, options: BrowserTestOptions, signal: AbortSignal): Promise<Execution> =>
   runTestsBuilt(await request<Built>({ action: "build", source, profile: "debug" }, signal), options, signal);
+
+/** Builds and runs a test module that the selected project does not have, against all its modules. */
+export const runProjectTests = async (suite: string, options: BrowserTestOptions, signal: AbortSignal): Promise<Execution> =>
+  runTestsBuilt(await request<Built>({ action: "build", source: suite, profile: "debug" }, signal, ""), options, signal);
 
 /** Build and run under one caller's signal. */
 export const run = async (source: string, profile: string, signal: AbortSignal): Promise<Execution> => {

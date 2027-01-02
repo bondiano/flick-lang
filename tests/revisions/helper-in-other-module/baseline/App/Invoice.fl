@@ -1,0 +1,11 @@
+module App.Invoice exposing (total)
+
+import App.Rates as Rates
+
+total : Int -> Int
+let total net
+where
+  require (0 <= net && net <= 1000)
+  ensure (fun gross -> net <= gross)
+=
+  net + Rates.fee net

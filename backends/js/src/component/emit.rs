@@ -3,18 +3,19 @@
 use super::{
     data::{BuildKind, Data},
     failure, launch, library, optimize, selected,
+    spans::{self, Work},
 };
 use crate::codegen::{self, Known, Options, ReachedBuiltins, RuntimeLayout};
 use flick_backend::{
-    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, ModuleRole, Profile,
-    StepOutput, ToolchainStep,
+    Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, InputRef, JavascriptSource,
+    ModuleRole, Profile, StepOutput, ToolchainStep,
 };
 use flick_backend_support::{opt::eval::ReviewedPrimitives, reach, sourcemap};
 use flick_ir::Module;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The program's lang items, which count only in its built-in modules.
-fn known<'a>(request: &BuildRequest, data: &'a Data) -> Known<'a> {
+pub(super) fn known<'a>(request: &BuildRequest, data: &'a Data) -> Known<'a> {
     let sourced: Vec<_> = (request.modules.iter())
         .filter(|m| m.role != ModuleRole::Builtin)
         .map(|m| m.name.as_str())
@@ -43,8 +44,8 @@ pub(super) fn generate(
     let adapter_stubs =
         codegen::collect_adapter_stubs(&data.program.modules, &data.foreign, data.rt, data.bridge);
     let types = codegen::collect_type_decls(&data.program.modules);
-    let sync_foreigns =
-        codegen::collect_sync_foreigns(&data.program.modules, &data.foreign, data.rt, data.bridge);
+    let sync_calls =
+        codegen::collect_sync_calls(&data.program.modules, &data.foreign, data.rt, data.bridge);
     let options = Options {
         builtins: &builtin_names,
         paths: Some(&data.paths),
@@ -60,7 +61,7 @@ pub(super) fn generate(
         lang: &lang,
         adapter_stubs: Some(&adapter_stubs),
         types: Some(&types),
-        sync_foreigns: Some(&sync_foreigns),
+        sync_calls: Some(&sync_calls),
     };
     let own = |name: &str| {
         request
@@ -103,25 +104,17 @@ pub(super) fn generate(
             artifacts,
         );
     }
-    let reached = (!data.declarations)
-        .then(|| reachable_builtin_items(request, data, &lang, &own, &optimized_own));
-    if data.declarations {
-        pending = builtins.iter().map(|m| (*m).to_owned()).collect();
-    }
-    let builtin_primitives = (!data.declarations)
-        .then_some(primitives.as_ref())
-        .flatten();
-    emit_builtins(
+    artifacts.extend(emit_library(
         request,
         data,
         &builtins,
         &options,
         &lang,
-        builtin_primitives,
-        reached.as_ref(),
-        &mut pending,
-        &mut artifacts,
-    )?;
+        primitives.as_ref(),
+        &own,
+        &optimized_own,
+        &pending,
+    )?);
     finish_app_build(request, data, &options, artifacts)
 }
 
@@ -163,7 +156,9 @@ fn emit_own_modules(
         let optimized =
             primitives.map(|prims| optimize::module(request, data, module, lang, prims, None));
         let emitted = optimized.as_ref().unwrap_or(module);
-        for (physical, output) in codegen::js_parts(emitted, options, layout) {
+        for (physical, output) in spans::timed(data.spans, Work::Print, || {
+            codegen::js_parts(emitted, options, layout)
+        }) {
             pending.extend(output.imports.iter().cloned());
             let facts = data.facts[&module.name]
                 .files
@@ -192,8 +187,8 @@ fn inspect_result(
         && let Some(root) = request.module_root.as_deref()
         && builtins.contains(&root)
     {
-        let mut single = vec![root.to_owned()];
-        emit_builtins(
+        let single = vec![root.to_owned()];
+        (artifacts, _) = emit_builtins(
             request,
             data,
             builtins,
@@ -201,8 +196,8 @@ fn inspect_result(
             lang,
             primitives,
             None,
-            &mut single,
-            &mut artifacts,
+            single,
+            &mut HashMap::new(),
         )?;
         let expected = options.path(root);
         artifacts.retain(|a| a.path == expected);
@@ -224,6 +219,7 @@ fn reachable_builtin_items(
     lang: &Known<'_>,
     own: &dyn Fn(&str) -> bool,
     optimized_own: &HashMap<usize, Module>,
+    seeds: &[reach::Key],
 ) -> ReachedBuiltins {
     let modules: Vec<&Module> = data
         .program
@@ -240,14 +236,67 @@ fn reachable_builtin_items(
         .collect();
     let is_root =
         |name: &str| (own(name) && selected(request, name)) || runner_modules.contains(name);
-    let extra_seeds: Vec<reach::Key> = request
-        .exports
-        .iter()
-        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
-        .collect();
-    codegen::reachable_builtin_items(&modules, &is_root, &extra_seeds, lang)
+    codegen::reachable_builtin_items(&modules, &is_root, seeds, lang)
 }
 
+/// The library modules the program uses, or all of them with declarations.
+#[allow(clippy::too_many_arguments)]
+fn emit_library(
+    request: &BuildRequest,
+    data: &Data,
+    builtins: &[&str],
+    options: &Options<'_>,
+    lang: &Known<'_>,
+    primitives: Option<&ReviewedPrimitives>,
+    own: &dyn Fn(&str) -> bool,
+    optimized_own: &HashMap<usize, Module>,
+    pending: &[String],
+) -> Result<Vec<Artifact>, Vec<Diagnostic>> {
+    if data.declarations {
+        let all = builtins.iter().map(|m| (*m).to_owned()).collect();
+        let none = &mut HashMap::new();
+        let emitted = emit_builtins(
+            request, data, builtins, options, lang, None, None, all, none,
+        );
+        return Ok(emitted?.0);
+    }
+    let mut seeds: Vec<reach::Key> = (request.exports.iter())
+        .map(|e| (e.symbol.module.clone(), e.symbol.name.clone()))
+        .collect();
+    let mut done = HashMap::new();
+    // The optimizer can make a library module call a function that was left out:
+    // the modules that have more to keep then are emitted again.
+    loop {
+        let reached = reachable_builtin_items(request, data, lang, own, optimized_own, &seeds);
+        let (artifacts, missing) = emit_builtins(
+            request,
+            data,
+            builtins,
+            options,
+            lang,
+            primitives,
+            Some(&reached),
+            pending.to_vec(),
+            &mut done,
+        )?;
+        if missing.is_empty() {
+            return Ok(artifacts);
+        }
+        seeds.extend(missing);
+    }
+}
+
+/// A library module as it was emitted, with what it kept: its items and the
+/// names other modules use.
+struct Emitted {
+    kept: (Vec<usize>, BTreeSet<String>),
+    imports: Vec<String>,
+    artifact: Artifact,
+}
+
+/// The library modules `pending` leads to, and the functions the optimizer calls
+/// in them that `reached` does not have. A module that keeps what it did in
+/// `done` is taken from there.
 #[allow(clippy::too_many_arguments)]
 fn emit_builtins(
     request: &BuildRequest,
@@ -257,9 +306,11 @@ fn emit_builtins(
     lang: &Known<'_>,
     primitives: Option<&ReviewedPrimitives>,
     reached: Option<&ReachedBuiltins>,
-    pending: &mut Vec<String>,
-    artifacts: &mut Vec<Artifact>,
-) -> Result<(), Vec<Diagnostic>> {
+    mut pending: Vec<String>,
+    done: &mut HashMap<String, Emitted>,
+) -> Result<(Vec<Artifact>, Vec<reach::Key>), Vec<Diagnostic>> {
+    let mut artifacts = Vec::new();
+    let mut missing = Vec::new();
     let mut written = HashSet::new();
     while let Some(name) = pending.pop() {
         if !builtins.contains(&name.as_str()) || !written.insert(name.clone()) {
@@ -272,31 +323,42 @@ fn emit_builtins(
             .enumerate()
             .find(|(_, m)| m.name == name)
             .ok_or_else(|| failure("missing builtin IR"))?;
-        let pruned = reached.map(|r| {
-            let mut copy = module.clone();
-            copy.items = module
-                .items
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| r.items.contains(&(mod_idx, *i)))
-                .map(|(_, item)| item.clone())
-                .collect();
-            copy
+        let kept = reached.map_or_default(|r| r.of_module(mod_idx, module));
+        if let Some(same) = done.get(&name).filter(|m| m.kept == kept) {
+            pending.extend(same.imports.iter().cloned());
+            artifacts.push((mod_idx, same.artifact.clone()));
+            continue;
+        }
+        let pruned = reached.map(|_| Module {
+            items: kept.0.iter().map(|&i| module.items[i].clone()).collect(),
+            ..module.clone()
         });
         let candidate = pruned.as_ref().unwrap_or(module);
         let extra = reached.map(|r| &r.external_refs);
         let optimized =
             primitives.map(|prims| optimize::module(request, data, candidate, lang, prims, extra));
         let emitted = optimized.as_ref().unwrap_or(candidate);
-        let output = codegen::js(emitted, options);
-        pending.extend(output.imports);
-        artifacts.push(artifact(
-            options.path(&name),
-            ArtifactKind::Source,
-            output.code,
-        ));
+        if let Some(reached) = reached {
+            missing.extend(reached.missing(emitted));
+        }
+        let output = spans::timed(data.spans, Work::Print, || codegen::js(emitted, options));
+        pending.extend(output.imports.iter().cloned());
+        let artifact = artifact(options.path(&name), ArtifactKind::Source, output.code);
+        artifacts.push((mod_idx, artifact.clone()));
+        let imports = output.imports;
+        done.insert(
+            name,
+            Emitted {
+                kept,
+                imports,
+                artifact,
+            },
+        );
     }
-    Ok(())
+    // in the order of the program, as an emission in units has them
+    artifacts.sort_by_key(|(at, _)| *at);
+    let artifacts = artifacts.into_iter().map(|(_, artifact)| artifact);
+    Ok((artifacts.collect(), missing))
 }
 
 fn schema_aot_steps(
@@ -372,7 +434,7 @@ pub(super) fn artifact(path: String, kind: ArtifactKind, text: String) -> Artifa
     }
 }
 
-fn mapped(
+pub(super) fn mapped(
     request: &BuildRequest,
     data: &Data,
     facts: &flick_backend::JavascriptFile,
@@ -380,6 +442,20 @@ fn mapped(
     artifacts: &mut Vec<Artifact>,
 ) {
     mapped_with_path(request, data, facts, &facts.output, output, artifacts);
+}
+
+/// How the source map of the file at `output` names `source`.
+fn source_from(output: &str, source: &JavascriptSource) -> String {
+    match source {
+        JavascriptSource::Named(name) => name.clone(),
+        JavascriptSource::FromOutput(path) => {
+            let path = codegen::relative(output, path);
+            match path.strip_prefix("./") {
+                Some(up) if up.starts_with("../") => up.to_owned(),
+                _ => path,
+            }
+        }
+    }
 }
 
 pub(super) fn mapped_with_path(
@@ -391,8 +467,8 @@ pub(super) fn mapped_with_path(
     artifacts: &mut Vec<Artifact>,
 ) {
     let base = file.rsplit('/').next().unwrap_or(file);
-    let paths = &data.source_paths[facts.source_paths as usize];
-    let source_path = |id: flick_ir::FileId| paths[id.index() as usize].clone();
+    let source_path =
+        |id: flick_ir::FileId| source_from(&facts.output, &data.source_paths[id.index() as usize]);
     let position = |span: flick_ir::Span| {
         let source = &request.sources[span.file.index() as usize];
         let text = &data.sources[span.file.index() as usize];
@@ -406,7 +482,9 @@ pub(super) fn mapped_with_path(
             text[start..span.start as usize].encode_utf16().count(),
         )
     };
-    let map = sourcemap::source_map(base, &output.mappings, &source_path, &position);
+    let map = spans::timed(data.spans, Work::Map, || {
+        sourcemap::source_map(base, &output.mappings, &source_path, &position)
+    });
     artifacts.push(artifact(
         file.to_owned(),
         ArtifactKind::Source,
@@ -419,7 +497,7 @@ pub(super) fn mapped_with_path(
     ));
 }
 
-fn package_json(request: &BuildRequest, typescript: bool) -> Artifact {
+pub(super) fn package_json(request: &BuildRequest, typescript: bool) -> Artifact {
     let ext = if typescript { "ts" } else { "js" };
     let runners: Vec<_> = request
         .entries
@@ -436,4 +514,24 @@ fn package_json(request: &BuildRequest, typescript: bool) -> Artifact {
         ArtifactKind::Metadata,
         format!("{{ \"type\": \"module\", \"sideEffects\": {side_effects} }}\n"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JavascriptSource, source_from};
+
+    #[test]
+    fn a_source_map_names_a_source_from_its_own_directory() {
+        for (output, path, expected) in [
+            ("Main.js", "../src/Main.fl", "../src/Main.fl"),
+            ("App/A/Main.js", "../src/Main.fl", "../../../src/Main.fl"),
+            ("App/Main.js", "App/Main.fl", "./Main.fl"),
+            ("App/Main.js", "Lib/Main.fl", "../Lib/Main.fl"),
+        ] {
+            let source = JavascriptSource::FromOutput(path.into());
+            assert_eq!(source_from(output, &source), expected, "{output}: {path}");
+        }
+        let named = JavascriptSource::Named("file:///Main.fl".into());
+        assert_eq!(source_from("App/Main.js", &named), "file:///Main.fl");
+    }
 }

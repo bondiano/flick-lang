@@ -1,0 +1,33 @@
+// A machine decides and runs nothing: a condition with an effect is refused.
+// Code that runs its commands says which service it needs.
+module Main exposing (..)
+
+import Host
+import Machine exposing (Decision(..), plugin machine)
+import Platform
+
+allowed : Unit ->{Host.Console} Bool
+let allowed () =
+  Platform.stdout_line "asked"
+  true
+
+machine Effectful {
+  initial Off
+  state Off | On
+  event Toggle
+  on Off + Toggle when allowed () -> On
+//                     ^^^^^^^^^^ FLICK-E001 this expression requires service `Console`, but `step` is pure
+  otherwise reject
+}
+
+service Journal =
+  keep : Phase -> Unit
+
+apply : State -> Event -> State
+let apply state event =
+  match step state event with
+  | Accepted next _ ->
+    Journal.keep (observe next).phase
+//  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-E001 this expression requires service `Journal`, but `apply` is pure
+    next
+  | Rejected _ -> state

@@ -21,7 +21,11 @@ const PRELUDE: &str = "module App exposing (main)\n\nimport Int\nimport Host\nim
 fn workers() -> HashMap<(String, String), Worker> {
     let mut out = HashMap::new();
     for m in builtin_modules() {
-        for (n, worker) in m.items.iter().filter_map(exported_worker) {
+        for (n, worker) in m
+            .items
+            .iter()
+            .filter_map(|item| exported_worker(item, &|_| None))
+        {
             out.insert((m.name.clone(), n.to_owned()), worker);
         }
     }

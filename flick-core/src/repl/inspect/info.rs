@@ -6,7 +6,7 @@ use super::doc_and_format::{
 };
 use super::{ExportMatch, Session};
 use crate::iface::{Decl, Export, Interface, Namespace};
-use crate::repl::let_bang::is_internal_binding;
+use crate::repl::let_bang::is_hidden_binding;
 use crate::repl::render::Space;
 use crate::types::{
     Form, Instance, OpClass, Operation, Type, TypeDef, builtins, format_kind_scheme, show_signature,
@@ -333,7 +333,7 @@ impl Session {
         let exports: Vec<&Export> = iface
             .exports
             .iter()
-            .filter(|e| !is_internal_binding(&e.entity.name))
+            .filter(|e| !is_hidden_binding(&e.entity.name))
             .collect();
         self.format_grouped_exports(&iface.module, &exports)
     }
@@ -341,7 +341,7 @@ impl Session {
     pub(super) fn format_session_browse(&self) -> String {
         let mut exports = Vec::new();
         for ((space, name), (_, source_mod)) in &self.scope.names {
-            if is_internal_binding(name) {
+            if is_hidden_binding(name) {
                 continue;
             }
             if let Some(iface) = self.find_module_interface(source_mod) {

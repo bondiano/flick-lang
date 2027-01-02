@@ -190,12 +190,13 @@ impl Checker<'_> {
                 max_params_by_function: self.top.max_params_by_function,
                 dictionaries: &self.classes.local,
                 witnesses: self.static_witnesses,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 ir_lookup: None,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 module_file: self.module_file,
                 expansion: self.expansion,
                 skip_ir_types: true,
+                logic_types: false,
             },
         );
         (*typing.declarations).clone()
@@ -249,6 +250,7 @@ impl Checker<'_> {
                 .or_else(|| self.static_module_expression(body, module, module.name));
             if let Some(mut value) = value {
                 module.name.clone_into(&mut value.module);
+                value.docs.clear();
                 *interface = value;
             }
         }
@@ -269,7 +271,9 @@ impl Checker<'_> {
                     .find(|(name, _)| name == &application.name)
                     .map(|(_, i)| i.clone())
                     .or_else(|| imported(&format!("{}.{}", module.name, application.name)));
-                if let Some(result) = result {
+                if let Some(mut result) = result {
+                    // a module documents its own exports only
+                    result.docs.clear();
                     interface.modules.insert(application.name.clone(), result);
                 }
             }

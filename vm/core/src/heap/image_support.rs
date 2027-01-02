@@ -1,6 +1,31 @@
 // Module attribution, live-heap inventory, and snapshot/restore support on `Heap`.
 
 impl Heap {
+    /// Allocates a fresh strictly monotonic non-zero edit token for a bounded
+    /// transient collection session (`#2563`).
+    pub fn next_edit_token(&mut self) -> u64 {
+        self.edit_token_gen = self
+            .edit_token_gen
+            .checked_add(1)
+            .expect("transient edit token overflow");
+        self.edit_token_gen
+    }
+
+    #[inline]
+    pub const fn record_transient_session(&mut self) {
+        self.stats.transient_sessions_entered += 1;
+    }
+
+    #[inline]
+    pub const fn record_transient_in_place_edit(&mut self) {
+        self.stats.transient_in_place_edits += 1;
+    }
+
+    #[inline]
+    pub const fn record_transient_copied_node(&mut self) {
+        self.stats.transient_copied_nodes += 1;
+    }
+
     /// Sets the active module tag applied to subsequent allocations, returning
     /// the previous tag for restoration.
     pub fn set_allocation_module(&mut self, module: Option<&str>) -> Option<u32> {
@@ -30,9 +55,11 @@ impl Heap {
         self.module_names.get(idx as usize).map(String::as_str)
     }
 
-    /// Constructs a non-owning [`Value::Cell`] handle for an allocated `Data::Cell`.
+    /// Raw handle for a manually allocated, untracked `Data::Cell`.
+    /// For [`Self::allocate_ref`] use [`Self::ref_alias`] or clone a handle
+    /// so the arena can see the alias across collection safepoints.
     pub fn cell_handle(id: ObjectId, execution: usize) -> Value {
-        Value::Cell(CellHandle { id, execution })
+        Value::Cell(CellHandle::from_raw(id, execution))
     }
 
     /// Constructs a non-owning [`Value::Lazy`] handle for an allocated `Data::Lazy`.
@@ -187,6 +214,10 @@ impl Heap {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive heap child reference traversal across all Data variants"
+)]
 fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
     match data {
         Data::Tagged { fields, .. }
@@ -272,7 +303,16 @@ fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
             state: IteratorState::List { backing, .. },
             ..
         } => out.push(backing),
+        Data::CliSpec(spec) => {
+            let mut pending = vec![spec.as_ref()];
+            while let Some(spec) = pending.pop() {
+                out.extend(spec.params.iter().map(|param| &param.dictionary));
+                out.extend(spec.handler.iter());
+                pending.extend(spec.subcommands.iter().map(|(sub, _)| sub));
+            }
+        }
         Data::Queue(queue) => queue.push_child_refs(out),
+        Data::TransientSession(session) => session.push_child_refs(out),
         Data::HamtLeaf { entries, .. } => {
             for (k, v) in entries {
                 out.push(k);

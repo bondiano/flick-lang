@@ -138,6 +138,7 @@ fn specializes_apply_with_pure_callback_and_strips_lift_and_at_once() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: apply_body,
             },
             span: sp(),
@@ -150,6 +151,7 @@ fn specializes_apply_with_pure_callback_and_strips_lift_and_at_once() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: inc_body,
             },
             span: sp(),
@@ -162,13 +164,14 @@ fn specializes_apply_with_pure_callback_and_strips_lift_and_at_once() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: main_body,
             },
             span: sp(),
         },
     ]);
 
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
 
     let main = module
         .items
@@ -244,6 +247,7 @@ fn specializes_recursive_map_with_pure_callback() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: rec_map_body,
             },
             span: sp(),
@@ -256,13 +260,14 @@ fn specializes_recursive_map_with_pure_callback() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: main_body,
             },
             span: sp(),
         },
     ]);
 
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
 
     let main = module
         .items
@@ -319,6 +324,7 @@ fn does_not_specialize_callee_with_perform() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: logged_body,
             },
             span: sp(),
@@ -331,13 +337,14 @@ fn does_not_specialize_callee_with_perform() {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: main_body,
             },
             span: sp(),
         },
     ]);
 
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
 
     assert!(
         !module
@@ -377,11 +384,12 @@ fn settled(body: Expr) -> Expr {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body,
         },
         span: sp(),
     }]);
-    specialize_pure_effects(&mut module, &|_, _| None, false);
+    specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
     let ItemKind::Value { body, .. } = module.items.remove(0).kind else {
         panic!("a value");
     };

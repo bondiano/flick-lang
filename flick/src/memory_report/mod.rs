@@ -2,14 +2,16 @@
 //! whether it fits the memory profile of its target.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use flick_backend::{ArtifactKind, sha256};
+use flick_backend::{ArtifactKind, RuntimeDependency, sha256};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::memory::{Entry, Fit, Known, Measured, Profile, Use};
 use serde::Serialize;
 
 use crate::artifact::Artifact;
+use crate::static_areas::{self, LIBRARY, StaticArea, StaticAreas};
 
 mod parts;
 #[cfg(test)]
@@ -29,6 +31,9 @@ pub struct Report {
     pub profile: Option<String>,
     /// The firmware the profile counts.
     pub firmware: Option<String>,
+    /// The runtime packages the programs load, with the adapter among them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub runtime: Vec<RuntimeDependency>,
     pub programs: Vec<Program>,
 }
 
@@ -40,6 +45,7 @@ pub struct Program {
     /// `null` when the build made no single file for it.
     pub artifact: Option<Built>,
     pub figures: Vec<Figure>,
+    pub allocations: Allocations,
     pub regions: Vec<Region>,
     pub overruns: Vec<Overrun>,
 }
@@ -50,6 +56,26 @@ pub struct Built {
     pub stage: Stage,
     pub bytes: u64,
     pub sha256: String,
+    /// The identity of the program the file starts, when an engine loads it
+    /// from several: of all modules and of what the build says about them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+    /// The compiler that made the file and its settings, when the file says
+    /// them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toolchain: Option<String>,
+}
+
+/// How many objects a run of the program put on the heap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Allocations {
+    /// `null` when no run of this very file counted them.
+    pub count: Option<u64>,
+    pub basis: Basis,
+    pub source: String,
+    /// What the runtime made itself in that run, by kind: a part of all.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub made: BTreeMap<String, u64>,
 }
 
 /// The step of a build a file comes from, and so what its size says.
@@ -133,6 +159,10 @@ pub struct Input<'a> {
     pub profile: Option<&'a Profile>,
     /// The heap limit of the virtual machine, in counted bytes.
     pub heap_limit: Option<u64>,
+    /// The static areas each entry reserves, when the backend says them.
+    pub static_areas: &'a StaticAreas,
+    /// The runtime packages the build pins.
+    pub runtime: &'a [RuntimeDependency],
 }
 
 impl Report {
@@ -160,6 +190,7 @@ impl Report {
             firmware: (input.profile)
                 .and_then(|profile| profile.firmware.as_ref())
                 .map(|firmware| format!("{} {}", firmware.name, firmware.identity)),
+            runtime: input.runtime.to_vec(),
             programs,
         }
     }
@@ -240,16 +271,31 @@ fn program(
     let stage = file.and_then(parts::stage);
     match file.zip(stage) {
         None | Some((_, Stage::GeneratedSource)) => figures = parts::sources(input.artifacts),
-        Some((file, stage)) => figures = parts::figures(file, stage, &mut known),
+        Some((file, stage)) => figures = parts::figures(input.target, file, stage, &mut known),
     }
-    if input.profile.is_some() || stage == Some(Stage::VmImage) {
-        uses(input, &known, &mut figures);
+    let name = entry.map_or(LIBRARY, |(name, _)| name);
+    let areas = input.static_areas.get(name);
+    // an engine reserves the areas of the modules it loads, which may be fewer
+    let loads = matches!(stage, None | Some(Stage::GeneratedSource));
+    if let Some(bytes) = areas.and_then(|areas| static_areas::total(areas))
+        && (bytes == 0 || !loads)
+    {
+        known.insert(Use::Static, bytes);
     }
-    let sha256 = file.map(|file| sha256(&file.contents));
-    if let Some((profile, sha256)) = input.profile.zip(sha256.as_deref())
+    let planned = input.profile.is_some() || stage == Some(Stage::VmImage);
+    if planned || areas.is_some() {
+        let all = |it: &Use| planned || *it == Use::Static;
+        uses(input, &known, areas.map(Vec::as_slice), all, &mut figures);
+    }
+    let identity = file.map(|file| sha256(&file.contents));
+    let modules = (stage == Some(Stage::GeneratedSource)).then(|| parts::modules(input.artifacts));
+    let mut allocations = Allocations::unknown("only a run shows how many there are".into());
+    if let Some((profile, ran_as)) = input
+        .profile
+        .zip(modules.as_deref().or(identity.as_deref()))
         && let Some(measured) = &profile.measured
     {
-        peaks(input.target, sha256, profile, measured, &mut figures);
+        allocations = ran(input.target, ran_as, profile, measured, &mut figures);
     }
     if stage.is_some_and(|stage| stage != Stage::VmImage) {
         figures.push(Figure::unknown(
@@ -280,14 +326,17 @@ fn program(
         module: entry.map(|(_, module)| module.clone()),
         artifact: file
             .zip(stage)
-            .zip(sha256)
+            .zip(identity)
             .map(|((file, stage), sha256)| Built {
                 path: file.path.clone(),
                 stage,
                 bytes: file.contents.len() as u64,
                 sha256,
+                program: modules,
+                toolchain: parts::toolchain(&file.contents, stage),
             }),
         figures,
+        allocations,
         regions: (fits.into_iter())
             .map(|fit| Region {
                 unassigned: fit.unassigned(),
@@ -299,7 +348,13 @@ fn program(
 }
 
 /// What each use of the target's memory takes.
-fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
+fn uses(
+    input: &Input<'_>,
+    known: &Known,
+    areas: Option<&[StaticArea]>,
+    shown: impl Fn(&Use) -> bool,
+    figures: &mut Vec<Figure>,
+) {
     if let Some(limit) = input.heap_limit {
         figures.push(Figure {
             name: "counted heap".into(),
@@ -310,7 +365,7 @@ fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
                 .into(),
         });
     }
-    for it in Use::ALL {
+    for it in Use::ALL.into_iter().filter(shown) {
         let limit = (input.profile).and_then(|profile| profile.limits.get(&it));
         let figure = if let Some(&bytes) = known.get(&it) {
             Figure {
@@ -318,7 +373,20 @@ fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
                 of: Quantity::TargetMemory,
                 bytes: Some(bytes),
                 basis: Basis::Exact,
-                source: "the built file".into(),
+                source: match areas.filter(|_| it == Use::Static) {
+                    Some(areas) => static_areas::listed(areas),
+                    None => "the built file".into(),
+                },
+            }
+        } else if let Some(areas) = areas.filter(|_| it == Use::Static)
+            && let Some(bytes) = static_areas::total(areas)
+        {
+            Figure {
+                name: it.name().into(),
+                of: Quantity::TargetMemory,
+                bytes: Some(bytes),
+                basis: Basis::Limit,
+                source: format!("with every module loaded, {}", static_areas::listed(areas)),
             }
         } else if let Some(&bytes) = limit {
             Figure {
@@ -339,29 +407,71 @@ fn uses(input: &Input<'_>, known: &Known, figures: &mut Vec<Figure>) {
     }
 }
 
-/// The peaks of a run, when it ran the file `sha256` names.
-fn peaks(
+/// What a run showed, when it ran the program `identity` names.
+fn ran(
     target: &str,
-    sha256: &str,
+    identity: &str,
     profile: &Profile,
     measured: &Measured,
     figures: &mut Vec<Figure>,
-) {
-    if let Some(what) = measured.differs(target, sha256, profile.firmware.as_ref()) {
-        figures.push(Figure::unknown(
-            "peaks",
-            Quantity::TargetMemory,
-            format!("`{}` was measured with another {what}", measured.path),
-        ));
-        return;
+) -> Allocations {
+    if let Some(what) = measured.differs(target, identity, profile.firmware.as_ref()) {
+        let why = format!("`{}` was measured with another {what}", measured.path);
+        figures.push(Figure::unknown("peaks", Quantity::TargetMemory, &why));
+        return Allocations::unknown(why);
     }
-    figures.extend(measured.run.peaks.iter().map(|(it, &bytes)| Figure {
-        name: format!("{} at most", it.name()),
+    let run = &measured.run;
+    let source = match &run.engine {
+        Some(engine) => format!("`{}`, {engine}", measured.path),
+        None => format!("`{}`", measured.path),
+    };
+    let peaks = (run.peaks.iter()).map(|(it, &bytes)| (format!("{} at most", it.name()), bytes));
+    let others = [
+        ("allocator at most", run.allocator),
+        ("used of the buffers", run.used),
+        ("heap after the run", run.retained),
+        ("backing after the run", run.backing),
+    ];
+    let others = (others.into_iter()).filter_map(|(name, bytes)| Some((name.to_owned(), bytes?)));
+    figures.extend(peaks.chain(others).map(|(name, bytes)| Figure {
+        name,
         of: Quantity::TargetMemory,
         bytes: Some(bytes),
         basis: Basis::Measured,
-        source: format!("`{}`", measured.path),
+        source: source.clone(),
     }));
+    figures.extend((run.unmeasured.iter()).map(|(name, why)| {
+        Figure::unknown(&format!("{name} at most"), Quantity::TargetMemory, why)
+    }));
+    Allocations {
+        made: run.made.clone(),
+        ..match run.allocations {
+            Some(count) => Allocations {
+                count: Some(count),
+                basis: Basis::Measured,
+                source,
+                made: BTreeMap::new(),
+            },
+            None if run.made.is_empty() => {
+                Allocations::unknown(format!("{source} does not count them"))
+            }
+            None => Allocations::unknown(format!(
+                "the engine does not count them; `{}` counts what the runtime made",
+                measured.path
+            )),
+        }
+    }
+}
+
+impl Allocations {
+    fn unknown(why: String) -> Self {
+        Self {
+            count: None,
+            basis: Basis::Unknown,
+            source: why,
+            made: BTreeMap::new(),
+        }
+    }
 }
 
 impl Figure {

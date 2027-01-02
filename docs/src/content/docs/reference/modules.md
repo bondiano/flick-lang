@@ -104,7 +104,7 @@ of modules with the same rule.
 | `src/App/Users.fl` declares `module App.User` | `FLICK-R001`, with a fix that renames the module |
 | a directory or file name is not capitalized (`src/app/users.fl`) | `FLICK-R001` |
 | two files declare one module name, e.g. `src/App/Users.fl` and `test/App/Users.fl` | `FLICK-R002` on the later one, sources before tests, then by path |
-| a local module and an installed package both provide a module | `FLICK-R002` |
+| a local module and an installed package both provide a module | `FLICK-R002`, unless the package is official |
 
 A file without a header takes its name from its path. A file outside the
 project roots, or checked without a project, names its own root: `x/App/Main.fl`
@@ -119,6 +119,7 @@ declaring `App.Main` imports `App.Util` from `x/App/Util.fl`.
 | `import App.Domain exposing (User, load)` | `User`, `load` unqualified, plus qualified names |
 | `import App.Domain exposing (Shape(..))` | the type `Shape` and its exported constructors |
 | `import App.Domain exposing (..)` | every export of `App.Domain` |
+| `import std.Duration` | the module `Duration` of the package `std`, as `Duration.name` |
 | `import App.Domain.{Users, Sub.Auth, Model as M exposing (User)}` | grouped imports: each item imports `Prefix.<Item>` under its last segment (`Users`, `Auth`) unless `as` gives another qualifier, with optional per-item `exposing (…)` |
 
 Grouped imports cannot be empty (`import Prefix.{}`), cannot nest
@@ -136,6 +137,24 @@ as `module M`: `Std.Prelude`, which a project that declares `std` imports
 without writing it, re-exports `List`, `String`, `Option`, `Result`, `Int`,
 `Float` and `Seq`. The language's own modules, such as `Ref`, `Scope`, `Layer`,
 `Fiber` and `Exit`, need no import.
+
+A project may have a module with the path of an official one, such as its own
+`Duration` or `App`. They are two modules with types of their own:
+
+- `import Duration` names the project's module when it has one, else the
+  official one. A module of a library sees its own library's first.
+- A package's name before the path decides: `import std.Duration`. `std` names
+  the language's modules too, as in `import std.Scope`. A name with hyphens is
+  written as it is: `import my-lib.Duration`, with no spaces around the
+  hyphens.
+- A name used without an import, such as `Scope.close`, is the language's.
+
+```flick ignore the project has a module Duration
+import Duration exposing (Duration)
+import std.Duration as Time
+
+wait : Duration -> Time.Duration
+```
 
 | Situation | Diagnostic |
 | - | - |
@@ -245,8 +264,8 @@ type Tree a = Leaf | Node a (Forest a)
 type alias Forest a = List (Tree a)
 ```
 
-Functions that call themselves or each other are declared with `let rec` or
-in one `rec { … }` group (see [Recursion](../bindings/#recursion)).
+Top-level functions can call themselves or each other in any order.
+Flick infers [recursive groups](../bindings/#recursion).
 
 <div id="module-contracts-and-named-functors"></div>
 

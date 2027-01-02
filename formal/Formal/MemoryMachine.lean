@@ -8,6 +8,7 @@ import Formal.MemoryMachine.StepOpsData
 import Formal.MemoryMachine.StepOps
 import Formal.MemoryMachine.Step
 import Formal.MemoryMachine.Progress
+import Formal.MemoryMachine.HostLease
 import Formal.MemoryMachine.Properties
 import Formal.MemoryMachine.Trace
 

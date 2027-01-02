@@ -67,17 +67,19 @@ test("size optimization preserves exports, import effects and bindgen metadata",
   assert.equal(calls, 2);
 });
 
-test("similar functions keep distinct constants and observable import calls", (t) => {
-  const file = join(temporary(t), "compiler.wasm");
-  writeFileSync(file, fixture(true, 8));
-  execFileSync(process.execPath, [script, file]);
-  let calls = 0;
-  const module = new WebAssembly.Module(readFileSync(file));
-  const { exports } = new WebAssembly.Instance(module, { env: { touch: () => ++calls } });
-  assert.equal(exports.left(), 42);
-  assert.equal(exports.right(), 48);
-  assert.equal(calls, 2);
-});
+for (const [profile, args] of [["compiler", []], ["vm", ["--vm"]]]) {
+  test(`${profile} preserves distinct constants and observable import calls`, (t) => {
+    const file = join(temporary(t), `${profile}.wasm`);
+    writeFileSync(file, fixture(true, 8));
+    execFileSync(process.execPath, [script, file, ...args]);
+    let calls = 0;
+    const module = new WebAssembly.Module(readFileSync(file));
+    const { exports } = new WebAssembly.Instance(module, { env: { touch: () => ++calls } });
+    assert.equal(exports.left(), 42);
+    assert.equal(exports.right(), 48);
+    assert.equal(calls, 2);
+  });
+}
 
 test("named functions have the same packaged order in either link order", (t) => {
   const directory = temporary(t);
@@ -98,6 +100,28 @@ test("named functions have the same packaged order in either link order", (t) =>
     return bytes;
   });
   assert.deepEqual(outputs[0], outputs[1]);
+});
+
+test("compiler functions with the same signature stay together after imports", (t) => {
+  const file = join(temporary(t), "signatures.wasm");
+  const input = `(module (import "env" "touch" (func $touch (result i32)))
+    (func $alpha (export "left") (result i32) (i32.mul (call $touch) (i32.const 6)))
+    (func $beta (export "middle") (param i32) (result i32) (i32.sub (local.get 0) (call $touch)))
+    (func $gamma (export "right") (result i32) (i32.add (call $touch) (i32.const 1))))`;
+  execFileSync("wasm-opt", ["-", "-g", "--quiet", "-o", file], { input });
+  execFileSync(process.execPath, [script, file]);
+  const bytes = readFileSync(file);
+  const index = (name) => {
+    const entry = Buffer.from([...text(name), 0]);
+    const start = bytes.indexOf(entry);
+    assert.notEqual(start, -1);
+    return bytes[start + entry.length];
+  };
+  assert.equal(Math.abs(index("left") - index("right")), 1);
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+    env: { touch: () => 7 },
+  });
+  assert.deepEqual([exports.left(), exports.middle(9), exports.right()], [42, 2, 8]);
 });
 
 test("frequently called functions keep a one-byte index across name sorting", (t) => {

@@ -15,6 +15,7 @@ bootstrap/packed_module
 bootstrap/stderr
 codegen/apply_order
 codegen/as_patterns
+codegen/discarded_values
 codegen/callback_closure_type
 codegen/compound_assign
 codegen/applicative_do
@@ -47,6 +48,7 @@ codegen/default_signatures
 codegen/sections
 codegen/section_owners
 codegen/clause_functions
+codegen/shared_folds
 codegen/value_defaults
 codegen/defect
 codegen/do_notation
@@ -67,9 +69,11 @@ codegen/gadt_rows
 codegen/type_literals
 codegen/symbol_strings
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_derive
 codegen/gadt_dicts
+codegen/gadt_index_calls
 codegen/handler_arms
 codegen/handlers
 codegen/partial_handlers
@@ -84,6 +88,7 @@ codegen/known_contexts
 codegen/known_defaults
 codegen/known_failure
 codegen/known_instances
+codegen/unboxed_scalar
 codegen/unpack_dictionary
 codegen/implicit
 codegen/conversions
@@ -100,6 +105,8 @@ codegen/local_generic
 codegen/bounded_buffer
 codegen/implicit_regions
 codegen/local_array
+codegen/local_array_long
+codegen/local_array_packed
 codegen/local_helper_region
 codegen/local_helpers
 codegen/local_row_spread
@@ -107,7 +114,10 @@ codegen/local_state_counter
 codegen/local_state_errors
 codegen/local_state_passes
 codegen/local_state_recursion
+codegen/nested_local_state
 codegen/local_storage_order
+codegen/local_access
+codegen/local_loops
 codegen/memory_layout
 codegen/storage_modes_and_writes
 codegen/owned_loans
@@ -190,6 +200,10 @@ runtime/arena_budget
 runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
+runtime/buffer_pool_close_order
+runtime/buffer_ranges
+runtime/named_callbacks
+runtime/buffer_ranges_failure
 runtime/buffer_pool_reclaim
 runtime/static_area
 runtime/static_area_reclaim
@@ -205,6 +219,7 @@ runtime/error_map
 stdlib/effect/deferred
 stdlib/effect/ref
 stdlib/effect/fibers
+stdlib/effect/late_groups
 stdlib/effect/layer
 stdlib/effect/layer_finalizer_services
 stdlib/effect/layer_map
@@ -257,9 +272,14 @@ stdlib/http/api_bodies
 stdlib/http/auth
 stdlib/http/derive
 stdlib/http/inject
+stdlib/late_listener
 stdlib/markdown
 stdlib/mutable_array
+stdlib/buffer_conversions
+stdlib/frozen_array
 stdlib/index_proven
+stdlib/adaptive_index
+stdlib/binary_search_proven
 stdlib/map_proven
 stdlib/sort_once
 stdlib/index_proven_chunks
@@ -284,6 +304,9 @@ stdlib/process/child_process
 stdlib/process/wait_large_output
 stdlib/effect/values
 sql/queries
+sql/scopes
+sql/on_conflict
+sql/analytics
 stdlib/effect/mutable_ref
 stdlib/effect/clock
 stdlib/effect/schedule
@@ -351,7 +374,9 @@ runtime/closing_child_fails
 runtime/supervisor_defect
 runtime/settling_calls
 runtime/closing_causes
+runtime/close_in_order
 runtime/group_in_closing
+runtime/group_in_finalizer
 runtime/interrupt_in_finalizer
 runtime/interrupt_after_close
 runtime/ref_linearizable
@@ -383,6 +408,7 @@ codegen/record_identity_std
 codegen/record_ffi
 effect/row_without
 effect/holes_order
+effect/branch_arms
 effect/postfix_catch
 
 stdlib/lists
@@ -413,6 +439,8 @@ runtime/lazy_opt
 runtime/lazy_local
 runtime/lazy_local_concurrent
 effect/result_blocks
+effect/handled_pure
+effect/handled_state
 runtime/result_block_causes
 codegen/bounded_eval
 codegen/known_shapes
@@ -429,5 +457,23 @@ codegen/optional_fields_default
 codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
+codegen/library_loops
 runtime/use_leases
 runtime/resource_report
+machine/channel
+machine/clock
+machine/editor
+machine/fused_chart
+machine/inspect
+machine/inspect_fault
+machine/inspect_flat
+machine/journal
+machine/live
+machine/mapped
+machine/nested_upload
+machine/order
+machine/service
+machine/upload
+ui/registry
+ui/store
+ui/sync_data

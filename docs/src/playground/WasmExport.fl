@@ -1,0 +1,234 @@
+module WasmExport exposing (build_wasm, cancel_wasm, download_wasm, run_wasm, wasm_pane)
+
+import Actions exposing (update)
+import Icons
+import JsError exposing (JsError(..))
+import Results exposing (current_problems)
+import State exposing (
+  Diagnostic,
+  Model,
+  Tab(..),
+  empty_wasm_build,
+  errors,
+  profile_name,
+  tr,
+)
+import Site
+import Ui exposing (Ui, plugin ui)
+import Ui.Event
+
+foreign from "./wasm-export.ts"
+  catch JsError.from_js
+{
+  build_wasm_raw :
+    String ->
+    String ->{Async; JsError}
+    {
+      status : String
+      wasm_bytes : Int
+      exports : List String
+      timings : String
+      error_message : String
+      diagnostics : List Diagnostic
+    } "buildWasm"
+    arity 2
+  cancel_wasm_raw : Unit ->{IO} Unit "cancelWasmBuild"
+    no catch
+    arity 0
+  download_wasm_raw : String ->{IO} Bool "downloadWasm"
+    no catch
+    arity 1
+  run_wasm_raw : String ->{Async; JsError} String "runBuiltWasm"
+    arity 1
+}
+
+/// Deliberate "Build Wasm" action: never invoked automatically on load, edit, or shared links.
+build_wasm : Site.Port Model ->{IO, Async} Unit
+let build_wasm model =
+  let m = Site.snapshot model
+  let source = m.source
+  let profile = profile_name m.profile
+  update model (fun cur -> {
+    ...cur
+    tab = Wasm
+    wasm_build = { ...empty_wasm_build; status = "building"; built_source = source }
+  })
+  let result =
+    try
+      let res = build_wasm_raw source profile
+      {
+        status = res.status
+        wasm_bytes = res.wasm_bytes
+        exports = res.exports
+        timings = res.timings
+        error_message = res.error_message
+        diagnostics = res.diagnostics
+        built_source = source
+        run_output = ""
+        run_error = ""
+      }
+    with
+    | JsError failure -> {
+      ...empty_wasm_build
+      status = "error"
+      error_message = failure.message
+      built_source = source
+    }
+  if (Site.snapshot model).source == source then update model ({ ..._; wasm_build = result })
+
+cancel_wasm : Site.Port Model ->{IO} Unit
+let cancel_wasm model =
+  cancel_wasm_raw ()
+  update model (fun cur -> {
+    ...cur
+    wasm_build = { ...cur.wasm_build; status = "cancelled" }
+  })
+
+/// Separate explicit download of the validated `.wasm` artifact.
+download_wasm : Site.Port Model ->{IO} Unit
+let download_wasm _model =
+  let _ = download_wasm_raw "module.wasm"
+  ()
+
+/// Separate explicit execution of the built `.wasm` module under preview policy.
+run_wasm : Site.Port Model ->{IO, Async} Unit
+let run_wasm model =
+  let m = Site.snapshot model
+  if m.wasm_build.status != "ready" || m.wasm_build.built_source != m.source then
+    ()
+  else
+    let (run_output, run_error) =
+      try
+        let text = run_wasm_raw ""
+        (text, "")
+      with
+      | JsError failure -> ("", failure.message)
+    update model (fun cur -> {
+      ...cur
+      wasm_build = {
+        ...cur.wasm_build
+        run_output
+        run_error
+      }
+    })
+
+wasm_actions : Site.Port Model -> Model -> Bool -> Bool -> Ui
+let wasm_actions model m is_building is_ready =
+  let build_disabled =
+    is_building
+      || m.loading
+      || m.checking
+      || m.version == ""
+      || m.compile_error != ""
+      || errors m > 0
+  ui {
+    div { class_name = "fp-wasm-actions" }
+      Ui.with_host { ...Ui.host; class_name = Some "fp-primary" }
+        button {
+          disabled = build_disabled
+          on_click = Ui.Event.latest (fun _ -> task { build_wasm model })
+        }
+          text
+            (
+              if is_building then
+                tr m.locale "Building Wasm…" "Сборка Wasm…"
+              else
+                tr m.locale "Build Wasm" "Собрать Wasm"
+            )
+      (
+        if is_building then
+          Ui.with_host { ...Ui.host; class_name = Some "fp-tool-btn" }
+            button {
+              disabled = false
+              on_click = Ui.Event.exhaust (fun _ -> task { cancel_wasm model })
+            }
+              text (tr m.locale "Cancel" "Отменить")
+        else
+          empty
+      )
+      Ui.with_host { ...Ui.host; class_name = Some "fp-tool-btn" }
+        button {
+          disabled = not is_ready
+          on_click = Ui.Event.exhaust (fun _ -> task { download_wasm model })
+        }
+          Icons.download
+          text (tr m.locale "Download .wasm" "Скачать .wasm")
+      Ui.with_host { ...Ui.host; class_name = Some "fp-tool-btn" }
+        button {
+          disabled = not is_ready
+          on_click = Ui.Event.exhaust (fun _ -> task { run_wasm model })
+        }
+          Icons.play
+          text (tr m.locale "Run Wasm" "Запустить Wasm")
+  }
+
+wasm_ready_view : Model -> Ui
+let wasm_ready_view m =
+  let wb = m.wasm_build
+  ui {
+    div { class_name = "fp-wasm-ready" }
+      paragraph
+        (text
+          (tr m.locale "Validated Wasm module ready" "Модуль Wasm собран и проверен"
+            ++ " · "
+            ++ wb.timings))
+      (
+        if wb.exports != [] then
+          paragraph
+            text (tr m.locale "Exports: " "Экспорты: " ++ String.join ", " wb.exports)
+        else
+          empty
+      )
+      (if wb.run_output != "" then pre { class_name = "fp-output" } (text wb.run_output) else empty)
+      (
+        if wb.run_error != "" then
+          pre { class_name = "fp-failure-detail" } (text wb.run_error)
+        else
+          empty
+      )
+  }
+
+wasm_status_view : Model -> Bool -> Ui
+let wasm_status_view m is_ready =
+  let wb = m.wasm_build
+  if wb.status == "" then
+    ui {
+      div { class_name = "fp-empty" }
+        paragraph
+          text
+            (tr
+              m.locale
+              "Click Build Wasm to compile locally in an isolated worker. LLVM assets are never fetched unless requested."
+              "Нажмите «Собрать Wasm» для локальной сборки в изолированном worker. Инструменты LLVM не загружаются без явного запроса.")
+    }
+  else if is_ready then
+    wasm_ready_view m
+  else if wb.status == "cancelled" then
+    ui {
+      div { class_name = "fp-empty" }
+        paragraph (text (tr m.locale "Build Wasm cancelled." "Сборка Wasm отменена."))
+    }
+  else if wb.error_message != "" then
+    ui {
+      div { class_name = "fp-recovery" }
+        pre { class_name = "fp-failure-detail" } (text wb.error_message)
+    }
+  else
+    ui { empty }
+
+wasm_pane : Site.Port Model -> Model -> Ui
+let wasm_pane model m =
+  let wb = m.wasm_build
+  let is_building = wb.status == "building"
+  let is_ready = wb.status == "ready" && wb.built_source == m.source
+  ui {
+    div { class_name = "fp-wasm-export" }
+      wasm_actions model m is_building is_ready
+      wasm_status_view m is_ready
+      (
+        if wb.diagnostics != [] then
+          current_problems model { ...m; diagnostics = wb.diagnostics }
+        else
+          empty
+      )
+  }

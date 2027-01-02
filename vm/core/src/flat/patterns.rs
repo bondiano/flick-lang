@@ -6,11 +6,12 @@ use std::mem;
 use flick_core::ir::{EnumLit, JsClass, Lit, Pat, Rep};
 
 use super::cold::ColdObject;
+use super::flat_items::ItemHeader;
 use super::heap::FlatHeap;
 use super::interners::{FieldId, TAG_LIST, TAG_MATCH, TAG_TUPLE, TagId, intern_field, intern_tag};
 use super::layout::{
-    HEADER_WORDS, OBJ_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD, OBJ_TAGGED, word0_flags, word0_kind,
-    word0_slot_count, word1_aux_id, word1_meta,
+    HEADER_WORDS, OBJ_AGGREGATE, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_TAGGED,
+    is_list, object_slots, word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
 pub use super::patterns_checks::update_fields;
 use super::patterns_checks::{check, con_matches, materialize};
@@ -45,7 +46,7 @@ pub fn inspect_constructor_tag(
         .check_ptr(root)
         .map_err(|_| Error::PatternKind("constructor"))?;
     let k = word0_kind(flat.word0(ptr));
-    if k != OBJ_TAGGED && k != OBJ_AGGREGATE {
+    if !matches!(k, OBJ_TAGGED | OBJ_LIST | OBJ_FLAT_LIST | OBJ_AGGREGATE) {
         return Err(Error::PatternKind("constructor"));
     }
     let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
@@ -174,9 +175,24 @@ impl CompiledFlatPat {
 #[derive(Clone, Copy)]
 pub(super) enum BasePlace {
     Root,
-    Tagged { ptr: u32, index: usize },
-    Record { ptr: u32, index: usize },
-    Tail { ptr: u32, start: usize, end: usize },
+    Tagged {
+        ptr: u32,
+        index: usize,
+    },
+    Record {
+        ptr: u32,
+        index: usize,
+    },
+    Tail {
+        ptr: u32,
+        start: usize,
+        end: usize,
+    },
+    /// An item of a flat list. Its fields are slots of the list.
+    Item {
+        ptr: u32,
+        at: usize,
+    },
 }
 
 #[derive(Clone)]
@@ -210,6 +226,12 @@ impl Place {
             agg_path: Vec::new(),
         }
     }
+    pub(super) const fn item(ptr: u32, at: usize) -> Self {
+        Self {
+            base: BasePlace::Item { ptr, at },
+            agg_path: Vec::new(),
+        }
+    }
     pub(super) fn agg_child(&self, index: usize) -> Self {
         let mut agg_path = Vec::with_capacity(self.agg_path.len() + 1);
         agg_path.extend_from_slice(&self.agg_path);
@@ -223,7 +245,8 @@ impl Place {
 
 #[derive(Clone, Copy)]
 pub(super) enum TaggedSrc {
-    Object(u32),
+    /// The object and the slot of its first field.
+    Object(u32, usize),
     Agg,
 }
 
@@ -406,7 +429,7 @@ pub(super) fn read_slot(
 ) -> Result<FlatVal, Error> {
     use crate::heap::ObjectId;
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-        let sc = word0_slot_count(w0) as usize;
+        let sc = object_slots(w0, flat.word1(ptr));
         if index >= sc {
             return Err(Error::MissingField {
                 object: ObjectId::from_raw(flat.identity as usize, ptr as usize, 0),
@@ -420,9 +443,7 @@ pub(super) fn read_slot(
         let w1 = flat.word1(ptr);
         match flat.cold_get(word1_aux_id(w1)) {
             Some(
-                ColdObject::LargeTagged { fields, .. }
-                | ColdObject::LargeRecord { fields, .. }
-                | ColdObject::LargeAggregate { fields, .. },
+                ColdObject::LargeRecord { fields, .. } | ColdObject::LargeAggregate { fields, .. },
             ) => fields
                 .get(index)
                 .copied()
@@ -448,6 +469,7 @@ pub(super) fn actual(flat: &FlatHeap, root: FlatVal, place: &Place) -> Result<Fl
             read_slot(flat, ptr, flat.word0(ptr), index)?
         }
         BasePlace::Tail { .. } => return Err(Error::PatternKind("non-list value")),
+        BasePlace::Item { .. } => return Err(Error::PatternKind("matching literal type")),
     };
     for &index in &place.agg_path {
         let ptr = flat
@@ -473,7 +495,10 @@ pub(super) fn tagged_fields_info(
 ) -> Result<(TagId, usize, usize), Error> {
     let w0 = flat.word0(ptr);
     let w1 = flat.word1(ptr);
-    if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
+    if is_list(w0) {
+        let len = word1_aux_id(w1) as usize;
+        Ok((TAG_LIST, len, len))
+    } else if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok((
             TagId::from_raw(word1_aux_id(w1)),
             word1_meta(w1) as usize,
@@ -481,18 +506,11 @@ pub(super) fn tagged_fields_info(
         ))
     } else {
         match flat.cold_get(word1_aux_id(w1)) {
-            Some(
-                ColdObject::LargeTagged {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                }
-                | ColdObject::LargeAggregate {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                },
-            ) => Ok((*tag, *ordinary_fields, fields.len())),
+            Some(ColdObject::LargeAggregate {
+                tag,
+                ordinary_fields,
+                fields,
+            }) => Ok((*tag, *ordinary_fields, fields.len())),
             Some(ColdObject::CStruct(data)) => Ok((
                 data.tag().ok_or(Error::ExpectedObject)?,
                 data.len(),
@@ -509,12 +527,39 @@ pub(super) fn tagged(
     place: &Place,
     kind: &'static str,
 ) -> Result<(TaggedSrc, TagId, usize, usize), Error> {
+    if let BasePlace::Item { ptr, at } = place.base {
+        let (first, tag, ord, len) = tagged_item(flat, ptr, at, kind)?;
+        return Ok((TaggedSrc::Object(ptr, first), tag, ord, len));
+    }
     let (ptr, tag, ord, len) = tagged_value(flat, actual(flat, root, place)?, kind)?;
     let src = match ptr {
-        Some(ptr) if word0_kind(flat.word0(ptr)) == OBJ_TAGGED => TaggedSrc::Object(ptr),
+        Some(ptr) if word0_kind(flat.word0(ptr)) != OBJ_AGGREGATE => TaggedSrc::Object(ptr, 0),
         _ => TaggedSrc::Agg,
     };
     Ok((src, tag, ord, len))
+}
+
+/// The header of the item `at` of the flat list at `ptr`, and the slot of the
+/// list with its first field.
+pub(super) fn item_slot(flat: &FlatHeap, ptr: u32, at: usize) -> (usize, ItemHeader) {
+    let (object, header) = flat.item_object(ptr, at).expect("an item of a flat list");
+    ((object - ptr) as usize, header)
+}
+
+/// The slot of the first field of an item of a flat list that is a constructor
+/// or tuple, with its tag and its ordinary and all fields.
+pub(super) fn tagged_item(
+    flat: &FlatHeap,
+    ptr: u32,
+    at: usize,
+    kind: &'static str,
+) -> Result<(usize, TagId, usize, usize), Error> {
+    let (first, [w0, w1]) = item_slot(flat, ptr, at);
+    if word0_kind(w0) != OBJ_TAGGED {
+        return Err(Error::PatternKind(kind));
+    }
+    let (ord, len) = (word1_meta(w1) as usize, word0_slot_count(w0) as usize);
+    Ok((first, TagId::from_raw(word1_aux_id(w1)), ord, len))
 }
 
 /// The object of a constructor or tuple, if it has one, with its tag and its
@@ -535,7 +580,7 @@ pub(super) fn tagged_value(
     }
     let ptr = flat.check_ptr(val).map_err(|_| Error::PatternKind(kind))?;
     let k = word0_kind(flat.word0(ptr));
-    if k != OBJ_TAGGED && k != OBJ_AGGREGATE {
+    if !matches!(k, OBJ_TAGGED | OBJ_LIST | OBJ_FLAT_LIST | OBJ_AGGREGATE) {
         return Err(Error::PatternKind(kind));
     }
     let (tag, ord, len) = tagged_fields_info(flat, ptr)?;

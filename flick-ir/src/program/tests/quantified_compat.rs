@@ -8,7 +8,7 @@ use crate::FileId;
 #[test]
 fn incompatible_ir_version_with_unknown_dict_variant_reports_version_error() {
     let future_json = serde_json::json!({
-        "ir_version": "0.36.0",
+        "ir_version": "0.38.0",
         "compiler": "flick test",
         "files": ["app.fl"],
         "modules": [{
@@ -41,7 +41,7 @@ fn incompatible_ir_version_with_unknown_dict_variant_reports_version_error() {
     assert_eq!(
         Program::from_json(&text),
         Err(Error::Version {
-            found: "0.36.0".into(),
+            found: "0.38.0".into(),
         })
     );
     #[cfg(feature = "cbor")]
@@ -51,7 +51,7 @@ fn incompatible_ir_version_with_unknown_dict_variant_reports_version_error() {
         assert_eq!(
             Program::from_cbor(&bytes),
             Err(Error::Version {
-                found: "0.36.0".into(),
+                found: "0.38.0".into(),
             })
         );
     }
@@ -102,7 +102,11 @@ fn pinned_quantified_ir_compat_fixtures_match_expected_matrix() {
         ("ir_0_33_quantified_gadt.json", "0.33.0"),
         ("ir_0_34_quantified.json", "0.34.0"),
         ("ir_0_34_quantified_gadt.json", "0.34.0"),
-        ("ir_0_36_future_unknown_dict.json", "0.36.0"),
+        ("ir_0_35_quantified.json", "0.35.0"),
+        ("ir_0_35_quantified_gadt.json", "0.35.0"),
+        ("ir_0_36_quantified.json", "0.36.0"),
+        ("ir_0_36_quantified_gadt.json", "0.36.0"),
+        ("ir_0_38_future_unknown_dict.json", "0.38.0"),
     ] {
         let text = read_fixture(name);
         assert_eq!(
@@ -127,7 +131,7 @@ fn pinned_quantified_ir_compat_fixtures_match_expected_matrix() {
         }
     }
 
-    for name in ["ir_0_35_quantified.json", "ir_0_35_quantified_gadt.json"] {
+    for name in ["ir_0_37_quantified.json", "ir_0_37_quantified_gadt.json"] {
         let current_text = read_fixture(name);
         let current = Program::from_json(&current_text).expect("current quantified IR");
         assert_eq!(current.ir_version, VERSION);
@@ -147,7 +151,7 @@ fn pinned_quantified_ir_compat_fixtures_match_expected_matrix() {
         }
     }
 
-    let malformed_text = read_fixture("ir_0_35_malformed_unknown_dict.json");
+    let malformed_text = read_fixture("ir_0_37_malformed_unknown_dict.json");
     assert!(
         matches!(Program::from_json(&malformed_text), Err(Error::Format(_))),
         "same-version malformed unknown Dict variant must fail with Error::Format"

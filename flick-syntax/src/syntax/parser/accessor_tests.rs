@@ -21,6 +21,44 @@ fn shape(src: &str) -> String {
 }
 
 #[test]
+fn projection_fields_are_siblings_in_one_argument() {
+    assert_eq!(
+        sexp("let c = List.map .{ id; email } users"),
+        "(LetDecl let (VarPat c) = (Block (AppExpr (NameExpr List . map) (ProjectionExpr \
+         . { (ProjectionField id) ; (ProjectionField email) }) (NameExpr users))))"
+    );
+    for src in [
+        "let a = .{ name } user",
+        "let a = user |> .{ id; }",
+        "let a = .{\n  catch\n  orelse\n}",
+        "let a = (.owner >> .{ id; email })",
+        "let a = .{ id; /* keep */ name }",
+    ] {
+        assert!(sexp(src).contains("ProjectionExpr"), "{src}");
+    }
+    assert!(!sexp("import Prefix.{A, B}").contains("ProjectionExpr"));
+}
+
+#[test]
+fn projection_requires_an_adjacent_brace_and_plain_labels() {
+    for src in [
+        ".{}",
+        ". { id }",
+        "user.{ id }",
+        ".?{ id }",
+        ".{ id = other }",
+        ".{ ...user }",
+        ".{ address.city }",
+        ".{ id, email }",
+        ".{ id email }",
+    ] {
+        let text = format!("let c = {src}\nlet after = 42");
+        assert!(!errors(&text).is_empty(), "{src}");
+        assert!(shape(&text).contains("(VarPat after)"), "{src}");
+    }
+}
+
+#[test]
 fn an_accessor_is_a_path_of_steps_written_without_spaces() {
     assert_eq!(
         sexp("let c = List.map .address.city users"),

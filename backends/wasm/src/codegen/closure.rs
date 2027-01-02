@@ -1,6 +1,8 @@
 //! Curried closure entries take (closure, argument). The closure packs its
 //! table slot in the low word and its captured environment pointer in the high.
 
+use std::collections::VecDeque;
+
 use flick_backend_support::specialize::{SpecExpr, SpecParam, SpecPat, SymbolId, ValueRep};
 use flick_ir::{IrType, Span, Stage, TypeRef};
 use wasm_encoder::{BlockType, Instruction as I, ValType};
@@ -19,7 +21,6 @@ impl Body {
         tail: bool,
     ) -> Result<bool> {
         use flick_backend_support::specialize::SpecExprKind as E;
-        use std::collections::VecDeque;
         if self.saturated_constructor(g, expression)? {
             return Ok(true);
         }
@@ -67,22 +68,8 @@ impl Body {
         if n != stages.len() {
             return Ok(false);
         }
-        let mut evaluation = VecDeque::new();
-        for (i, (_, first)) in stages.iter().rev().enumerate() {
-            if *first {
-                evaluation.push_front(i);
-            } else {
-                evaluation.push_back(i);
-            }
-        }
-        let mut arguments = vec![0; n];
         let mark = self.checkpoint();
-        for i in evaluation {
-            let arg = stages[n - 1 - i].0;
-            self.expr(g, arg, false)?;
-            arguments[i] = self.save(ValType::I64);
-            self.own(arguments[i], self.value_kind(g, arg)?);
-        }
+        let arguments = self.arguments(g, &stages)?;
         self.transfer_since(mark);
         if tail {
             self.clean_tail(g);
@@ -99,6 +86,33 @@ impl Body {
             self.propagate_failure(g);
         }
         Ok(true)
+    }
+
+    /// Evaluates the arguments of a call, given from the last one to the first
+    /// with whether each runs before its function, in the order of the program.
+    /// The slots are in the order of the parameters and own their values.
+    pub(super) fn arguments(
+        &mut self,
+        g: &mut Generator<'_>,
+        stages: &[(&SpecExpr, bool)],
+    ) -> Result<Vec<u32>> {
+        let n = stages.len();
+        let mut evaluation = VecDeque::new();
+        for (i, (_, first)) in stages.iter().rev().enumerate() {
+            if *first {
+                evaluation.push_front(i);
+            } else {
+                evaluation.push_back(i);
+            }
+        }
+        let mut arguments = vec![0; n];
+        for i in evaluation {
+            let arg = stages[n - 1 - i].0;
+            self.expr(g, arg, false)?;
+            arguments[i] = self.save(ValType::I64);
+            self.own(arguments[i], self.value_kind(g, arg)?);
+        }
+        Ok(arguments)
     }
 
     /// Leaves with the failure of the call just made, if it failed.

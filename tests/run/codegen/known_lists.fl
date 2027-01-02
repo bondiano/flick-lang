@@ -1,4 +1,4 @@
-// List.length, List.get and List.head of a list literal are known in
+// List.length, List.at and List.head of a list literal are known in
 // release, while each element that is not data still runs once, where it is
 // written, whether it is selected or not, even when the result is None.
 module App.Main exposing (main)
@@ -25,22 +25,22 @@ nothing : Unit -> Int
 let nothing () = List.length []
 
 selected : Int -> Option Int
-let selected x = List.get 1 [10, x, 20]
+let selected x = List.at 1 [10, x, 20]
 
 empty : Unit -> Option Int
-let empty () = List.get 0 []
+let empty () = List.at 0 []
 
 negative : Int -> Option Int
-let negative x = List.get (-1) [x, 2]
+let negative x = List.at (-1) [x, 2]
 
 beyond : Int -> Option Int
-let beyond x = List.get 2 [x, 2]
+let beyond x = List.at 2 [x, 2]
 
 traced : Int ->{Host.Console} Option Int
-let traced x = List.get 1 [note "a" 1, x, note "c" 3]
+let traced x = List.at 1 [note "a" 1, x, note "c" 3]
 
 missed : Int ->{Host.Console} Option Int
-let missed x = List.get 5 [note "d" 4, x]
+let missed x = List.at 5 [note "d" 4, x]
 
 counted : Int ->{Host.Console} Int
 let counted x = List.length [x, note "e" 5]
@@ -50,22 +50,22 @@ let first x = List.head [note "f" 6, x]
 
 thrown : Int -> String
 let thrown x =
-  try show (List.get 0 [x, boom "late"]) with
+  try show (List.at 0 [x, boom "late"]) with
   | Boom label -> "boom " ++ label
 
 thrown_between : Int ->{Host.Console} String
 let thrown_between x =
-  try show (List.get 0 [x, note "g" 8, boom "mid", note "h" 9]) with
+  try show (List.at 0 [x, note "g" 8, boom "mid", note "h" 9]) with
   | Boom label -> "boom " ++ label
 
 named : String -> Option String
-let named s = List.get 1 ["a", s]
+let named s = List.at 1 ["a", s]
 
 nameless : String -> Option String
-let nameless s = List.get 2 ["a", s]
+let nameless s = List.at 2 ["a", s]
 
 second : String ->{Host.Console} Option Mon
-let second n = List.get 1 [{ name = "a"; hp = 1 }, { name = n; hp = note "hp" 2 }]
+let second n = List.at 1 [{ name = "a"; hp = 1 }, { name = n; hp = note "hp" 2 }]
 
 shown : Option Mon -> String
 let shown m =

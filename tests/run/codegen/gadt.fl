@@ -19,7 +19,7 @@ type Expr a =
   | Lit a
 
 eval : forall a. Expr a -> a
-let rec eval e =
+let eval e =
   match e with
   | IntLit n -> n
   | BoolLit b -> b
@@ -34,7 +34,7 @@ let rec eval e =
 
 /// No arm for `BoolLit`, `Less` or `Pair`: they build no `Expr Int`.
 size : Expr Int -> Int
-let rec size e =
+let size e =
   match e with
   | IntLit _ -> 1
   | Add x y -> size x + size y
@@ -76,7 +76,7 @@ type Two a =
   | Both (Two x) (Two y) : Two (x, y)
 
 eval_two : forall a. Two a -> a
-let rec eval_two t =
+let eval_two t =
   match t with
   | One n -> n
   | Both l r -> (eval_two l, eval_two r)

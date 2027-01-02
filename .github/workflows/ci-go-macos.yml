@@ -4,11 +4,12 @@ on:
   workflow_call:
 
 jobs:
-  # A cold compiler build can take 21 minutes. Build it once with the
-  # integration tests and leave the portable cases to the two fresh runners.
+  # A cold compiler build takes 18 to 23 minutes, and over 30 on a slow runner.
+  # Build it once with the integration tests and leave the portable cases to the
+  # two fresh runners.
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install

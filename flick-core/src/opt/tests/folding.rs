@@ -2,6 +2,23 @@ use super::release;
 use crate::opt::js_number;
 
 #[test]
+fn a_known_or_copied_condition_leaves_no_branch() {
+    let js = release(
+        "module App exposing (..)\n\n\
+         second : Int\nlet second = if 1 > 2 then 10 else 20\n\n\
+         copied : Bool -> Bool\nlet copied p = if p then true else false\n\n\
+         turned : Bool -> Bool\nlet turned p = if p then false else true\n",
+    );
+    for expected in [
+        "export const second = 20;",
+        "export const copied = (p) => p;",
+        "export const turned = (p) => !p;",
+    ] {
+        assert!(js.contains(expected), "{expected} in\n{js}");
+    }
+}
+
+#[test]
 fn show_of_a_literal_folds_into_the_string() {
     let js = release(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
@@ -99,12 +116,12 @@ fn combinators_of_a_for_fuse_into_its_loop() {
 #[test]
 fn a_known_function_fuses_and_a_sync_for_is_left() {
     let js = release(
-        "module App exposing (doubled, read)\n\nimport List\nimport Seq\nimport Atom\n\n\
+        "module App exposing (doubled, read)\n\nimport List\nimport Seq\n\n@sync reader\nservice Read =\n  value : Float -> Float\n\n\
          double : Float -> Float\nlet double x = x * 2\n\n\
          doubled : List Float -> List Float\nlet doubled xs = List.map double [for x <- xs yield x + 1]\n\n\
-         count : Atom.Writable Float\nlet count = Atom.make 1\n\n\
-         read : Unit ->{Atom.Read;} List Float\n\
-         let read () = Seq.to_list (Seq.map double (for { x <- [1, 2] } yield x + Atom.value count))\n",
+         count : Float\nlet count = 1\n\n\
+         read : Unit ->{Read;} List Float\n\
+         let read () = Seq.to_list (Seq.map double (for { x <- [1, 2] } yield x + Read.value count))\n",
     );
     assert!(js.contains("$t2[$t3] = (x + 1) * 2;"), "{js}");
     // its steps read the services it captured, so they stay in its generator

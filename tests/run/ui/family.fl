@@ -1,18 +1,16 @@
-// A family gives one state per key; a forgotten key gets a new state,
-// starting from its initial value.
 module App.Main exposing (main)
 
-import Atom
 import Host
 import Platform
+import Ui.Query as Q
+import Ui.Store as Store
 
-drafts : Atom.Family Float (Atom.Writable String)
-let drafts = Atom.family (fun id -> Atom.make ("draft " ++ show id))
-
-main : Unit ->{Host.Console; AppError} Unit
-let main () = provide Atom.layer {
-  Atom.set (Atom.at drafts 1) "edited"
-  Platform.stdout_line (Atom.current (Atom.at drafts 1) ++ ", " ++ Atom.current (Atom.at drafts 2))
-  Atom.forget drafts 1
-  Platform.stdout_line (Atom.current (Atom.at drafts 1) ++ ", " ++ Atom.current (Atom.at drafts 2))
-}
+main : Unit ->{Host.Console} Unit
+let main () =
+  let cache : Store.Definition (Q.Cache String Int) (Q.Message String Int) = Q.definition 100
+  let left = { query = "a/b"; argument = "c" }
+  let right = { query = "a"; argument = "b/c" }
+  let active = cache.update (cache.update cache.init (Q.Acquire left)) (Q.Acquire right)
+  let loaded = cache.update active (Q.Resolve left 0 (Ok 7))
+  Platform.stdout_line (show (Q.lookup left loaded == Some (Q.Settled (Ok 7))))
+  Platform.stdout_line (show (Q.lookup right loaded == Some (Q.Pending 1)))

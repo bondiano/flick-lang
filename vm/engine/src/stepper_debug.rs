@@ -1,6 +1,7 @@
 //! Read-only debugger snapshots of a suspended bytecode machine.
 
 use flick_core::ir::memory::DebugInfo;
+use flick_core::repl::{PrintOptions, PrintableValue, format_printable};
 
 use flick_vm_core::Heap;
 use flick_vm_core::debug::{
@@ -9,10 +10,10 @@ use flick_vm_core::debug::{
 };
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::{
-    FlatHeap, MarshalOutState, OBJ_CLOSURE, OBJ_COLD, OBJ_TAGGED, TagId, export_value, word0_kind,
-    word1_aux_id,
+    FlatHeap, MarshalOutState, OBJ_CLOSURE, OBJ_COLD, OBJ_FLAT_LIST, OBJ_LIST, OBJ_TAGGED, TagId,
+    export_value, word0_kind, word1_aux_id,
 };
-use flick_vm_stdlib::format::render_value;
+use flick_vm_stdlib::format::view_value;
 
 use super::disasm::collect_global_owners;
 use super::disasm_instr::format_instr;
@@ -129,7 +130,9 @@ impl SuspendedEngine {
         past: bool,
     ) -> DebugFrame {
         let function = &self.image.functions[frame.code];
-        let ir_code = self.image.ir_codes[frame.code];
+        // A copy that preparation made is told as the function it is of.
+        let source = (self.image.spec_origins.get(&frame.code)).unwrap_or(&frame.code);
+        let ir_code = self.image.ir_codes[*source];
         let (label, helper) = names.function(ir_code).unwrap_or_else(|| {
             let label = owner.unwrap_or_else(|| format!("f{}", frame.code));
             (label, function.debug.helper)
@@ -195,19 +198,28 @@ pub(super) fn value_preview(heap: &FlatHeap, reg: RegVal) -> String {
     if reg.is_uninit() {
         return "<empty>".to_owned();
     }
+    match reg_view(heap, reg) {
+        Some(view) => {
+            let text = format_printable(&view, &PrintOptions::plain());
+            preview(&text, MAX_PREVIEW_CHARS)
+        }
+        None => register_preview(heap, reg),
+    }
+}
+
+/// The [`PrintableValue`] of an occupied register, `None` when it has none.
+pub(super) fn reg_view(heap: &FlatHeap, reg: RegVal) -> Option<PrintableValue> {
     let mut cold = Heap::new();
     let mut out_st = MarshalOutState::default();
-    if let Ok(value) = export_value(heap, &mut cold, reg, &mut out_st) {
-        let rendered = render_value(&cold, &value);
-        let _ = cold.drop_value(value);
-        let _ = cold.finish();
-        if let Ok(text) = rendered {
-            return preview(&text, MAX_PREVIEW_CHARS);
-        }
-    } else {
-        let _ = cold.finish();
-    }
-    register_preview(heap, reg)
+    let view = export_value(heap, &mut cold, reg, &mut out_st)
+        .ok()
+        .and_then(|value| {
+            let view = view_value(&cold, &value);
+            let _ = cold.drop_value(value);
+            view.ok()
+        });
+    let _ = cold.finish();
+    view
 }
 
 fn register_preview(heap: &FlatHeap, reg: RegVal) -> String {
@@ -227,7 +239,7 @@ fn register_preview(heap: &FlatHeap, reg: RegVal) -> String {
     let w1 = heap.word1(ptr);
     match word0_kind(w0) {
         // through `tagged_info`, which reads cold payloads such as C structs
-        OBJ_TAGGED => heap.tagged_info(reg).map_or_else(
+        OBJ_TAGGED | OBJ_LIST | OBJ_FLAT_LIST => heap.tagged_info(reg).map_or_else(
             |_| "<heap value>".to_owned(),
             |(tag, _, n)| format!("{} ({n} fields)", tag.as_str()),
         ),
@@ -238,7 +250,7 @@ fn register_preview(heap: &FlatHeap, reg: RegVal) -> String {
                 format!("{:?}", preview(text, MAX_PREVIEW_CHARS))
             }
             Some(ColdObject::Bytes(bytes)) => format!("<{} bytes>", bytes.len()),
-            Some(ColdObject::LargeTagged {
+            Some(ColdObject::LargeAggregate {
                 tag,
                 ordinary_fields,
                 ..

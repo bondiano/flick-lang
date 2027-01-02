@@ -79,9 +79,10 @@ struct NumLiteral {
     givens: Vec<Type>,
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "one per option of a check")]
 struct Checker<'a> {
     static_witnesses: &'a [Interface],
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     module_file: Option<ModuleFileLookup<'a>>,
     file: FileId,
     text: &'a str,
@@ -197,7 +198,8 @@ struct Checker<'a> {
     /// signature (`#1281`): qualifiers mentioning them do not admit `Elem::Owner`.
     send_capture_vars: Vec<String>,
     /// Skip building interned IR types when lowering will not run.
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    #[cfg_attr(slim, expect(dead_code))]
     skip_ir_types: bool,
+    logic_types: bool,
     mode: BuiltinCheckMode,
 }

@@ -16,16 +16,13 @@ pub use capabilities::{
     required_capability_for_foreign_call, required_capability_for_host_primitive,
     required_capability_for_host_service, window_requires_graphics,
 };
-pub use capabilities_scan::visit_reachable_operations;
+pub use capabilities_scan::{needed_capabilities, note_capabilities, visit_reachable_operations};
 #[cfg(not(target_arch = "wasm32"))]
 pub use limits::SystemWallClock;
 pub use limits::{
     LimitKind, MockWallClock, ResourceLimits, SandboxConfig, WallClock, WallDeadline,
     default_wall_clock,
 };
-
-/// Maximum executable native-region code arena size (64 MiB).
-pub const NATIVE_REGION_ARENA_LIMIT: usize = 64 * 1024 * 1024;
 
 /// Error returned when static program capability scanning encounters an
 /// operation not granted by the active [`CapabilitySet`].

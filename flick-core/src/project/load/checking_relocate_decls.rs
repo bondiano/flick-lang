@@ -33,7 +33,7 @@ fn relocate_declarations(
         to.entity(&mut support.entity);
         to.definition(&mut support.definition);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let local_schemes = {
         let mut local_schemes = interface.local_schemes.clone();
         for entry in &mut local_schemes {
@@ -52,7 +52,7 @@ fn relocate_declarations(
         exports,
         support_types,
         instances,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         local_schemes,
         ..Interface::default()
     };
@@ -111,7 +111,7 @@ impl Relocation<'_> {
             }
             self.ty(&mut instance.head);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         for entry in &mut declarations.local_schemes {
             self.ty(&mut entry.scheme);
         }

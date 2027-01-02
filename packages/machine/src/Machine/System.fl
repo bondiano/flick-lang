@@ -1,0 +1,38 @@
+/// Several parts that act one at a time, checked as one machine: a client, the
+/// one it talks to and what is on its way between them. What each of them may
+/// do next is an action, so a search gives every action in every state and
+/// finds the orders that nobody thought of. Nothing here runs an effect.
+module Machine.System exposing (System(..), make, model)
+
+import Machine
+
+/// The parts as one machine. An action that cannot happen now is refused, and
+/// one that happens may leave the state as it was. `done` holds where nothing
+/// more has to happen.
+@label system
+type System world action command reason view =
+  | System {
+    model : Machine.Model world action command reason view
+    done : world -> Bool
+  }
+
+/// A system. Its `step` decides for the parts with the `step` and `complete`
+/// of their own modules, and its commands say what an action did that the
+/// state does not show.
+make :
+  {
+    initial : world
+    step : world -> action -> Machine.Decision world command reason
+    observe : world -> view
+    done : world -> Bool
+  } ->
+  System world action command reason view
+let make parts =
+  System {
+    model = Machine.make { initial = parts.initial; step = parts.step; observe = parts.observe }
+    done = parts.done
+  }
+
+/// The system as a machine that a program can run.
+model : System world action command reason view -> Machine.Model world action command reason view
+let model (System system) = system.model

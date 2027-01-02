@@ -17,54 +17,48 @@ mod structural;
 
 pub(super) use block::{bind_poly_fun, bind_rec_group};
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 
 use flick_ir::{Expr, ExprKind, Param, Stage, Stmt};
 
 use super::telemetry::{BodyKey, EvalTelemetry};
 use super::value::{
-    CLOSURE_BYTES, Callable, DictEnv, DictValue, Env, SLOT_BYTES, Value, empty_dicts, empty_fields,
-    empty_values, rc_str,
+    CLOSURE_BYTES, Callable, Copying, DictEnv, DictValue, Env, SLOT_BYTES, Value, empty_dicts,
+    empty_fields, empty_values, rc_str,
 };
 use super::{DefTable, EvalBudget, EvalOutcome, PrimitiveEval, StopReason};
 use crate::Known;
 use frame::{BlockKind, Control, Frame, FrameKind, RecordTarget, UnaryOp};
 use ops::fields_bytes;
 
-type BodyLabelMap = HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>;
-
 pub(super) struct Machine<'a, 'b> {
-    defs: &'a DefTable,
+    defs: &'a DefTable<'a>,
     lang: &'a Known<'a>,
     primitives: &'b dyn PrimitiveEval,
     budget: &'b mut EvalBudget,
     frames: Vec<Frame<'a>>,
     active_globals: Vec<&'a Expr>,
-    export_safe: bool,
+    copying: Copying,
     peak_depth: u32,
-    body_labels: Option<&'b BodyLabelMap>,
     telemetry: Option<&'b mut EvalTelemetry>,
     body_stack: Vec<(usize, BodyKey)>,
 }
 
 impl<'a, 'b> Machine<'a, 'b> {
     pub(super) fn new(
-        defs: &'a DefTable,
+        defs: &'a DefTable<'a>,
         lang: &'a Known<'a>,
         primitives: &'b dyn PrimitiveEval,
         budget: &'b mut EvalBudget,
     ) -> Self {
-        Self::new_with_telemetry(defs, lang, primitives, budget, None, None)
+        Self::new_with_telemetry(defs, lang, primitives, budget, None)
     }
 
     pub(super) fn new_with_telemetry(
-        defs: &'a DefTable,
+        defs: &'a DefTable<'a>,
         lang: &'a Known<'a>,
         primitives: &'b dyn PrimitiveEval,
         budget: &'b mut EvalBudget,
-        body_labels: Option<&'b BodyLabelMap>,
         telemetry: Option<&'b mut EvalTelemetry>,
     ) -> Self {
         Machine {
@@ -74,9 +68,8 @@ impl<'a, 'b> Machine<'a, 'b> {
             budget,
             frames: Vec::new(),
             active_globals: Vec::new(),
-            export_safe: true,
+            copying: Copying::Anywhere,
             peak_depth: 0,
-            body_labels,
             telemetry,
             body_stack: Vec::new(),
         }
@@ -105,14 +98,11 @@ impl<'a, 'b> Machine<'a, 'b> {
         let Some(telemetry) = self.telemetry.as_deref_mut() else {
             return;
         };
-        let key = self
-            .body_labels
-            .and_then(|labels| labels.get(&(&raw const *body)).cloned())
-            .unwrap_or_else(|| BodyKey::Closure {
-                file: body.span.file.index(),
-                start: body.span.start,
-                end: body.span.end,
-            });
+        let key = self.defs.label(body).unwrap_or_else(|| BodyKey::Closure {
+            file: body.span.file.index(),
+            start: body.span.start,
+            end: body.span.end,
+        });
         telemetry.record_body_call(key.clone());
         let depth = self.frames.len();
         while self.body_stack.last().is_some_and(|(d, _)| *d >= depth) {
@@ -135,20 +125,20 @@ impl<'a, 'b> Machine<'a, 'b> {
     }
 
     /// Reuses a top-of-stack `CallBoundary` for tail calls, or pushes a new one
-    /// saving `self.export_safe`, then activates `export_safe`.
-    pub(super) fn enter_call_boundary(&mut self, export_safe: bool) -> Result<(), StopReason> {
+    /// saving `self.copying`, then activates `copying`.
+    pub(super) fn enter_call_boundary(&mut self, copying: Copying) -> Result<(), StopReason> {
         if !matches!(
             self.frames.last().map(|f| &f.kind),
             Some(FrameKind::CallBoundary { .. })
         ) {
             self.push_frame(
                 FrameKind::CallBoundary {
-                    prev_export_safe: self.export_safe,
+                    prev_copying: self.copying,
                 },
                 Env::default(),
             )?;
         }
-        self.export_safe = export_safe;
+        self.copying = copying;
         Ok(())
     }
 
@@ -159,7 +149,7 @@ impl<'a, 'b> Machine<'a, 'b> {
         dict_params: &'a [String],
         params: &'a [Param],
         body: &'a Expr,
-        export_safe: bool,
+        copying: Copying,
     ) -> Result<Control<'a>, StopReason> {
         self.budget.charge_bytes(CLOSURE_BYTES)?;
         Ok(Control::Return(Value::Callable(Rc::new(
@@ -169,7 +159,8 @@ impl<'a, 'b> Machine<'a, 'b> {
                 params,
                 body,
                 rec_group: &[],
-                export_safe,
+                copying,
+                named: None,
             },
         ))))
     }
@@ -289,7 +280,7 @@ impl<'a, 'b> Machine<'a, 'b> {
                 module,
                 name,
                 type_args,
-            } => return self.step_global(module, name, type_args, expr.ty.as_ref(), &env),
+            } => return self.step_global(expr, module, name, type_args, &env),
             ExprKind::Method { dict, name, .. } => {
                 return self.step_method(dict, name, expr.ty.as_ref(), &env);
             }
@@ -305,10 +296,10 @@ impl<'a, 'b> Machine<'a, 'b> {
                 return self.step_dicts(inner, dicts, expr.ty.as_ref(), env);
             }
             ExprKind::Abstract(names, inner) => {
-                return self.make_closure(env, names, &[], inner, self.export_safe);
+                return self.make_closure(env, names, &[], inner, self.copying);
             }
             ExprKind::Lambda { params, body } => {
-                return self.make_closure(env, &[], params, body, self.export_safe);
+                return self.make_closure(env, &[], params, body, self.copying);
             }
             ExprKind::Block(stmts, result) => return self.step_block(stmts, result, env),
             ExprKind::App {

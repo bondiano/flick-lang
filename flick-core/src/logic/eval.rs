@@ -5,6 +5,8 @@
 
 use std::rc::Rc;
 
+use flick_ir::Lit;
+
 use super::defs::Admitted;
 use super::term::{Arm, Ctor, Def, Literal, Pat, Term};
 
@@ -82,6 +84,8 @@ pub enum Stop {
 
 /// The work allowed for one proof.
 pub const STEPS: u64 = 200_000;
+/// How many bytes of text one step copies or compares.
+const TEXT: u64 = 64;
 /// The depth of the evaluation, which also bounds the native stack.
 pub const DEPTH: u32 = 400;
 
@@ -123,6 +127,17 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
+    /// Counts `bytes` of text that are copied or compared, next to nothing for a
+    /// short one.
+    fn text(&mut self, literal: &Literal) -> Result<(), Stop> {
+        let Lit::String(text) = &literal.0 else {
+            return Ok(());
+        };
+        let left = self.steps.checked_sub(text.len() as u64 / TEXT);
+        self.steps = left.unwrap_or(0);
+        left.map(|_| ()).ok_or(Stop::Budget)
+    }
+
     /// `v` with each refined variable at its head replaced.
     fn whnf(&self, mut v: Value) -> Value {
         while let Value::Sym(x) = &v {
@@ -152,6 +167,8 @@ impl<'a> Machine<'a> {
             }
             Term::Def(d) if !self.unfold => Value::Def(d.clone()),
             Term::Def(d) => match self.defs.body(d) {
+                // unfolded once the list it reads is known, in `recursion`
+                Some(_) if self.defs.recursive(d).is_some() => Value::Def(d.clone()),
                 Some(body) => self.eval(body, &Env::default())?,
                 None => return Err(Stop::Unadmitted),
             },
@@ -161,6 +178,9 @@ impl<'a> Machine<'a> {
             }
         };
         self.depth -= 1;
+        if let Value::Lit(literal) = &v {
+            self.text(literal)?;
+        }
         Ok(v)
     }
 
@@ -172,13 +192,49 @@ impl<'a> Machine<'a> {
                 args.push(a);
                 Value::Con(c, args.into())
             }
-            f => Value::App(Rc::new(f), Rc::new(a)),
+            f => {
+                let stuck = Value::App(Rc::new(f), Rc::new(a));
+                match self.recursion(&stuck)? {
+                    Some(v) => v,
+                    None => stuck,
+                }
+            }
         })
+    }
+
+    /// The value of `v`, a recursive definition applied just to the list it
+    /// reads, when that list is `[]` or has a first element.
+    fn recursion(&mut self, v: &Value) -> Result<Option<Value>, Stop> {
+        let (mut head, mut args) = (v, Vec::new());
+        while let Value::App(f, a) = head {
+            args.push(&**a);
+            head = f;
+        }
+        args.reverse();
+        let Value::Def(d) = head else {
+            return Ok(None);
+        };
+        // folded definitions are never unfolded, and neither is this one
+        // before its list is there
+        if !self.unfold || self.defs.recursive(d).map(|i| i + 1) != Some(args.len()) {
+            return Ok(None);
+        }
+        let known = (args.last()).is_some_and(
+            |list| matches!(self.whnf((*list).clone()), Value::Con(c, fields) if fields.len() == c.arity),
+        );
+        let defs = self.defs;
+        let Some(body) = defs.body(d).filter(|_| known) else {
+            return Ok(None);
+        };
+        let body = self.eval(body, &Env::default())?;
+        (args.into_iter())
+            .try_fold(body, |f, a| self.apply(f, a.clone()))
+            .map(Some)
     }
 
     fn case(&mut self, s: Value, env: &Env, arms: &Rc<[Arm]>) -> Result<Value, Stop> {
         for arm in arms.iter() {
-            match self.matches(&arm.pat, &s) {
+            match self.matches(&arm.pat, &s)? {
                 Matched::Yes(binds) => {
                     let env = binds
                         .into_iter()
@@ -192,26 +248,36 @@ impl<'a> Machine<'a> {
         Err(Stop::Missed)
     }
 
-    fn matches(&self, pat: &Pat, v: &Value) -> Matched {
-        match pat {
+    fn matches(&mut self, pat: &Pat, v: &Value) -> Result<Matched, Stop> {
+        // an arm that does not fit is work too
+        self.steps = self.steps.checked_sub(1).ok_or(Stop::Budget)?;
+        Ok(match pat {
             Pat::Wild => Matched::Yes(Vec::new()),
-            Pat::Bind(x) => Matched::Yes(vec![(x.clone(), v.clone())]),
-            Pat::Lit(l) => match self.whnf(v.clone()) {
-                Value::Lit(m) if m == *l => Matched::Yes(Vec::new()),
-                Value::Lit(_) => Matched::No,
-                _ => Matched::Unknown,
-            },
+            Pat::Bind(x) => {
+                if let Value::Lit(literal) = v {
+                    self.text(literal)?;
+                }
+                Matched::Yes(vec![(x.clone(), v.clone())])
+            }
+            Pat::Lit(l) => {
+                self.text(l)?;
+                match self.whnf(v.clone()) {
+                    Value::Lit(m) if l.takes(&m) => Matched::Yes(Vec::new()),
+                    Value::Lit(_) => Matched::No,
+                    _ => Matched::Unknown,
+                }
+            }
             Pat::Con(c, fields) => match self.whnf(v.clone()) {
                 Value::Con(d, args) if args.len() == d.arity => {
                     if *c != d {
-                        return Matched::No;
+                        return Ok(Matched::No);
                     }
                     let mut binds = Vec::new();
                     let mut unknown = false;
                     for (p, a) in fields.iter().zip(args.iter()) {
-                        match self.matches(p, a) {
+                        match self.matches(p, a)? {
                             Matched::Yes(b) => binds.extend(b),
-                            Matched::No => return Matched::No,
+                            Matched::No => return Ok(Matched::No),
                             Matched::Unknown => unknown = true,
                         }
                     }
@@ -223,7 +289,7 @@ impl<'a> Machine<'a> {
                 }
                 _ => Matched::Unknown,
             },
-        }
+        })
     }
 
     /// The normal form of `v`, with `depth` variables bound around it.

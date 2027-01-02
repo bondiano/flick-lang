@@ -4,12 +4,16 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::memo::EvalMemo;
+#[cfg(not(slim))]
+use super::profile::CallCost;
+use super::profile::Profile;
 use crate::logic::conversion::Step;
 use crate::types::Checker;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::env::Form;
 use crate::types::ty::Type;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::ty::{Fun, Index, Term};
 
 /// The default reduction step budget for compilation.
@@ -88,6 +92,18 @@ impl EvalBudget {
             ..Self::INTERACTIVE
         }
     }
+
+    /// The limit that `kind` names.
+    #[must_use]
+    pub const fn limit(&self, kind: BudgetKind) -> u64 {
+        match kind {
+            BudgetKind::Steps => self.steps as u64,
+            BudgetKind::Depth => self.depth as u64,
+            BudgetKind::Nodes => self.max_nodes as u64,
+            BudgetKind::SymbolBytes => self.max_symbol_bytes as u64,
+            BudgetKind::IntBits => self.max_int_bits as u64,
+        }
+    }
 }
 
 /// Deterministic work counters observed during a single type-level reduction.
@@ -99,9 +115,38 @@ pub struct EvalStats {
     pub symbol_bytes_allocated: usize,
     pub memo_hits: u32,
     pub memo_misses: u32,
+    /// The part of the nodes and symbol bytes charged for results that an
+    /// equal call had computed; each hit is also one of the steps.
+    pub memo_nodes: u32,
+    pub memo_symbol_bytes: usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+impl EvalStats {
+    /// How much of the resource that `kind` limits these are.
+    #[must_use]
+    pub fn spent(&self, kind: BudgetKind) -> u64 {
+        match kind {
+            BudgetKind::Steps | BudgetKind::IntBits => self.steps.into(),
+            BudgetKind::Depth => self.max_depth_seen.into(),
+            BudgetKind::Nodes => self.nodes_materialized.into(),
+            BudgetKind::SymbolBytes => self.symbol_bytes_allocated as u64,
+        }
+    }
+
+    /// Adds what was counted from `before` to `now`, except the depth, which
+    /// is no sum.
+    pub(super) fn add_since(&mut self, now: &Self, before: &Self) {
+        self.steps += now.steps - before.steps;
+        self.nodes_materialized += now.nodes_materialized - before.nodes_materialized;
+        self.symbol_bytes_allocated += now.symbol_bytes_allocated - before.symbol_bytes_allocated;
+        self.memo_hits += now.memo_hits - before.memo_hits;
+        self.memo_misses += now.memo_misses - before.memo_misses;
+        self.memo_nodes += now.memo_nodes - before.memo_nodes;
+        self.memo_symbol_bytes += now.memo_symbol_bytes - before.memo_symbol_bytes;
+    }
+}
+
+#[cfg(not(slim))]
 #[derive(Debug, Clone)]
 pub(in crate::types) struct SelectedBranch {
     pub(in crate::types) module: String,
@@ -109,7 +154,7 @@ pub(in crate::types) struct SelectedBranch {
     pub(in crate::types) label: &'static str,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Clone)]
 struct ActiveDiagCall {
     module: String,
@@ -119,18 +164,24 @@ struct ActiveDiagCall {
     args: Vec<Type>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[derive(Debug, Clone, Default)]
 pub(in crate::types) struct DiagTrace {
     active: Vec<ActiveDiagCall>,
     pub(in crate::types) call: Option<(String, String, Option<[u32; 2]>, Type)>,
     pub(in crate::types) application: Option<Type>,
     pub(in crate::types) branches: Vec<SelectedBranch>,
+    /// The limit that ran out, and the calls that spent most of it.
+    pub(in crate::types) spent: Option<(BudgetKind, u64, Vec<CallCost>)>,
 }
+
+/// How many calls a diagnostic points at.
+#[cfg(not(slim))]
+const DIAG_CALLS: usize = 3;
 
 /// Bounded budget for normalizing arguments shown inside diagnostic traces so
 /// provenance formatting never spends fresh compile-scale budgets per frame.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 const DIAG_SHOW_BUDGET: EvalBudget = EvalBudget {
     steps: 1_000,
     depth: 64,
@@ -138,7 +189,7 @@ const DIAG_SHOW_BUDGET: EvalBudget = EvalBudget {
     ..EvalBudget::INTERACTIVE
 };
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 #[derive(Debug, Clone, Default)]
 pub(in crate::types) struct DiagTrace;
 
@@ -168,7 +219,9 @@ pub(in crate::types) struct Fuel<'a> {
     pub(in crate::types) cancelled: Option<&'a AtomicBool>,
     pub(in crate::types) blocked: Option<Type>,
     pub(in crate::types) trace: Option<Vec<Step>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) memo: EvalMemo,
+    pub(super) profile: Option<Box<Profile>>,
+    #[cfg(not(slim))]
     pub(in crate::types) diag: Option<Box<DiagTrace>>,
 }
 
@@ -189,7 +242,9 @@ impl<'a> Fuel<'a> {
             cancelled: None,
             blocked: None,
             trace: None,
-            #[cfg(not(target_arch = "wasm32"))]
+            memo: EvalMemo::default(),
+            profile: None,
+            #[cfg(not(slim))]
             diag: None,
         }
     }
@@ -205,11 +260,13 @@ impl<'a> Fuel<'a> {
     }
 
     pub(in crate::types) fn traced(budget: EvalBudget) -> Self {
-        Fuel {
-            #[cfg(not(target_arch = "wasm32"))]
+        let fuel = Self::with_budget(budget);
+        #[cfg(not(slim))]
+        let fuel = Fuel {
             diag: Some(Box::default()),
-            ..Self::with_budget(budget)
-        }
+            ..fuel.profiled()
+        };
+        fuel
     }
 
     #[must_use]
@@ -217,14 +274,22 @@ impl<'a> Fuel<'a> {
         self.budget
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::types) fn diag_ref(&self) -> Option<&DiagTrace> {
+    /// What was traced of the reduction that `stop` ended, for its diagnostic.
+    #[cfg(not(slim))]
+    pub(in crate::types) fn trace_of(&mut self, stop: &Stop) -> Option<&DiagTrace> {
+        if let Stop::Budget(kind) = stop {
+            let costs = self.costs(*kind, DIAG_CALLS);
+            let limit = self.budget.limit(*kind);
+            if let (Some(costs), Some(diag)) = (costs, self.diag.as_deref_mut()) {
+                diag.spent = Some((*kind, limit, costs.calls));
+            }
+        }
         self.diag.as_deref()
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     #[allow(clippy::unused_self)]
-    pub(in crate::types) fn diag_ref(&self) -> Option<&DiagTrace> {
+    pub(in crate::types) fn trace_of(&mut self, _stop: &Stop) -> Option<&DiagTrace> {
         None
     }
 
@@ -346,7 +411,7 @@ impl<'a> Fuel<'a> {
 }
 
 impl Checker<'_> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn format_diag_app(&self, fun: &Fun, args: &[Type]) -> Type {
         let shown_args: Vec<Type> = args
             .iter()
@@ -361,7 +426,7 @@ impl Checker<'_> {
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[cold]
     #[inline(never)]
     pub(super) fn push_diag_call(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel<'_>) {
@@ -379,7 +444,7 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[cold]
     #[inline(never)]
     pub(super) fn finish_diag_call(
@@ -420,7 +485,7 @@ impl Checker<'_> {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[cold]
     #[inline(never)]
     pub(super) fn record_branch(

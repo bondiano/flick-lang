@@ -1,0 +1,104 @@
+/// What a program that follows a machine did, as lines for
+/// `flick spec trace`. The program writes them where it decides and where it
+/// talks to others, from what it knows there: a line that is worked out from
+/// the machine shows nothing.
+module Machine.Trace exposing (
+  Decided(..),
+  Input(..),
+  Line(..),
+  Said(..),
+  Start,
+  decided,
+  line,
+  line_codec,
+  start,
+)
+
+import Codec
+import Json
+import List
+import Machine exposing (Decision(..))
+import Schema
+
+/// A value as `show` writes it, or why it is left out of the file.
+type Said = Shown String | Redacted String
+  deriving Schema
+
+/// What the program was given: a request, or what became of a command.
+type Input = Event Said | Outcome { attempt : String; was : Said }
+  deriving Schema
+
+/// What the program made of it. `view` is what `observe` gives of the new
+/// state.
+type Decided = Took { view : Said; commands : List Said } | Refused Said
+  deriving Schema
+
+/// One thing that happened, in the order it did.
+///
+/// `Turn` is an input that the program decided on, counted from 1. A program
+/// that stores its state writes it when that is done, and `Undone` for a
+/// decision that it did not store: `after` is the last turn that it knew of
+/// when it decided, or 0. `Sent` is written before a command runs: the turn
+/// that asked for it, its place among the commands from 1, and a name for this
+/// try that no other has. `Late` is an outcome that the program kept from the
+/// machine, which waits for no more of that attempt. `Gap` says why something
+/// is missing here, and `End` how many turns and lines there were, without the
+/// first line and its own. A file without `End` was cut off.
+type Line =
+  | Turn { turn : Int; input : Input; decided : Decided }
+  | Undone { after : Int; input : Input; decided : Decided; why : String }
+  | Sent { turn : Int; command : Int; attempt : String }
+  | Late { attempt : String; outcome : Said }
+  | Gap String
+  | End { turns : Int; lines : Int }
+  deriving Schema
+
+/// The first line of a file. `machine` is the module with the block and the
+/// digest that `flick inspect --emit machine` gives, `adapter` the code that
+/// writes the lines. The run starts in the first state of the machine.
+type alias Start = {
+  format : String
+  version : Int
+  machine : { name : String; digest : String }
+  adapter : { name : String; version : String }
+} deriving Schema
+
+/// What `step` or `complete` decided, for a program that runs the machine
+/// itself. The record of such a program cannot differ from the rules in what it
+/// decided, but in what it did with that.
+decided :
+  (Show view, Show command, Show reason) =>
+  (state -> view) -> Decision state command reason -> Decided
+let decided observe decision =
+  match decision with
+  | Accepted next commands ->
+    Took {
+      view = Shown (show (observe next))
+      commands = List.map (fun command -> Shown (show command)) commands
+    }
+  | Rejected why -> Refused (Shown (show why))
+
+text : PureCodec Json a -> a -> String
+let text codec value =
+  match Codec.encode_result codec value with
+  | Ok json -> Json.stringify json
+  // these types always have a form; a reader refuses a file with this line
+  | Err _ -> "null"
+
+/// The JSON of a line, also for `flick schema export`.
+line_codec : PureCodec Json Line
+let line_codec = Codec.json Line.schema
+
+/// The first line.
+start : { name : String; digest : String } -> { name : String; version : String } -> String
+let start machine adapter =
+  text (Codec.json Start.schema) {
+    format = "flick-machine-trace"
+    version = 1
+    machine
+    adapter
+  }
+
+/// A line after it.
+line : Line -> String
+let line one = text line_codec one

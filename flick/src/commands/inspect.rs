@@ -2,11 +2,17 @@
 
 mod batch;
 mod defects;
+mod deps;
 pub use batch::inspect_batch;
 mod doc;
 pub use doc::doc;
 mod doc_official;
 mod doc_run;
+mod machine;
+mod projection;
+mod vm_profile;
+#[cfg(feature = "wasm-backends")]
+pub use projection::{interface_of, projection_of};
 
 use std::mem;
 use std::path::PathBuf;
@@ -14,16 +20,15 @@ use std::path::PathBuf;
 use flick_backend::{ArtifactKind, Verb};
 use flick_core::build::{self, Extras};
 use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
-use flick_core::iface::{self, Export, Interface, Target};
+use flick_core::iface::{self, Export, Target};
 use flick_core::project::config::{Kind, MAIN_ENTRY};
-use flick_core::project::{self, Analysis, Analyzed, Compilation, Host, Project, TargetOverride};
-use flick_core::projection::Projected;
+use flick_core::project::{self, Compilation, Project, TargetOverride};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types::{
-    builtin_sources, builtins, builtins_of, decl_param_names, format_interface_summary,
-    implicit_package_of,
+    builtin_sources, builtins_of, decl_param_names, format_interface_summary, implicit_package_of,
+    written,
 };
-use flick_core::{ir, projection, syntax};
+use flick_core::{ir, syntax};
 
 use super::build::{BuildPlan, Purpose, artifacts, target_override, write};
 use super::check::select;
@@ -52,10 +57,6 @@ pub struct Checked {
     pub compilation: Compilation,
 }
 
-pub fn compile(explicit: Option<&str>) -> Result<Checked, Outcome> {
-    compile_with_extra(explicit, &[], &[], None, true)
-}
-
 fn compile_with_extra(
     explicit: Option<&str>,
     paths: &[String],
@@ -68,8 +69,24 @@ fn compile_with_extra(
     } else {
         FsHost::without_backends()
     };
+    let (sources, project, compilation) = compile_on(&host, explicit, paths, extra, target)?;
+    Ok(Checked {
+        host,
+        sources,
+        project,
+        compilation,
+    })
+}
+
+pub(super) fn compile_on(
+    host: &FsHost,
+    explicit: Option<&str>,
+    paths: &[String],
+    extra: &[PathBuf],
+    target: Option<&TargetOverride>,
+) -> Result<(SourceMap, Option<Project>, Compilation), Outcome> {
     let mut sources = SourceMap::default();
-    let (project, mut roots) = match select(&host, &mut sources, explicit, paths) {
+    let (project, mut roots) = match select(host, &mut sources, explicit, paths) {
         Ok(selected) => selected,
         Err(d) => {
             return Err(Outcome {
@@ -79,7 +96,7 @@ fn compile_with_extra(
         }
     };
     roots.extend(extra.iter().cloned());
-    let rt = project::stages_by_class(&host, project.as_ref(), target.and_then(|t| t.rt));
+    let rt = project::stages_by_class(host, project.as_ref(), target.and_then(|t| t.rt));
     if let Err(diagnostic) = builtin_cache::prepare_in(rt) {
         return Err(Outcome {
             sources,
@@ -87,19 +104,14 @@ fn compile_with_extra(
         });
     }
     let (diagnostics, compilation) =
-        package_cache::compile_for(&host, &mut sources, project.as_ref(), &roots, target, None);
+        package_cache::compile_for(host, &mut sources, project.as_ref(), &roots, target, None);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(Outcome {
             sources,
             diagnostics,
         });
     }
-    Ok(Checked {
-        host,
-        sources,
-        project,
-        compilation,
-    })
+    Ok((sources, project, compilation))
 }
 
 struct InspectTarget {
@@ -235,6 +247,12 @@ fn inspect_missing_module(
 }
 
 pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
+    if options.emit == Representation::VmProfile {
+        return vm_profile::inspect(&options.module);
+    }
+    if options.emit == Representation::Deps {
+        return deps::inspect(options, explicit);
+    }
     let target = if options.emit == Representation::Output {
         match prepare_inspect_target(explicit, options) {
             Ok(target) => Some(target),
@@ -260,7 +278,7 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
         .compilation
         .modules
         .iter()
-        .any(|m| m.name == options.module)
+        .any(|m| written(&m.name) == options.module)
         && implicit_package_of(&options.module).is_none()
     {
         let rel = project::module_path(&options.module);
@@ -287,7 +305,7 @@ pub fn inspect(options: &InspectArguments, explicit: Option<&str>) -> Outcome {
         .compilation
         .modules
         .iter()
-        .position(|m| m.name == options.module)
+        .position(|m| written(&m.name) == options.module)
     else {
         return inspect_missing_module(&mut checked, options, target);
     };
@@ -349,7 +367,7 @@ fn inspect_module(
         Representation::Variance => Ok(format_interface_summary(&module.interface, &|export| {
             compiled_param_names(checked, export).or_else(|| builtin_param_names(export))
         })),
-        Representation::Mapping => projected(explicit, &options.module)
+        Representation::Mapping => projection::projected(explicit, &options.module)
             .map_err(|error| failure(mem::take(&mut checked.sources), codes::P010, error))?
             .ok_or_else(|| {
                 failure(
@@ -358,6 +376,13 @@ fn inspect_module(
                     format!("no projection of `{}`", options.module),
                 )
             }),
+        Representation::VmProfile | Representation::Deps => {
+            unreachable!("handled before compilation")
+        }
+        Representation::Machine => machine::description(checked, index)
+            .map_err(|error| failure(mem::take(&mut checked.sources), codes::P018, error)),
+        Representation::System => machine::systems(checked, index)
+            .map_err(|error| failure(mem::take(&mut checked.sources), codes::P018, error)),
         Representation::Iface => {
             let package = checked
                 .project
@@ -566,65 +591,4 @@ fn builtin_param_names(export: &Export) -> Option<Vec<String>> {
         .find(|(name, _)| *name == export.entity.module)?;
     let parsed = syntax::parse(source, FileId::default());
     decl_param_names(&parsed.tree, source, &export.entity.name)
-}
-
-/// The editor projection of `module` and its span maps, as JSON.
-fn projected(explicit: Option<&str>, module: &str) -> Result<Option<String>, String> {
-    let host = FsHost::without_backends();
-    let mut sources = SourceMap::default();
-    let Ok((project, roots)) = select(&host, &mut sources, explicit, &[]) else {
-        return Ok(None);
-    };
-    let analysis = project::analyze(&host, &mut sources, project.as_ref(), &roots);
-    let Some(analyzed) = analysis.module(module) else {
-        return Ok(None);
-    };
-    let text = &sources.get(analyzed.file).text;
-    let specifier = |m: &str| projection::relative(module, m);
-    let projected = projection_of(
-        &host,
-        &analysis,
-        project.as_ref(),
-        analyzed,
-        text,
-        &specifier,
-    )?;
-    Ok(serde_json::to_string_pretty(&projected).ok())
-}
-
-/// The projection of `module` of `analysis`, in `project`:
-/// the modules it refers to by their interfaces, its imports at
-/// `specifier`'s paths.
-pub fn projection_of(
-    host: &impl Host,
-    analysis: &Analysis,
-    project: Option<&Project>,
-    module: &Analyzed,
-    text: &str,
-    specifier: &dyn Fn(&str) -> String,
-) -> Result<Projected, String> {
-    let fingerprint = project::analysis_fingerprint(&analysis.compilation)?;
-    let lookup = |m: &str| interface_of(analysis, m);
-    let package = |m: &str| match analysis.module(m) {
-        Some(found) if found.package.is_some() => found.package.clone(),
-        Some(_) => project.and_then(|p| project::project_name(host, p)),
-        None => None,
-    };
-    Ok(projection::project(
-        module,
-        text,
-        &fingerprint,
-        &lookup,
-        &package,
-        specifier,
-    ))
-}
-
-/// The interface of `module`: the analysis's own, a loaded package's, or a built-in.
-pub fn interface_of(analysis: &Analysis, module: &str) -> Option<Interface> {
-    analysis
-        .module(module)
-        .map(|a| a.interface.clone())
-        .or_else(|| analysis.packages.get(module).map(|(i, _)| i.clone()))
-        .or_else(|| builtins().iter().find(|i| i.module == module).cloned())
 }

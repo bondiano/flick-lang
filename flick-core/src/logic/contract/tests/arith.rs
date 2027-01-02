@@ -3,8 +3,8 @@ use super::super::{
     PathCert, RangeCert, VerifiedContracts, check_contract_cert, prove_contract,
 };
 use super::{
-    FakeProgram, ce_int, consume_spec, lang, span, span_at, tadd, tcmp, tint, tlam, tneg, tsub,
-    tvar,
+    FakeProgram, ce_int, consume_spec, lang, span, span_at, tadd, tcmp, tif, tint, tlam, tneg,
+    tsub, tvar,
 };
 use crate::diagnostics::codes;
 use crate::logic::{DOMAIN_V2, Data, Ty, omega};
@@ -123,6 +123,39 @@ fn prove_consume_certified_and_rejects_tampered_certificates() {
         },
         "forged Dead(Omega)",
     );
+}
+
+/// The comparison of `tests/revisions/simplified-branch`: an altered
+/// certificate is `invalid`, never a refuted theorem.
+#[test]
+fn an_altered_certificate_of_a_comparison_is_invalid() {
+    let prog = FakeProgram::default();
+    let l = lang();
+    let data = Data::new();
+    let verified = VerifiedContracts::new();
+    let spec = ContractSpec {
+        result_ty: Ty::Bool,
+        ensures: vec![(tlam("holds", tvar("holds")), span())],
+        ..consume_spec(span(), span(), span())
+    };
+    let left = || tsub(tvar("available"), tvar("used"), span());
+    let same = tcmp(IntCmpOp::Eq, tvar("used"), tvar("available"));
+    let body = tcmp(IntCmpOp::Eq, tif(same, tint(0), left()), left());
+
+    let cert = prove_contract(&spec, &body, &data, &prog, &verified, &l).expect("equal bodies");
+    let PathCert::Branch { then_branch, .. } = &cert.root else {
+        panic!("a certificate of both branches: {cert:?}");
+    };
+    let altered = ContractCert {
+        domain: DOMAIN_V2,
+        root: PathCert::Branch {
+            then_branch: then_branch.clone(),
+            else_branch: then_branch.clone(),
+        },
+    };
+    let err = check_contract_cert(&spec, &body, &altered, &data, &prog, &verified, &l)
+        .expect_err("the proof of one branch does not prove the other");
+    assert!(matches!(err, ContractFailure::Invalid { .. }), "{err:?}");
 }
 
 #[test]

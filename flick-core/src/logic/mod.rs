@@ -13,7 +13,10 @@ mod eval;
 #[cfg(test)]
 pub(crate) mod lean;
 pub mod omega;
-#[cfg(not(target_arch = "wasm32"))]
+mod recursion;
+#[cfg(all(feature = "contracts", not(slim)))]
+pub mod rewrite;
+#[cfg(not(slim))]
 mod search;
 mod show;
 mod term;
@@ -28,14 +31,16 @@ use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 
 pub use cert::{Arg, Cert, Rule, cert};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) use check::Probe as CandidateVerdict;
 pub use defs::{Admitted, Program, admit};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use search::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) use search::{SEARCH_CANDIDATES, SEARCH_NORMALIZATION, SEARCH_PROBE_STEPS};
-pub use term::{Arm, Ctor, Def, LEMMAS, Literal, Pat, RULES, Refused, TUPLES, Term, term};
+pub use term::{
+    Arm, CONS, Ctor, Def, LEMMAS, LISTS, Literal, Pat, RULES, Refused, TUPLES, Term, reads, term,
+};
 pub use trace::{ProofStep, show_equation, show_goal};
 
 /// The domain every statement is about, and the version of its checker.
@@ -165,6 +170,10 @@ impl Data {
         self.0.iter_mut().find(|(k, _)| k == key).map(|(_, d)| d)
     }
 
+    pub fn iter(&self) -> impl Iterator<Item = (&(String, String), &DataDecl)> {
+        self.0.iter().map(|(key, decl)| (key, decl))
+    }
+
     /// Adds the data types of `other` this has not.
     pub fn extend(&mut self, other: &Data) {
         for (key, decl) in &other.0 {
@@ -226,6 +235,9 @@ pub struct Lemma {
     /// Its parameters in the order declared, each with whether it is a
     /// premise.
     pub order: Vec<(Rc<str>, bool)>,
+    /// It is the proof being checked: what the proof may assume of itself,
+    /// by induction on a list.
+    pub own: bool,
 }
 
 /// Source-qualified spellings of checked imported lemma identities.
@@ -373,13 +385,13 @@ pub fn prove(
         data,
         program,
         lemmas,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         check::Observation::default(),
     )
 }
 
 /// Checks a certificate and measures normalization, without rendering a trace.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn prove_counted(
     statement: &Statement,
     proof: &Cert,
@@ -402,7 +414,7 @@ pub(crate) fn prove_counted(
 }
 
 /// Checks a certificate and records the context used for each visited step.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn prove_traced(
     statement: &Statement,
     proof: &Cert,
@@ -426,7 +438,7 @@ pub fn prove_traced(
 
 /// Observes goals in an incomplete body with definitions folded. The editor
 /// can show these goals even before the body yields a checkable certificate.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn observe(
     statement: &Statement,
     body: &flick_ir::Expr,
@@ -439,7 +451,7 @@ pub fn observe(
 }
 
 /// Checks the certificate and saves independently checked candidates at its steps.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn prove_with_suggestions(
     statement: &Statement,
     proof: &Cert,
@@ -464,7 +476,7 @@ pub fn prove_with_suggestions(
 }
 
 /// Checks an editor candidate against its current subject with a separate budget.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn check_candidate(
     statement: &Statement,
     proof: &Cert,
@@ -477,7 +489,7 @@ pub(crate) fn check_candidate(
 }
 
 /// Observes a draft, with independently checked suggestions where possible.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn observe_with_suggestions(
     statement: &Statement,
     body: &flick_ir::Expr,
@@ -499,7 +511,7 @@ pub fn observe_with_suggestions(
 }
 
 /// Checks candidates for the header of a proof with an empty body.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn suggest_header(
     statement: &Statement,
     data: &Data,
@@ -527,7 +539,7 @@ pub fn suggest_header(
 }
 
 /// Searches one selected obligation using only the current program and scope.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn search_proof(
     statement: &Statement,
     body: Option<&flick_ir::Expr>,

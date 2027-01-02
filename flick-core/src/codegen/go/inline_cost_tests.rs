@@ -133,7 +133,7 @@ fn emit_js_release(ir: &Module, lang: &Known<'_>) -> String {
             lang,
             adapter_stubs: None,
             types: None,
-            sync_foreigns: None,
+            sync_calls: None,
         },
     )
     .code
@@ -291,7 +291,7 @@ let compute n =
   pick_sum 0 s1 s2
 
 bench_loop : Int -> Int -> Int
-let rec bench_loop left acc =
+let bench_loop left acc =
   if left == 0 then acc else bench_loop (left - 1) (acc + compute left)
 
 main : Unit ->{Host.Console; AppError} Unit
@@ -324,7 +324,10 @@ fn sorted_fl_paths(rel_dir: &str) -> Vec<PathBuf> {
         for entry in entries.filter_map(Result::ok) {
             let p = entry.path();
             if p.is_dir() {
-                visit(&p, out);
+                // programs that the compiler has to refuse
+                if !p.ends_with("negative") {
+                    visit(&p, out);
+                }
             } else if p.extension().is_some_and(|ext| ext == "fl") {
                 out.push(p);
             }

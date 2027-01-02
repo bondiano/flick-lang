@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use flick_core::ir::memory::{Name, Program};
 
-use super::{Output, execute, lower_typed};
+use super::{Output, execute, lower_analytics, lower_typed};
 
 fn program() -> &'static (Program, Name) {
     static LOWERED: OnceLock<(Program, Name)> = OnceLock::new();
@@ -114,6 +114,54 @@ fn checked_queries_participate_in_transactions() {
          rolled back\n\
          applied Some 2 1 true\n\
          fetched None 2 false\n"
+    );
+}
+
+#[test]
+fn scopes_dynamic_order_and_partial_updates_run_against_sqlite() {
+    let (program, root) = program();
+    let (out, ended) = execute(program, root, &["scopes"], Output::default());
+    assert!(ended, "{out}");
+    assert_eq!(
+        out,
+        "high [\"gamma\", \"beta\"] [2]\n\
+         null [\"beta\"]\n\
+         eq [\"gamma\"]\n\
+         poly [\"beta\", \"gamma\"]\n\
+         patch none\n\
+         patched alpha2 None\n\
+         patched2 alpha2 Some 9.5\n"
+    );
+}
+
+#[test]
+fn on_conflict_safe_deletes_and_fetch_read_run_against_sqlite() {
+    let (program, root) = program();
+    let (out, ended) = execute(program, root, &["conflict"], Output::default());
+    assert!(ended, "{out}");
+    assert_eq!(
+        out,
+        "do_nothing 1 0\n\
+         upsert [5] [2]\n\
+         read [\"fp:5\", \"sql:2\"]\n\
+         deletes 0 1 1\n"
+    );
+}
+
+#[test]
+fn analytics_fn_expr_cte_case_like_filter_and_windows_run_against_sqlite() {
+    let (program, root) = lower_analytics();
+    let (out, ended) = execute(&program, &root, &[], Output::default());
+    assert!(ended, "{out}");
+    assert_eq!(
+        out,
+        "grp=news:1:1\n\
+         grp=tech:3:2\n\
+         cte=Alpha!,Beta!,Gamma!\n\
+         rec=1,2,3\n\
+         row=Alpha:mid:None:2:Some(c1):2:250\n\
+         row=Beta:top:Some(yes):1:Some(c3):1:0\n\
+         row=Gamma:top:Some(yes):0:None:1:0\n"
     );
 }
 

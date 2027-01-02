@@ -9,7 +9,7 @@ import NonEmpty
 find_last : (a -> Bool)^c -> List a -> Option a
 let find_last p xs =
   match find_last_index p xs with
-  | Some i -> List.Core.get i xs
+  | Some i -> List.Core.at i xs
   | None -> None
   @native "flick:Array" "flickFindLast" when js || go || vm
     retention call
@@ -18,11 +18,11 @@ let find_last p xs =
 find_last_index : (a -> Bool)^c -> List a -> Option Int
 let find_last_index p xs =
   search : Int -> Option Int
-  let rec search i =
+  let search i =
     if i < 0 then
       None
     else
-      match List.Core.get i xs with
+      match List.Core.at i xs with
       | Some x -> if p x then Some i else search (i - 1)
       | None -> None
   search (List.Core.length xs - 1)
@@ -34,11 +34,11 @@ find_first_with_index : (a -> Bool)^c -> List a -> Option (a, Int)
 let find_first_with_index p xs =
   let n = List.Core.length xs
   search : Int -> Option (a, Int)
-  let rec search i =
+  let search i =
     if i >= n then
       None
     else
-      match List.Core.get i xs with
+      match List.Core.at i xs with
       | Some x -> if p x then Some (x, i) else search (i + 1)
       | None -> None
   search 0
@@ -159,6 +159,11 @@ let group_with same xs =
 group : Eq a => List a -> List (NonEmpty.NonEmpty a)
 let group xs = group_with eq xs
 
+/// Groups adjacent elements with equal keys, preserving input order.
+/// If a key reappears after a different key, it starts a new group.
+group_on : Eq k => (a -> k)^c -> List a -> List (NonEmpty.NonEmpty a)
+let group_on key xs = group_with (fun x y -> key x == key y) xs
+
 /// The elements under the key `f` gives each, in order.
 group_by : (a -> String)^c -> List a -> Record.ReadonlyRecord (NonEmpty.NonEmpty a)
 let group_by f xs =
@@ -175,7 +180,7 @@ let group_by f xs =
     let runs = group_with (fun (_, k1, _) (_, k2, _) -> k1 == k2) by_key
     let indexed =
       List.Core.initialize (List.Core.length runs) (fun i ->
-        match List.Core.get i runs with
+        match List.Core.at i runs with
         | Some ne ->
           let (idx, key, h) = NonEmpty.head ne
           let rest =
@@ -192,7 +197,7 @@ let group_by f xs =
 join : String -> List String -> String
 let join separator xs =
   range : Int -> Int -> String
-  let rec range lo hi =
+  let range lo hi =
     if lo >= hi then
       ""
     else if hi - lo == 1 then

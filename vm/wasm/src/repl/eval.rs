@@ -112,11 +112,9 @@ impl ReplVmSession {
                     .into_iter()
                     .map(NameJson::into_name)
                     .collect();
-                let binder_types: BTreeMap<String, TypeDescriptorJson> = plan
-                    .binder_types
-                    .into_iter()
-                    .map(|bt| (bt.name, bt.type_descriptor))
-                    .collect();
+                let mut binder_types: BTreeMap<String, TypeDescriptorJson> = BTreeMap::new();
+                let types = plan.binder_types.into_iter();
+                binder_types.extend(types.map(|bt| (bt.name, bt.type_descriptor)));
                 match self.host.start_let_bang(StartLetBang {
                     program: &program,
                     module: req.module,
@@ -157,6 +155,7 @@ impl ReplVmSession {
                 "status": "stopped",
                 "report": stop.report,
                 "location": stop.location,
+                "step": stop.step,
                 "stdout": stop.stdout,
             })
             .to_string(),

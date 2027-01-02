@@ -98,6 +98,9 @@ fn minimal_console_program_carries_only_core_runtime_files() {
         "testclock.go",
         "metric.go",
         "tracer.go",
+        "arena.go",
+        "arena_placed.go",
+        "buffer_pool.go",
     ] {
         assert!(
             !reached.contains(&excluded),
@@ -289,7 +292,7 @@ import Host
 import Platform
 
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 class Counter a =
   step : a -> Int
@@ -350,7 +353,7 @@ import Host
 import Platform
 
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
 class Counter a =
   step : a -> Int

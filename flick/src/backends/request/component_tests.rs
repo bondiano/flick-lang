@@ -31,7 +31,7 @@ fn fixture(typescript: bool, release: bool, rt: bool) -> (Prepared, Vec<build::A
     )
 }
 
-fn compile_fixture(path: &str, rt: bool) -> (FsHost, SourceMap, project::Compilation) {
+pub(super) fn compile_fixture(path: &str, rt: bool) -> (FsHost, SourceMap, project::Compilation) {
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path);
@@ -44,7 +44,7 @@ fn compile_fixture(path: &str, rt: bool) -> (FsHost, SourceMap, project::Compila
     (host, sources, compilation)
 }
 
-fn prepare_fixture(
+pub(super) fn prepare_fixture(
     host: &FsHost,
     sources: &mut SourceMap,
     compilation: &project::Compilation,
@@ -391,12 +391,10 @@ fn official_js_rejects_missing_or_incompatible_facts_during_preflight() {
             .any(|d| d.message.contains("missing flick.javascript@0.2.0"))
     );
 
-    // a table that does not cover every source of the program
+    // source paths that do not cover every source of the program
     let (mut prepared, _) = fixture(false, false, false);
     let mut bytes = Vec::new();
-    let short = flick_backend::JavascriptSourcePaths {
-        tables: vec![Vec::new()],
-    };
+    let short = flick_backend::JavascriptSourcePaths { paths: Vec::new() };
     ciborium::into_writer(&short, &mut bytes).expect("paths encoding");
     let input = (prepared.request.inputs.iter_mut())
         .find(|i| i.id == flick_backend::JAVASCRIPT_SOURCE_PATHS)

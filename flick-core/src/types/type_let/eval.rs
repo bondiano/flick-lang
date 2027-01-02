@@ -6,6 +6,7 @@
 //! own, for what it needs to be known. A call in tail position continues the
 //! loop of its caller, so a long recursion takes steps, not stack.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::logic::conversion::Step;
@@ -17,15 +18,18 @@ pub(super) use fuel::STEPS;
 pub use fuel::{BudgetKind, EvalBudget, EvalStats};
 pub(in crate::types) use fuel::{DiagTrace, Fuel, Stop};
 use matching::Matched;
-pub(in crate::types) use memo::EvalMemo;
-use memo::{MemoKey, MemoProbe};
+use memo::{MemoKey, MemoProbe, store_memo};
 pub(in crate::types) use ops::NAT;
-use ops::truth;
+use ops::{succ, truth};
+use profile::Frame;
+pub use profile::{CallCost, CostPlace, CostReport, MAX_CALLS};
 
 mod env;
 mod fuel;
 mod matching;
 mod memo;
+mod profile;
+mod same;
 
 impl Checker<'_> {
     /// The checked body of a `type let`, of this module or from the
@@ -60,7 +64,7 @@ impl Checker<'_> {
     ) -> Result<Type, Stop> {
         let mut ty = self.normalize_index(ty, fuel)?;
         loop {
-            let expanded = self.unfold_aliases(&ty);
+            let expanded = self.unfold_aliases(&ty, false).into_owned();
             if expanded == ty {
                 return Ok(ty);
             }
@@ -76,7 +80,9 @@ impl Checker<'_> {
         fuel: &mut Fuel<'_>,
     ) -> Result<Type, Stop> {
         fuel.enter_depth()?;
+        let outer = fuel.enter_frame();
         let result = self.index_normal_parts(ty, fuel);
+        fuel.leave_frame(outer);
         fuel.leave_depth();
         result
     }
@@ -84,7 +90,15 @@ impl Checker<'_> {
     fn index_normal_parts(&self, ty: &Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         fuel.check_cancelled()?;
         let mut memo_key = None;
-        let head = self.index_forced_with_memo(ty.clone(), fuel, &mut memo_key)?;
+        // a copy of each value would make a long chain take quadratic time
+        let head = if computes(ty) {
+            Cow::Owned(self.index_forced_with_memo(ty.clone(), fuel, &mut memo_key)?)
+        } else {
+            fuel.enter_depth()?;
+            fuel.leave_depth();
+            Cow::Borrowed(ty)
+        };
+        fuel.run_parts();
         let mut stop = None;
         let mut part = |t: &Type| {
             if stop.is_some() {
@@ -98,11 +112,11 @@ impl Checker<'_> {
                 }
             }
         };
-        let normal = match head {
-            Type::Index(index) => match *index {
+        let normal = match &*head {
+            Type::Index(index) => match &**index {
                 Index::Cons(head, tail) => {
-                    let h = part(&head);
-                    let t = part(&tail);
+                    let h = part(head);
+                    let t = part(tail);
                     if stop.is_none() {
                         match cons(h, t, fuel) {
                             Ok(v) => v,
@@ -116,7 +130,7 @@ impl Checker<'_> {
                     }
                 }
                 Index::Succ(inner) => {
-                    let inner = part(&inner);
+                    let inner = part(inner);
                     if stop.is_none() {
                         succ(inner, fuel).unwrap_or_else(|e| {
                             stop.get_or_insert(e);
@@ -128,7 +142,7 @@ impl Checker<'_> {
                 }
                 // a function or a call that waits keeps its arguments as
                 // they are: one it never uses is never computed
-                apply @ Index::Apply { .. } => Type::Index(Box::new(apply)),
+                Index::Apply { .. } => head.into_owned(),
                 other => Type::Index(Box::new(other.map_types(&mut part))),
             },
             other => other.map_children(&mut part),
@@ -137,7 +151,7 @@ impl Checker<'_> {
             return Err(err);
         }
         if let Some(key) = memo_key {
-            self.store_memo(key, &normal);
+            store_memo(key, &normal, fuel);
         }
         Ok(normal)
     }
@@ -154,7 +168,9 @@ impl Checker<'_> {
         memo_key: &mut Option<MemoKey>,
     ) -> Result<Type, Stop> {
         fuel.enter_depth()?;
-        let result = self.index_head(ty, fuel, memo_key);
+        let outer = fuel.enter_frame();
+        let result = self.index_head(ty, outer, fuel, memo_key);
+        fuel.leave_frame(outer);
         fuel.leave_depth();
         result
     }
@@ -164,12 +180,14 @@ impl Checker<'_> {
     fn index_head(
         &self,
         mut ty: Type,
+        outer: Frame,
         fuel: &mut Fuel<'_>,
         outer_memo: &mut Option<MemoKey>,
     ) -> Result<Type, Stop> {
         let mut local_memo: Option<MemoKey> = None;
         loop {
-            if let Type::Meta(_) = ty {
+            // a rigid variable stands for what the branch being checked learned
+            if let Type::Meta(_) | Type::Skolem(_) = ty {
                 let resolved = self.store.resolve(&ty);
                 if resolved == ty {
                     return Ok(ty);
@@ -190,6 +208,7 @@ impl Checker<'_> {
             if args.len() < arity {
                 return Ok(ty);
             }
+            fuel.run_call(fun, outer);
             let (now, rest) = args.split_at(arity);
             if rest.is_empty() {
                 match self.probe_memo(fun, now, local_memo.is_none(), fuel)? {
@@ -213,7 +232,7 @@ impl Checker<'_> {
             ty = rest.iter().cloned().fold(result, Type::app);
         }
         if let Some(key) = local_memo
-            && let Some(key) = self.store_memo(key, &ty)
+            && let Some(key) = store_memo(key, &ty, fuel)
             && outer_memo.is_none()
         {
             *outer_memo = Some(key);
@@ -235,14 +254,14 @@ impl Checker<'_> {
 
     /// One call with exactly the arguments it takes.
     fn index_call(&self, fun: &Fun, args: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let pushed = fuel.diag.is_some() && matches!(fun, Fun::Let { .. });
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if pushed {
             self.push_diag_call(fun, args, fuel);
         }
         let result = self.index_call_body(fun, args, fuel);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if fuel.diag.is_some() {
             self.finish_diag_call(fun, args, pushed, result.is_err(), fuel);
         }
@@ -253,6 +272,7 @@ impl Checker<'_> {
         match fun {
             Fun::Let { module, name } => {
                 let body = self.let_body(module, name).ok_or(Stop::Stuck)?;
+                fuel.run_body(module, name, &body, *module == self.env.module);
                 if fuel.trace.is_some() {
                     fuel.push_step(Step::Call {
                         module: module.clone(),
@@ -295,6 +315,7 @@ impl Checker<'_> {
     /// argument computes waits for its use.
     fn index_eval(&self, term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
         fuel.check_cancelled()?;
+        fuel.made(None);
         if let Some(value) = at_hand(term, env, fuel)? {
             return Ok(value);
         }
@@ -323,6 +344,7 @@ impl Checker<'_> {
                 let f = self.index_eval(f, env, fuel)?;
                 let arg = suspend(arg, env, fuel)?;
                 fuel.charge_nodes(1)?;
+                fuel.made(Some(term));
                 Type::app(f, arg)
             }
             Term::If(condition, yes, no) => {
@@ -332,7 +354,7 @@ impl Checker<'_> {
                 if fuel.trace.is_some() {
                     fuel.push_step(Step::Branch(taken));
                 }
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 self.record_branch(
                     term,
                     usize::from(!taken),
@@ -361,7 +383,7 @@ impl Checker<'_> {
                             if fuel.trace.is_some() {
                                 fuel.push_step(Step::Arm(i));
                             }
-                            #[cfg(not(target_arch = "wasm32"))]
+                            #[cfg(not(slim))]
                             self.record_branch(term, i, "selected this `match` arm", fuel);
                             return self.index_eval(body, &bound, fuel);
                         }
@@ -399,6 +421,15 @@ fn applied(fun: Fun) -> Type {
         fun,
         args: Vec::new(),
     })
+}
+
+/// Whether the head of `ty` may reduce or stand for another type.
+fn computes(ty: &Type) -> bool {
+    match ty {
+        Type::Meta(_) | Type::Skolem(_) => true,
+        Type::Index(index) => matches!(**index, Index::Apply { .. }),
+        _ => false,
+    }
 }
 
 /// The value of a term that computes nothing: a name, a literal, a type
@@ -469,26 +500,6 @@ fn suspend(term: &Term, env: &[Type], fuel: &mut Fuel<'_>) -> Result<Type, Stop>
         env: env::prune_env(term, 0, env),
         term: Arc::new(term.clone()),
     }))
-}
-
-fn succ(n: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {
-    Ok(match n {
-        Type::Index(i) if matches!(*i, Index::Int(_)) => {
-            let Index::Int(n) = *i else {
-                unreachable!("a number")
-            };
-            let next = n
-                .checked_add(1)
-                .ok_or_else(|| ops::too_large(&format!("Succ {n}")))?;
-            let next = fuel.check_int_bits(next)?;
-            fuel.charge_nodes(1)?;
-            index(Index::Int(next))
-        }
-        other => {
-            fuel.charge_nodes(1)?;
-            index(Index::Succ(Box::new(other)))
-        }
-    })
 }
 
 fn cons(head: Type, tail: Type, fuel: &mut Fuel<'_>) -> Result<Type, Stop> {

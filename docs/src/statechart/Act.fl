@@ -1,0 +1,501 @@
+/// What the reader does to the view and what the page around it is told.
+module Act exposing (
+  Handle,
+  Host,
+  close,
+  copy,
+  debug,
+  fit,
+  fold,
+  follow,
+  go_on,
+  key,
+  key_of,
+  give,
+  input_id,
+  lead,
+  leave,
+  next_id,
+  open_file,
+  open_live,
+  pause,
+  put,
+  select,
+  serve,
+  set_control,
+  set_near,
+  set_query,
+  set_machine,
+  set_follow,
+  simulate,
+  start,
+  start_id,
+  switch,
+  turn_to,
+  zoom_by,
+)
+
+import Control exposing (Control, Goal(..), Phase(..))
+import Follow exposing (Follow)
+import Graph exposing (Place)
+import Model exposing (Model, Picked(..), Problem)
+import Review
+import Run exposing (Choice)
+import Sim exposing (Sim)
+import Site
+import Ui.Event exposing (Action)
+import Viewport exposing (Size, Viewport)
+
+/// The page that the view is in: the playground, or an editor.
+type Host
+
+type alias Handle = { host : Host; port : Site.Port Model }
+
+/// `about` is `text`, `answer`, `failed`, `cursor`, `problems`, `ran`, `stuck`,
+/// `file`, `refused`, `fed`, `unfed`, `halted`, `lost` or `resized`. An answer
+/// to a run, or of a program that is followed or controlled, has the `number`
+/// of its question.
+type alias Update = {
+  about : String
+  number : Int
+  file : String
+  text : String
+  reply : String
+  at : Place
+  problems : List Problem
+}
+
+/// A question to a program, and the milliseconds before it.
+type alias Asked = { address : String; question : String; number : Int; pause : Int }
+
+/// `start` a program that stops at the machine of `module_name`, let it `go`
+/// on, `finish` it without a stop, `pause` it where it is or `leave` it.
+/// The first three are answered once it stops or ends.
+type alias Drive = {
+  what : String
+  number : Int
+  module_name : String
+  source : String
+  address : String
+  key : String
+}
+
+foreign from "./host.ts" {
+  /// The next thing that the page tells; it waits for one.
+  next : Host ->{Async} Update "next"
+    arity 1
+    cancel signal
+  /// Shows a place of a source, from its start to its end.
+  show_source : Host -> String -> Place -> Place ->{IO} Unit "showSource"
+    arity 4
+  pane : Host ->{IO} Size "pane"
+    arity 1
+  viewport : Host ->{IO} Viewport "viewport"
+    arity 1
+  look : Host -> Viewport ->{IO} Unit "look"
+    arity 2
+  /// Asks for a run of a machine of this text. The answer comes as `ran` or
+  /// `stuck` with the number, and a later question ends this one.
+  run_machine : Host -> String -> Int -> String ->{IO} Unit "runMachine"
+    arity 4
+  /// Lets the reader choose a file. Its text comes as `file`, or why there is
+  /// none as `refused`.
+  choose_file : Host ->{IO} Unit "chooseFile"
+    arity 1
+  /// Asks a running program. The answer comes as `fed` or `unfed` with the
+  /// number, and a later question ends this one.
+  ask_program : Host -> Asked ->{IO} Unit "askProgram"
+    arity 2
+  /// Asks nothing more.
+  leave_program : Host ->{IO} Unit "leaveProgram"
+    arity 1
+  drive : Host -> Drive ->{IO} Unit "drive"
+    arity 2
+  write_clipboard : Host -> String ->{IO} Unit "writeClipboard"
+    arity 2
+  /// Moves the focus to the element with this id.
+  focus : Host -> String ->{IO} Unit "focus"
+    arity 2
+  /// The same when the element that had the focus is gone.
+  refocus : Host -> String ->{IO} Unit "refocus"
+    arity 2
+}
+
+/// The id of the element of a state or a rule.
+key_of : Picked -> String
+let key_of = fun
+  | InState name -> "fc-s-\{name}"
+  | AtRule id -> "fc-r-\{id}"
+  | Nobody -> "fc-chart"
+
+update : Handle -> (Model -> Model) ->{IO} Unit
+let update handle = Site.dispatch handle.port
+
+/// Moves the chart so that the picked item is seen.
+uncover : Handle ->{IO} Unit
+let uncover handle =
+  let m = Site.snapshot handle.port
+  match Model.item_box m m.picked with
+  | Some box -> look handle.host (Viewport.reveal box (pane handle.host) (viewport handle.host))
+  | None -> ()
+
+fit_now : Handle ->{IO} Unit
+let fit_now handle =
+  let size = pane handle.host
+  match (Site.snapshot handle.port).chart with
+  | Some { width; height } when size.width > 0.0 ->
+    look handle.host (Viewport.fit { width; height } size)
+  | _ -> ()
+
+/// Applies a change that lays the chart out again, and keeps the picked
+/// state, else the one in the middle, where it was.
+relaid : Handle -> (Model -> Model) ->{IO} Unit
+let relaid handle change =
+  let before = Site.snapshot handle.port
+  update handle change
+  let after = Site.snapshot handle.port
+  let boxes m = Option.map .cards m.chart |> Option.with_default [] |> List.map .box
+  let size = pane handle.host
+  let view = viewport handle.host
+  let anchor =
+    match Model.item_box before before.picked with
+    | Some box -> Some box
+    | None -> Viewport.near_middle (boxes before) size view
+  let same = anchor |> Option.bind (fun one -> List.find (_.id == one.id) (boxes after))
+  match (anchor, same) with
+  | (Some old, Some new) when before.chosen == after.chosen ->
+    look handle.host (Viewport.follow old new view)
+  | _ -> fit_now handle
+
+act : (Unit ->{IO} Unit) -> Action
+let act run = Ui.Event.latest (fun () -> task { run () }) ()
+
+/// Picks an item and shows it in the source.
+select : Handle -> Picked -> Action
+let select handle picked =
+  act (fun () ->
+    relaid_when_near handle (fun m -> Model.aim picked (Model.pick picked m))
+    uncover handle
+    let m = Site.snapshot handle.port
+    match Model.place_of m picked with
+    | Some { start; end } -> show_source handle.host m.text start end
+    | None -> ()
+  )
+
+/// Only the neighbours of the picked item are laid out again with it.
+relaid_when_near : Handle -> (Model -> Model) ->{IO} Unit
+let relaid_when_near handle change =
+  if (Site.snapshot handle.port).near then relaid handle change else update handle change
+
+close : Handle -> Action
+let close handle = act (fun () -> relaid_when_near handle (Model.pick Nobody))
+
+/// Goes from an item to the nearest one in the direction of an arrow key.
+walk : Handle -> Picked -> String -> Action
+let walk handle here name =
+  act (fun () ->
+    match Model.step name here (Site.snapshot handle.port) with
+    | Some picked ->
+      relaid_when_near handle (Model.pick picked)
+      uncover handle
+      focus handle.host (key_of picked)
+    | None -> ()
+  )
+
+fold : Handle -> String -> Action
+let fold handle name =
+  act (fun () ->
+    relaid handle (Model.fold name)
+    focus handle.host (key_of (InState name))
+  )
+
+set_near : Handle -> Bool -> Action
+let set_near handle near = act (fun () -> relaid handle (Model.neighbours near))
+
+set_machine : Handle -> String -> Action
+let set_machine handle name =
+  act (fun () ->
+    update handle (Model.choose name)
+    fit_now handle
+    ask handle
+  )
+
+/// Asks what comes of the inputs that the reader has given.
+ask : Handle ->{IO} Unit
+let ask handle =
+  match Model.question (Site.snapshot handle.port) with
+  | Some question ->
+    update handle (Model.lead Sim.asking)
+    let m = Site.snapshot handle.port
+    run_machine handle.host m.text m.sim.asked question
+  | None -> ()
+
+/// Opens or closes the simulator.
+simulate : Handle -> Bool -> Action
+let simulate handle on =
+  act (fun () ->
+    update handle (Model.simulate on)
+    ask handle
+  )
+
+/// Opens or closes the debugger. A program under its control stays where it is.
+debug : Handle -> Bool -> Action
+let debug handle on = act (fun () -> update handle (Model.debug on))
+
+/// Changes the form for a program to control.
+set_control : Handle -> (Control -> Control) -> Action
+let set_control handle change = act (fun () -> update handle (Model.control change))
+
+send : Handle -> String ->{IO} Unit
+let send handle what =
+  let { machine; text; address; key; asked } = (Site.snapshot handle.port).control
+  drive handle.host { what; number = asked; module_name = machine; source = text; address; key }
+
+/// The id of the button that starts a program, and of the one that lets it go
+/// on: each takes the place of the other.
+start_id : String
+let start_id = "fc-c-start"
+
+next_id : String
+let next_id = "fc-c-next"
+
+/// Starts the program of the editor, or connects to the one of the form.
+start : Handle -> Action
+let start handle =
+  act (fun () ->
+    let m = Site.snapshot handle.port
+    match Model.drawing m with
+    | Some { module_name } ->
+      update handle (Model.control (Control.began module_name m.text))
+      send handle "start"
+      refocus handle.host next_id
+    | None -> ()
+  )
+
+go : Handle -> Goal ->{IO} Unit
+let go handle goal =
+  update handle (Model.control (Control.going goal))
+  send handle (if goal == End then "finish" else "go")
+
+/// Lets the program run on to its next stop of this kind.
+go_on : Handle -> Goal -> Action
+let go_on handle goal = act (fun () -> go handle goal)
+
+pause : Handle -> Action
+let pause handle =
+  act (fun () ->
+    update handle (Model.control Control.pausing)
+    send handle "pause"
+  )
+
+/// Gives the control back, which ends a program of the page.
+leave : Handle -> Action
+let leave handle =
+  act (fun () ->
+    update handle (Model.control Control.left)
+    send handle "leave"
+    refocus handle.host start_id
+  )
+
+/// Gives the machine one more input.
+give : Handle -> Choice -> Action
+let give handle choice =
+  act (fun () ->
+    // an input goes after the answer about the one before
+    if not (Site.snapshot handle.port).sim.waiting then
+      update handle (Model.lead (Sim.give choice))
+      ask handle
+  )
+
+/// Looks at another run.
+switch : Handle -> Int -> Action
+let switch handle line = put handle (Sim.switch line)
+
+/// Changes the form for a program to follow.
+set_follow : Handle -> (Follow -> Follow) -> Action
+let set_follow handle change = act (fun () -> update handle (Model.follow change))
+
+ask_next : Handle ->{IO} Unit
+let ask_next handle =
+  let pause = Follow.pause (Site.snapshot handle.port).follow
+  update handle (Model.follow Follow.asking)
+  let follow = (Site.snapshot handle.port).follow
+  ask_program handle.host {
+    address = follow.address
+    question = Follow.question follow
+    number = follow.asked
+    pause
+  }
+
+/// Follows the program of the form, or leaves it.
+follow : Handle -> Bool -> Action
+let follow handle on =
+  act (fun () ->
+    if on then
+      update handle (Model.follow Follow.start)
+      ask_next handle
+    else
+      update handle (Model.follow Follow.stop)
+      leave_program handle.host
+  )
+
+/// Goes to a machine of the program that is followed.
+open_live : Handle -> Follow.Machine -> Action
+let open_live handle one =
+  act (fun () ->
+    let { sim } = Site.snapshot handle.port
+    let is_open = Sim.live sim == Some one.key && Option.is_some sim.run
+    update handle (Model.open_live one)
+    if is_open then refresh handle else ask handle
+  )
+
+/// Asks about what has come since the last question.
+refresh : Handle ->{IO} Unit
+let refresh handle =
+  let m = Site.snapshot handle.port
+  match Model.grown m with
+  | Some question ->
+    update handle (Model.lead Sim.refreshing)
+    run_machine handle.host m.text (Site.snapshot handle.port).sim.asked question
+  | None -> ()
+
+/// Takes in the answer of the program, and asks for what comes after it.
+fed : Handle -> Update ->{IO} Unit
+let fed handle one =
+  if (Site.snapshot handle.port).follow.asked == one.number then
+    let change = if one.about == "fed" then Follow.took one.reply else Follow.failed one.reply
+    update handle (Model.fed change)
+    refresh handle
+    ask_next handle
+
+/// Lets the reader open what a search found or a program recorded.
+open_file : Handle -> Action
+let open_file handle = act (fun () -> choose_file handle.host)
+
+/// The id of an input in the list of a run.
+input_id : Int -> String
+let input_id at = "fc-i-\{at}"
+
+/// Lists other inputs of the run, and moves the focus to one of them: the
+/// button that did it may be there no more.
+turn_to : Handle -> Int -> Action
+let turn_to handle at =
+  act (fun () ->
+    update handle (Model.lead (Sim.look at))
+    focus handle.host (input_id at)
+  )
+
+/// Changes what is asked of the compiler.
+put : Handle -> (Sim -> Sim) -> Action
+let put handle change =
+  act (fun () ->
+    update handle (Model.lead change)
+    ask handle
+  )
+
+/// Changes what is seen of a run or filled in, which needs no answer.
+lead : Handle -> (Sim -> Sim) -> Action
+let lead handle change = act (fun () -> update handle (Model.lead change))
+
+copy : Handle -> String -> Action
+let copy handle text = act (fun () -> write_clipboard handle.host text)
+
+set_query : Handle -> String -> Action
+let set_query handle query = act (fun () -> update handle (Model.search query))
+
+fit : Handle -> Action
+let fit handle = act (fun () -> fit_now handle)
+
+/// Larger or smaller around the middle of the pane.
+zoom_by : Handle -> Float -> Action
+let zoom_by handle factor =
+  act (fun () ->
+    let size = pane handle.host
+    let middle = { x = size.width / 2.0; y = size.height / 2.0 }
+    look handle.host (Viewport.zoom middle factor (viewport handle.host))
+  )
+
+/// What a key does on an item of the chart.
+key : Handle -> Picked -> String -> Option Action
+let key handle picked name =
+  match name with
+  | "Enter" | " " -> Some (select handle picked)
+  | "ArrowDown" | "ArrowUp" | "ArrowLeft" | "ArrowRight" -> Some (walk handle picked name)
+  | "Escape" -> Some (close handle)
+  | "+" | "=" -> Some (zoom_by handle 1.25)
+  | "-" -> Some (zoom_by handle 0.8)
+  | "0" -> Some (fit handle)
+  | _ -> None
+
+run_of : Update -> Result String Review.Reply
+let run_of one = if one.about == "ran" then Review.read one.reply else Err one.reply
+
+/// Takes in the answer about a run, which a file may turn to another machine.
+ran : Handle -> Update ->{IO} Unit
+let ran handle one =
+  let chosen = (Site.snapshot handle.port).chosen
+  update handle (Model.ran one.number (run_of one))
+  if (Site.snapshot handle.port).chosen != chosen then fit_now handle
+
+/// Takes in the file that the reader chose, or why it cannot be read.
+opened : Handle -> Update ->{IO} Unit
+let opened handle one =
+  if one.about == "file" then
+    update handle (fun m -> Model.lead (Sim.open_file one.text) (Model.simulate true m))
+    ask handle
+  else
+    update handle (Model.lead (Sim.refuse one.reply))
+
+/// Takes in the machines of a text, or why they cannot be read.
+answered : Handle -> Update ->{IO} Unit
+let answered handle one =
+  let picked = (Site.snapshot handle.port).picked
+  if one.about == "failed" then
+    update handle (Model.answer one.text (Err one.reply))
+  else
+    relaid handle (Model.answer one.text (Graph.read one.reply))
+    if (Site.snapshot handle.port).picked != picked then uncover handle
+    // the same inputs to the machine as it is now
+    if not (Model.stale (Site.snapshot handle.port)) then ask handle
+
+/// Takes in where the controlled program is, and lets it go on when that is
+/// not where the reader wants it.
+halted : Handle -> Update ->{IO} Unit
+let halted handle one =
+  let m = Site.snapshot handle.port
+  let c = m.control
+  if c.asked == one.number then
+    match if one.about == "halted" then Control.read one.reply else Err one.reply with
+    | Err why -> update handle (Model.control (Control.failed why))
+    | Ok reply ->
+      let now = Model.control (Control.told reply None) m
+      let rule = reply.step |> Option.bind (Model.step_rule now)
+      update handle (Model.control (Control.told reply rule))
+      // no stop is known to be at a rule of another text
+      let blind =
+        match c.goal with
+        | Rule _ -> not (Model.knows_rules now)
+        | _ -> false
+      if reply.at == "stopped" && not blind && not (Control.meets reply rule c.goal) then
+        go handle c.goal
+    let { phase } = (Site.snapshot handle.port).control
+    if phase != Going && phase != Stopped then refocus handle.host start_id
+
+/// Takes in what the page tells for as long as the view is there.
+serve : Handle ->{IO, Async} Unit
+let rec serve handle =
+  let one = next handle.host
+  match one.about with
+  | "text" -> update handle (Model.edited one.file one.text)
+  | "answer" | "failed" -> answered handle one
+  | "problems" -> update handle (Model.problems one.problems)
+  | "cursor" ->
+    let picked = (Site.snapshot handle.port).picked
+    relaid_when_near handle (Model.at_cursor one.text one.at)
+    if (Site.snapshot handle.port).picked != picked then uncover handle
+  | "ran" | "stuck" -> ran handle one
+  | "file" | "refused" -> opened handle one
+  | "fed" | "unfed" -> fed handle one
+  | "halted" | "lost" -> halted handle one
+  | _ -> fit_now handle
+  serve handle

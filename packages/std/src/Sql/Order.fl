@@ -1,0 +1,29 @@
+/// Combinators for composing reusable checked SQL `ORDER BY` clauses
+/// (`Sql.Order`).
+module Sql.Order exposing (empty, concat, all)
+
+import List
+import Sql
+import Sql.Derive as Derive
+
+/// An empty ordering that emits no `ORDER BY` clause when spliced alone.
+empty : Sql.Order d tables
+let empty = Derive.wrap_order { items = []; tables = [] }
+
+/// Concatenates two order specifications, `first` before `second`.
+concat : Sql.Order d tables -> Sql.Order d tables -> Sql.Order d tables
+let concat first second = all [first, second]
+
+/// Concatenates a list of order specifications in sequence.
+all : List (Sql.Order d tables) -> Sql.Order d tables
+let all orders =
+  let items =
+    List.flat_map
+      (fun o ->
+        let d = Derive.unwrap_order o
+        List.filter_map
+          (fun it -> if List.is_empty it then None else Some [Derive.Fragment it d.tables])
+          d.items
+      )
+      orders
+  Derive.wrap_order { items; tables = [] }

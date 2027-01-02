@@ -1,5 +1,6 @@
 //! Diagnostics on stderr and the exit code they imply.
 
+use std::borrow::Cow;
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 use std::{env, io};
@@ -9,20 +10,34 @@ use flick_core::source::SourceMap;
 
 use crate::args::{Color, DiagnosticsFormat, GlobalArguments};
 
+pub fn format_diagnostics(
+    global: &GlobalArguments,
+    sources: &SourceMap,
+    diagnostics: &[Diagnostic],
+) -> String {
+    let diagnostics = promoted(global, diagnostics);
+    match global.diagnostics {
+        DiagnosticsFormat::Json => renderers::render_json(sources, &diagnostics),
+        DiagnosticsFormat::Human => renderers::render_human(sources, &diagnostics, color(global)),
+    }
+}
+
 pub fn render(global: &GlobalArguments, sources: &SourceMap, diagnostics: &[Diagnostic]) {
-    let promoted;
-    let diagnostics = if global.warnings_as_errors {
-        promoted = promote(diagnostics);
-        &promoted[..]
-    } else {
-        diagnostics
-    };
-    let out = match global.diagnostics {
-        DiagnosticsFormat::Json => renderers::render_json(sources, diagnostics),
-        DiagnosticsFormat::Human => renderers::render_human(sources, diagnostics, color(global)),
-    };
+    let out = format_diagnostics(global, sources, diagnostics);
     // stderr closed: nothing useful left to do with the error
     let _ = io::stderr().lock().write_all(out.as_bytes());
+}
+
+/// `diagnostics` as `--warnings-as-errors` has them, when it is given.
+pub fn promoted<'a>(
+    global: &GlobalArguments,
+    diagnostics: &'a [Diagnostic],
+) -> Cow<'a, [Diagnostic]> {
+    if global.warnings_as_errors {
+        Cow::Owned(promote(diagnostics))
+    } else {
+        Cow::Borrowed(diagnostics)
+    }
 }
 
 /// Whether human output on stderr is colored.

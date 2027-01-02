@@ -30,6 +30,25 @@ impl Checker<'_> {
             .join(" ")
     }
 
+    /// Insert new lines after a trailing comment, even a block comment
+    /// that crosses a line. Leave the following code alone.
+    fn after_trailing_comment(&self, end: u32) -> u32 {
+        use crate::syntax::lexer::lex;
+
+        let rest = &self.text[end as usize..];
+        let next = rest.trim_start_matches([' ', '\t']);
+        if !next.starts_with("//") && !next.starts_with("/*") {
+            return end;
+        }
+        lex(rest, self.file)
+            .0
+            .into_iter()
+            .take_while(|t| t.kind == K::Whitespace || t.kind.is_comment())
+            .filter(|t| t.kind.is_comment())
+            .last()
+            .map_or(end, |t| end + t.end)
+    }
+
     #[inline(never)]
     fn error(&mut self, code: Code, span: Span, message: impl Into<String>) {
         self.diagnostic(Diagnostic::error(code, message, span));

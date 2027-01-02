@@ -74,6 +74,15 @@ jobs:
             echo "The inputs of the threads are \`fuzz-input-*.fl\` in the artifact; one of them"
             echo "stopped the run: \`flick check\` each."
           } >> "$GITHUB_STEP_SUMMARY"
+      # the frame budget of deferred drops holds only without debug assertions,
+      # and the fuzz run above has built the VM that way
+      - if: ${{ !cancelled() }}
+        run: cargo test --release -p flick-vm --test bounded_drops
+      # four histories of edits for each example; a pull request replays one
+      - if: ${{ !cancelled() }}
+        env:
+          FLICK_HISTORIES: 48
+        run: cargo test --profile e2e -p flick-core --lib -- --ignored long_histories_of_line_edits
 
   # the Lean certificates of a run of generated programs
   # (`docs/formal/certificates.md`), each checked by Lean; the pull requests
@@ -117,12 +126,35 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: just go-oracles check
 
+  # TLC gives the answers of Flick on the specs of the example; no other job
+  # needs Java
+  tlc:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      # upstream builds this file anew under the same name, so its digest can
+      # only be shown
+      - run: |
+          curl -fsSLo "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          sha256sum "$RUNNER_TEMP/tla2tools.jar" | tee -a "$GITHUB_STEP_SUMMARY"
+          FLICK_TLC="$RUNNER_TEMP/tla2tools.jar" just e2e-tlc
+
   # What the run found, in one place: the summary says which of the jobs
   # failed, so the nightly is readable without opening each one, and a failed
   # job fails this one too, so the run itself is red. It writes to the run's
   # own summary and artifacts only: no issue, no webhook, no other write.
   report:
-    needs: [ci, vm, semantic-identity, fuzz, certs, go-oracles]
+    needs: [ci, vm, semantic-identity, fuzz, certs, go-oracles, tlc]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -135,6 +167,7 @@ jobs:
           FUZZ: ${{ needs.fuzz.result }}
           CERTS: ${{ needs.certs.result }}
           ORACLES: ${{ needs.go-oracles.result }}
+          TLC: ${{ needs.tlc.result }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           {
@@ -148,12 +181,13 @@ jobs:
             echo "| \`fuzz\` | 1 000 000 parser and VM verifier inputs | $FUZZ |"
             echo "| \`certs\` | the Lean certificates of 2000 generated programs | $CERTS |"
             echo "| \`go-oracles\` | the Go runtime's files generated from Node and Effect | $ORACLES |"
+            echo "| \`tlc\` | the answers of TLC and of Flick on the same specs | $TLC |"
             echo
             echo "Run: $RUN"
             echo
             echo "Artifacts: \`fuzz\` (\`fuzz.log\`: the count, the seed and the input)"
             echo
-            if [ "$CI" != success ] || [ "$VM" != success ] || [ "$SEMANTIC" != success ] || [ "$FUZZ" != success ] || [ "$CERTS" != success ] || [ "$ORACLES" != success ]; then
+            if [ "$CI" != success ] || [ "$VM" != success ] || [ "$SEMANTIC" != success ] || [ "$FUZZ" != success ] || [ "$CERTS" != success ] || [ "$ORACLES" != success ] || [ "$TLC" != success ]; then
               echo "### Failed"
               echo
               echo "Open the job above at $RUN. Performance baselines run separately in \`perf.yml\`."

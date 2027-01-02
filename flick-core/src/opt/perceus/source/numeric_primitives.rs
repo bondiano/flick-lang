@@ -8,8 +8,8 @@ mod scalar;
 mod tests;
 
 use super::{
-    BinOp, Code, Env, Expr, ExprKind, Intrinsic, Local, Lower, LowerError, Name, Param, Pat, Span,
-    Stage, layers, scalar_context::ScalarDomain, strings,
+    BinOp, Code, Env, Expr, ExprKind, Intrinsic, Local, Lower, LowerError, Name, Operation, Param,
+    Pat, Span, Stage, layers, scalar_context::ScalarDomain, strings,
 };
 
 impl Lower<'_> {
@@ -149,7 +149,7 @@ impl Lower<'_> {
         if let Some(result) = self.std_effect_coll_foreign(value, span, block) {
             return Some(result);
         }
-        if !self.bridge_families.schedule
+        if !self.cx.bridge_families.schedule
             && let Some(result) = self.std_schedule_foreign(value, span, block)
         {
             return Some(result);
@@ -160,7 +160,7 @@ impl Lower<'_> {
         if let Some(result) = self.std_part_sem_foreign(value, span, block) {
             return Some(result);
         }
-        if !self.bridge_families.queue {
+        if !self.cx.bridge_families.queue {
             if let Some(result) = self.std_queue_foreign(value, span, block) {
                 return Some(result);
             }
@@ -213,7 +213,7 @@ impl Lower<'_> {
         if let Some(result) = self.std_events_rep_foreign(value, span, block) {
             return Some(result);
         }
-        if !self.bridge_families.observe {
+        if !self.cx.bridge_families.observe {
             if let Some(result) = self.std_observe_refs_foreign(value, span, block) {
                 return Some(result);
             }
@@ -230,7 +230,7 @@ impl Lower<'_> {
         if let Some(result) = self.std_crypto_foreign(value, span, block) {
             return Some(result);
         }
-        if !self.bridge_families.observe
+        if !self.cx.bridge_families.observe
             && let Some(result) = self.std_metric_foreign(value, span, block)
         {
             return Some(result);
@@ -238,7 +238,7 @@ impl Lower<'_> {
         if let Some(result) = self.std_request_foreign(value, span, block) {
             return Some(result);
         }
-        if !self.bridge_families.config {
+        if !self.cx.bridge_families.config {
             if let Some(result) = self.std_config_prov_foreign(value, span, block) {
                 return Some(result);
             }
@@ -249,7 +249,7 @@ impl Lower<'_> {
         if let Some(result) = self.std_arbitrary_foreign(value, span, block) {
             return Some(result);
         }
-        if !self.bridge_families.stream {
+        if !self.cx.bridge_families.stream {
             if let Some(result) = self.std_channel_foreign(value, span, block) {
                 return Some(result);
             }
@@ -285,7 +285,7 @@ impl Lower<'_> {
             Intrinsic::ToBigInt => "BigInt conversion",
             _ => "Number selection",
         };
-        let declarations = self.declarations.as_ref().ok_or_else(|| {
+        let declarations = self.cx.declarations.as_ref().ok_or_else(|| {
             super::unsupported(
                 format!("{label} requires a checked declaration context"),
                 span,
@@ -297,7 +297,7 @@ impl Lower<'_> {
         );
         let domain = match declarations.adapter(&source, kind) {
             Ok(domain) => domain,
-            Err(_) if self.allow_foreign_bridge => {
+            Err(_) if self.cx.allow_foreign_bridge => {
                 return self.foreign_bridge(value, name, span, block);
             }
             Err(message) => {
@@ -333,6 +333,27 @@ pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
     .then_some(kind)
 }
 
+/// What a call of `value` with two values of a primitive type does, when that is
+/// to compare them.
+pub(super) fn comparison(value: &Foreign) -> Option<fn(Local, Local) -> Operation> {
+    if intrinsic(value) == Some(Intrinsic::PrimitiveCompare) {
+        return Some(|left, right| Operation::Intrinsic {
+            kind: Intrinsic::PrimitiveCompare,
+            args: vec![left, right],
+        });
+    }
+    is_equality(value).then_some(|left, right| Operation::Binary {
+        op: BinOp::Eq,
+        left,
+        right,
+    })
+}
+
+/// Whether `value` tells if two values of a primitive type are equal.
+fn is_equality(value: &Foreign) -> bool {
+    value.binding.export_name() == Some("equals") && supports(value, 2, true, false)
+}
+
 pub(super) fn equality_expression(value: &Foreign, span: Span) -> Option<Expr> {
     let at = |kind| Expr::new(kind, span);
     let params = |left: &str, right: &str| {
@@ -346,7 +367,7 @@ pub(super) fn equality_expression(value: &Foreign, span: Span) -> Option<Expr> {
             })
             .collect()
     };
-    if value.binding.export_name() == Some("equals") && supports(value, 2, true, false) {
+    if is_equality(value) {
         let left = "$primitiveEquals.left";
         let right = "$primitiveEquals.right";
         return Some(at(ExprKind::Lambda {

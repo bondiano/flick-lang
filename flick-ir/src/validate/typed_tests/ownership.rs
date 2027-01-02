@@ -33,6 +33,7 @@ fn val_item(name: &str, params: &[&str], body: Expr) -> Item {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body,
         },
         span: at(ExprKind::Lit(Lit::Unit)).span,

@@ -52,6 +52,22 @@ fn double() -> flick_ir::Expr {
 }
 
 #[test]
+fn optimize_none_keeps_the_allocation_free_saturated_abi() {
+    use flick_ir::{InlineHint, ItemKind, OptimizeMode};
+
+    let mut ir = demanding(program(vec![("adder", adder())]), "adder");
+    let ItemKind::Value {
+        inline, optimize, ..
+    } = &mut ir.modules[0].items[0].kind
+    else {
+        unreachable!();
+    };
+    *inline = Some(InlineHint::Never);
+    *optimize = Some(OptimizeMode::None);
+    check(&ir, &roots(&["adder"])).expect("a full call needs no intermediate closure");
+}
+
+#[test]
 fn arithmetic_is_confirmed_and_the_heap_counter_agrees() {
     let program = demanding(program(vec![("double", double())]), "double");
     check(&program, &roots(&["double"])).expect("double allocates nothing");

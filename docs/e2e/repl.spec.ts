@@ -9,6 +9,15 @@ const submitRepl = async (page: Page, source: string): Promise<void> => {
   await page.keyboard.press("Enter");
 };
 
+/**
+ * Runs for seconds unless Stop ends it. Fuel counts steps, and an empty loop spends all of its fuel
+ * before a test can see the Stop button; comparing long strings takes time and almost no fuel.
+ */
+const SLOW_LOOP = "while true do ignore (long == other)";
+const SLOW_LOOP_SETUP = `import String
+let long = String.repeat 100000 "x"
+let other = String.repeat 100000 "x"`;
+
 for (const [prefix, readyWord] of [
   ["", "Ready"],
   ["ru/", "Готов"],
@@ -482,6 +491,16 @@ test("completion and hover resolve live session declarations and colon commands"
   await expect(popup).toBeHidden();
 });
 
+test("Enter submits an exact REPL command even when its completion has opened", async ({ page }) => {
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  await page.locator("#fr-cm .cm-content").click();
+  await page.keyboard.insertText(":stack");
+  await expect(page.locator("#fr-cm .cm-tooltip-autocomplete [aria-selected=true]")).toContainText(":stack", { timeout: 15_000 });
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".fr-cell")).toContainText(":stack", { timeout: 20_000 });
+});
+
 test("an error with a safe fix shows its diff and evaluates when applied, while unsafe fixes stay hints", async ({
   page,
 }) => {
@@ -520,10 +539,10 @@ test("Stop interrupts an endless phrase and preserves earlier session bindings",
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
-  await submitRepl(page, "let survivor = 41");
+  await submitRepl(page, `${SLOW_LOOP_SETUP}\nlet survivor = 41`);
   await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", { timeout: 20_000 });
 
-  await submitRepl(page, "while true do ()");
+  await submitRepl(page, SLOW_LOOP);
   const stopBtn = page.locator("#fr-stop-btn");
   await expect(stopBtn).toBeEnabled({ timeout: 15_000 });
   await expect(page.locator(".fr-pending")).toBeVisible();
@@ -544,7 +563,7 @@ test("a phrase past a sandbox limit stops by itself and leaves the session as it
 
   await submitRepl(page, "let survivor = 41");
   await expect(cell.nth(0)).toContainText("Added to the session", { timeout: 20_000 });
-  await submitRepl(page, "let rec grow xs = if List.is_empty xs then 0 else grow (xs ++ xs)");
+  await submitRepl(page, "let grow xs = if List.is_empty xs then 0 else grow (xs ++ xs)");
   await expect(cell.nth(1)).toContainText("Added to the session", { timeout: 20_000 });
 
   // Endless, and one that doubles a list until the heap is full: nobody presses Stop.
@@ -673,6 +692,40 @@ test(":image save and :image load survive a page reload, and opening a share lin
   }
 });
 
+test("Stop belongs to a phrase sent right after a stop", async ({ page }) => {
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+  await submitRepl(page, SLOW_LOOP_SETUP);
+  await expect(page.locator(".fr-cell").nth(0)).toContainText("Added to the session", { timeout: 20_000 });
+  await submitRepl(page, SLOW_LOOP);
+  const stopBtn = page.locator("#fr-stop-btn");
+  await expect(stopBtn).toBeEnabled({ timeout: 15_000 });
+
+  // Send the next phrase in the moment the button goes off, faster than a person can.
+  await page.keyboard.insertText(SLOW_LOOP);
+  await page.evaluate(() => {
+    const button = document.querySelector<HTMLButtonElement>("#fr-stop-btn");
+    const editor = document.querySelector<HTMLElement>("#fr-cm .cm-content");
+    if (button === null || editor === null) throw new Error("no REPL");
+    const observer = new MutationObserver(() => {
+      if (!button.disabled) return;
+      observer.disconnect();
+      editor.focus();
+      editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+    });
+    observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
+  });
+  await page.keyboard.press("Control+c");
+  await expect(page.locator(".fr-cell")).toHaveCount(2, { timeout: 20_000 });
+
+  // The interrupt gives up on a phrase after half a second.
+  await page.waitForTimeout(1_000);
+  await expect(stopBtn).toBeEnabled();
+  await expect(page.locator(".fr-pending")).toBeVisible();
+  await stopBtn.click();
+  await expect(stopBtn).toBeDisabled({ timeout: 20_000 });
+});
+
 test("the REPL exposes a polite log region, returns focus, supports keyboard history/completion/Stop/Reset, and reports zero axe violations", async ({
   page,
 }) => {
@@ -745,14 +798,17 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
   await expect(editor).toBeFocused();
 
   // Keyboard Stop via Ctrl-C and Escape on endless loops, preserving `k`.
-  await page.keyboard.insertText("while true do ()");
+  await page.keyboard.insertText(SLOW_LOOP_SETUP);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".fr-cell").nth(3)).toContainText("Added to the session", { timeout: 20_000 });
+  await page.keyboard.insertText(SLOW_LOOP);
   await page.keyboard.press("Enter");
   await expect(page.locator("#fr-stop-btn")).toBeEnabled({ timeout: 15_000 });
   await page.keyboard.press("Control+c");
   await expect(page.locator("#fr-stop-btn")).toBeDisabled({ timeout: 20_000 });
   await expect(editor).toBeFocused();
 
-  await page.keyboard.insertText("while true do ()");
+  await page.keyboard.insertText(SLOW_LOOP);
   await page.keyboard.press("Enter");
   await expect(page.locator("#fr-stop-btn")).toBeEnabled({ timeout: 15_000 });
   await page.keyboard.press("Escape");
@@ -761,18 +817,18 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
 
   await page.keyboard.insertText("k * 2");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".fr-cell").nth(5)).toContainText("40 : Int", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(6)).toContainText("40 : Int", { timeout: 20_000 });
 
   // Accessibility scan across populated cells (foldable value, diagnostic with fix, :bc, Connect REPLs) in dark and light themes.
   await page.keyboard.insertText(
     "if true then { let mut a = 0; ignore a; if true then { a = 1 } else ({ a = 2 }) } else ({ a = 3 })",
   );
   await page.keyboard.press("Enter");
-  await expect(page.locator(".fr-cell").nth(6)).toContainText("FLICK-T074", { timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(7)).toContainText("FLICK-T074", { timeout: 20_000 });
 
   await page.keyboard.insertText(":bc k + 1");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".fr-cell").nth(7).locator(".fr-bc-station")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".fr-cell").nth(8).locator(".fr-bc-station")).toBeVisible({ timeout: 20_000 });
 
   await page.locator("#fr-peer-toggle").click();
   await expect(page.locator("#fr-peer-panel")).toBeVisible();
@@ -1171,3 +1227,129 @@ test("REPL signature help follows the active argument without running the phrase
   await expect(active).toHaveCount(0);
   await expect(page.locator(".fr-cell")).toHaveCount(1);
 });
+
+for (const [prefix, readyWord, busyWord, widths] of [
+  ["", "Ready", "Running", [880, 912, 952, 1020, 1440]],
+  ["ru/", "Готов", "Выполняется", [940, 952, 1020, 1080, 1440]],
+] as const) {
+  test(`submitting phrases keeps the REPL toolbar height and earlier cell opacity steady (${prefix || "en"})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: widths[0], height: 900 });
+    await page.goto(`/${prefix}repl/`);
+    await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 60_000 });
+
+    await submitRepl(page, SLOW_LOOP_SETUP);
+    await expect(page.locator(".fr-cell")).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 20_000 });
+
+    let expectedCells = 1;
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate((busy) => {
+        const root = document.querySelector(".fr");
+        const toolbar = document.querySelector(".fr-toolbar");
+        const transcript = document.querySelector(".fr-transcript");
+        const backends = document.querySelector(".fr-backends");
+        const packages = document.querySelector(".fr-packages");
+        const cellBtn = document.querySelector(".fr-cell .fr-cell-input-btn");
+        if (!root || !toolbar || !transcript || !backends || !packages || !cellBtn) {
+          throw new Error("missing REPL layout nodes");
+        }
+        const samples: Array<{
+          toolbarH: number;
+          transcriptY: number;
+          backendsY: number;
+          packagesY: number;
+          cellOpacity: number;
+          busy: boolean;
+        }> = [];
+        const record = () => {
+          const status = document.querySelector(".fr-status")?.textContent ?? "";
+          samples.push({
+            toolbarH: toolbar.getBoundingClientRect().height,
+            transcriptY: transcript.getBoundingClientRect().top,
+            backendsY: backends.getBoundingClientRect().top,
+            packagesY: packages.getBoundingClientRect().top,
+            cellOpacity: Number(getComputedStyle(cellBtn).opacity),
+            busy: status.includes(busy),
+          });
+        };
+        record();
+        const mo = new MutationObserver(record);
+        mo.observe(root, { childList: true, subtree: true, characterData: true, attributes: true });
+        (window as unknown as Record<string, unknown>).__replStability = { samples, mo };
+      }, busyWord);
+
+      expectedCells += 1;
+      await submitRepl(page, "2 + 10000");
+      await expect(page.locator(".fr-cell")).toHaveCount(expectedCells, { timeout: 20_000 });
+      await expect(page.locator(".fr-status")).toContainText(readyWord, { timeout: 20_000 });
+
+      const samples = await page.evaluate(() => {
+        const state = (
+          window as unknown as Record<
+            string,
+            {
+              samples: Array<{
+                toolbarH: number;
+                transcriptY: number;
+                backendsY: number;
+                packagesY: number;
+                cellOpacity: number;
+                busy: boolean;
+              }>;
+              mo: MutationObserver;
+            }
+          >
+        ).__replStability;
+        state.mo.disconnect();
+        return state.samples;
+      });
+
+      const span = (values: number[]) => Math.max(...values) - Math.min(...values);
+      expect(samples.some((s) => s.busy), `observed busy state at ${width}px`).toBe(true);
+      expect(span(samples.map((s) => s.toolbarH)), `toolbar height jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(span(samples.map((s) => s.transcriptY)), `transcript y jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(span(samples.map((s) => s.backendsY)), `backends row jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(span(samples.map((s) => s.packagesY)), `packages row jump at ${width}px`).toBeLessThanOrEqual(1);
+      expect(Math.min(...samples.map((s) => s.cellOpacity)), `earlier cell dimmed at ${width}px`).toBe(1);
+    }
+
+    // Even during a sustained run (>120ms), toolbar height and earlier cell opacity stay steady while Stop lights up.
+    await page.setViewportSize({ width: widths[1], height: 900 });
+    const idleBox = await page.locator(".fr-toolbar").boundingBox();
+    const idleTranscript = await page.locator(".fr-transcript").boundingBox();
+    if (idleBox === null || idleTranscript === null) throw new Error("missing idle geometry");
+
+    await submitRepl(page, SLOW_LOOP);
+    const stopBtn = page.locator("#fr-stop-btn");
+    await expect(stopBtn).toBeEnabled({ timeout: 15_000 });
+    await page.waitForTimeout(200);
+
+    const runningBox = await page.locator(".fr-toolbar").boundingBox();
+    const runningTranscript = await page.locator(".fr-transcript").boundingBox();
+    if (runningBox === null || runningTranscript === null) throw new Error("missing running geometry");
+    expect(Math.abs(runningBox.height - idleBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(runningTranscript.y - idleTranscript.y)).toBeLessThanOrEqual(1);
+
+    const runningStyles = await page.evaluate(() => {
+      const cellBtn = document.querySelector(".fr-cell .fr-cell-input-btn");
+      const stop = document.querySelector("#fr-stop-btn");
+      const runBtn = document.querySelector("#fr-run-btn");
+      return {
+        cellDisabled: cellBtn instanceof HTMLButtonElement ? cellBtn.disabled : false,
+        cellOpacity: cellBtn ? Number(getComputedStyle(cellBtn).opacity) : -1,
+        stopOpacity: stop ? Number(getComputedStyle(stop).opacity) : -1,
+        runOpacity: runBtn ? Number(getComputedStyle(runBtn).opacity) : -1,
+      };
+    });
+    expect(runningStyles.cellDisabled).toBe(true);
+    expect(runningStyles.cellOpacity).toBe(1);
+    expect(runningStyles.stopOpacity).toBe(1);
+    expect(runningStyles.runOpacity).toBeLessThan(1);
+
+    await stopBtn.click();
+    await expect(stopBtn).toBeDisabled({ timeout: 20_000 });
+  });
+}

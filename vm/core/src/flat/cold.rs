@@ -10,7 +10,6 @@ use super::val::FlatVal;
 use crate::arena_block::ArenaBlock;
 use crate::causes::DefectSpec;
 use crate::cli_data::CliMultiplicity;
-use crate::dict_labels::DictLabelId;
 use crate::heap::{AsciiState, Data, QueueStrategy, ReuseKind};
 use crate::plugins_buffers::ByteBuf;
 
@@ -54,19 +53,6 @@ pub enum FlatSeqData {
         captures: Vec<FlatVal>,
         limit: Option<usize>,
     },
-}
-
-#[derive(Clone, Debug)]
-pub enum FlatIteratorState {
-    List {
-        backing: FlatVal,
-        next: usize,
-        end: usize,
-    },
-    Generator {
-        id: usize,
-    },
-    Exhausted,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -178,22 +164,6 @@ pub struct FlatGraphWalkerData {
     pub values: Vec<FlatVal>,
 }
 
-#[derive(Clone, Debug)]
-pub enum FlatDictVal {
-    Value(FlatVal),
-    Getter(FlatVal),
-}
-
-impl FlatDictVal {
-    #[inline]
-    #[must_use]
-    pub const fn val(&self) -> &FlatVal {
-        match self {
-            Self::Value(v) | Self::Getter(v) => v,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub enum ColdObject {
     String {
@@ -208,10 +178,6 @@ pub enum ColdObject {
         execution: usize,
         fields: Vec<FlatVal>,
     },
-    Cell {
-        execution: usize,
-        contents: Option<FlatVal>,
-    },
     Arena {
         execution: usize,
         contents: Vec<FlatVal>,
@@ -223,9 +189,10 @@ pub enum ColdObject {
         local_owner: Option<usize>,
         state: Option<FlatLazyState>,
     },
+    /// The iterator of the generator `id`, `None` once it was closed.
     Iterator {
         execution: usize,
-        state: FlatIteratorState,
+        id: Option<usize>,
     },
     Seq(FlatSeqData),
     Exit(FlatExitData),
@@ -264,19 +231,12 @@ pub enum ColdObject {
         services: Vec<FlatVal>,
         refs: crate::StringMap<FlatVal>,
     },
-    Dictionary {
-        entries: Vec<(DictLabelId, FlatDictVal)>,
-    },
     BoxedAgg {
         layout: Option<memory::CellLayout>,
         value: FlatVal,
     },
+    /// A constructor, tuple or aggregate with more fields than a header counts.
     LargeAggregate {
-        tag: super::TagId,
-        ordinary_fields: usize,
-        fields: Vec<FlatVal>,
-    },
-    LargeTagged {
         tag: super::TagId,
         ordinary_fields: usize,
         fields: Vec<FlatVal>,
@@ -294,12 +254,15 @@ pub enum ColdObject {
     },
     HamtLeaf {
         hash: u32,
+        edit_token: u64,
         entries: Vec<(FlatVal, FlatVal)>,
     },
     HamtBranch {
         bitmap: u32,
+        edit_token: u64,
         children: Vec<FlatVal>,
     },
+    TransientSession(Box<super::transient_session::FlatTransientSessionData>),
     Queue(Box<FlatQueueState>),
     CliSpec(Box<FlatCliSpec>),
     Graph(Box<FlatGraphData>),
@@ -321,7 +284,6 @@ impl ColdObject {
             Self::Bytes(b) => 24 + b.len(),
             Self::BigInt(s) => 24 + s.len(),
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => 24 + fields.len() * 8,
             Self::CStruct(data) => 48 + data.bytes.len() * 8 + data.boxed.len() * 8,
@@ -338,6 +300,7 @@ impl ColdObject {
             Self::Context(m) => 32 + m.keys().map(|k| k.len() + 24).sum::<usize>(),
             Self::HamtLeaf { entries, .. } => 32 + entries.len() * 16,
             Self::HamtBranch { children, .. } => 32 + children.len() * 8,
+            Self::TransientSession(sess) => sess.byte_size(),
             Self::Queue(q) => {
                 32 + q.items.len() * 8
                     + q.offers.len() * 24
@@ -353,7 +316,6 @@ impl ColdObject {
     pub const fn entries(&self) -> Option<&Vec<FlatVal>> {
         match self {
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. }
             | Self::Arena {
@@ -366,7 +328,6 @@ impl ColdObject {
     pub(crate) const fn entries_mut(&mut self) -> Option<&mut Vec<FlatVal>> {
         match self {
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. }
             | Self::Arena {
@@ -376,18 +337,12 @@ impl ColdObject {
         }
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive ColdObject child slot traversal"
-    )]
     pub fn each_child(&self, visit: &mut impl FnMut(FlatVal)) {
         match self {
             Self::LocalArray { fields, .. }
-            | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => fields.iter().copied().for_each(visit),
             Self::CStruct(data) => data.boxed.iter().copied().for_each(visit),
-            Self::Cell { contents, .. } => contents.iter().copied().for_each(visit),
             Self::Arena { contents, .. } => contents.iter().copied().for_each(visit),
             Self::Lazy {
                 state: Some(st), ..
@@ -397,10 +352,6 @@ impl ColdObject {
                 | FlatLazyState::DoneCause(v) => visit(*v),
                 FlatLazyState::Running { task, .. } => visit(*task),
                 FlatLazyState::RunningLocal { task } => task.iter().copied().for_each(visit),
-            },
-            Self::Iterator { state, .. } => match state {
-                FlatIteratorState::List { backing, .. } => visit(*backing),
-                FlatIteratorState::Generator { .. } | FlatIteratorState::Exhausted => {}
             },
             Self::Seq(seq) => match seq {
                 FlatSeqData::FromList(v) => visit(*v),
@@ -446,13 +397,6 @@ impl ColdObject {
                 services.iter().copied().for_each(&mut *visit);
                 refs.values().copied().for_each(&mut *visit);
             }
-            Self::Dictionary { entries } => {
-                for (_, val) in entries {
-                    match val {
-                        FlatDictVal::Value(v) | FlatDictVal::Getter(v) => visit(*v),
-                    }
-                }
-            }
             Self::BoxedAgg { value, .. } => visit(*value),
             Self::HamtLeaf { entries, .. } => {
                 for (k, v) in entries {
@@ -461,6 +405,7 @@ impl ColdObject {
                 }
             }
             Self::HamtBranch { children, .. } => children.iter().copied().for_each(visit),
+            Self::TransientSession(sess) => sess.each_child(visit),
             Self::Queue(q) => {
                 q.items.iter().copied().for_each(&mut *visit);
                 visit(q.done_d);

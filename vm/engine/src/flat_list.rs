@@ -2,15 +2,13 @@
 //! `ListRange` / `ArrayToList` intrinsics, avoiding cold-heap round-trips and
 //! preserving element pointer identities (`OBJ_CELL`, `OBJ_VAR_CELL`, `Lazy`).
 
-use std::mem;
-
 use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
 use flick_vm_core::Error;
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::layout::{
-    OBJ_FLAG_COLD_PAYLOAD, OBJ_TAGGED, word0_flags, word0_kind, word1_aux_id,
+    OBJ_FLAG_COLD_PAYLOAD, OBJ_TAGGED, word0_flags, word0_kind, word0_slot_count, word1_aux_id,
 };
-use flick_vm_core::flat::{FlatHeap, FlatVal, TAG_LIST, TAG_NONE, TAG_SOME, TAG_TUPLE};
+use flick_vm_core::flat::{FlatHeap, FlatVal, ListOut, TAG_TUPLE};
 
 use super::flat_hamt_hash::{
     alloc_list, alloc_option_none, alloc_option_some, alloc_tuple, flat_charge, slice_vals,
@@ -20,7 +18,7 @@ fn backing_slot(heap: &FlatHeap, backing_ptr: u32, idx: usize) -> Result<FlatVal
     let w0 = heap.word0(backing_ptr);
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok(heap.slot(backing_ptr, idx))
-    } else if let Some(ColdObject::LargeTagged { fields, .. }) =
+    } else if let Some(ColdObject::LargeAggregate { fields, .. }) =
         heap.cold_get(word1_aux_id(heap.word1(backing_ptr)))
     {
         Ok(fields[idx])
@@ -29,18 +27,12 @@ fn backing_slot(heap: &FlatHeap, backing_ptr: u32, idx: usize) -> Result<FlatVal
     }
 }
 
-fn dup_vals(heap: &mut FlatHeap, vals: &[FlatVal]) -> Result<Vec<FlatVal>, Error> {
-    let mut out = Vec::with_capacity(vals.len());
-    for &v in vals {
-        match heap.dup(v) {
-            Ok(owned) => out.push(owned),
-            Err(err) => {
-                heap.drop_values(out)?;
-                return Err(err);
-            }
-        }
-    }
-    Ok(out)
+/// The items of `list`, which this takes.
+#[cfg(feature = "wasm-region-emit")]
+pub(super) fn take_items(heap: &mut FlatHeap, list: FlatVal) -> Result<Vec<FlatVal>, Error> {
+    let items = heap.items(list)?;
+    heap.drop_val(list)?;
+    Ok(items)
 }
 
 pub(super) fn make_slice(
@@ -153,8 +145,7 @@ pub(super) fn list_get_elem(
         && i < len
     {
         if need_val {
-            let slot = backing_slot(heap, backing.word_idx, offset + i)?;
-            Ok(Some(heap.dup(slot)?))
+            Ok(Some(heap.item(backing.word_idx, offset + i)?))
         } else {
             Ok(Some(FlatVal::UNIT))
         }
@@ -263,62 +254,69 @@ fn list_set(
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
     let idx = index.as_int().ok_or(Error::ExpectedInt)?;
-    let vals = slice_vals(heap, list)?;
-    flat_charge(fuel, vals.len())?;
-    let Ok(i) = usize::try_from(idx) else {
+    let (backing, offset, len) = heap.list_view(list)?;
+    let Some(i) = usize::try_from(idx).ok().filter(|&i| i < len) else {
         return heap.dup(list);
     };
-    if i >= vals.len() {
+    if heap.is_own_list(list)? {
+        let new = heap.dup(item)?;
+        let mut spare = FlatVal::UNIT;
+        heap.put_item(list, i, new, &mut spare)?;
+        heap.drop_val(spare)?;
         return heap.dup(list);
     }
-    let mut owned = dup_vals(heap, &vals)?;
-    match heap.dup(item) {
-        Ok(val) => {
-            let old = mem::replace(&mut owned[i], val);
-            heap.drop_val(old)?;
-            alloc_list(heap, &owned)
-        }
-        Err(err) => {
-            heap.drop_values(owned)?;
-            Err(err)
+    flat_charge(fuel, len)?;
+    let mut out = ListOut::new(len);
+    for at in 0..len {
+        let pushed = if at == i {
+            (heap.dup(item)).and_then(|item| out.push(heap, item))
+        } else {
+            out.push_from(heap, backing.word_idx, offset + at)
+        };
+        if let Err(err) = pushed {
+            out.release(heap);
+            return Err(err);
         }
     }
+    out.finish(heap)
 }
 
 fn list_reverse(heap: &mut FlatHeap, list: FlatVal, fuel: &mut u64) -> Result<FlatVal, Error> {
-    let mut vals = slice_vals(heap, list)?;
-    flat_charge(fuel, vals.len())?;
-    vals.reverse();
-    let owned = dup_vals(heap, &vals)?;
-    alloc_list(heap, &owned)
+    let (backing, offset, len) = heap.list_view(list)?;
+    flat_charge(fuel, len)?;
+    let mut out = ListOut::new(len);
+    for at in (offset..offset + len).rev() {
+        if let Err(err) = out.push_from(heap, backing.word_idx, at) {
+            out.release(heap);
+            return Err(err);
+        }
+    }
+    out.finish(heap)
 }
 
 fn list_concat(heap: &mut FlatHeap, outer: FlatVal, fuel: &mut u64) -> Result<FlatVal, Error> {
     let outer_vals = slice_vals(heap, outer)?;
     flat_charge(fuel, outer_vals.len())?;
-    let mut flat = Vec::new();
+    let mut out = ListOut::new(0);
     for inner in outer_vals {
-        let inner_vals = match slice_vals(heap, inner) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_values(flat)?;
-                return Err(err);
-            }
-        };
-        flat_charge(fuel, inner_vals.len()).inspect_err(|_| {
-            let _ = heap.drop_values(mem::take(&mut flat));
-        })?;
-        for elem in inner_vals {
-            match heap.dup(elem) {
-                Ok(v) => flat.push(v),
-                Err(err) => {
-                    heap.drop_values(flat)?;
-                    return Err(err);
-                }
-            }
+        if let Err(err) = push_all(heap, &mut out, inner, fuel) {
+            out.release(heap);
+            return Err(err);
         }
     }
-    alloc_list(heap, &flat)
+    out.finish(heap)
+}
+
+/// Adds the items of `list` to `out`.
+fn push_all(
+    heap: &mut FlatHeap,
+    out: &mut ListOut,
+    list: FlatVal,
+    fuel: &mut u64,
+) -> Result<(), Error> {
+    let (backing, offset, len) = heap.list_view(list)?;
+    flat_charge(fuel, len)?;
+    (offset..offset + len).try_for_each(|at| out.push_from(heap, backing.word_idx, at))
 }
 
 fn list_split_at(
@@ -348,91 +346,58 @@ fn list_zip(
     right: FlatVal,
     fuel: &mut u64,
 ) -> Result<FlatVal, Error> {
-    let lr = slice_vals(heap, left)?;
-    let rr = slice_vals(heap, right)?;
-    let n = lr.len().min(rr.len());
+    let (left, left_off, left_len) = heap.list_view(left)?;
+    let (right, right_off, right_len) = heap.list_view(right)?;
+    let n = left_len.min(right_len);
     flat_charge(fuel, n)?;
-    let mut pairs = Vec::with_capacity(n);
+    let mut pairs = ListOut::new(n);
     for i in 0..n {
-        let a = match heap.dup(lr[i]) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_values(pairs)?;
-                return Err(err);
-            }
-        };
-        let b = match heap.dup(rr[i]) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_val(a)?;
-                heap.drop_values(pairs)?;
-                return Err(err);
-            }
-        };
-        match alloc_tuple(heap, &[a, b]) {
-            Ok(pair) => pairs.push(pair),
-            Err(err) => {
-                heap.drop_values(pairs)?;
-                return Err(err);
-            }
+        let pushed = push_pair(
+            heap,
+            &mut pairs,
+            (left.word_idx, left_off + i),
+            (right.word_idx, right_off + i),
+        );
+        if let Err(err) = pushed {
+            pairs.release(heap);
+            return Err(err);
         }
     }
-    alloc_list(heap, &pairs)
+    pairs.finish(heap)
+}
+
+/// Adds the pair of two items, each named by its list and its index there.
+fn push_pair(
+    heap: &mut FlatHeap,
+    pairs: &mut ListOut,
+    left: (u32, usize),
+    right: (u32, usize),
+) -> Result<(), Error> {
+    let a = heap.item(left.0, left.1)?;
+    match heap.item(right.0, right.1) {
+        Ok(b) => pairs.push_tuple(heap, &[a, b]),
+        Err(err) => {
+            heap.drop_val(a)?;
+            Err(err)
+        }
+    }
 }
 
 fn list_unzip(heap: &mut FlatHeap, pairs_list: FlatVal, fuel: &mut u64) -> Result<FlatVal, Error> {
-    let pairs = slice_vals(heap, pairs_list)?;
-    flat_charge(fuel, pairs.len())?;
-    let mut firsts = Vec::with_capacity(pairs.len());
-    let mut seconds = Vec::with_capacity(pairs.len());
-    for pair in pairs {
-        let Ok(ptr) = heap.check_ptr(pair) else {
+    let (pairs, offset, len) = heap.list_view(pairs_list)?;
+    flat_charge(fuel, len)?;
+    let mut firsts = Vec::with_capacity(len);
+    let mut seconds = Vec::with_capacity(len);
+    for at in offset..offset + len {
+        let fields = pair_at(heap, pairs.word_idx, at).and_then(|[first, second]| {
+            firsts.push(heap.dup(first)?);
+            seconds.push(heap.dup(second)?);
+            Ok(())
+        });
+        if let Err(err) = fields {
             heap.drop_values(firsts)?;
             heap.drop_values(seconds)?;
-            return Err(Error::PatternKind("tuple"));
-        };
-        let Ok((tag, _, len)) = heap.tagged_info(pair) else {
-            heap.drop_values(firsts)?;
-            heap.drop_values(seconds)?;
-            return Err(Error::PatternKind("tuple"));
-        };
-        if tag != TAG_TUPLE || len != 2 {
-            heap.drop_values(firsts)?;
-            heap.drop_values(seconds)?;
-            return Err(Error::PatternKind("tuple"));
-        }
-        let a_raw = match backing_slot(heap, ptr, 0) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_values(firsts)?;
-                heap.drop_values(seconds)?;
-                return Err(err);
-            }
-        };
-        let b_raw = match backing_slot(heap, ptr, 1) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_values(firsts)?;
-                heap.drop_values(seconds)?;
-                return Err(err);
-            }
-        };
-        match (heap.dup(a_raw), heap.dup(b_raw)) {
-            (Ok(a), Ok(b)) => {
-                firsts.push(a);
-                seconds.push(b);
-            }
-            (Ok(a), Err(err)) | (Err(err), Ok(a)) => {
-                heap.drop_val(a)?;
-                heap.drop_values(firsts)?;
-                heap.drop_values(seconds)?;
-                return Err(err);
-            }
-            (Err(err), Err(_)) => {
-                heap.drop_values(firsts)?;
-                heap.drop_values(seconds)?;
-                return Err(err);
-            }
+            return Err(err);
         }
     }
     let left_list = match alloc_list(heap, &firsts) {
@@ -450,6 +415,18 @@ fn list_unzip(heap: &mut FlatHeap, pairs_list: FlatVal, fuel: &mut u64) -> Resul
         }
     };
     alloc_tuple(heap, &[left_list, right_list])
+}
+
+/// The fields of the pair at `at` in the list at `ptr`.
+fn pair_at(heap: &FlatHeap, ptr: u32, at: usize) -> Result<[FlatVal; 2], Error> {
+    let pair = heap.item_object(ptr, at).filter(|&(_, [w0, w1])| {
+        word0_kind(w0) == OBJ_TAGGED
+            && word1_aux_id(w1) == TAG_TUPLE.raw()
+            && word0_slot_count(w0) == 2
+            && word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD == 0
+    });
+    let (pair, _) = pair.ok_or(Error::PatternKind("tuple"))?;
+    Ok([heap.slot(pair, 0), heap.slot(pair, 1)])
 }
 
 fn try_eval_list_intrinsic(
@@ -505,13 +482,13 @@ fn try_eval_list_intrinsic(
             if len == 0 {
                 return Err(Error::NoMatch);
             }
-            backing_slot(heap, b.word_idx, off).and_then(|slot| heap.dup(slot))
+            heap.item(b.word_idx, off)
         }),
         ListIntrinsic::NonEmptyLast => heap.list_view(args[0]).and_then(|(b, off, len)| {
             if len == 0 {
                 return Err(Error::NoMatch);
             }
-            backing_slot(heap, b.word_idx, off + len - 1).and_then(|slot| heap.dup(slot))
+            heap.item(b.word_idx, off + len - 1)
         }),
         ListIntrinsic::NonEmptyTail => heap.list_view(args[0]).and_then(|(b, off, len)| {
             if len == 0 {
@@ -527,6 +504,5 @@ fn try_eval_list_intrinsic(
         }),
         _ => return None,
     };
-    let _ = (TAG_LIST, TAG_NONE, TAG_SOME);
     Some(res)
 }

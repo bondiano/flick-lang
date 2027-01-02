@@ -1,19 +1,30 @@
-//! The layout of a query: its tokens spaced as Flick spaces them, its line
-//! breaks where the user put them, each line as far in from the first line
-//! of the body as it was, in levels of two columns: so it moves with its
-//! head as a whole. A query on one line stays on one; a block with comments
-//! stays as written.
+//! The layout of a query, `sql scope`, or `sql order`: its tokens spaced as
+//! Flick spaces them, its line breaks where the user put them, each line as
+//! far in from the first line of the body as it was, in levels of two
+//! columns: so it moves with its head as a whole. A query on one line stays
+//! on one; a block with comments stays as written.
 
 use flick_plugin::{Block, Piece, TokenKind};
 
 use super::parse::{self, CLAUSES, Tok};
+use super::{BlockHeader, FragmentKind, parse_header};
 
-/// The layout of the query `block`, or none to keep it as written.
+/// The layout of the query, scope, or order `block`, or none to keep it as written.
 pub fn format(block: &Block) -> Option<Vec<Piece>> {
+    let header = parse_header(block).ok()?;
     let body = block.body().rest();
     let toks = parse::tokens(block, body);
-    let binder = block.arguments().first().map(|t| block.text_of(t.span));
-    parse::query(None, &toks, block.whole()).ok()?;
+    match header {
+        BlockHeader::Fragment(FragmentKind::Order, _) => {
+            parse::order_items(&toks, block.whole()).ok()?;
+        }
+        BlockHeader::Fragment(FragmentKind::Expr, _) => {
+            parse::expr_body(&toks, block.whole()).ok()?;
+        }
+        _ => {
+            parse::query(None, &toks, block.whole()).ok()?;
+        }
+    }
     // comments are the user's, which a layout of words would drop
     let gaps = toks.windows(2).map(|w| {
         block.text_of(flick_plugin::Span {
@@ -24,11 +35,16 @@ pub fn format(block: &Block) -> Option<Vec<Piece>> {
     if gaps.clone().any(|g| g.contains("//")) {
         return None;
     }
+    let arg_toks = parse::tokens(block, block.arguments());
+    let opener = if arg_toks.is_empty() {
+        String::new()
+    } else {
+        format!("{} {{", spaced(&arg_toks))
+    };
     let breaks: Vec<bool> = (0..toks.len())
         .map(|i| i > 0 && gap(block, &toks[i - 1], &toks[i]).contains('\n'))
         .collect();
     let mut out = Vec::new();
-    let opener = binder.map_or(String::new(), |b| format!("{b} {{"));
     let first_break = toks.first().is_some_and(|t| {
         let open = block.body;
         block.text[open as usize..t.span.start as usize].contains('\n')
@@ -118,6 +134,9 @@ fn spaced_refs(toks: &[&Tok]) -> String {
 fn space(prev: &Tok, t: &Tok, before: Option<&Tok>) -> bool {
     let tight_before = matches!(t.text.as_str(), "," | ";" | "." | ")" | "]");
     let tight_after = matches!(prev.text.as_str(), "(" | "[" | "." | "$");
+    let tight_call = t.text == "("
+        && prev.span.end == t.span.start
+        && (matches!(prev.kind, TokenKind::Ident | TokenKind::Con) || prev.text == ")");
     let empty = prev.text == "{" && t.text == "}";
     let sign = prev.text == "-"
         && before.is_none_or(|b| {
@@ -125,5 +144,5 @@ fn space(prev: &Tok, t: &Tok, before: Option<&Tok>) -> bool {
                 || b.kind == TokenKind::Keyword
                 || is_clause(b)
         });
-    !(tight_before || tight_after || empty || sign)
+    !(tight_before || tight_after || tight_call || empty || sign)
 }

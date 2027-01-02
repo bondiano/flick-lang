@@ -5,18 +5,23 @@
 //! is enabled on native targets, compiles eligible 32-bit integer `while` loops
 //! and eligible pure entries once per prepared program through `wasmtime` + Cranelift
 //! (emitting `wasmparser`-validated core WebAssembly importing only from `"flick_vm"`,
-//! with zero `unsafe`, a 64 MiB linear-memory arena, and serialized concurrent calls
-//! per prepared region instance).
+//! with zero `unsafe`). Regions read and make objects in the words of the `FlatHeap`.
 //!
-//! Any guard failure, trap, 64 MiB arena limit, unrepresentable value, cell-identity
-//! mismatch, active scheduler state, or fuel boundary bails out cleanly without
-//! leaking region state and replays on the Engine with the original unmodified inputs.
+//! Where a guard fails or fuel runs out, the Engine goes on from the same place. After a
+//! trap, or where the place cannot be handed over, the heap forgets the new objects and
+//! the Engine replays the call with the original unmodified inputs.
 
 #[cfg(feature = "wasm-region-emit")]
 pub mod backend;
 mod compile;
 pub mod compiled;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+mod entry_call;
 mod hooks;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub mod llvm_backend;
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub mod llvm_loop_ir;
 mod measured;
 #[cfg(feature = "wasm-region-emit")]
 pub(crate) mod period;
@@ -24,6 +29,8 @@ pub(crate) mod period;
 pub(crate) mod plan;
 #[cfg(feature = "wasm-region-emit")]
 pub(crate) mod plan_branch;
+#[cfg(feature = "wasm-region-emit")]
+pub mod plan_descriptor;
 #[cfg(feature = "vm-plugins")]
 mod plugins;
 #[cfg(feature = "wasm-region-emit")]
@@ -35,7 +42,6 @@ mod wasm;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 mod wasmtime_backend;
 
-use std::collections::BTreeSet;
 use std::slice;
 use std::sync::Arc;
 
@@ -47,7 +53,9 @@ use flick_vm_stdlib::{ConsoleSink, HostCallbacks, HostMode};
 
 use crate::{self as engine, PrepareError, Prepared as EnginePrepared, PreparedStats};
 
-pub use compile::{compile_prepared, compile_prepared_in_background};
+pub use compile::{compile_prepared, compile_to_run, prepare_to_run};
+#[cfg(feature = "wasm-region-emit")]
+pub use compile::{compile_prepared_best_effort_with_backend, compile_prepared_with_backend};
 pub use hooks::{
     BailoutHook, BailoutKind, ExecutionCounters, RegionBailoutHook, RegionBailoutKind,
 };
@@ -152,12 +160,6 @@ impl Prepared {
         {
             Ok(())
         }
-    }
-
-    /// Returns the union of all global bindings referenced by compiled regions.
-    #[must_use]
-    pub fn region_deps(&self) -> BTreeSet<Name> {
-        self.regions.all_deps()
     }
 
     /// Borrows the underlying Engine prepared bytecode image.
@@ -372,7 +374,7 @@ pub fn execute_main_program_outcome_with_args(
     host_mode: HostMode,
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare(program, entry)?;
+    let image = prepare_to_run(program, entry, None, fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -405,7 +407,7 @@ pub fn execute_main_program_outcome_with_sink(
     program_args: Vec<String>,
     console_sink: &mut (dyn ConsoleSink + 'static),
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare(program, entry)?;
+    let image = prepare_to_run(program, entry, None, fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -437,7 +439,7 @@ pub fn execute_rooted_main_program_outcome_with_args(
     host_mode: HostMode,
     program_args: Vec<String>,
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare_rooted(program, entry, root)?;
+    let image = prepare_to_run(program, entry, Some(root), fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -472,7 +474,7 @@ pub fn execute_rooted_main_program_outcome_with_sink(
     program_args: Vec<String>,
     console_sink: &mut (dyn ConsoleSink + 'static),
 ) -> Result<ExecutionReport, PrepareError> {
-    let image = prepare_rooted(program, entry, root)?;
+    let image = prepare_to_run(program, entry, Some(root), fuel != u64::MAX)?;
     let (report, _) = engine::execute_prepared_native_with_hooks(
         heap,
         &image.bytecode,
@@ -522,10 +524,7 @@ pub fn execute_sandboxed_main_program_outcome_with_sink(
             stderr: String::new(),
         });
     }
-    let image = match root {
-        Some(root_name) => prepare_rooted(program, entry, root_name)?,
-        None => prepare(program, entry)?,
-    };
+    let image = prepare_to_run(program, entry, root, !sandbox.limits.is_unlimited())?;
     Ok(engine::execute_prepared_sandboxed_native(
         heap,
         &image.bytecode,

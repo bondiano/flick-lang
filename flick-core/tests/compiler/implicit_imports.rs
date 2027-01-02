@@ -95,7 +95,7 @@ fn the_javascript_of_an_implicit_package_imports_what_its_source_imports() {
         root: None,
         backend: Backend::Effect,
         effect_bridge: EffectBridge::Absent,
-        ui: None,
+
         runners: &[],
         environment: None,
     };

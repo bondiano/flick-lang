@@ -1,30 +1,20 @@
 //! Decode only declared plain inputs, without compiler objects or callbacks.
 
+use super::options::runtime_options;
+pub(super) use super::options::{BuildKind, LibraryFormat};
 use super::{failure, value_abi};
 use crate::codegen::{EffectBridge, Labels, Resolved, ts::Typed};
 use crate::{exports, foreign_meta, inline};
+use flick_backend::spans::Spans;
 use flick_backend::{
     BuildRequest, Diagnostic, Inputs, JAVASCRIPT_SOURCE_PATHS, JavascriptProjection,
-    JavascriptSourcePaths, ModuleRole, Severity, Span, TypescriptModuleProjection,
-    validate_source_spans,
+    JavascriptSource, JavascriptSourcePaths, ModuleRole, Severity, Span,
+    TypescriptModuleProjection, validate_source_spans,
 };
 use flick_backend_support::bridge_select;
 use flick_ir::{Expr, ExprKind, OpClass, Program};
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum BuildKind {
-    App,
-    Library,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LibraryFormat {
-    Esm,
-    Cjs,
-    Iife,
-}
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -33,8 +23,8 @@ pub(super) enum LibraryFormat {
 pub(super) struct Data {
     pub program: Program,
     pub facts: BTreeMap<String, JavascriptProjection>,
-    /// The source path tables the files of `facts` index.
-    pub source_paths: Vec<Vec<String>>,
+    /// Where each file of the program is.
+    pub source_paths: Vec<JavascriptSource>,
     pub paths: BTreeMap<String, String>,
     pub typed: BTreeMap<String, Typed>,
     typed_paths: BTreeMap<String, String>,
@@ -53,6 +43,15 @@ pub(super) struct Data {
     pub format: LibraryFormat,
     pub global_name: Option<String>,
     pub bridge: EffectBridge,
+    /// Told what the generation works on.
+    pub spans: &'static dyn Spans,
+}
+
+/// The storage a program may demand of this backend.
+pub(super) fn supported_storage() -> Vec<&'static str> {
+    (flick_ir::PRIVATE_STORAGE_CAPABILITIES.into_iter())
+        .chain([flick_ir::STORAGE_REUSE_CAPABILITY])
+        .collect()
 }
 
 impl Data {
@@ -113,7 +112,7 @@ impl Data {
         let source_paths = if facts.is_empty() {
             Vec::new()
         } else {
-            source_path_tables(inputs)?
+            source_paths(inputs)?
         };
         let paths = physical_paths(request, &facts)?;
         let sources = request
@@ -133,7 +132,6 @@ impl Data {
             .iter()
             .filter_map(|m| m.package.as_ref().map(|p| (m.name.clone(), p.clone())))
             .collect();
-        let foreign = foreign_bindings(request)?;
         Ok(Self {
             program,
             facts,
@@ -143,7 +141,7 @@ impl Data {
             typed_paths,
             sources,
             packages,
-            foreign,
+            foreign: foreign_bindings(request)?,
             rt: parsed.rt,
             typescript: parsed.typescript,
             declarations: parsed.declarations,
@@ -156,6 +154,7 @@ impl Data {
             format: parsed.format,
             global_name: parsed.global_name,
             bridge,
+            spans: &(),
         })
     }
 
@@ -198,11 +197,12 @@ impl Data {
     }
 
     pub fn check(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
-        flick_backend::check_storage(
-            request,
-            &self.program,
-            &flick_ir::PRIVATE_STORAGE_CAPABILITIES,
-        )?;
+        flick_backend::check_storage(request, &self.program, &supported_storage())?;
+        self.check_modules(request)
+    }
+
+    /// [`Self::check`] without the storage the program demands.
+    pub fn check_modules(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
         if request.sources.len() != self.program.files.len()
             || self.sources.len() != request.sources.len()
         {
@@ -220,10 +220,7 @@ impl Data {
         )
         .map_err(failure)?;
         self.check_foreign(request)?;
-        let export_diagnostics = exports::validate_request(&self.program, &request.exports);
-        if !export_diagnostics.is_empty() {
-            return Err(export_diagnostics);
-        }
+        self.check_exports(request)?;
         if self.check {
             return Ok(());
         }
@@ -240,11 +237,9 @@ impl Data {
                 ))
             })?;
             let mut names = BTreeSet::new();
+            let covered = self.source_paths.len() == self.sources.len();
             for file in &facts.files {
-                let table = self.source_paths.get(file.source_paths as usize);
-                if !names.insert(&file.module)
-                    || table.is_none_or(|paths| paths.len() != self.sources.len())
-                {
+                if !names.insert(&file.module) || !covered {
                     return Err(failure(
                         "inconsistent JavaScript file layout or source map paths",
                     ));
@@ -275,6 +270,19 @@ impl Data {
                 }
             }
         }
+        self.check_entries(request)
+    }
+
+    pub fn check_exports(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
+        let diagnostics = exports::validate_request(&self.program, &request.exports);
+        if diagnostics.is_empty() {
+            Ok(())
+        } else {
+            Err(diagnostics)
+        }
+    }
+
+    pub fn check_entries(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
         for entry in &request.entries {
             let facts = self
                 .facts
@@ -311,24 +319,6 @@ fn control(expr: &Expr, diagnostics: &mut Vec<Diagnostic>) {
     expr.each_child(&mut |e| control(e, diagnostics));
 }
 
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "one per declared JS backend option"
-)]
-struct ParsedOptions {
-    rt: bool,
-    typescript: bool,
-    declarations: bool,
-    schema_aot: bool,
-    inspect: bool,
-    check: bool,
-    devtools: Option<String>,
-    labels: Labels,
-    kind: BuildKind,
-    format: LibraryFormat,
-    global_name: Option<String>,
-}
-
 fn select_bridge(request: &BuildRequest, program: &Program, rt: bool) -> EffectBridge {
     if !rt {
         return EffectBridge::Absent;
@@ -358,133 +348,6 @@ fn select_bridge(request: &BuildRequest, program: &Program, rt: bool) -> EffectB
         .filter_map(|e| Some((e.runner.clone()?, "run".to_owned())))
         .collect();
     bridge_select::select(own, builtins, available, roots)
-}
-
-fn runtime_options(request: &BuildRequest) -> Result<ParsedOptions, Vec<Diagnostic>> {
-    let option = |key| {
-        request
-            .target
-            .options
-            .iter()
-            .find(|o| o.key == key)
-            .map(|o| o.value.as_str())
-    };
-    let flag = |key| match option(key) {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(other) => Err(failure(format!("invalid boolean `{other}` for {key}"))),
-    };
-    let rt = match option("option.runtime") {
-        Some("rt") | None => true,
-        Some("effect") => false,
-        Some(other) => return Err(failure(format!("unknown runtime `{other}`"))),
-    };
-    let typescript = flag("option.typescript")?;
-    let declarations = flag("option.declarations")?;
-    let _promise_facade = flag("option.promise-facade")?;
-    let schema_aot = flag("option.schema-aot")?;
-    let devtools = option("option.devtools").map(str::to_owned);
-    let (kind, format, global_name) = parse_library_options(request, typescript)?;
-    let labels = match option("labels") {
-        Some("all") => Labels::All,
-        Some("components") => Labels::Components,
-        Some("none") => Labels::None,
-        _ => return Err(failure("missing or unknown labels")),
-    };
-    let mut seen = BTreeSet::new();
-    for option in &request.target.options {
-        if !seen.insert(&option.key)
-            || !matches!(
-                option.key.as_str(),
-                "command"
-                    | "host.os"
-                    | "labels"
-                    | "option.typescript"
-                    | "option.declarations"
-                    | "option.promise-facade"
-                    | "option.schema-aot"
-                    | "option.runtime"
-                    | "option.devtools"
-                    | "option.ui"
-                    | "option.kind"
-                    | "option.format"
-                    | "option.global-name"
-            )
-        {
-            return Err(failure(format!(
-                "unsupported or duplicate JS option {}",
-                option.key
-            )));
-        }
-    }
-    let (inspect, check) = match option("command") {
-        Some("build" | "run" | "dev" | "test") => (false, false),
-        Some("inspect") => (true, false),
-        Some("check") => (false, true),
-        _ => return Err(failure("missing or unknown command")),
-    };
-    Ok(ParsedOptions {
-        rt,
-        typescript,
-        declarations,
-        schema_aot,
-        inspect,
-        check,
-        devtools,
-        labels,
-        kind,
-        format,
-        global_name,
-    })
-}
-
-fn parse_library_options(
-    request: &BuildRequest,
-    typescript: bool,
-) -> Result<(BuildKind, LibraryFormat, Option<String>), Vec<Diagnostic>> {
-    let option = |key: &str| {
-        request
-            .target
-            .options
-            .iter()
-            .find(|o| o.key == key)
-            .map(|o| o.value.as_str())
-    };
-    let kind = match option("option.kind") {
-        None | Some("app") => BuildKind::App,
-        Some("library") => BuildKind::Library,
-        Some(other) => return Err(failure(format!("unknown JS build kind `{other}`"))),
-    };
-    let format = match option("option.format") {
-        None | Some("esm") => LibraryFormat::Esm,
-        Some("cjs") => LibraryFormat::Cjs,
-        Some("iife") => LibraryFormat::Iife,
-        Some(other) => return Err(failure(format!("unknown JS library format `{other}`"))),
-    };
-    let global_name = option("option.global-name").map(str::to_owned);
-    if kind != BuildKind::Library && format != LibraryFormat::Esm {
-        return Err(failure(
-            "JS option `format` (`cjs`/`iife`) requires `[target.js] kind = \"library\"`",
-        ));
-    }
-    if let Some(name) = &global_name {
-        if format != LibraryFormat::Iife {
-            return Err(failure(
-                "JS option `global-name` requires `[target.js] format = \"iife\"`",
-            ));
-        }
-        if !exports::is_valid_js_ident(name) {
-            return Err(failure(format!(
-                "invalid JavaScript identifier `{name}` for option `global-name`"
-            )));
-        }
-    }
-    if typescript && format != LibraryFormat::Esm {
-        return Err(failure(
-            "`typescript = true` is only supported with `format = \"esm\"`",
-        ));
-    }
-    Ok((kind, format, global_name))
 }
 
 fn foreign_bindings(request: &BuildRequest) -> Result<Vec<Resolved>, Vec<Diagnostic>> {
@@ -517,14 +380,14 @@ fn foreign_bindings(request: &BuildRequest) -> Result<Vec<Resolved>, Vec<Diagnos
     Ok(foreign)
 }
 
-/// The shared source path tables of `flick.javascript@0.2.0`.
-fn source_path_tables(inputs: &mut dyn Inputs) -> Result<Vec<Vec<String>>, Vec<Diagnostic>> {
+/// The shared source paths of `flick.javascript@0.2.0`.
+fn source_paths(inputs: &mut dyn Inputs) -> Result<Vec<JavascriptSource>, Vec<Diagnostic>> {
     let bytes = inputs
         .read(JAVASCRIPT_SOURCE_PATHS)
         .map_err(|e| failure(format!("JS source paths input: {e:?}")))?;
     let read: JavascriptSourcePaths =
         ciborium::from_reader(&bytes[..]).map_err(|e| failure(format!("JS source paths: {e}")))?;
-    Ok(read.tables)
+    Ok(read.paths)
 }
 
 fn physical_paths(

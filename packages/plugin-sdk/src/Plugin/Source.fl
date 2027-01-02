@@ -24,7 +24,7 @@ checked_span : B.Span -> String -> Option Span
 let checked_span span text =
   let bytes = Bytes.encode_utf8 text
   let boundary at =
-    match Bytes.get at bytes with
+    match Bytes.at at bytes with
     | Some byte -> byte < 128 || byte >= 192
     | None -> at == Bytes.length bytes
   match (Int32.from_uint32 span.start, Int32.from_uint32 span.end) with
@@ -73,11 +73,11 @@ let utf8_width b =
 continuations : Bytes.Bytes -> Int -> Int -> Int -> Int -> Int
 let continuations bytes at lead width =
   scan : Int -> Int
-  let rec scan index =
+  let scan index =
     if index == width then
       index
     else
-      match Bytes.get (at + index) bytes with
+      match Bytes.at (at + index) bytes with
       | None -> index
       | Some b ->
         let low =
@@ -88,8 +88,8 @@ let continuations bytes at lead width =
   scan
 
 decode_at : Bytes.Bytes -> Int -> List String -> String
-let rec decode_at bytes at pieces =
-  match Bytes.get at bytes with
+let decode_at bytes at pieces =
+  match Bytes.at at bytes with
   | None -> String.join "" (List.reverse pieces)
   | Some lead ->
     let width = utf8_width lead

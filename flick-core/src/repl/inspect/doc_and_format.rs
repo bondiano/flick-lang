@@ -2,13 +2,13 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::ptr;
 
-use super::{DocSection, ExportMatch, ResolvedSymbol, Session};
+use super::{ExportMatch, ResolvedSymbol, Session};
 use crate::diagnostics::suggest::closest;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::doc;
 use crate::iface::Interface;
 use crate::repl::doc_render::render_doc_markdown;
-use crate::repl::let_bang::is_internal_binding;
+use crate::repl::let_bang::is_hidden_binding;
 use crate::repl::value::PrintOptions;
 use crate::sort::sort_strings;
 use crate::source::{FileId, Span};
@@ -16,7 +16,26 @@ use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
 use crate::types::{
     Form, Instance, Type, TypeDef, builtin_sources, builtins, implicit_package_of, show_type,
+    written,
 };
+
+/// One resolved section of `:doc <name>`, pairing its plain signature/header
+/// with its raw Markdown documentation comment (if documented).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocSection {
+    pub header: String,
+    pub markdown: Option<String>,
+}
+
+/// Formats resolved `:doc` sections into terminal text within `options.width`.
+#[must_use]
+pub fn format_doc_sections(sections: &[DocSection], options: &PrintOptions) -> String {
+    sections
+        .iter()
+        .map(|s| format_doc_body(&written(&s.header), s.markdown.as_deref(), options))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
 
 impl Session {
     /// Resolves a memory-IR `(file, byte_offset)` span to `(display_path, 1_based_line)`,
@@ -168,8 +187,8 @@ impl Session {
     }
 
     pub(super) fn module_source_text(&self, module: &str) -> Option<&str> {
-        if let Some(n) = phrase_number_of(module) {
-            let path = self.repl_module_path(&format!("Repl.P{n}"));
+        if module.starts_with("Repl.") {
+            let path = self.repl_module_path(module);
             if let Some(text) = self.files.get(&path) {
                 return Some(text.as_str());
             }
@@ -209,7 +228,7 @@ impl Session {
             let mod_name = self.resolve_module_name(qualifier);
             if let Some(iface) = self.find_module_interface(&mod_name) {
                 for export in &iface.exports {
-                    if !is_internal_binding(&export.entity.name) {
+                    if !is_hidden_binding(&export.entity.name) {
                         set.insert(format!("{qualifier}.{}", export.entity.name));
                     }
                 }
@@ -240,7 +259,7 @@ impl Session {
             }
         } else {
             for (_, name) in self.scope.names.keys() {
-                if !is_internal_binding(name) {
+                if !is_hidden_binding(name) {
                     set.insert(name.clone());
                 }
             }
@@ -271,11 +290,11 @@ impl Session {
         }
         for (iface, _) in &self.extra_interfaces {
             if !iface.private {
-                set.insert(iface.module.clone());
+                set.insert(self.import_path(&iface.module).into_owned());
             }
         }
         for (module, alias) in &self.scope.modules {
-            set.insert(module.clone());
+            set.insert(self.import_path(module).into_owned());
             if let Some(alias) = alias {
                 set.insert(alias.clone());
             }

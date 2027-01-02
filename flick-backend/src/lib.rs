@@ -2,15 +2,20 @@
 //! trait uses its exact records for development and parity tests; Rust's ABI
 //! is not a separately supported plugin interface.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod call_stack;
 mod driver;
 mod handshake;
 #[cfg(feature = "host")]
 pub mod host;
 mod inputs;
 mod request;
+pub mod spans;
 mod storage;
+pub mod units;
 pub use storage::{
-    check_storage, location_requirements_view, storage_requirements, storage_requirements_view,
+    check_storage, check_unit_storage, location_requirements_view, storage_requirements,
+    storage_requirements_view,
 };
 mod validate;
 mod value_abi;
@@ -18,8 +23,8 @@ mod wit;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use driver::{
-    CallTimings, CheckCall, Checked, GenerateCall, StageTimings, generate_program_with_timings,
-    generate_with_timings,
+    CallTimings, CheckCall, Checked, GenerateCall, OperationCalls, StageTimings, UnitCounts,
+    UnitStore, emits_units, generate_program_with_timings, generate_units, generate_with_timings,
 };
 pub use driver::{Failure, Generated, generate, generate_program};
 pub use handshake::{handshake, validate_foreign_metadata, validate_options, validate_tags};
@@ -86,7 +91,7 @@ impl Descriptor {
 }
 
 /// The id of the shared input of `flick.javascript@0.2.0`, a
-/// [`JavascriptSourcePaths`] that each [`JavascriptFile`] indexes.
+/// [`JavascriptSourcePaths`].
 pub const JAVASCRIPT_SOURCE_PATHS: &str = "javascript/source-paths";
 
 /// The records of the command interface a backend or a plugin implements.

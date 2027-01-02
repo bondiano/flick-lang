@@ -166,7 +166,7 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     (
         ":break",
-        "stop at a function, a file line, an operation or a raised failure (VM)",
+        "stop at a function, a file line, an operation, a machine's steps or a raised failure (VM)",
     ),
     (":breaks", "list the breakpoints"),
     (":delete", "delete a breakpoint by number"),
@@ -182,6 +182,11 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     (
         ":finish",
         "run the paused phrase until its function returns",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
+        ":pause",
+        "stop the attached program where it is (`flick repl --attach`)",
     ),
     (
         ":stack",

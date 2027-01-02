@@ -314,7 +314,6 @@ impl Lower<'_> {
     /// `label = value` fields of a record literal or update, in order.
     fn fields(&mut self, node: &Node) -> Vec<(String, Expr)> {
         node.nodes()
-            .filter(|n| n.kind == K::RecordField)
             .filter_map(|field| {
                 let label = field.record_field_label()?.text(self.text).to_owned();
                 let value = field.nodes().next()?;
@@ -367,7 +366,7 @@ fn record_field_ir_type(
     ty: Option<&flick_ir::IrType>,
     label: &str,
 ) -> Option<flick_ir::TypeRef> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         let Some(flick_ir::IrType::Record { fields, .. }) = ty else {
             return None;
@@ -377,7 +376,7 @@ fn record_field_ir_type(
             .find(|(name, _)| name == label)
             .map(|(_, ty)| ty.clone())
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     {
         let _ = (ty, label);
         None
@@ -431,7 +430,7 @@ fn spread_slot_load(
 /// Native layout metadata is optional; the operation itself works without it
 /// in the browser compiler as well.
 fn record_segment(fields: Vec<(String, Expr)>, span: Span) -> Expr {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let ty = {
         let types: Option<Vec<_>> = fields
             .iter()
@@ -442,7 +441,7 @@ fn record_segment(fields: Vec<(String, Expr)>, span: Span) -> Expr {
             flick_ir::TypeRef::new(flick_ir::IrType::Record { fields, tail: None })
         })
     };
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     let ty = None;
     Expr::with_ty(ExprKind::Record(fields), span, ty)
 }
@@ -451,7 +450,7 @@ fn overlay_type(
     left: Option<&flick_ir::IrType>,
     right: Option<&flick_ir::IrType>,
 ) -> Option<flick_ir::TypeRef> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         let (
             Some(flick_ir::IrType::Record { fields: a, tail }),
@@ -475,7 +474,7 @@ fn overlay_type(
             tail: tail.clone(),
         }))
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     {
         let _ = (left, right);
         None

@@ -13,7 +13,6 @@ use super::Checker;
 use super::env::Form;
 #[cfg(test)]
 use crate::source::Span;
-#[cfg(test)]
 use crate::types::lang::Lang;
 
 use super::elem::Elem;
@@ -73,9 +72,17 @@ pub struct Store {
 pub struct Equality {
     pub skolem: u32,
     pub ty: Type,
-    /// The level of the branch that learned it; `None` while a deferred
-    /// constraint is solved under the assumptions it was made with.
+    /// The level of the branch that learned it; `None` while a constraint
+    /// deferred from a branch already left is solved under it.
     pub level: Option<u32>,
+}
+
+impl Equality {
+    /// The assumption that a constraint deferred from the branch keeps.
+    pub fn given(&self) -> Type {
+        let sides = [Type::Skolem(self.skolem), self.ty.clone()];
+        Type::apps(Type::lang(Lang::TypeEq), sides)
+    }
 }
 
 /// Why two types do not unify, about the innermost conflicting part.

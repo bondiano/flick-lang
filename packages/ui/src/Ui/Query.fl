@@ -1,0 +1,106 @@
+/// A query cache implemented as a store. A command starts work for a new
+/// Pending ticket and returns its result with Resolve. Failures are retained
+/// like successes. Only invalidation or expiry can trigger another load.
+module Ui.Query exposing (
+  Key,
+  Status(..),
+  Message(..),
+  Cache,
+  definition,
+  lookup,
+)
+
+import Ui.Store as Store
+
+/// Keep the query and its serialized argument separate to avoid key collisions.
+type alias Key = { query : String; argument : String }
+
+type Status err value = Pending Int | Settled (Result err value)
+  deriving Eq, Show
+
+/// Tick advances logical time by the given nonnegative number of milliseconds.
+type Message err value =
+  | Acquire Key
+  | Release Key
+  | Invalidate Key
+  | Resolve Key Int (Result err value)
+  | Tick Int
+  deriving Eq, Show
+
+type alias Entry err value = {
+  key : Key
+  readers : Int
+  remaining : Int
+  status : Status err value
+}
+
+type Cache err value = Cache Int (List (Entry err value))
+
+/// Read one entry. No retry or other side effect occurs during a lookup.
+lookup : Key -> Cache err value -> Option (Status err value)
+let lookup key = fun
+  | Cache _ entries -> Option.map .status (List.find (_.key == key) entries)
+
+acquire : Key -> Cache err value -> Cache err value
+let acquire key cache =
+  match cache with
+  | Cache ticket entries ->
+    if List.any (_.key == key) entries then
+      let join = fun entry ->
+        if entry.key == key then ({ ...entry; readers = entry.readers + 1 }) else entry
+      Cache ticket (List.map join entries)
+    else
+      let entry = { key; readers = 1; remaining = 0; status = Pending ticket }
+      Cache (ticket + 1) (List.append [entry] entries)
+
+release : Int -> Key -> Entry err value -> Option (Entry err value)
+let release idle key entry =
+  if entry.key != key || entry.readers == 0 then
+    Some entry
+  else if entry.readers == 1 && idle <= 0 then
+    None
+  else
+    Some { ...entry; readers = entry.readers - 1; remaining = idle }
+
+tick : Int -> Entry err value -> Option (Entry err value)
+let tick elapsed entry =
+  if entry.readers > 0 || elapsed <= 0 then
+    Some entry
+  else if elapsed >= entry.remaining then
+    None
+  else
+    Some { ...entry; remaining = entry.remaining - elapsed }
+
+invalidate : Int -> Key -> Entry err value -> Option (Entry err value)
+let invalidate ticket key entry =
+  if entry.key != key then
+    Some entry
+  else if entry.readers == 0 then
+    None
+  else
+    Some { ...entry; status = Pending ticket }
+
+resolve : Key -> Int -> Result err value -> Entry err value -> Entry err value
+let resolve key ticket result entry =
+  match entry.status with
+  | Pending active when entry.key == key && active == ticket -> {
+    ...entry
+    status = Settled result
+  }
+  | Pending _ -> entry
+  | Settled _ -> entry
+
+update : Int -> Cache err value -> Message err value -> Cache err value
+let update idle cache msg =
+  match cache with
+  | Cache next entries ->
+    match msg with
+    | Acquire key -> acquire key cache
+    | Release key -> Cache next (List.filter_map (release idle key) entries)
+    | Tick elapsed -> Cache next (List.filter_map (tick elapsed) entries)
+    | Invalidate key -> Cache (next + 1) (List.filter_map (invalidate next key) entries)
+    | Resolve key ticket result -> Cache next (List.map (resolve key ticket result) entries)
+
+/// Provide one cache per scope. The idle grace period begins at the last release.
+definition : Int -> Store.Definition (Cache err value) (Message err value)
+let definition idle = { name = "Query"; init = Cache 0 []; update = update idle }

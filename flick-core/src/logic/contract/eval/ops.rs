@@ -10,11 +10,11 @@ use crate::source::Span;
 use super::super::cert::{LeafCert, PathCert, RangeCert};
 use super::super::state::{
     EvalMode, PathState, SymEnv, SymVal, contains_unsat_contracted, eval_int_cmp, expect_int,
-    is_trivially_unsat_linear, lin_add, lin_sub, local_span, range_negations, refuse,
+    int_parts, is_trivially_unsat_linear, lin_add, lin_sub, local_span, range_negations, refuse,
     to_bool_formula,
 };
 use super::super::term::{IntBinOp, IntCmpOp, Term, TermKind};
-use super::super::{ArithOp, ContractFailure, ContractSummary};
+use super::super::{ArithOp, ContractFailure, ContractSummary, Counterexample};
 use super::counterexample::format_counterexample;
 use super::{AssumeCont, EvalCont, Solver};
 
@@ -142,24 +142,39 @@ impl<'a> Solver<'a> {
             EvalMode::Body => {}
         }
         let diag_span = self.diag_span(span);
-        let (neg_lo, neg_hi) = range_negations(&res).ok_or(ContractFailure::Exhausted {
+        let cert = self.prove_range(&res, span, state, &|counterexample| {
+            ContractFailure::Overflow {
+                span: diag_span,
+                op,
+                counterexample: Some(counterexample),
+            }
+        })?;
+        let next = Box::new(cont(self, SymVal::Int(res), state)?);
+        Ok(PathCert::Range { cert, next })
+    }
+
+    fn prove_range(
+        &mut self,
+        res: &omega::Linear,
+        span: Span,
+        state: &mut PathState,
+        fail: &dyn Fn(Counterexample) -> ContractFailure,
+    ) -> Result<RangeCert, ContractFailure> {
+        let (neg_lo, neg_hi) = range_negations(res).ok_or(ContractFailure::Exhausted {
             span: self.err_span(span),
         })?;
-        let lower = self.discharge_range_bound(&neg_lo, op, diag_span, state)?;
-        let upper = self.discharge_range_bound(&neg_hi, op, diag_span, state)?;
-        let next = cont(self, SymVal::Int(res), state)?;
-        Ok(PathCert::Range {
-            cert: RangeCert { lower, upper },
-            next: Box::new(next),
+        Ok(RangeCert {
+            lower: self.discharge_range_bound(&neg_lo, span, state, fail)?,
+            upper: self.discharge_range_bound(&neg_hi, span, state, fail)?,
         })
     }
 
     fn discharge_range_bound(
         &mut self,
         neg_bound: &omega::Linear,
-        op: ArithOp,
         span: Span,
         state: &mut PathState,
+        fail: &dyn Fn(Counterexample) -> ContractFailure,
     ) -> Result<LeafCert, ContractFailure> {
         if is_trivially_unsat_linear(neg_bound) {
             return Ok(LeafCert::Trivial);
@@ -169,11 +184,7 @@ impl<'a> Solver<'a> {
         state.facts.pop();
         match outcome {
             Outcome::Refuted(proof) => Ok(LeafCert::Omega(proof)),
-            Outcome::Model(model) => Err(ContractFailure::Overflow {
-                span,
-                op,
-                counterexample: Some(format_counterexample(state, &model, None)),
-            }),
+            Outcome::Model(model) => Err(fail(format_counterexample(state, &model, None))),
             Outcome::Unknown => Err(ContractFailure::Exhausted {
                 span: self.err_span(span),
             }),
@@ -191,7 +202,7 @@ impl<'a> Solver<'a> {
         if let Def::Value { module, name } = def.as_ref() {
             if let Some(summary) = self.verified.get(module, name) {
                 if summary.params.is_empty() {
-                    return self.eval_contracted_call(summary, Vec::new(), span, state, cont);
+                    return self.eval_contracted_call(summary, Vec::new(), mode, span, state, cont);
                 }
                 return cont(
                     self,
@@ -219,11 +230,7 @@ impl<'a> Solver<'a> {
             );
         };
         let is_local = self.defs.is_local(def);
-        let next_mode = match (mode, def.as_ref()) {
-            (EvalMode::Body, _) => EvalMode::Body,
-            (EvalMode::Spec | EvalMode::SpecHelper, Def::Value { .. }) => EvalMode::SpecHelper,
-            (m, Def::Method { .. }) => m,
-        };
+        let next_mode = mode.of_def(def, self.lang);
         let saved_foreign = self.in_foreign;
         let saved_caller = self.caller_span;
         if !is_local {
@@ -334,7 +341,7 @@ impl<'a> Solver<'a> {
                         state,
                     )
                 } else {
-                    self.eval_contracted_call(summary, args, span, state, cont)
+                    self.eval_contracted_call(summary, args, mode, span, state, cont)
                 }
             }
             _ => {
@@ -349,10 +356,12 @@ impl<'a> Solver<'a> {
         res
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn eval_contracted_call(
         &mut self,
         summary: &'a ContractSummary,
         args: Vec<SymVal>,
+        mode: EvalMode,
         call_span: Span,
         state: &mut PathState,
         cont: EvalCont<'_, 'a>,
@@ -364,6 +373,21 @@ impl<'a> Solver<'a> {
                     diag_span,
                     "a function value or partially applied contracted function cannot be passed to another contract",
                 );
+            }
+        }
+        // The callee's contract holds of `Int`s only. An argument computed by a
+        // body is one already; a clause computes over the integers.
+        let mut ranges = Vec::new();
+        if mode != EvalMode::Body {
+            for arg in int_parts(&args) {
+                ranges.push(self.prove_range(&arg, call_span, state, &|counterexample| {
+                    ContractFailure::Precondition {
+                        span: diag_span,
+                        callee: summary.name.clone(),
+                        callee_require: None,
+                        counterexample: Some(counterexample),
+                    }
+                })?);
             }
         }
         let mut callee_env = SymEnv::default();
@@ -430,6 +454,10 @@ impl<'a> Solver<'a> {
         self.in_foreign = saved_foreign;
         self.caller_span = saved_caller;
         let post = post?;
+        let pre = ranges.into_iter().rfold(pre, |next, cert| PathCert::Range {
+            cert,
+            next: Box::new(next),
+        });
         Ok(PathCert::Call {
             callee: summary.name.clone(),
             pre: Box::new(pre),

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::slice;
 
-use flick_backend_support::tail::{Callee, Calls, Target, jumpable, self_call};
+use flick_backend_support::tail::{Callee, Calls, Target, in_region, jumpable, self_call};
 use flick_ir::{BinOp, Expr, ExprKind, Param, Pat, Stage, Stmt};
 
 use super::Gen;
@@ -166,7 +166,7 @@ pub(super) fn has_non_tail_local_ref(
         arity,
     );
     let can_jump = jumpable(params, Calls::Direct);
-    expr_has_non_tail_ref(name, &target, body, can_jump)
+    expr_has_non_tail_ref(name, &target, in_region(body), can_jump)
 }
 
 fn expr_has_non_tail_ref(name: &str, target: &(Target, usize), e: &Expr, in_tail: bool) -> bool {

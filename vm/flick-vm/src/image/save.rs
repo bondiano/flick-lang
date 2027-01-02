@@ -4,21 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::iface::{self, Interface};
 use flick_core::ir::memory::{self, CodeId, DebugInfo, Name, Program};
+use flick_core::parallel::parallel;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::types::Type;
 
-use super::format::{cbor_encode, sha256_bytes};
 use super::heap_snap::HeapSnapper;
 use super::heap_types::{HeapSnapshot, SnapValue};
 use super::{
-    GlobalEntry, ImageError, ImageManifest, ModuleRecord, PreparedMetadata, VmImage, compiler_hash,
-    memory_ir_hash,
+    GlobalEntry, ImageError, ImageManifest, ModuleRecord, VmImage, compiler_hash, memory_ir_hash,
 };
-use crate::engine;
 use crate::session::VmSession;
 use crate::session::program::collect_block_codes;
-
-const ENGINE_METADATA_VERSION: u32 = 1;
 
 /// Selects which modules of a [`VmSession`] to capture in an image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,14 +133,6 @@ fn save_session_modules_inner(
         .filter(|n| selected.contains(&n.module))
         .cloned();
 
-    let prepared = if external_imports.is_empty() && globals.iter().all(|g| g.value.is_none()) {
-        entry
-            .as_ref()
-            .and_then(|e| try_prepare_metadata(&program, e))
-    } else {
-        None
-    };
-
     let manifest = ImageManifest {
         entry,
         root_layer,
@@ -165,7 +153,6 @@ fn save_session_modules_inner(
             manifest,
             interfaces,
             program,
-            prepared,
             globals,
             heap,
             repl_meta: None,
@@ -213,8 +200,28 @@ fn snapshot_selected_globals(
 }
 
 /// Builds a cold (uninitialized-heap) standalone [`VmImage`] from compiled
-/// memory IR and closed module interfaces (used by `flick build --target vm`).
+/// memory IR and closed module interfaces.
+///
+/// # Errors
+///
+/// Returns why the memory IR is invalid or an interface is not closed.
 pub fn build_static_image(
+    program: Program,
+    raw_interfaces: Vec<Interface>,
+    entry: Option<Name>,
+    root_layer: Option<Name>,
+) -> Result<VmImage, ImageError> {
+    memory::validate_program(&program)
+        .map_err(|err| ImageError::Vm(format!("invalid memory IR: {err}")))?;
+    static_image_of_lowered(program, raw_interfaces, entry, root_layer)
+}
+
+/// [`build_static_image`] of a program that its lowering has just validated.
+///
+/// # Errors
+///
+/// Returns why an interface is not closed.
+pub fn static_image_of_lowered(
     mut program: Program,
     raw_interfaces: Vec<Interface>,
     entry: Option<Name>,
@@ -222,14 +229,13 @@ pub fn build_static_image(
 ) -> Result<VmImage, ImageError> {
     // Debugger names stay out of images, so they never change image bytes.
     program.debug = DebugInfo::default();
-    memory::validate_program(&program)
-        .map_err(|err| ImageError::Vm(format!("invalid memory IR: {err}")))?;
 
     let mut iface_by_name: BTreeMap<String, Interface> = BTreeMap::new();
+    let all: Vec<usize> = (0..raw_interfaces.len()).collect();
+    let closed = parallel(&all, |i| check_closed(&raw_interfaces[i]));
+    closed.into_iter().collect::<Result<(), _>>()?;
     for raw in raw_interfaces {
-        let name = raw.module.clone();
-        let closed = sanitize_closed_interface(raw)?;
-        iface_by_name.insert(name, closed);
+        iface_by_name.insert(raw.module.clone(), without_local_schemes(raw));
     }
 
     let mut modules_set: BTreeSet<String> = iface_by_name.keys().cloned().collect();
@@ -266,10 +272,6 @@ pub fn build_static_image(
         })
         .collect();
 
-    let prepared = entry
-        .as_ref()
-        .and_then(|e| try_prepare_metadata(&program, e));
-
     let manifest = ImageManifest {
         entry,
         root_layer,
@@ -285,29 +287,10 @@ pub fn build_static_image(
         manifest,
         interfaces,
         program,
-        prepared,
         globals,
         heap: HeapSnapshot::default(),
         repl_meta: None,
         vm_plugins: Vec::new(),
-    })
-}
-
-fn try_prepare_metadata(program: &Program, entry: &Name) -> Option<PreparedMetadata> {
-    let prepared = engine::prepare(program, entry).ok()?;
-    let stats = prepared.stats();
-    let ir_bytes = cbor_encode(program, "memory-ir").ok()?;
-    Some(PreparedMetadata {
-        entry: entry.clone(),
-        engine_version: ENGINE_METADATA_VERSION,
-        functions: stats.functions,
-        instructions: stats.instructions,
-        fused_compute: stats.fused_compute,
-        fused_compare_branch: stats.fused_compare_branch,
-        fused_update_cell: stats.fused_update_cell,
-        fused_match_flag: stats.fused_match_flag,
-        fused_tail_calls: stats.fused_tail_calls,
-        memory_ir_digest: sha256_bytes(&ir_bytes),
     })
 }
 
@@ -326,17 +309,27 @@ pub(crate) fn canonical_closed_interface(
 }
 
 fn sanitize_closed_interface(iface: Interface) -> Result<Interface, ImageError> {
-    let module = iface.module.clone();
+    check_closed(&iface)?;
+    Ok(without_local_schemes(iface))
+}
+
+fn without_local_schemes(iface: Interface) -> Interface {
     #[cfg(not(target_arch = "wasm32"))]
     let iface = {
         let mut iface = iface;
         iface.local_schemes.clear();
         iface
     };
+    iface
+}
+
+fn check_closed(iface: &Interface) -> Result<(), ImageError> {
     // `iface::fingerprint` enforces closedness via `flick_core::iface::closed`.
-    let _ = iface::fingerprint(&iface)
-        .map_err(|detail| ImageError::OpenInterface { module, detail })?;
-    Ok(iface)
+    let checked = iface::fingerprint(iface).map(|_| ());
+    checked.map_err(|detail| ImageError::OpenInterface {
+        module: iface.module.clone(),
+        detail,
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

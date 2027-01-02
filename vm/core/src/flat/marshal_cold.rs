@@ -1,13 +1,15 @@
 //! Cold-object import helpers for [`super::marshal`].
 
 use crate::causes::{DefectSpec, StoredReason};
-use crate::heap::{Data, Error, Heap, IteratorState, LayerData, LazyState, ObjectId, SeqData};
+use crate::heap::{
+    Data, Error, Heap, IteratorState, LayerData, LazyState, ObjectId, SeqData, Value,
+};
 
 use super::cold::{
     ColdObject, FlatCauseData, FlatGraphData, FlatGraphEdge, FlatGraphNode, FlatGraphWalkerData,
-    FlatIteratorState, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason,
+    FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason,
 };
-use super::heap::FlatHeap;
+use super::heap::{FlatHeap, FlatId};
 use super::layout::{
     OBJ_CAUSE, OBJ_COLD, OBJ_LAYER, OBJ_LOCAL_ARRAY, OBJ_REUSE_TOKEN, OBJ_SEQ, word1_aux_id,
 };
@@ -15,12 +17,128 @@ use super::marshal::{MarshalInState, import_object_id, import_val_slice, import_
 use super::marshal_export_cold::{clone_leaf_data, import_cli_spec, import_exit, import_queue};
 use super::val::FlatVal;
 
+/// Imports an object that has no layout of its own in the flat heap. Those a
+/// cycle can pass through stay empty until [`fill_import`].
+#[inline(never)]
+pub(super) fn import_cold_object(
+    cold: &Heap,
+    flat: &mut FlatHeap,
+    id: ObjectId,
+    data: &Data,
+    state: &mut MarshalInState,
+) -> Result<FlatVal, Error> {
+    let copy = match data {
+        Data::Cell { execution, .. } => flat.alloc_cell(*execution, FlatVal::UNIT).1,
+        Data::Var { execution, .. } => flat.alloc_var(*execution, FlatVal::UNIT),
+        Data::Arena {
+            execution, block, ..
+        } => flat.alloc_placed_arena(*execution, block.clone()).1,
+        Data::LocalArray { execution, .. } => {
+            let array = ColdObject::LocalArray {
+                execution: *execution,
+                fields: Vec::new(),
+            };
+            flat.alloc_cold(OBJ_LOCAL_ARRAY, 0, array)
+        }
+        Data::Lazy {
+            execution,
+            local_owner,
+            ..
+        } => flat.alloc_lazy(*execution, *local_owner, FlatVal::UNIT).1,
+        _ => return import_full(cold, flat, id, data, state),
+    };
+    state.seen.insert(id, copy);
+    state.empty.push((id, copy));
+    Ok(copy)
+}
+
+/// Gives `copy`, imported empty, the contents of the object `id`.
+pub(super) fn fill_import(
+    cold: &Heap,
+    flat: &mut FlatHeap,
+    id: ObjectId,
+    copy: FlatVal,
+    state: &mut MarshalInState,
+) -> Result<(), Error> {
+    // an arena that only views name is gone already
+    let Ok(ptr) = flat.check_ptr(copy) else {
+        return Ok(());
+    };
+    let idx = word1_aux_id(flat.word1(ptr));
+    match &cold.object(id)?.data {
+        Data::Cell {
+            execution,
+            contents: Some(value),
+        } => {
+            let value = import_value(cold, flat, &value.representation(), state)?;
+            let cell = FlatId::from_ptr_val(copy).ok_or(Error::ExpectedCell)?;
+            flat.cell_write(*execution, cell, value)
+        }
+        Data::Var {
+            execution,
+            contents: Some(value),
+        } => {
+            let value = import_value(cold, flat, &value.representation(), state)?;
+            flat.var_set(copy, *execution, value)
+        }
+        Data::Arena {
+            contents: fields, ..
+        }
+        | Data::LocalArray { fields, .. } => {
+            let items = import_val_slice(cold, flat, fields, state)?;
+            if let Some(
+                ColdObject::Arena {
+                    contents: fields, ..
+                }
+                | ColdObject::LocalArray { fields, .. },
+            ) = flat.cold_get_mut(idx)
+            {
+                *fields = items;
+            }
+            Ok(())
+        }
+        Data::Lazy { state: lazy, .. } => {
+            let lazy = (lazy.as_ref())
+                .map(|lazy| import_lazy_state(cold, flat, lazy, state))
+                .transpose()?;
+            if let Some(ColdObject::Lazy { state, .. }) = flat.cold_get_mut(idx) {
+                *state = lazy;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn import_lazy_state(
+    cold: &Heap,
+    flat: &mut FlatHeap,
+    lazy: &LazyState,
+    state: &mut MarshalInState,
+) -> Result<FlatLazyState, Error> {
+    let mut import = |value: &Value| import_value(cold, flat, &value.representation(), state);
+    Ok(match lazy {
+        LazyState::Pending(value) => FlatLazyState::Pending(import(value)?),
+        LazyState::DoneOk(value) => FlatLazyState::DoneOk(import(value)?),
+        LazyState::DoneCause(cause) => {
+            FlatLazyState::DoneCause(import_object_id(cold, flat, cause.object_id(), state)?)
+        }
+        LazyState::Running { task, owner } => FlatLazyState::Running {
+            task: import(task)?,
+            owner: *owner,
+        },
+        LazyState::RunningLocal { task } => FlatLazyState::RunningLocal {
+            task: task.as_ref().map(import).transpose()?,
+        },
+    })
+}
+
 #[inline(never)]
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive Data cold-object import dispatch"
 )]
-pub(crate) fn import_cold_object(
+fn import_full(
     cold: &Heap,
     flat: &mut FlatHeap,
     id: ObjectId,
@@ -28,94 +146,6 @@ pub(crate) fn import_cold_object(
     state: &mut MarshalInState,
 ) -> Result<FlatVal, Error> {
     let out = match data {
-        Data::Cell {
-            execution,
-            contents,
-        } => {
-            let (cid, flat_cell) = flat.alloc_cell(*execution, FlatVal::UNIT);
-            state.seen.insert(id, flat_cell);
-            if let Some(c) = contents {
-                let fv = import_value(cold, flat, &c.representation(), state)?;
-                flat.cell_write(*execution, cid, fv)?;
-            }
-            return Ok(flat_cell);
-        }
-        Data::Arena {
-            execution,
-            contents,
-            block,
-        } => {
-            let (aid, flat_arena) = flat.alloc_placed_arena(*execution, block.clone());
-            state.seen.insert(id, flat_arena);
-            let items = import_val_slice(cold, flat, contents, state)?;
-            let ptr = flat.check_id(aid)?;
-            let cold_idx = word1_aux_id(flat.word1(ptr));
-            if let Some(ColdObject::Arena { contents: dst, .. }) = flat.cold_get_mut(cold_idx) {
-                *dst = items;
-            }
-            return Ok(flat_arena);
-        }
-        Data::LocalArray { execution, fields } => {
-            let arr = flat.alloc_cold(
-                OBJ_LOCAL_ARRAY,
-                0,
-                ColdObject::LocalArray {
-                    execution: *execution,
-                    fields: Vec::new(),
-                },
-            );
-            state.seen.insert(id, arr);
-            let items = import_val_slice(cold, flat, fields, state)?;
-            let ptr = flat.check_ptr(arr)?;
-            let cold_idx = word1_aux_id(flat.word1(ptr));
-            if let Some(ColdObject::LocalArray { fields: dst, .. }) = flat.cold_get_mut(cold_idx) {
-                *dst = items;
-            }
-            return Ok(arr);
-        }
-        Data::Lazy {
-            execution,
-            local_owner,
-            state: lst,
-        } => {
-            let (lid, flat_lazy) = flat.alloc_lazy(*execution, *local_owner, FlatVal::UNIT);
-            state.seen.insert(id, flat_lazy);
-            let fst =
-                match lst {
-                    Some(LazyState::Pending(v)) => Some(FlatLazyState::Pending(import_value(
-                        cold,
-                        flat,
-                        &v.representation(),
-                        state,
-                    )?)),
-                    Some(LazyState::DoneOk(v)) => Some(FlatLazyState::DoneOk(import_value(
-                        cold,
-                        flat,
-                        &v.representation(),
-                        state,
-                    )?)),
-                    Some(LazyState::DoneCause(c)) => Some(FlatLazyState::DoneCause(
-                        import_object_id(cold, flat, c.object_id(), state)?,
-                    )),
-                    Some(LazyState::Running { task, owner }) => Some(FlatLazyState::Running {
-                        task: import_value(cold, flat, &task.representation(), state)?,
-                        owner: *owner,
-                    }),
-                    Some(LazyState::RunningLocal { task }) => Some(FlatLazyState::RunningLocal {
-                        task: task
-                            .as_ref()
-                            .map(|t| import_value(cold, flat, &t.representation(), state))
-                            .transpose()?,
-                    }),
-                    None => None,
-                };
-            let ptr = flat.check_id(lid)?;
-            let cold_idx = word1_aux_id(flat.word1(ptr));
-            if let Some(ColdObject::Lazy { state: dst, .. }) = flat.cold_get_mut(cold_idx) {
-                *dst = fst;
-            }
-            return Ok(flat_lazy);
-        }
         Data::ReuseToken {
             kind,
             capacity,
@@ -253,18 +283,14 @@ pub(crate) fn import_cold_object(
         Data::Iterator {
             execution,
             state: ist,
-        } => {
-            let fi = match ist {
-                IteratorState::List { backing, next, end } => FlatIteratorState::List {
-                    backing: import_value(cold, flat, &backing.representation(), state)?,
-                    next: *next,
-                    end: *end,
-                },
-                IteratorState::Generator { id } => FlatIteratorState::Generator { id: *id },
-                IteratorState::Exhausted => FlatIteratorState::Exhausted,
-            };
-            flat.alloc_iter(*execution, fi).1
-        }
+        } => match ist {
+            IteratorState::List { backing, next, end } => {
+                let items = import_value(cold, flat, &backing.representation(), state)?;
+                flat.alloc_list_iter(*execution, items, *next, *end).1
+            }
+            IteratorState::Generator { id } => flat.alloc_generator_iter(*execution, Some(*id)),
+            IteratorState::Exhausted => flat.alloc_generator_iter(*execution, None),
+        },
         Data::Task {
             execution,
             code,
@@ -310,7 +336,11 @@ pub(crate) fn import_cold_object(
                 },
             )
         }
-        Data::HamtLeaf { hash, entries } => {
+        Data::HamtLeaf {
+            hash,
+            edit_token,
+            entries,
+        } => {
             let mut out = Vec::with_capacity(entries.len());
             for (k, v) in entries {
                 out.push((
@@ -323,20 +353,31 @@ pub(crate) fn import_cold_object(
                 0,
                 ColdObject::HamtLeaf {
                     hash: *hash,
+                    edit_token: *edit_token,
                     entries: out,
                 },
             )
         }
-        Data::HamtBranch { bitmap, children } => {
+        Data::HamtBranch {
+            bitmap,
+            edit_token,
+            children,
+        } => {
             let out = import_val_slice(cold, flat, children, state)?;
             flat.alloc_cold(
                 OBJ_COLD,
                 0,
                 ColdObject::HamtBranch {
                     bitmap: *bitmap,
+                    edit_token: *edit_token,
                     children: out,
                 },
             )
+        }
+        Data::TransientSession(_) => {
+            return Err(Error::UnsupportedPrimitive(
+                "cannot marshal live transient collection session".into(),
+            ));
         }
         Data::Queue(q) => {
             let fq = import_queue(cold, flat, q, state)?;

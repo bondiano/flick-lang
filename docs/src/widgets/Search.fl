@@ -2,14 +2,11 @@ module Search exposing (main)
 
 import Elements exposing (attributes, route)
 import JsError exposing (JsError(..))
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 import Host
 import Platform
-import RawCause
-import Failure
-import Ui.Dom
 import App
 
 /// A run of a result's text; `hit` marks a word the query found.
@@ -34,12 +31,13 @@ close_search : Unit ->{IO} Unit
 foreign close_search from "./browser.ts" "closeSearch"
   arity 0
 
-find : Atom.Writable Model -> String ->{Async, Atom.Write} Unit
+find : Site.Port Model -> String ->{Async, IO} Unit
 let find model query =
-  let m = Atom.current model
+  let m = Site.snapshot model
   if String.trim query == "" then
-    Atom.set model { ...m; query; hits = []; problem = "" }
+    Site.dispatch model (fun _ -> { ...m; query; hits = []; problem = "" })
   else
+    Site.dispatch model ({ ..._; query; problem = "" })
     let found =
       try Ok (search query) with
       | JsError failure ->
@@ -53,8 +51,8 @@ let find model query =
             ++ " "
             ++ failure.message)
     match found with
-    | Ok hits -> Atom.set model { ...m; query; hits; problem = "" }
-    | Err problem -> Atom.set model { ...m; query; hits = []; problem }
+    | Ok hits -> Site.dispatch model (fun _ -> { ...m; query; hits; problem = "" })
+    | Err problem -> Site.dispatch model (fun _ -> { ...m; query; hits = []; problem })
 
 part : Part -> Ui
 let part piece =
@@ -75,83 +73,83 @@ let hit result =
       paragraph (Ui.fragment (List.map part result.excerpt))
   }
 
-view : Atom.Writable Model -> Model -> Ui
-let view model m =
+results : Model -> Ui
+let results m =
   let prefix = locale_prefix m.ru
   ui {
-    div { class_name = "search-widget" }
-      div { class_name = "search-heading" }
-        span { class_name = "search-dialog-title" }
-          text (if m.ru then "Найти в документации" else "Find it in the docs")
-        attributes [("aria-label", if m.ru then "Закрыть поиск" else "Close search")]
-          button {
-            disabled = false
-            on_click = Ui.Event.latest (fun _ -> task { close_search () })
-          }
-            Elements.icon "close"
+    attributes
+      [("aria-live", "polite"), ("aria-atomic", "true")]
+      (div
+        { class_name = "search-results" }
+        (
+          if m.problem != "" then
+            paragraph (text m.problem)
+          else if String.trim m.query == "" then
+            div { class_name = "search-suggestions" }
+              paragraph (text (if m.ru then "С чего начать" else "Good places to start"))
+              route
+                (prefix ++ "/start/getting-started/")
+                (if m.ru then "Начало работы" else "Getting started")
+              route (prefix ++ "/start/why/") (if m.ru then "Зачем Flick" else "Why Flick")
+              route
+                (prefix ++ "/reference/effects/")
+                (if m.ru then "Эффекты и ошибки" else "Effects and errors")
+              route
+                (prefix ++ "/reference/types/")
+                (if m.ru then "Кинды и типы" else "Kinds and types")
+          else
+            match m.hits with
+            | [] ->
+              paragraph
+                text
+                  (
+                    if m.ru then
+                      "Ничего не найдено. Попробуйте другой запрос."
+                    else
+                      "No matches. Try a different term."
+                  )
 
-      div { class_name = "search-field" }
-        Elements.icon "search"
-        attributes [
-          ("aria-label", if m.ru then "Поисковый запрос" else "Search query"),
-          ("id", "flick-search-input"),
-          ("type", "search"),
-        ]
-          input {
-            value = m.query
-            placeholder = if m.ru then "Эффекты, типы, сервисы…" else "Effects, types, services…"
-            on_input = Ui.Event.latest (fun event -> task { find model event.value })
-          }
-
-      attributes
-        [("aria-live", "polite"), ("aria-atomic", "true")]
-        (div
-          { class_name = "search-results" }
-          (
-            if m.problem != "" then
-              paragraph (text m.problem)
-            else if String.trim m.query == "" then
-              div { class_name = "search-suggestions" }
-                paragraph (text (if m.ru then "С чего начать" else "Good places to start"))
-                route
-                  (prefix ++ "/start/getting-started/")
-                  (if m.ru then "Начало работы" else "Getting started")
-                route (prefix ++ "/start/why/") (if m.ru then "Зачем Flick" else "Why Flick")
-                route
-                  (prefix ++ "/reference/effects/")
-                  (if m.ru then "Эффекты и ошибки" else "Effects and errors")
-                route
-                  (prefix ++ "/reference/types/")
-                  (if m.ru then "Кинды и типы" else "Kinds and types")
-            else
-              match m.hits with
-              | [] ->
-                paragraph
-                  text
-                    (
-                      if m.ru then
-                        "Ничего не найдено. Попробуйте другой запрос."
-                      else
-                        "No matches. Try a different term."
-                    )
-
-              | hits -> list (List.map hit hits)
-          ))
+            | hits -> list (List.map hit hits)
+        ))
   }
 
-report : Failure e ->{Host.Console} Unit
-let report failure = Platform.stderr_line (RawCause.describe (Failure.inspect failure))
+view : Site.Port Model -> Model -> Ui
+let view model m = ui {
+  div { class_name = "search-widget" }
+    div { class_name = "search-heading" }
+      span { class_name = "search-dialog-title" }
+        text (if m.ru then "Найти в документации" else "Find it in the docs")
+      attributes [("aria-label", if m.ru then "Закрыть поиск" else "Close search")]
+        button {
+          disabled = false
+          on_click = Ui.Event.latest (fun _ -> task { close_search () })
+        }
+          Elements.icon "close"
+
+    div { class_name = "search-field" }
+      Elements.icon "search"
+      attributes [
+        ("aria-label", if m.ru then "Поисковый запрос" else "Search query"),
+        ("id", "flick-search-input"),
+        ("type", "search"),
+      ]
+        input {
+          value = m.query
+          placeholder = if m.ru then "Эффекты, типы, сервисы…" else "Effects, types, services…"
+          on_input = Ui.Event.latest (fun event -> task { find model event.value })
+        }
+
+    results m
+}
+
+report : String ->{Host.Console} Unit
+let report = Platform.stderr_line
 
 main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let ru = is_russian ()
-  match Ui.Dom.container "flick-search-root" with
+  match Site.container "flick-search-root" with
   | None -> App.fail "Missing search container"
   | Some root ->
-    let model = Atom.make { ru; query = ""; hits = []; problem = "" }
-    provide Atom.layer {
-      ignore (Ui.Dom.mount
-        root
-        report
-        (Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()))
-    }
+    let initial = { ru; query = ""; hits = []; problem = "" }
+    Site.mount root initial view { report = fun _ -> report; boot = Site.idle }

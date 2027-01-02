@@ -397,7 +397,7 @@ fn helper_expr(name: &str, span: Span) -> Option<Expr> {
         "list_at" => Some(b.lam(
             &["i", "xs"],
             b.match_(
-                b.app2(b.global("List.Core", "get"), b.loc("i"), b.loc("xs")),
+                b.app2(b.global("List.Core", "at"), b.loc("i"), b.loc("xs")),
                 vec![
                     arm(b.some_pat("v"), b.loc("v")),
                     arm(

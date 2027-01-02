@@ -1,0 +1,65 @@
+// Idiomatic FP benchmark (#2548): genuinely non-tail suspended effect handler with
+// non-commutative post-resume work, return clause, and abort cut (no `while` loop).
+module Bench.Fp.SuspendedHandler exposing (main, run_workload, bench_checksum)
+
+import Host
+import Int
+
+effect Trace =
+  control step : Int -> Int
+
+type alias SuspendSummary = { checksum : Int; captures : Int; abort_val : Int }
+
+walk : Int -> Int ->{Trace} Int
+let walk depth x =
+  if depth <= 0 then
+    x
+  else
+    let next = Trace.step ((x * 19 + depth) % 997)
+    walk (depth - 1) next
+
+run_one_round : Int -> Int -> Int
+let run_one_round depth seed =
+  try walk depth seed with
+  | Trace.step v ->
+    let after = resume ((v + 5) % 997)
+    (after * 3 + v + 1) % 1000003
+  | return r -> (r + 17) % 1000003
+
+run_rounds : Int -> Int -> Int -> Int -> (Int, Int)
+let run_rounds left depth acc captures =
+  if left <= 0 then
+    (acc, captures)
+  else
+    let round_val = run_one_round depth ((left * 37 + 11) % 997)
+    run_rounds (left - 1) depth ((acc * 31 + round_val) % 1000003) (captures + depth)
+
+run_abort_cut : Int -> Int
+let run_abort_cut seed =
+  try
+    let y = Trace.step seed
+    y + 999
+  with
+  | Trace.step v -> v * 4 + 3
+
+run_workload : Int -> Int -> SuspendSummary
+let run_workload rounds depth =
+  let (checksum, captures) = run_rounds rounds depth 0 0
+  { checksum; captures; abort_val = run_abort_cut 29 }
+
+@export "bench_checksum"
+bench_checksum : Unit -> Int
+let bench_checksum () =
+  let s = run_workload 128 16
+  (s.checksum + s.abort_val) % 1000003
+
+main : Unit ->{IO} Unit
+let main () =
+  let s = run_workload 128 16
+  Host.raw_stdout_line
+    ("checksum="
+      ++ Int.to_string s.checksum
+      ++ " captures="
+      ++ Int.to_string s.captures
+      ++ " abort_val="
+      ++ Int.to_string s.abort_val)

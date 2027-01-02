@@ -260,7 +260,7 @@ const s: number = scores["ann"]; // without noUncheckedIndexedAccess
 s.toFixed(1); // TypeError: Cannot read properties of undefined
 ```
 
-- A lookup by key or by index returns `Option`: `HashMap.get`, `List.get`, `Record.get_key`, `String.at`. These are the types of constants of Γ₀.
+- A lookup by key or by index returns `Option`: `HashMap.lookup`, `List.at`, `Record.get_key`, `String.at`. These are the types of constants of Γ₀.
 - The importer does not read index signatures. `Record<K, V>` is outside the supported subset.
 - Closed: core and boundary.
 - Tests:
@@ -314,6 +314,7 @@ The finding: Flick data crossed the foreign boundary by reference.
   - Copied are the arguments (and `this`), the result (for `async` and `effect`, the success value), and the arguments and result of a callback.
   - The type decides what to copy: a position with a `List`, a tuple, a record, an ADT or a type variable (`types/ffi.rs` `holds_data`, the plan in `ForeignInfo.copies`).
   - Primitives, `JsValue`, opaque types and functions are passed as they are. A callback without data keeps its identity.
+  - `Bytes` are opaque and still no exception: `Shape::Bytes` marks them, and the codegen copies them to a `Uint8Array` and from one (`runtime/src/core/bytes.ts`). A `Range` or a `Writer` of a whole `Js.Buffer` is the one value a host gets by reference: the row `mut u` declares its writes, and `reviewed` that they end with the call.
   - The copy is made by the runtime's `copyData` (`runtime/src/core/data.ts`; on Effect, `packages/effect-ts/src/data.ts`, with Effect's `Option` and `Result`). It copies arrays and plain objects all the way down and passes other objects as they are.
   - Copy traversal uses an explicit work stack, not recursive host calls. Repeated aliases are copied independently; an active-path cycle still throws `RangeError`. Copies are fresh plain arrays/objects: foreign `map`, constructor and species hooks cannot return the original array, and an own `__proto__` field remains a data field rather than changing the copy's prototype. Opaque objects and owner markers stay inert.
   - The trusted boundary (the runtime) does not copy. For it this is hypothesis G1.
@@ -368,6 +369,7 @@ These are taken on trust, and the tests do not check them:
 - the parametricity of generics: `.d.ts` does not prove it (spec/06);
 - a primitive result: `number` is not checked at run time;
 - the distinction between a missing argument and `undefined` (§2.12);
+- that a reviewed function which borrows a `Range` or a `Writer` keeps none of it past the call (`regions.md` G4);
 - an export's fingerprint: for a named type it is only the name, so `ffi check` does not see a change in its members.
 
 ### Outside the catalog, not fixed
@@ -398,7 +400,7 @@ accept the changed program together or reject it together. The bindings are in `
 | 2.9 spread | `{ ...r; a = e }` | record spread on `Shape` and `JsValue` |
 | 2.10 setter | a member through a call of `shape_name` | a field of `Shape` |
 | 2.12 optional property | records with `Option` fields | a field missing from a literal |
-| 2.13 index signature | `List.get i [e, e']` gives `Option` | a subterm replaced by a term of another type |
+| 2.13 index signature | `List.at i [e, e']` gives `Option` | a subterm replaced by a term of another type |
 
 2.11 and 2.14 do not fit in one generator program. 2.11 needs another reference from JS: the run
 test of [§3.1](#31-flick-data-is-copied-at-the-foreign-boundary). 2.14 needs errors with one name

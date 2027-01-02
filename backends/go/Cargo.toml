@@ -18,7 +18,7 @@ crate-type = ["cdylib", "rlib"]
 # a test keeps the two equal.
 [package.metadata.flick]
 backend-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
-ir = { minimum = "0.35.0", maximum-exclusive = "0.36.0" }
+ir = { minimum = "0.37.0", maximum-exclusive = "0.38.0" }
 
 [features]
 component = [
@@ -26,7 +26,7 @@ component = [
     "dep:ciborium",
     "dep:flick-diagnostics",
     "dep:flick-ffi",
-    "dep:serde",
+    "dep:serde_bytes",
     "dep:serde_json",
     "dep:toml",
     "flick-ir/cbor",
@@ -41,6 +41,7 @@ ciborium = { version = "0.2.2", optional = true }
 flick-backend-support = { path = "../../flick-backend-support", features = ["native-project", "specialize"] }
 flick-ir = { path = "../../flick-ir" }
 flick-pretty = { path = "../../flick-pretty" }
-serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_bytes = { version = "0.11", optional = true }
 serde_json = { workspace = true, optional = true }
 toml = { version = "1.1.8", optional = true }

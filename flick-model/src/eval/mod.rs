@@ -9,6 +9,7 @@ mod arena_blocks;
 mod buffer_pools;
 mod frames;
 mod handler;
+mod host_leases;
 mod local_array;
 mod prim;
 pub mod regions;

@@ -5,13 +5,15 @@ use flick_core::ir::memory::{Name, Program};
 use flick_vm_engine::native::compiled::CompiledLoopTable;
 use flick_vm_engine::native::region::CompiledRegionModule;
 
+pub use flick_vm_engine::profile_record::{NativeAccel, ProfileRecordConfig};
 pub use flick_vm_engine::{
     DEFAULT_SAMPLE_INTERVAL, DisasmFunction, DisasmGlobal, DisasmInstr, DisasmOp, DisasmPools,
     DisasmScope, DisasmStats, DisasmView, DiscoveredTest, EngineMetrics, MAX_SPEC_FUNCTIONS,
     MAX_SYNTH_FUNCTIONS, OnlyMode, PrepareError, PrepareOpts, Prepared, PreparedStats, ProfileData,
     ProfileFrame, RunStats, TestCaseResult, TestRunOptions, TestRunOutcome, TranslationCertificate,
     block_table, disassemble, format_forbid_only, inspect_disassembly, opcode, opcode_meta,
-    profile, render_lean_certificates, session_step, stepper, translation_certificate,
+    profile, profile_record, render_lean_certificates, session_step, stepper,
+    translation_certificate,
 };
 
 use crate::reference::{
@@ -672,6 +674,10 @@ pub(crate) fn execute_prepared_main_with_persistent_measured(
         sandbox,
     )
 }
+
+pub use crate::engine_profile::{
+    execute_main_program_recording_profile, execute_rooted_main_program_recording_profile,
+};
 
 pub mod native;
 pub mod session;

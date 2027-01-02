@@ -14,4 +14,4 @@ where
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line (show (consume 10 3))
-  Platform.stdout_line (show (consume 2 5))
+  Platform.stdout_line (show (consume 2 2))

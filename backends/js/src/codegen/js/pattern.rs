@@ -296,7 +296,7 @@ impl<'d> Gen<'_, 'd> {
     ) {
         let (mut out, decided) = self.block(|g| g.decide(subject, arms, out_mode));
         if !decided {
-            let release = self.options.release;
+            let release = self.optimize_body();
             for (i, arm) in arms.iter().enumerate() {
                 // the match is exhaustive: its last arm without a guard needs no test
                 let end = i + 1 == arms.len();

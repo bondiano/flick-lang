@@ -1,14 +1,14 @@
-//! `@pure_impl helper` fast-path collection and call-site settlement (`#2283`).
+//! Direct-call implementations for effect-polymorphic functions.
 //!
-//! When an effect-polymorphic stdlib function (such as `List.map`, `Option.map`,
-//! or `Stream.map`) carries one or more `@pure_impl helper` attributes, callers
-//! whose solved instantiation matches a helper's pure signature dispatch
-//! directly to `helper` in IR lowering with zero `Lift::Stage` and zero
-//! `StorageOp::AtOnce` overhead, preserving all pure fusion and backend fast
-//! paths.
+//! The checker registers generated implementations, same-name variants
+//! and legacy `@pure_impl` helpers before checking calls. Once rows and
+//! ownership are known, lowering can call the matching implementation
+//! without a stage lift or an `AtOnce` wrapper.
 
 mod arrows;
+mod explicit;
 mod matching;
+mod projection;
 #[cfg(test)]
 mod tests;
 
@@ -16,7 +16,6 @@ use std::mem;
 
 use super::Checker;
 use super::bindings::let_parts;
-use super::generalize::{kinds_of, param_kinds};
 use super::toplevel::{foreign_name, next_non_attr};
 use super::ty::Type;
 use super::typing::{PendingPureImpl, Range};
@@ -196,17 +195,50 @@ impl<'a> Checker<'a> {
         self.typing.pending_pure_impl_chain.insert(ref_range, idx);
     }
 
-    /// Keeps the rows of the `@pure_impl` references made since `since` out
-    /// of the generalization of the value they build: quantified, they could
-    /// not close to the empty rows a pure helper needs, and `let c =
-    /// Codec.transform f g json` would keep the runtime codec for a pure `f`.
+    /// Keep pending callback rows open until the solver can select a helper
+    /// (e.g. for a local `Codec.transform`). Other indices on a returned value
+    /// may have no row constraints at all and must still generalize.
     pub(super) fn keep_pure_impl_rows(&mut self, since: usize) {
+        if since == self.typing.pending_pure_impls.len() {
+            return;
+        }
+        let closing = self.open_row_metas();
         for i in since..self.typing.pending_pure_impls.len() {
-            let ty = self.zonk(&self.typing.pending_pure_impls[i].instantiated_ty);
-            let kinds = kinds_of(&ty, &|head| param_kinds(self, head));
-            for (root, kind) in kinds {
-                if kind.is_row() {
+            let item = &self.typing.pending_pure_impls[i];
+            let ty = self.zonk(&item.instantiated_ty);
+            let deep = self.store.deep_metas(&ty);
+            for &root in &deep {
+                if closing.contains(&root) {
                     self.store.lower(&Type::meta(root));
+                }
+            }
+            let Some(tag) = item.tag_id else { continue };
+            let mut rows = arrows::callback_rows(&self.store, &ty, tag, item.steps.len());
+            rows.retain(|root| deep.contains(root) && !closing.contains(root));
+            if rows.is_empty() {
+                continue;
+            }
+            if self.store.level > 0 {
+                // A later use, e.g. decode_result, decides the local codec's
+                // one row. All its uses must agree on that row.
+                for root in rows {
+                    self.store.lower(&Type::meta(root));
+                }
+            } else {
+                // A use in another declaration cannot change the decoder
+                // of an already built value. Default rows only when the
+                // resulting signature matches a real implementation.
+                let subst: Vec<_> = rows.iter().map(|&m| (m, Type::empty_row())).collect();
+                let trial = super::generalize::replace_metas(&ty, &subst);
+                let givens = item.givens.clone();
+                let application = matching::Application::of(item);
+                if item.candidates.clone().iter().any(|(_, scheme)| {
+                    self.match_pure_scheme(&trial, scheme, &givens, application)
+                        .is_some()
+                }) {
+                    self.cx
+                        .widened_rows
+                        .extend(rows.into_iter().map(Type::meta));
                 }
             }
         }
@@ -360,10 +392,10 @@ impl<'a> Checker<'a> {
 
     fn try_match_pure_impl(&mut self, item: &PendingPureImpl) -> Option<MatchedPureImpl> {
         let actual = self.zonk(&item.instantiated_ty);
-        let applied_tag = (!item.steps.is_empty()).then_some(item.tag_id).flatten();
+        let application = matching::Application::of(item);
         for (cand_idx, (helper, scheme)) in item.candidates.iter().enumerate() {
             if let Some((pure_ty, layout_args)) =
-                self.match_pure_scheme(&actual, scheme, &item.givens, applied_tag)
+                self.match_pure_scheme(&actual, scheme, &item.givens, application)
             {
                 return Some((cand_idx, helper.clone(), pure_ty, layout_args));
             }
@@ -371,7 +403,7 @@ impl<'a> Checker<'a> {
         None
     }
 
-    #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_pass_by_value))]
+    #[cfg_attr(slim, allow(clippy::needless_pass_by_value))]
     fn apply_pure_impl_dispatch(
         &mut self,
         item: &PendingPureImpl,
@@ -383,7 +415,7 @@ impl<'a> Checker<'a> {
             .pure_impl_dispatch
             .insert(item.ref_range, (item.module.clone(), helper));
         self.replace_pending_type(item.ref_range, &pure_ty);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             self.typing
                 .pending_type_args
@@ -392,7 +424,7 @@ impl<'a> Checker<'a> {
                 .pending_type_args
                 .push((item.ref_range, layout_args));
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = layout_args;
         for (at, actual, _, _) in &mut self.typing.pending_lifts {
             if *at == item.ref_range {
@@ -424,12 +456,9 @@ impl<'a> Checker<'a> {
         }
     }
 
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "ide")),
-        allow(clippy::unused_self)
-    )]
+    #[cfg_attr(all(slim, not(feature = "ide")), allow(clippy::unused_self))]
     fn replace_pending_type(&mut self, at: Range, ty: &Type) {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             self.typing.pending_ir_values.retain(|(r, _)| *r != at);
             self.typing.pending_ir_values.push((at, ty.clone()));
@@ -439,7 +468,42 @@ impl<'a> Checker<'a> {
             self.typing.pending_types.retain(|(r, _)| *r != at);
             self.typing.pending_types.push((at, ty.clone()));
         }
-        #[cfg(all(target_arch = "wasm32", not(feature = "ide")))]
+        #[cfg(all(slim, not(feature = "ide")))]
         let _ = (at, ty);
+    }
+}
+
+/// In `(b -> a ->{r; e} b)^c` the runtime stage also carries `^c`.
+/// The corresponding pure callback carries it only on the outer arrow.
+/// Compare those spellings alike, retaining any independent inner bound.
+pub(in crate::types) fn collapse_repeated_capture(ty: &mut Type) {
+    let Type::Captured {
+        ty,
+        captures,
+        value: false,
+        ..
+    } = ty
+    else {
+        return;
+    };
+    let mut arrow = ty.as_mut();
+    while let Type::Fun {
+        effects: None,
+        result,
+        ..
+    } = arrow
+    {
+        if let Type::Captured {
+            ty,
+            captures: nested,
+            value: false,
+            ..
+        } = result.as_ref()
+            && nested == captures
+            && ty.is_pure_arrow()
+        {
+            *result = ty.clone();
+        }
+        arrow = result;
     }
 }

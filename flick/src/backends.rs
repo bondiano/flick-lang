@@ -13,6 +13,8 @@ mod foreign_cache;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod launch;
 #[cfg(feature = "wasm-backends")]
+mod llvm_pool;
+#[cfg(feature = "wasm-backends")]
 mod native;
 #[cfg(feature = "wasm-backends")]
 mod official;
@@ -26,9 +28,9 @@ mod runtimes;
 #[cfg(feature = "wasm-backends")]
 mod scaffold;
 #[cfg(feature = "wasm-backends")]
-mod stamps;
+pub(crate) mod stamps;
 #[cfg(feature = "wasm-backends")]
-mod tools;
+pub(crate) mod tools;
 #[cfg(feature = "wasm-backends")]
 pub(crate) use check_target::check_target_for_project;
 #[cfg(feature = "wasm-backends")]
@@ -38,8 +40,8 @@ pub(crate) use execute::Reads;
 #[cfg(feature = "wasm-backends")]
 pub(crate) use foreign::{
     asked, check_runtime_project, foreign, foreign_extension, foreign_suffixes_for,
-    handles_service, package_dirs, package_inputs, stages_by_class, stages_by_class_cached, verify,
-    verify_for_target,
+    handles_service, package_dirs, package_inputs, package_manifests, stages_by_class,
+    stages_by_class_cached, verify, verify_for_target,
 };
 #[cfg(feature = "wasm-backends")]
 pub(crate) use request::path_option_files;
@@ -480,7 +482,7 @@ pub(crate) fn run_steps(
     execute::run(result, order, sources, reads, tools, out, cancel).map_err(|failure| match failure
     {
         execute::Failure::Cancelled => "cancelled".to_owned(),
-        execute::Failure::Step(why) => why,
+        execute::Failure::Step(why) | execute::Failure::Toolchain { message: why, .. } => why,
     })
 }
 

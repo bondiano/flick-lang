@@ -388,7 +388,7 @@ fn a_plugin_sees_the_calls_of_the_names_it_watches_and_no_others() {
     use crate::source::FileId;
     use crate::types::Watched;
     let site = flick_plugin::CallSite {
-        module: "Ui.Event".into(),
+        module: "Jobs.Pending".into(),
         name: "queue".into(),
         span: span(10, 15),
         arguments: Vec::new(),
@@ -401,11 +401,11 @@ fn a_plugin_sees_the_calls_of_the_names_it_watches_and_no_others() {
     let plugin = Native::new("panicking", Panicking);
     let file = FileId::default();
     // a name its package does not watch: the plugin is not called at all
-    let elsewhere = Watched::new(["Action.queue"]);
+    let elsewhere = Watched::new(["Jobs.Ready.queue"]);
     let sites = [site.clone()];
     assert!(check_calls(&plugin, "panicking", &elsewhere, &sites, &[], file).is_empty());
     // one it watches: the plugin fails, and that is the diagnostic
-    let watched = Watched::new(["Ui.Event.queue"]);
+    let watched = Watched::new(["Jobs.Pending.queue"]);
     let found = check_calls(&plugin, "panicking", &watched, &sites, &[], file);
     let [failure] = &found[..] else {
         panic!("{found:?}")
@@ -538,15 +538,15 @@ fn a_built_in_module_expands_a_head_of_std_without_an_import_and_says_what_it_ca
 }
 
 #[test]
-fn standalone_component_checks_report_source_complexity() {
+fn standalone_view_checks_report_source_complexity() {
     use crate::diagnostics::codes;
     use crate::test_ui;
     let source = format!(
-        "module App exposing (..)\n\nimport Ui exposing (plugin component)\ncomponent badge (p : Bool) = {}Ui.text \"нет\"\n",
+        "module App exposing (..)\n\nimport Ui exposing (Ui)\nbadge : Bool -> Ui\nlet badge p = {}Ui.text \"нет\"\n",
         "if p then Ui.text \"да\" else ".repeat(11)
     );
     let diagnostics = test_ui::check_single_module("App", &source);
-    let expected = codes::plugin("ui", "T038").expect("ui/T038 code");
+    let expected = codes::T038;
     let warnings: Vec<_> = diagnostics.iter().filter(|d| d.code == expected).collect();
     assert_eq!(warnings.len(), 1, "{diagnostics:?}");
     assert_eq!(

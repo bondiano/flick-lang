@@ -9,7 +9,7 @@ pub fn binary_metered(
     heap.admit_ordinary(left)?;
     heap.admit_ordinary(right)?;
     if let BinOp::Arith(op, Num::BigInt) = op {
-        bigint_binary(heap, op, left, right, |work| charge(fuel, work))
+        bigint_binary(heap, op, left, right, &mut |work| charge(fuel, work))
     } else {
         binary(heap, op, left, right)
     }
@@ -20,9 +20,9 @@ fn bigint_binary(
     op: Arith,
     left: &Value,
     right: &Value,
-    mut charge: impl FnMut(usize) -> Result<(), Error>,
+    charge: &mut dyn FnMut(usize) -> Result<(), Error>,
 ) -> Result<Value, Error> {
-    let text = bigint::arithmetic(op, heap.bigint(left)?, heap.bigint(right)?, &mut charge)?;
+    let text = bigint::arithmetic(op, heap.bigint(left)?, heap.bigint(right)?, charge)?;
     charge(1)?;
     Ok(heap.allocate(Data::BigInt(text)))
 }
@@ -253,6 +253,7 @@ fn is_opaque_data(data: &Data) -> bool {
             | Data::Queue(_)
             | Data::HamtLeaf { .. }
             | Data::HamtBranch { .. }
+            | Data::TransientSession(_)
     )
 }
 

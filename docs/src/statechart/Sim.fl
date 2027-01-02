@@ -1,0 +1,619 @@
+/// The runs that a reader leads: what they gave the machine, how far into a
+/// run they look, and what they fill in for the next input. The compiler
+/// decides what comes of an input, and here is only which ones there are.
+module Sim exposing (
+  Goal(..),
+  Line,
+  Shown,
+  Sim,
+  after,
+  aim,
+  alone,
+  answer,
+  asked,
+  asking,
+  back,
+  choices,
+  commands,
+  edited,
+  fields,
+  file,
+  fill,
+  first,
+  first_other,
+  form_of,
+  forward,
+  follow,
+  give,
+  goes_on,
+  heard,
+  into,
+  json,
+  live,
+  look,
+  made,
+  newer,
+  open_file,
+  recorded,
+  refreshing,
+  refuse,
+  run_on,
+  run_with,
+  record,
+  shown,
+  running,
+  stands,
+  state,
+  steps_told,
+  switch,
+  to_newest,
+  toggle,
+)
+
+import Chart
+import HashMap
+import Index exposing (Index)
+import Review exposing (Asked, File, Named, Recorded, Reply, Review)
+import Run exposing (
+  Choice,
+  Command,
+  Form(..),
+  Made,
+  Moment,
+  Part,
+  Course,
+  Step,
+  Stopped,
+  Waits,
+)
+
+/// The inputs of one run, and the state that they lead to. Those of a `file`
+/// stay as the file has them. The `system` is the one that takes them, when it
+/// is not the machine. The file of a running program grows, and `live` is what
+/// tells its machine from the others.
+type alias Line = {
+  choices : List Choice
+  end : String
+  system : Option Named
+  file : Option File
+  live : Option String
+}
+
+/// What the reader had before an input that the machine may not take.
+type alias Kept = { lines : List Line; line : Int; at : Int; newest : Bool }
+
+type alias Sim = {
+  on : Bool
+  /// No run is ever changed: an input in the middle of one starts another.
+  lines : List Line
+  line : Int
+  /// How many steps of the run are behind the reader.
+  at : Int
+  /// The part of the last of them that they look at, all of it without one.
+  part : Option Int
+  /// The number of the last question, and whether its answer is still to come.
+  asked : Int
+  waiting : Bool
+  /// A file that grows has more than the last question had, and one about that
+  /// is on its way. The reader does not wait for it.
+  behind : Bool
+  refreshing : Bool
+  /// The reader is at the newest step, and goes on to those that come after
+  /// it in a file that grows.
+  newest : Bool
+  run : Option Course
+  /// The run is one of the text before an edit.
+  old : Bool
+  /// What the file of the run says.
+  review : Option Review
+  /// Why there is no run.
+  problem : Option String
+  /// Why the last input is none of the machine's.
+  unfit : Option Stopped
+  kept : Option Kept
+  /// The event that is filled in, or the outcome `of` a command.
+  input : String
+  of : Option Command
+  /// What is filled in, by the place of the field.
+  drafts : Index String
+}
+
+blank : Line
+let blank = { choices = []; end = ""; system = None; file = None; live = None }
+
+first : Sim
+let first = {
+  on = false
+  lines = [blank]
+  line = 0
+  at = 0
+  part = None
+  asked = 0
+  waiting = false
+  behind = false
+  refreshing = false
+  newest = false
+  run = None
+  old = false
+  review = None
+  problem = None
+  unfit = None
+  kept = None
+  input = ""
+  of = None
+  drafts = HashMap.empty
+}
+
+/// Opens or closes the simulator. A closed one keeps its runs.
+toggle : Bool -> Sim -> Sim
+let toggle on s = { ...s; on }
+
+line_of : Sim -> Line
+let line_of s = List.at s.line s.lines |> Option.with_default blank
+
+choices : Sim -> List Choice
+let choices s = (line_of s).choices
+
+/// What the compiler is asked about the run.
+asked : Sim -> Asked
+let asked s =
+  let { choices; system; file } = line_of s
+  { choices; system; file }
+
+/// The runs with another one in the place of this.
+with_line : (Line -> Line) -> Sim -> List Line
+let with_line change s =
+  List.map_indexed (fun i one -> if i == s.line then change one else one) s.lines
+
+/// Another run after the others, which the reader looks at next.
+another : Line -> Sim -> Sim
+let another line s = { ...s; lines = List.append s.lines [line]; line = List.length s.lines }
+
+/// Before an input or a file that may lead to no run. While an answer is still
+/// to come, what was there before that question is all that is known to be good.
+keeping : Sim -> Sim
+let keeping s = {
+  ...s
+  kept =
+    if s.waiting && Option.is_some s.kept then
+      s.kept
+    else
+      Some { lines = s.lines; line = s.line; at = s.at; newest = s.newest }
+  unfit = None
+  part = None
+}
+
+/// Whether the next input is one more of this run.
+goes_on : Sim -> Bool
+let goes_on s =
+  let line = line_of s
+  s.at == List.length line.choices && Option.is_none line.file
+
+/// Gives the machine one more input after the steps behind the reader. In the
+/// middle of a run it starts another one, and the first stays as it was, as
+/// does that of a file.
+give : Choice -> Sim -> Sim
+let give choice s =
+  let line = line_of s
+  let choices = List.append (List.take s.at line.choices) [choice]
+  let system = Option.or_else (Option.bind .system s.review) line.system
+  let longer = { ...blank; choices; system }
+  if goes_on s then
+    { ...keeping s; lines = with_line (fun _ -> longer) s }
+  else
+    another longer (keeping s)
+
+/// Opens a file with a run.
+open_file : String -> Sim -> Sim
+let open_file text s = another { ...blank; file = Some { text; at = None } } (keeping s)
+
+/// Opens what a machine of a running program has told so far, or goes back to
+/// it when it is one of the runs.
+follow : String -> String -> Sim -> Sim
+let follow live text s =
+  match List.find_index (_.live == Some live) s.lines with
+  | Some line -> if line == s.line then { ...to_newest s; problem = None } else switch line s
+  | None ->
+    let line = { ...blank; file = Some { text; at = None }; live = Some live }
+    { ...another line (keeping s); newest = true }
+
+/// The files that running programs have now, each with what tells its machine
+/// from the others.
+heard : List (String, String) -> Sim -> Sim
+let heard files s =
+  let text_of line =
+    line.live |> Option.bind (fun live -> List.find (fun (one, _) -> one == live) files)
+  let grown line =
+    match text_of line with
+    | Some (_, text) -> { ...line; file = Some { text; at = None } }
+    | None -> line
+  let lines = List.map grown s.lines
+  if (line_of { ...s; lines }).file == (line_of s).file then
+    { ...s; lines }
+  else
+    { ...s; lines; behind = true; problem = None }
+
+/// What tells the machine of a running program from the others, for a run of one.
+live : Sim -> Option String
+let live s = (line_of s).live
+
+/// The text of the file that the run is of.
+file : Sim -> Option String
+let file s = (line_of s).file |> Option.map .text
+
+/// How many steps came after the one that the reader looks at, when the file
+/// of the run still grows.
+newer : Sim -> Option Int
+let newer s = live s |> Option.map (fun _ -> steps_told s - s.at)
+
+/// Goes to another record of the file.
+record : Int -> Sim -> Sim
+let record at s =
+  let change line = {
+    ...blank
+    file = Option.map (fun file -> { ...file; at = Some at }) line.file
+  }
+  { ...keeping s; lines = with_line change s }
+
+/// Gives the inputs of the file to another system.
+run_with : Named -> Sim -> Sim
+let run_with system s = {
+  ...keeping s
+  lines = with_line (fun line -> { ...line; system = Some system }) s
+}
+
+/// The page could not read a file.
+refuse : String -> Sim -> Sim
+let refuse why s = { ...s; problem = Some why }
+
+/// The next question is on its way.
+asking : Sim -> Sim
+let asking s = {
+  ...s
+  asked = s.asked + 1
+  waiting = true
+  behind = false
+  refreshing = false
+}
+
+/// The next question is about the same run, of which there is more now.
+refreshing : Sim -> Sim
+let refreshing s = { ...asking s; waiting = false; refreshing = true }
+
+/// The text has changed, and an answer about the one before is worth nothing.
+/// The inputs stay: the next question is what comes of them now.
+edited : Sim -> Sim
+let edited s = {
+  ...s
+  lines = List.map (fun line -> { ...line; end = "" }) s.lines
+  asked = s.asked + 1
+  waiting = false
+  refreshing = false
+  kept = None
+  old = true
+}
+
+steps : Sim -> List Step
+let steps s = Option.map .steps s.run |> Option.with_default []
+
+/// How many steps there are to look at: a file may tell of more than the
+/// machine could be given.
+steps_told : Sim -> Int
+let steps_told s =
+  let told = Option.map (List.length _.recorded - 1) s.review
+  Int.max (List.length (steps s)) (Option.with_default 0 told)
+
+/// What the file says of the step that the reader looks at.
+recorded : Sim -> Option Recorded
+let recorded s = s.review |> Option.bind (List.at s.at _.recorded)
+
+/// The first step where the machine does something else than the file says.
+first_other : Sim -> Option Int
+let first_other s = Option.bind Review.first_difference s.review
+
+/// Takes back an input that led to no run. Without one to take back, or after
+/// an edit, the run that is there is of another line or text.
+taken_back : Sim -> Sim
+let taken_back s =
+  let (run, review) = if s.old || Option.is_none s.kept then (None, None) else (s.run, s.review)
+  match s.kept with
+  | Some { lines; line; at; newest } -> {
+    ...s
+    lines
+    line
+    at
+    newest
+    run
+    review
+    kept = None
+  }
+  | None -> { ...s; run; review }
+
+/// What the compiler answers to a question. A later one makes it worthless.
+answer : Int -> Result String Reply -> Sim -> Sim
+let answer number reply s =
+  let done = { ...s; waiting = false; refreshing = false; problem = None; unfit = None }
+  if number != s.asked then
+    s
+  else
+    match reply with
+    // the steps that were there before are still what they were
+    | Err why | Ok { refused = Some why } when s.refreshing -> {
+      ...done
+      behind = true
+      problem = Some why
+    }
+    | Err why | Ok { refused = Some why } -> { ...taken_back done; problem = Some why }
+    | Ok { run = None; unsupported; review } -> {
+      ...done
+      run = None
+      old = false
+      review
+      kept = None
+      problem = Some (Option.map .what unsupported |> Option.with_default "")
+    }
+    | Ok { run = Some run; review } ->
+      match (run.stopped, s.kept, review) with
+      | (Some stopped, Some _, None) -> { ...taken_back done; unfit = Some stopped }
+      | (_, kept, _) ->
+        let next = ran run kept { ...done; review }
+        // what the reader fills in has nothing to do with the new steps
+        let next = if s.refreshing then { ...next; of = s.of; input = s.input } else next
+        let stays = Option.is_none (live s) || Option.is_some s.part || not s.newest
+        let at = if stays then next.at else steps_told next
+        { ...next; at; newest = at >= steps_told next }
+
+ran : Course -> Option Kept -> Sim -> Sim
+let ran run kept s =
+  let count = List.length run.steps
+  let end = List.last run.steps |> Option.map .after |> Option.with_default run.start
+  let choices one = Option.map .choices s.review |> Option.with_default one.choices
+  let lines = with_line (fun one -> { ...one; choices = choices one; end = end.phase }) s
+  let known name = List.any (_.name == name) run.forms.events
+  // what was typed for one type is nothing for another at the same place
+  let drafts = if Option.exists (_.forms == run.forms) s.run then s.drafts else HashMap.empty
+  {
+    ...s
+    lines
+    run = Some run
+    old = false
+    drafts
+    kept = None
+    at =
+      if Option.is_some kept then
+        // a file is opened to see where it differs
+        first_other s |> Option.with_default count
+      else
+        Int.min s.at (steps_told { ...s; run = Some run })
+    input =
+      if known s.input then
+        s.input
+      else
+        List.head run.forms.events |> Option.map .name |> Option.with_default ""
+    of = None
+  }
+
+/// Only this run, whose file is about another machine than the runs before.
+alone : Sim -> Sim
+let alone s = { ...s; lines = [line_of s]; line = 0 }
+
+/// Looks at the end of another run.
+switch : Int -> Sim -> Sim
+let switch line s =
+  let next = { ...s; line; part = None; unfit = None; of = None; review = None }
+  { ...next; at = List.length (choices next); newest = true }
+
+/// Looks at the state after a number of steps.
+look : Int -> Sim -> Sim
+let look at s =
+  let at = Int.max 0 (Int.min at (steps_told s))
+  { ...s; at; newest = at >= steps_told s; part = None; unfit = None; of = None }
+
+/// Looks at the last step, and at those that come after it as they come.
+to_newest : Sim -> Sim
+let to_newest s = look (steps_told s) s
+
+/// One rule of a step and a part of it.
+type alias Shown = { inner : Int; part : Option Part }
+
+/// The start as the step that it is, without an input.
+begin : Course -> Step
+let begin run = {
+  channel = "start"
+  input = ""
+  of = None
+  answer = {
+    is = "accepted"
+    why = None
+    event = None
+    queue = None
+    microsteps = None
+    again = None
+  }
+  after = run.start
+  hidden = false
+  commands = List.flat_map .commands run.asked
+  inside = [
+    {
+      channel = "start"
+      input = ""
+      looked = []
+      parts = run.asked
+      waiting = []
+      after = run.start
+    },
+  ]
+}
+
+/// The step with a number, where the start is 0.
+after : Sim -> Int -> Option Step
+let after s at =
+  s.run |> Option.bind (fun run -> if at == 0 then Some (begin run) else List.at (at - 1) run.steps)
+
+/// The step that the reader looks at, and the state before it.
+stands : Sim -> Option (Step, Option Moment)
+let stands s = after s s.at |> Option.map (_, after s (s.at - 1) |> Option.map .after)
+
+/// The parts of a step in the order in which they run.
+parts : Step -> List Shown
+let parts step =
+  List.map_indexed
+    (fun inner one ->
+      match one.parts with
+      | [] -> [{ inner; part = None }]
+      | parts -> List.map (fun part -> { inner; part = Some part }) parts
+    )
+    step.inside
+  |> List.concat
+
+/// The part that the reader looks at, when they went into the step.
+shown : Sim -> Option Shown
+let shown s =
+  match (s.part, stands s) with
+  | (Some part, Some (step, _)) -> List.at part (parts step)
+  | _ -> None
+
+/// Goes to the next part, of the next step after the last one.
+into : Sim -> Sim
+let into s =
+  let count = stands s |> Option.map (fun (step, _) -> List.length (parts step))
+  match (s.part, count) with
+  | (Some part, Some count) when part + 1 < count -> { ...s; part = Some (part + 1) }
+  | _ ->
+    if s.at < steps_told s then { ...look (s.at + 1) s; part = Some 0 } else { ...s; part = None }
+
+forward : Sim -> Sim
+let forward s = look (s.at + 1) s
+
+back : Sim -> Sim
+let back s =
+  match s.part with
+  | Some part when part > 0 -> { ...s; part = Some (part - 1) }
+  | _ -> look (s.at - 1) s
+
+/// What a run goes on to.
+type Goal = Refusal | Fault | Within (List String) | Rule String
+  deriving Eq
+
+meets : Goal -> Step -> Bool
+let meets goal step =
+  match goal with
+  | Refusal -> step.answer.is == "rejected" || step.answer.is == "late"
+  | Fault -> not (List.contains step.answer.is ["accepted", "rejected", "late"])
+  | Within states -> List.contains step.after.phase states
+  | Rule id -> List.any (fun inner -> List.contains id (decided inner)) step.inside
+
+/// Goes on to the first later step that meets the goal, else to the end.
+run_on : Goal -> Sim -> Sim
+let run_on goal s =
+  let count = List.length (steps s)
+  let later = List.drop s.at (steps s) |> List.take_while (fun step -> not (meets goal step))
+  // the reader may be behind the last step, where a file tells more
+  look (Int.max s.at (Int.min count (s.at + List.length later + 1))) s
+
+/// The state of the machine where the reader looks: inside a step it is not
+/// the one that the step ends in.
+state : Sim -> Option Moment
+let state s =
+  let last step { inner } i =
+    List.at (i + 1) (parts step) |> Option.map (_.inner != inner) |> Option.with_default true
+  match (stands s, shown s, s.part) with
+  | (Some (step, before), Some one, Some i) ->
+    let own = List.at one.inner step.inside |> Option.map .after
+    let earlier =
+      if one.inner == 0 then before else List.at (one.inner - 1) step.inside |> Option.map .after
+    if last step one i then own else Option.or_else own earlier
+  | (Some (step, _), _, _) -> Some step.after
+  | _ -> None
+
+/// The rules that decided what an inner step did.
+decided : Run.Inner -> List String
+let decided inner =
+  List.filter (fun one -> one.answer == "taken" || one.answer == "refused") inner.looked
+  |> List.filter_map .rule
+
+/// The active states where the reader looks, and the rules that decided.
+running : Sim -> (List String, List String)
+let running s =
+  let phase = state s |> Option.map .phase
+  let active =
+    phase
+    |> Option.map (fun name -> List.append (Chart.around name) [name])
+    |> Option.with_default []
+  let inside = stands s |> Option.map (fun (step, _) -> step.inside) |> Option.with_default []
+  let seen =
+    match shown s with
+    | Some one -> List.at one.inner inside |> Option.map ([_]) |> Option.with_default []
+    | None -> inside
+  if s.on then (active, List.flat_map decided seen) else ([], [])
+
+/// The commands asked for so far that may have an outcome, each with whether
+/// it would be late now.
+commands : Sim -> List (Waits, Bool)
+let commands s =
+  Option.map .awaited s.run
+  |> Option.with_default []
+  |> List.filter (_.command.step <= s.at)
+  |> List.map (fun one -> (one, Option.exists (<= s.at) one.settled))
+
+/// Fills in another input next.
+aim : Option Command -> String -> Sim -> Sim
+let aim of input s = { ...s; of; input; unfit = None }
+
+fill : String -> String -> Sim -> Sim
+let fill place text s = { ...s; drafts = HashMap.insert place text s.drafts; unfit = None }
+
+/// The constructor of the input that is filled in.
+made : Sim -> Option Made
+let made s =
+  s.run
+  |> Option.bind (fun run ->
+    let all = if Option.is_some s.of then run.forms.completions else run.forms.events
+    List.find (_.name == s.input) all
+  )
+
+/// The constructors of a type that a form names.
+form_of : Sim -> String -> List Made
+let form_of s ty =
+  Option.map .forms s.run
+  |> Option.bind (List.find (fun (name, _) -> name == ty) _.types)
+  |> Option.map Index.second
+  |> Option.with_default []
+
+/// The places of what a constructor at `place` holds. One value has the place
+/// of the constructor, as the compiler names it in a complaint.
+fields : String -> Made -> List (String, Form)
+let fields place one =
+  match one.fields with
+  | [form] -> [(place, form)]
+  | all -> List.map_indexed (fun i form -> ("\{place}/\{i}", form)) all
+
+value : Sim -> String -> Form -> String
+let rec value s place form =
+  let text = Index.find "" place s.drafts
+  let many all = "[\{String.join "," all}]"
+  match form with
+  | Whole _ _ | Number | Text -> Run.quoted text
+  | Truth -> if text == "true" then "true" else "false"
+  | Nothing | Closed _ -> "null"
+  | Several of ->
+    let count = Int.parse text |> Option.with_default 0
+    many (List.map (value s "\{place}/\{_}" of) (List.range 0 count))
+  | Tuple all -> many (List.map_indexed (fun i form -> value s "\{place}/\{i}" form) all)
+  | Record all ->
+    let one field = "\{Run.quoted field.label}:\{value s "\{place}/\{field.label}" field.form}"
+    "{\{String.join "," (List.map one all)}}"
+  | Choose ty ->
+    List.find (_.name == text) (form_of s ty)
+    |> Option.map (fun one -> constructed s "\{place}/\{one.name}" one)
+    |> Option.with_default "null"
+
+constructed : Sim -> String -> Made -> String
+let rec constructed s place one =
+  let values = List.map (fun (place, form) -> value s place form) (fields place one)
+  "{\"con\":\{Run.quoted one.name},\"fields\":[\{String.join "," values}]}"
+
+/// What is filled in, as the machine is given it.
+json : Sim -> Option Choice
+let json s =
+  made s |> Option.map (fun one -> { of = s.of; free = false; input = constructed s one.name one })

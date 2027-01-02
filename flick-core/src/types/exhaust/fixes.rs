@@ -8,7 +8,6 @@ use crate::source::Span;
 use crate::syntax::ast::lower;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::syntax::lexer::lex;
 use crate::syntax::parse;
 use crate::types::Checker;
 use crate::types::sections::section_holes;
@@ -77,7 +76,7 @@ impl Checker<'_> {
         } else {
             before.to_owned()
         };
-        let after = self.after_arm_comment(end);
+        let after = self.after_trailing_comment(end);
         let mut arms = String::new();
         for p in missing {
             let _ = write!(arms, "\n{indent}| {p} -> todo");
@@ -121,23 +120,6 @@ impl Checker<'_> {
         edit.span.start = u32::try_from(line + before.trim_end().len()).ok()?;
         edit.replacement = format!("\n{indent}{row}{}", edit.replacement);
         (!multiline || self.preserves_arm_layout(node, &edit, missing.len())).then_some(edit)
-    }
-
-    /// Keep a comment after a body on that arm, including a block comment
-    /// that crosses a line. Leave the following code alone.
-    fn after_arm_comment(&self, end: u32) -> u32 {
-        let rest = &self.text[end as usize..];
-        let next = rest.trim_start_matches([' ', '\t']);
-        if !next.starts_with("//") && !next.starts_with("/*") {
-            return end;
-        }
-        lex(rest, self.file)
-            .0
-            .into_iter()
-            .take_while(|t| t.kind == K::Whitespace || t.kind.is_comment())
-            .filter(|t| t.kind.is_comment())
-            .last()
-            .map_or(end, |t| end + t.end)
     }
 
     /// Moving an inline pipe can change the layout of its multiline body.

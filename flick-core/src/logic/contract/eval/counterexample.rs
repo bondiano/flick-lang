@@ -1,11 +1,11 @@
-//! Concrete counterexample rendering from Omega models.
+//! Concrete counterexamples from Omega models.
 
-use crate::logic::{TUPLES, Ty};
+use crate::logic::Ty;
 
-use super::super::Counterexample;
 use super::super::state::{BoolFormula, PathState, SymId, SymVal, lin_var};
+use super::super::{Counterexample, Value};
 
-/// Renders a real Omega model into parameter bindings in declaration order,
+/// Reads a real Omega model as parameter bindings in declaration order,
 /// stripping lowering suffixes (`x$1` -> `x`) and including any relevant call
 /// result witnesses.
 pub(super) fn format_counterexample(
@@ -18,19 +18,20 @@ pub(super) fn format_counterexample(
         let Some(name) = display_param_name(raw_name) else {
             continue;
         };
-        if let Some(rendered) = render_sym_val(val, state, model, bool_override, false) {
-            bindings.push((name.to_owned(), rendered));
+        let value = value(val, state, model, bool_override);
+        if value != Value::Any {
+            bindings.push((name.to_owned(), value));
         }
     }
     for (label, var) in &state.call_results {
         if let Some(val) = lin_var(*var).eval(model) {
-            bindings.push((label.clone(), val.to_string()));
+            bindings.push((label.clone(), Value::Int(val)));
         }
     }
     Counterexample { bindings }
 }
 
-fn display_param_name(raw: &str) -> Option<&str> {
+pub(in crate::logic::contract) fn display_param_name(raw: &str) -> Option<&str> {
     if raw.starts_with("$unused") {
         return None;
     }
@@ -44,49 +45,29 @@ fn display_param_name(raw: &str) -> Option<&str> {
     Some(raw)
 }
 
-fn render_sym_val(
+/// What `model` says of `val`: [`Value::Any`] where it says nothing.
+pub(super) fn value(
     val: &SymVal,
     state: &PathState,
     model: &[i128],
     bool_override: Option<(SymId, bool)>,
-    nested: bool,
-) -> Option<String> {
+) -> Value {
     match state.whnf(val.clone()) {
-        SymVal::Int(lin) => lin.eval(model).map(|v| v.to_string()),
-        SymVal::Bool(b) => Some(b.to_string()),
+        SymVal::Int(lin) => lin.eval(model).map_or(Value::Any, Value::Int),
+        SymVal::Bool(b) => Value::Bool(b),
         SymVal::BoolExpr(BoolFormula::Atom(id)) | SymVal::Sym(id, Ty::Bool) => {
             let b = bool_override
                 .filter(|(oid, _)| *oid == id)
                 .map(|(_, b)| b)
                 .or_else(|| state.bool_fact(id))
                 .unwrap_or(false);
-            Some(b.to_string())
+            Value::Bool(b)
         }
-        SymVal::Unit => Some("()".into()),
+        SymVal::Unit => Value::Unit,
         SymVal::Con(ctor, fields) => {
-            if ctor.module == TUPLES {
-                let parts: Vec<String> = fields
-                    .iter()
-                    .map(|f| {
-                        render_sym_val(f, state, model, bool_override, false)
-                            .unwrap_or_else(|| "_".into())
-                    })
-                    .collect();
-                return Some(format!("({})", parts.join(", ")));
-            }
-            if fields.is_empty() {
-                return Some(ctor.name.clone());
-            }
-            let parts: Vec<String> = fields
-                .iter()
-                .map(|f| {
-                    render_sym_val(f, state, model, bool_override, true)
-                        .unwrap_or_else(|| "_".into())
-                })
-                .collect();
-            let app = format!("{} {}", ctor.name, parts.join(" "));
-            Some(if nested { format!("({app})") } else { app })
+            let field = |f| value(f, state, model, bool_override);
+            Value::Con((*ctor).clone(), fields.iter().map(field).collect())
         }
-        _ => None,
+        _ => Value::Any,
     }
 }

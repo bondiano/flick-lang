@@ -1,0 +1,38 @@
+---
+source: flick-core/tests/compiler/traces/refusals.rs
+expression: "verdicts_of(LOOP, &files)"
+---
+StepsExceeded
+  conforms: 1 turns, 1 rejected, 0 commands, 0 sent, 0 late, open []
+Denied (Unsettled StepsExceeded)
+  conforms: 1 turns, 1 rejected, 0 commands, 0 sent, 0 late, open []
+Denied Busy
+  conforms: 1 turns, 1 rejected, 0 commands, 0 sent, 0 late, open []
+Denied (Because Busy)
+  conforms: 1 turns, 1 rejected, 0 commands, 0 sent, 0 late, open []
+Unhandled
+  conforms: 1 turns, 1 rejected, 0 commands, 0 sent, 0 late, open []
+QueueFull
+  differs in line 2, turn 1, On.Low+Push: the reason
+    recorded QueueFull
+    expected StepsExceeded
+StepsExceeded
+  differs in line 2, turn 1, On.Low+Stop: the reason
+    recorded StepsExceeded
+    expected Denied Busy
+Denied (Unsettled StepsExceeded)
+  differs in line 2, turn 1, On.Low+Stop: the reason
+    recorded Denied (Unsettled StepsExceeded)
+    expected Denied Busy
+Denied Busy
+  differs in line 2, turn 1, On.Low+Ask: the reason
+    recorded Denied Busy
+    expected Unhandled
+Banana Busy
+  differs in line 2, turn 1, On.Low+Stop: the reason
+    recorded Banana Busy
+    expected Denied Busy
+Banana (Because Busy)
+  differs in line 2, turn 1, On.Low+Stop: the reason
+    recorded Banana (Because Busy)
+    expected Denied Busy

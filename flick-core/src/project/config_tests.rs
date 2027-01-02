@@ -5,6 +5,8 @@ use crate::types::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds}
 
 #[path = "config_backend_tests.rs"]
 mod backend;
+#[path = "config_grants_tests.rs"]
+mod grants;
 #[path = "config_host_tests.rs"]
 mod host;
 #[path = "config_target_tests.rs"]
@@ -193,9 +195,9 @@ fn rejects_with_spans() {
         ),
         ("[project]\nkind = \"lib\"\n", codes::P006, ""),
         (
-            "schema-version = 1\n[build]\nprofile = \"fast\"\n[project]\nkind = \"lib\"\n",
+            "schema-version = 1\n[build]\nprofile = \"turbo\"\n[project]\nkind = \"lib\"\n",
             codes::P005,
-            "\"fast\"",
+            "\"turbo\"",
         ),
         ("schema-version = 1\n[project\n", codes::P005, ""),
         (
@@ -479,22 +481,22 @@ fn a_package_names_the_calls_its_plugin_watches() {
             "schema-version = 1\n[package]\nname = \"protos\"\nversion = \"1.0.0\"\n{rest}\n[project]\nkind = \"lib\"\n"
         ))
     };
-    let config = package("plugin = \"protos.wasm\"\nwatch = [\"Ui.Event.queue\", \"*.parse\"]")
+    let config = package("plugin = \"protos.wasm\"\nwatch = [\"Jobs.Pending.queue\", \"*.parse\"]")
         .expect("valid");
     assert_eq!(
         config.package.map(|p| p.watch),
-        Some(vec!["Ui.Event.queue".into(), "*.parse".into()])
+        Some(vec!["Jobs.Pending.queue".into(), "*.parse".into()])
     );
     // a service, by its signatures, and a tag, by the values it reaches
     let config =
-        package("plugin = \"protos.wasm\"\nwatch = [\"Atom.Read\", \"@maker\", \"@cell\"]")
+        package("plugin = \"protos.wasm\"\nwatch = [\"Store.Read\", \"@maker\", \"@cell\"]")
             .expect("valid");
     assert_eq!(
         config.package.map(|p| p.watch),
-        Some(vec!["Atom.Read".into(), "@maker".into(), "@cell".into()])
+        Some(vec!["Store.Read".into(), "@maker".into(), "@cell".into()])
     );
     for refused in [
-        "watch = [\"Ui.Event.queue\"]",
+        "watch = [\"Jobs.Pending.queue\"]",
         "plugin = \"protos.wasm\"\nwatch = [\"queue\"]",
         "plugin = \"protos.wasm\"\nwatch = [\"Queue\"]",
         "plugin = \"protos.wasm\"\nwatch = [\"@\"]",
@@ -506,64 +508,5 @@ fn a_package_names_the_calls_its_plugin_watches() {
     ] {
         let err = package(refused).expect_err(refused);
         assert_eq!(err.code, codes::P032, "{refused}: {}", err.message);
-    }
-}
-#[test]
-fn a_project_grants_a_plugin_files_hosts_and_variables() {
-    let with = |grants: &str| {
-        parse_text(&format!(
-            "schema-version = 1\n[project]\nkind = \"lib\"\n[plugins.sql]\n{grants}\n"
-        ))
-    };
-    let config = with(
-        "fs-read = [\"schema/\", \"db/extra.sql\"]\nnet = [\"db.example.com\", \"localhost:8080\", \"[::1]\", \"[2001:DB8::1]:443\"]\nenv = [\"SQL_TOKEN\"]",
-    )
-    .expect("valid");
-    let sql = &config.plugins["sql"];
-    assert_eq!(sql.fs_read, ["schema/", "db/extra.sql"]);
-    assert_eq!(
-        sql.net,
-        [
-            "db.example.com",
-            "localhost:8080",
-            "[::1]",
-            "[2001:DB8::1]:443"
-        ]
-    );
-    assert_eq!(sql.env, ["SQL_TOKEN"]);
-    let empty = with("").expect("valid").plugins["sql"].clone();
-    assert!(empty.span.is_some());
-    assert_eq!(
-        Grants {
-            span: None,
-            ..empty
-        },
-        Grants::default()
-    );
-    let disabled = with("disable = [\"sql\", \"Cli.Value\"]").expect("valid");
-    assert_eq!(disabled.plugins["sql"].disable, ["sql", "Cli.Value"]);
-    for wrong in [
-        "fs-read = [\"../secrets\"]",
-        "fs-read = [\"/etc/passwd\"]",
-        "net = [\"https://db.example.com\"]",
-        "net = [\"Db.example.com\"]",
-        "net = [\"localhost:http\"]",
-        "net = [\".\"]",
-        "net = [\"-\"]",
-        "net = [\"a..b\"]",
-        "net = [\"db-.example.com\"]",
-        "net = [\"::1\"]",
-        "net = [\"[::1%eth0]\"]",
-        "net = [\"[gggg::1]\"]",
-        "net = [\"[::1]:99999\"]",
-        "net = [\"[]\"]",
-        "net = [\"[::1]:\"]",
-        "env = [\"A-B\"]",
-        "disable = [\"no such\"]",
-        "disable = [\"Cli.\"]",
-        "exec = [\"sh\"]",
-    ] {
-        let refused = with(wrong).expect_err(wrong);
-        assert_eq!(refused.code, codes::P005, "{wrong}: {}", refused.message);
     }
 }

@@ -93,17 +93,6 @@ foreign effect tap_defect from "flick:Effect" "flickTapDefect"
   arity 1
   retention call
 
-match_cause_pure : (Failure e -> b)^c -> (a -> b)^c -> (Eff r e a)^c ->{r} b
-foreign effect match_cause_pure from "flick:Effect" "flickMatchCause"
-  arity 2
-  retention call
-
-match_cause_eager_pure : (Failure e -> b)^c -> (a -> b)^c -> (Eff r e a)^c ->{r} b
-foreign effect match_cause_eager_pure from "flick:Effect" "flickMatchCauseEager"
-  arity 2
-  retention call
-
-@pure_impl match_cause_pure
 /// Runs `on_failure` of the cause or `on_success` of the value; never fails
 /// when both handlers are pure.
 match_cause :
@@ -111,14 +100,15 @@ match_cause :
 foreign effect match_cause from "flick:Effect" "flickMatchCauseEffect"
   arity 2
   retention call
+  @specialize pure "flickMatchCause"
 
-@pure_impl match_cause_eager_pure
 /// `match_cause`, reading an already ended task without a new step.
 match_cause_eager :
   (Failure e ->{r2; e2} b)^c -> (a ->{r3; e3} b)^c -> (Eff r e a)^c ->{r + r2 + r3; e2 + e3} b
 foreign effect match_cause_eager from "flick:Effect" "flickMatchCauseEffectEager"
   arity 2
   retention call
+  @specialize pure "flickMatchCauseEager"
 
 /// Deprecated alias for `Effect.match_cause`.
 match_cause_effect :

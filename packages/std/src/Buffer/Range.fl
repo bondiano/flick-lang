@@ -1,0 +1,156 @@
+/// Checked ranges of elements that stay in their buffer. `Buffer.Local.lend`,
+/// `Arena.lend` and `BufferPool.lend` lend a `Range` to read, and
+/// `BufferPool.lend_writer` lends a `Writer`. Offsets and counts are in
+/// elements, from the start of the range.
+///
+/// A range lives as long as its callback. The callback reaches the elements
+/// only through it, so nothing writes what a `Range` reads, and two writers
+/// come only from `split`, which gives each its own elements.
+module Buffer.Range exposing (
+  Range,
+  Writer,
+  length,
+  get,
+  slice,
+  to_list,
+  view,
+  set,
+  fill,
+  write_from,
+  read_into,
+  split,
+)
+
+import Buffer exposing (Buffer, RangeError(..))
+import Buffer.Range.Core exposing (..)
+import List
+
+/// The number of elements.
+length : Range u a -> Int
+let length range =
+  match range with
+  | Range r -> r.length
+
+// The element at an index the caller has checked.
+load : Cells u a -> Int ->{mut u} a
+let load cells i =
+  match cells with
+  | InBlock block -> load_block block i
+  | InArray slots ->
+    match Local.Array.get_option slots i with
+    | Some x -> x
+    | None -> Flick.Defect.defect "Invalid buffer range"
+
+/// The element at an index from the start of the range.
+get : Range u a -> Int ->{mut u} Option a
+let get range i =
+  match range with
+  | Range r -> if i >= 0 && i < r.length then Some (load r.cells (r.offset + i)) else None
+
+/// The `count` elements of a range from `start`. The elements stay where they
+/// are.
+slice : Int -> Int -> Range u a -> Result RangeError (Range u a)
+let slice start count range =
+  match range with
+  | Range r ->
+    match refusal start count r.length with
+    | Some e -> Err e
+    | None -> Ok (Range { ...r; offset = r.offset + start; length = count })
+
+/// An independent list of the elements, which may leave the loan.
+to_list : Range u a ->{mut u} List a
+let to_list range =
+  match range with
+  | Range r ->
+    if r.length == 0 then
+      []
+    else
+      let copied = Local.Array.make r.length (load r.cells r.offset)
+      for i <- List.range 1 r.length do
+        ignore (Local.Array.try_set copied i (load r.cells (r.offset + i)))
+      Local.Array.to_list copied
+
+/// The elements of a writer, to read. The view sees what is written later.
+view : Writer u a -> Range u a
+let view writer =
+  match writer with
+  | Writer w -> Range { cells = InBlock w.block; offset = w.offset; length = w.length }
+
+/// Replaces one element. `false` means that there is none at `i`.
+set : Writer u a -> Int -> a ->{mut u} Bool
+let set writer i x =
+  match writer with
+  | Writer w ->
+    if i >= 0 && i < w.length then
+      store_block w.block (w.offset + i) x
+      true
+    else
+      false
+
+/// Replaces every element with `x`.
+fill : Writer u a -> a ->{mut u} Unit
+let fill writer x = store_from writer 0 (fun _ -> x)
+
+// Sets each element from index `i` on to what `item` gives for its index.
+store_from : Writer u a -> Int -> (Int ->{mut u} a)^c ->{mut u} Unit
+let store_from writer i item =
+  match writer with
+  | Writer w ->
+    if i < w.length then
+      store_block w.block (w.offset + i) (item i)
+      store_from writer (i + 1) item
+
+/// Copies the visible part of `source` to `start` in the writer, or nothing
+/// when it does not fit.
+write_from : Writer u a -> Int -> Buffer m k a ->{mut u} Result RangeError Unit
+let write_from writer start source =
+  match writer with
+  | Writer w ->
+    let count = Buffer.length source
+    match refusal start count w.length with
+    | Some e -> Err e
+    | None ->
+      store_from (Writer { ...w; offset = w.offset + start; length = count }) 0 (fun i ->
+        match Buffer.at i source with
+        | Some x -> x
+        | None -> Flick.Defect.defect "Invalid buffer view"
+      )
+      Ok ()
+
+/// Copies a range to `start` in a writer of the same loan, or nothing when it
+/// does not fit or shares elements with its target.
+read_into : Range u a -> Writer u a -> Int ->{mut u} Result RangeError Unit
+let read_into range writer start =
+  match (range, writer) with
+  | (Range r, Writer w) ->
+    match refusal start r.length w.length with
+    | Some e -> Err e
+    | None ->
+      // both come from one loan, so their offsets count from the same element
+      let target = w.offset + start
+      let apart = if r.offset > target then r.offset - target else target - r.offset
+      let shared = r.length - apart
+      if shared > 0 then
+        Err (RangesOverlap { shared })
+      else
+        store_from (Writer { ...w; offset = target; length = r.length }) 0 (fun i ->
+          load r.cells (r.offset + i)
+        )
+        Ok ()
+
+/// Lends the first `count` elements and the rest as two writers. The writer
+/// they come from cannot be used until the callback ends.
+split :
+  Writer u a ->
+  Int ->
+  (forall (v : Region). Writer v a -> Writer v a ->{mut v} b)^c ->{mut u}
+  Result RangeError b
+let split writer count body =
+  match writer with
+  | Writer w ->
+    match refusal 0 count w.length with
+    | Some e -> Err e
+    | None ->
+      let first = Writer { ...w; length = count }
+      let rest = Writer { ...w; offset = w.offset + count; length = w.length - count }
+      Ok (body first rest)

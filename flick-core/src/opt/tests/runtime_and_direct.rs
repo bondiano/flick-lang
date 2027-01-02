@@ -53,7 +53,7 @@ fn known_instances_and_plain_foreigns_are_called_directly() {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     let js = js(&ir, &options).code;
     assert!(js.contains("$m_Instances.$i_Show_Float$show(n)"), "{js}");
@@ -127,7 +127,7 @@ fn a_native_binding_with_a_schema_is_called_directly_on_flicks_runtime() {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     // the runtime's own binding takes the schema as it is: no wrapper of its own
     let js = js(&ir, &options).code;
@@ -152,8 +152,8 @@ pub(super) fn release_rt_with_builtins(text: &str) -> String {
         let foreign_spec = |spec: &str| runtime_specifier(true, spec);
         for item in &m.items {
             if let Some((name, w)) =
-                exported_worker_for(item, true, EffectBridge::Absent, &foreign_spec)
-                && iface.exports_value(name)
+                exported_worker_for(item, &|_| None, true, EffectBridge::Absent, &foreign_spec)
+                && iface.exports_runtime_value(name)
             {
                 workers.insert((m.name.clone(), name.to_owned()), w);
             }
@@ -180,7 +180,7 @@ pub(super) fn release_rt_with_builtins(text: &str) -> String {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(&ir, &options).code
 }
@@ -248,7 +248,7 @@ fn unboxed_local_list_of_option_prim_skips_some_allocation_while_escaping_keeps_
          let unboxed_local raw =\n\
          \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) raw\n\
          \x20 let s = List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\
-         \x20 s + List.length xs\n\n\
+         \x20 s + List.length xs * List.length xs\n\n\
          escape_list : Int -> List (Option Int)\n\
          let escape_list n = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n",
     );
@@ -293,7 +293,7 @@ fn unboxed_local_list_of_option_prim_from_range_skips_some_allocation() {
          let unboxed_range n =\n\
          \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n\
          \x20 let s = List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\
-         \x20 s + List.length xs\n",
+         \x20 s + List.length xs * List.length xs\n",
     );
     let body = js
         .split("export const unboxed_range")
@@ -415,13 +415,13 @@ fn single_entry_local_tail_loop_inlines_without_closure_and_non_tail_keeps_bindi
          sum_to : Int -> Int\n\
          let sum_to n =\n\
          \x20 go : Int -> Int -> Int\n\
-         \x20 let rec go i acc =\n\
+         \x20 let go i acc =\n\
          \x20   if i > n then acc else go (i + 1) (acc + i)\n\
          \x20 go 0 0\n\n\
          tree_count : Int -> Int\n\
          let tree_count n =\n\
          \x20 count : Int -> Int\n\
-         \x20 let rec count k =\n\
+         \x20 let count k =\n\
          \x20   if k <= 1 then 1 else count (k - 1) + count (k - 2)\n\
          \x20 count n\n",
     );

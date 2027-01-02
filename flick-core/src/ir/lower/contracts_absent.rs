@@ -5,19 +5,31 @@
 use super::proofs::Run;
 use crate::diagnostics::Diagnostic;
 use crate::resolve;
+use crate::source::Span;
 use crate::types::Typing;
 
-/// A contract a `flick prove` run verified. A build without the capability
-/// that proves contracts verifies none, so this type has no values.
+/// A contract with its verdict. A build without the capability that proves
+/// contracts checks none, so this type has no values.
 #[derive(Debug, Clone)]
-pub enum ProvenContract {}
+pub enum CheckedContract {}
+
+impl CheckedContract {
+    pub fn diagnostic(&self) -> Option<Diagnostic> {
+        match *self {}
+    }
+
+    pub(crate) fn each_span_mut(&mut self, _: &mut dyn FnMut(&mut Span)) {
+        match *self {}
+    }
+}
 
 /// Verifies no contract: this build carries no contract verification.
 pub fn check_contracts(
     module: &resolve::Module,
     typing: &Typing,
     run: &Run,
-) -> (Vec<Diagnostic>, Vec<ProvenContract>) {
-    let _ = (module, typing, run);
-    (Vec::new(), Vec::new())
+    verify: bool,
+) -> Vec<CheckedContract> {
+    let _ = (module, typing, run, verify);
+    Vec::new()
 }

@@ -105,13 +105,13 @@ impl SuspendedSessionEngine {
             let mut machine = Machine::new(
                 &mut flat_heap,
                 &image,
+                execution,
                 Vec::new(),
                 spec.fuel,
                 spec.host_mode,
                 spec.program_args.to_vec(),
                 false,
             );
-            machine.set_execution(execution);
             machine.main_stage = if spec.main_protocol {
                 MainStage::Function
             } else {
@@ -156,10 +156,7 @@ impl SuspendedSessionEngine {
             Err((k_outcome, stdout, stderr)) => {
                 let out_st = persist_sync.build_out_state(heap);
                 let outcome = export_outcome_with_seen(&mut flat_heap, heap, k_outcome, out_st);
-                let peak = flat_heap.peak_live_bytes();
-                if let Ok(stats) = flat_heap.finish() {
-                    heap.merge_external_stats(&stats, peak);
-                }
+                heap.merge_flat_heap(&flat_heap);
                 return Err(Box::new(ExecutionReport {
                     outcome,
                     stdout,
@@ -230,13 +227,13 @@ impl SuspendedSessionEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 &image,
+                self.execution,
                 Vec::new(),
                 self.state.fuel,
                 self.state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             self.state.restore(&mut machine);
             machine.sandbox = mem::take(&mut self.sandbox);
             machine.update_sandbox_attention();
@@ -365,10 +362,7 @@ impl SuspendedSessionEngine {
                     mem::replace(&mut self.flat_heap, Box::new(FlatHeap::new()));
                 let out_st = self.persist_sync.build_out_state(heap);
                 let outcome = export_outcome_with_seen(&mut finished_flat, heap, k_outcome, out_st);
-                let peak = finished_flat.peak_live_bytes();
-                if let Ok(stats) = finished_flat.finish() {
-                    heap.merge_external_stats(&stats, peak);
-                }
+                heap.merge_flat_heap(&finished_flat);
                 (
                     None,
                     EngineSliceOutcome {
@@ -397,13 +391,13 @@ impl SuspendedSessionEngine {
             let mut machine = Machine::new(
                 &mut self.flat_heap,
                 &image,
+                self.execution,
                 Vec::new(),
                 self.state.fuel,
                 self.state.host_mode,
                 Vec::new(),
                 false,
             );
-            machine.set_execution(self.execution);
             self.state.restore(&mut machine);
             machine.sandbox = mem::take(&mut self.sandbox);
             machine.update_sandbox_attention();
@@ -434,10 +428,7 @@ impl SuspendedSessionEngine {
         };
         let out_st = self.persist_sync.build_out_state(heap);
         let outcome = export_outcome_with_seen(&mut self.flat_heap, heap, k_outcome, out_st);
-        let peak = self.flat_heap.peak_live_bytes();
-        if let Ok(stats) = self.flat_heap.finish() {
-            heap.merge_external_stats(&stats, peak);
-        }
+        heap.merge_flat_heap(&self.flat_heap);
         ExecutionReport {
             outcome,
             stdout,

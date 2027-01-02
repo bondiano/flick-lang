@@ -7,8 +7,11 @@
 (number) @number
 (boolean) @boolean
 
+; Both `fun` and its backslash shorthand introduce lambdas.
 (keyword) @keyword
 (field_mode) @keyword
+(optimize_mode) @keyword
+(specialize_mode) @keyword
 ((keyword) @_op
   (#any-of? @_op "not" "orelse")) @keyword.operator
 ; `...` keeps the same operator scope in record spreads and list rest patterns.
@@ -19,7 +22,7 @@
 (label) @label
 (char) @string.special
 (constructor) @type
-(member) @property
+[(member) (projection_field)] @property
 (identifier) @variable
 ; `_`, a placeholder or a wildcard, and a numbered placeholder `_1`, `_2`, …;
 ; `_0`, `_01` and `_name` stay names
@@ -27,7 +30,7 @@
   (#match? @variable.special "^_([1-9][0-9]*)?$"))
 
 ; Keywords are plain `keyword` nodes (aliased tokens), so select their text with
-; `#eq?`; an anonymous child such as `(keyword "component")` is a query error
+; `#eq?`; an anonymous child such as `(keyword "let")` is a query error
 ; that disables all highlighting. `cli` clause words stay `@variable`: capturing
 ; them as `@keyword` overlaps the generic identifier rule.
 (_ (keyword) @_let . (identifier) @function
@@ -44,8 +47,6 @@
   (#eq? @_rec "rec"))
 (_ (keyword) @_foreign . (keyword) . (identifier) @function
   (#eq? @_foreign "foreign"))
-(_ (keyword) @_component . (identifier) @function
-  (#eq? @_component "component"))
 ; captured as `@keyword` again, so the word keeps its colour whichever capture wins
 (_ (keyword) @keyword . (identifier) @function
   (#any-of? @keyword "proof" "law"))

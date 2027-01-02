@@ -123,8 +123,22 @@ move5 :
       (Turn "🔴"))
 let move5 p = p
 
+// From the position `move5` checks, written out: a chain of six moves takes
+// more steps than one reduction may.
 type Move6 : Game
-type let Move6 = Connect4 Move5 1
+type let Move6 =
+  Connect4
+    (Game
+      [
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["  ", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🔴", "  ", "  ", "  ", "  ", "  ", "  "],
+        ["🟡", "🔴", "🟡", "  ", "  ", "  ", "  "],
+      ]
+      (Turn "🔴"))
+    1
 
 move6 :
   Position Move6 ->

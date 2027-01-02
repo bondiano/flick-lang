@@ -13,7 +13,7 @@ use super::{Gen, names};
 impl<'d> Gen<'_, 'd> {
     pub(super) fn dict(&mut self, dict: &Dict) -> Js<'d> {
         #[cfg(feature = "release-opt")]
-        if self.options.release && is_closed_dict(dict) && dict_needs_hoist(dict) {
+        if self.optimize_body() && is_closed_dict(dict) && dict_needs_hoist(dict) {
             return self.hoisted_dict(dict);
         }
         self.dict_inline(dict)

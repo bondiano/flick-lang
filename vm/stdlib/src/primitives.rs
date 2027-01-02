@@ -25,10 +25,12 @@ mod arbitrary_fmt;
 mod arbitrary_ops;
 mod arbitrary_shrink;
 mod bigint;
+pub use bigint::arithmetic as bigint_arithmetic;
 mod bigint_conversion;
 mod bigint_norm;
 mod bigint_ops;
 mod bytes_ops;
+pub use bytes_ops::slice_bytes;
 mod cause_ops;
 mod cause_pretty;
 mod check_eval;
@@ -112,6 +114,10 @@ mod schema_route_ops;
 mod schema_std_leaves;
 mod string_case;
 mod string_ops;
+mod transient_hamt;
+mod transient_ring;
+mod transient_trie;
+mod transient_trie_ops;
 mod utf16_record;
 
 pub use bigint_norm::bigint_pattern_eq;
@@ -132,14 +138,40 @@ pub use list_cb::{
 };
 pub use list_sort::{
     DirectSortStep, FlatDirectSortStep, FlatListSortState, FlatListSortStep, ListSortState,
-    ListSortStep, resume_direct_sort_by, resume_sort_by, resume_sort_by_on, start_sort_by,
-    start_sort_by_on,
+    ListSortStep, SORT_RUN, resume_direct_sort_by, resume_sort_by, resume_sort_by_on,
+    start_sort_by, start_sort_by_on,
 };
 pub use numeric::{
     hash_combine, hash_mix, hash_number, hash_optimize, hash_signed, hash_unsigned,
     hash_utf16_units, native_tag,
 };
 pub use outcome_ops::describe_defect;
+
+/// Takes parts that may have failed to allocate. On an error the parts already
+/// made are released: nobody else holds them.
+fn all_parts(heap: &mut Heap, parts: Vec<Result<Value, Error>>) -> Result<Vec<Value>, Error> {
+    let mut made = Vec::with_capacity(parts.len());
+    let mut failed = None;
+    for part in parts {
+        match part {
+            Ok(value) => made.push(value),
+            Err(err) => failed = failed.or(Some(err)),
+        }
+    }
+    let Some(err) = failed else { return Ok(made) };
+    heap.drop_values(made)?;
+    Err(err)
+}
+
+/// Constructs `tag` from [`all_parts`].
+fn construct_parts(
+    heap: &mut Heap,
+    tag: &str,
+    parts: Vec<Result<Value, Error>>,
+) -> Result<Value, Error> {
+    let fields = all_parts(heap, parts)?;
+    heap.construct(tag, fields)
+}
 
 /// Reports whether `kind` is handled by the tier-neutral pure primitive dispatcher.
 pub fn is_metered_primitive(kind: Intrinsic) -> bool {

@@ -1,6 +1,6 @@
 //! `flick pack`: checks or builds the project in release mode, refuses
-//! remaining `todo` or `echo` (`FLICK-P024`), warns on breaking public API
-//! changes since the latest git tag, writes the deterministic Flick source
+//! remaining `todo` or `echo` (`FLICK-P024`), warns about insufficient version
+//! bumps since the previous package release, writes the deterministic Flick source
 //! tarball when `[package]` is declared, and optionally runs the selected
 //! backend's `pack` plan command to emit target-ecosystem artifacts.
 
@@ -104,6 +104,7 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
                 watch: false,
                 inputs: false,
                 no_native_overrides: false,
+                freeze: false,
                 backend_options: BTreeMap::new(),
             },
             project: Some(root.to_string_lossy().into_owned()),
@@ -152,14 +153,9 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
         report::render(global, &outcome.sources, &outcome.diagnostics);
     }
 
-    // Phase B: API-diff breaking-change warning (a warning, not a refusal).
-    if let Some(tag) = diff::latest_tag(root)
-        && let Ok(changes) = diff::changes_since(&project, &tag)
-        && diff::breaking(&changes)
-    {
-        eprintln!(
-            "warning: the public API breaks importers since {tag}; `flick diff {tag}` lists the changes"
-        );
+    // Phase B: version advice never changes the tarball protocol or exit status.
+    if let Some(warning) = diff::pack_warning(&project) {
+        report::event(global, "log", "flick", &format!("warning: {warning}"));
     }
 
     // Phase C: Core source-tarball preflight before touching `out_dir` or running
@@ -342,7 +338,7 @@ fn check_for_pack(
             diagnostics: vec![problem],
         };
     }
-    if let Err(diagnostic) = builtins::prepare_in(stages_by_class) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(stages_by_class) {
         return Outcome {
             sources,
             diagnostics: vec![diagnostic],

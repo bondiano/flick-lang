@@ -16,6 +16,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .content-panel { padding: 0;
 main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: none; margin: 0; }
 
 .flick-playground-shell {
+  --fp-split: 55%;
   margin: 0;
   min-width: 0;
 }
@@ -214,7 +215,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 
 .fp-toolbar {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
@@ -232,16 +233,17 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
-  flex-wrap: nowrap;
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 .fp-toolbar-utils {
   margin-left: auto;
-  flex-shrink: 0;
 }
 
 .fp-modes-wrap {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
   min-width: 0;
@@ -568,7 +570,6 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 /* `split.ts` sets the editor's share. The splitter is the 1px rule between the
    panels, with room to grab on both sides of it. */
 .fp-panes {
-  --fp-split: 55%;
   display: grid;
   flex: 1 1 auto;
   grid-template-columns: minmax(0, var(--fp-split)) 1px minmax(0, 1fr);
@@ -576,6 +577,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 .fp-source, .fp-result { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .fp-result > :last-child { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.fp-split-host { display: contents; }
 .fp-split { position: relative; z-index: 2; background: var(--fp-rule); cursor: col-resize; touch-action: none; }
 .fp-split::before {
   position: absolute;
@@ -638,7 +640,8 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
   color: var(--sl-color-gray-3);
   font-size: 0.75rem;
 }
-.fp-result .fp-pane-header .fp-choice {
+.fp-pane-header.fp-tabs .fp-choice {
+  flex: none;
   height: 2rem;
   min-height: 2rem;
   padding: 0.4rem 0.48rem 0.1rem;
@@ -822,6 +825,7 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 }
 .fp-cm .cm-content { padding-block: 1.25rem; caret-color: var(--sl-color-accent-high); tab-size: 2; }
 .fp-cm .cm-line { padding: 0 1.25rem 0 0.5rem; }
+.fp-cm .fp-pointed { background: var(--flick-selection, var(--sl-color-accent-low)); }
 .fp-cm .cm-cursor { border-left: 2px solid var(--sl-color-accent-high); }
 .fp-cm .cm-gutters { border: 0; background: var(--sl-color-bg); color: var(--sl-color-gray-3); }
 .fp-cm .cm-lineNumbers .cm-gutterElement { min-width: 2.75rem; padding: 0 0.5rem 0 0.75rem; font-variant-numeric: tabular-nums; }
@@ -1278,6 +1282,9 @@ main:has(#flick-playground):not(:has(.tour-lesson)) .sl-container { max-width: n
 .fp-frame iframe { flex: 1 1 auto; width: 100%; border: 0; background: var(--sl-color-bg); }
 .fp-result > .fp-frame-open ~ .fp-execution { flex: 0 0 auto; min-height: 0; }
 
+.fp-machines { display: none; }
+.fp-result > .fp-machines-open { display: block; flex: 1 1 auto; min-height: 0; }
+
 .fp-problems-panel { padding: 1.25rem; }
 .fp-diagnostics { color: var(--sl-color-gray-2); }
 .fp-filter { margin-bottom: 0.75rem; border-color: var(--fp-rule); }
@@ -1380,13 +1387,6 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
   .tour-lesson { grid-template-columns: minmax(19rem, 26rem) minmax(0, 1fr); align-items: start; gap: 1.75rem; }
   .tour-editor { position: sticky; top: calc(var(--sl-nav-height) + 0.75rem); container-type: inline-size; }
 }
-/* Narrow tour editor containers wrap only when truly tight (e.g. test filter active). */
-@container (max-width: 46rem) {
-  .tour-editor .fp-toolbar,
-  .tour-editor .fp-toolbar-main,
-  .tour-editor .fp-toolbar-utils,
-  .tour-editor .fp-modes-wrap { flex-wrap: wrap; }
-}
 /* A wide editor shows the source and its output side by side. */
 @container (min-width: 58rem) {
   .tour-editor .fp-panes,
@@ -1397,13 +1397,6 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
   .tour-editor .fp-split { cursor: col-resize; }
   .tour-editor .fp-split::before { inset: calc(50% - 0.75rem) -1px auto; width: auto; height: 1.5rem; }
   .tour-editor .fp-split::after { inset: 0 -11.5px; }
-}
-
-@media (max-width: 68rem) {
-  .fp-toolbar,
-  .fp-toolbar-main,
-  .fp-toolbar-utils,
-  .fp-modes-wrap { flex-wrap: wrap; }
 }
 
 /* A phone or a narrow window stacks the panels and lets the page scroll. */
@@ -1421,6 +1414,7 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
   .fp-generated-code { max-height: 32rem; }
   .fp .fp-output { min-height: 16rem; }
   .fp-frame-open { min-height: 20rem; }
+  .fp-result > .fp-machines-open { height: 75dvh; }
 }
 
 @media (max-width: 36rem) {
@@ -1454,3 +1448,8 @@ main:has(.tour-lesson) .sl-container { max-width: none; }
 @media (prefers-reduced-motion: reduce) {
   .fp button, .fp-split::before, .fp-gallery-button svg, .fp-packages-button svg, .fp-next-cta { transition: none; }
 }
+
+/* A step of a project course: the tests of its last check. */
+.fp-lesson-cases { margin-top: 0.75rem; font-size: 0.8125rem; }
+.fp-lesson .fp-lesson-cases ul { padding-left: 0; list-style: none; }
+.fp-case-message { margin: 0.25rem 0 0 1.25rem; white-space: pre-wrap; color: var(--sl-color-gray-2); }

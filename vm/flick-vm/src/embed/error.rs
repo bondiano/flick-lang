@@ -227,6 +227,8 @@ pub enum EmbedError {
     },
     /// `wake_host_task` / `fail_host_task` named a task ID that is not currently parked.
     UnknownHostTask(HostTaskId),
+    /// `complete_lease` named a host operation that ended before, or one of another VM.
+    StaleLease,
     /// Invalid host API usage or host-side error (e.g., overlapping calls or bad module name).
     HostError(String),
     /// Underlying counted VM or teardown error.
@@ -291,6 +293,7 @@ impl fmt::Display for EmbedError {
                 "type mismatch in {context}: expected `{expected}`, got `{actual}`"
             ),
             Self::UnknownHostTask(id) => write!(f, "unknown pending host task {id}"),
+            Self::StaleLease => write!(f, "the host does not work with this lease"),
             Self::HostError(msg) => write!(f, "host error: {msg}"),
             Self::Vm(msg) => write!(f, "vm error: {msg}"),
         }

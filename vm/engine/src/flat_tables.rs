@@ -4,11 +4,15 @@
 
 use std::sync::Arc;
 
+use flick_vm_core::DictLabelId;
 use flick_vm_core::flat::c_struct::{self, CLayout};
 use flick_vm_core::flat::patterns::CompiledFlatPat;
-use flick_vm_core::flat::{FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag};
+use flick_vm_core::flat::{
+    DictShapeId, FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag,
+};
 use flick_vm_core::record_shapes::canonical_record_key_cmp;
 
+use super::no_alloc::reads_items;
 use super::opcode::{Instr, PoolNodeKind, Prepared, SwitchTagOp};
 
 #[derive(Debug, Clone, Copy)]
@@ -150,6 +154,8 @@ pub struct FlatPreparedTables {
     pub switches: Vec<CompiledSwitchTag>,
     /// The resolved `Prepared::c_structs`, indexed by `ValueRep::CStruct`.
     pub c_layouts: Vec<Arc<CLayout>>,
+    /// What [`sole_tags`] gives.
+    pub sole_tags: Option<Arc<[TagId]>>,
 }
 
 impl FlatPreparedTables {
@@ -157,14 +163,15 @@ impl FlatPreparedTables {
     pub fn matches(&self, prepared: &Prepared) -> bool {
         self.tag_ids.len() == prepared.tags.len()
             && self.c_layouts.len() == prepared.c_structs.len()
+            && self.sole_tags.is_none() == reads_items(prepared)
+            && (self.sole_tags.as_ref()).is_none_or(|tags| tags.len() == prepared.sole_tags.len())
             && self.field_sites.len() == prepared.record_read_sites
             && self.pool_records.len() == prepared.dict_pool.len()
             && self.fn_aux.len() == prepared.functions.len()
-            && self
-                .fn_aux
-                .iter()
-                .zip(&prepared.functions)
-                .all(|(a, f)| a.len() == f.instructions.len())
+            // a function on a shelf is the one that the tables were built from
+            && (self.fn_aux.iter())
+                .zip(prepared.functions.in_memory())
+                .all(|(a, f)| f.is_none_or(|f| a.len() == f.instructions.len()))
     }
 
     #[must_use]
@@ -192,8 +199,9 @@ impl FlatPreparedTables {
             patterns: Vec::new(),
             switches: Vec::new(),
             c_layouts: c_struct::resolve(&prepared.c_structs),
+            sole_tags: sole_tags(prepared),
         };
-        for func in &prepared.functions {
+        for func in prepared.functions.looks() {
             let mut aux_row = Vec::with_capacity(func.instructions.len());
             for instr in &func.instructions {
                 let aux = match instr {
@@ -213,6 +221,9 @@ impl FlatPreparedTables {
                         let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
                         tables.records.push(compile_record_names(&names));
                         idx
+                    }
+                    Instr::Dictionary { entries, .. } => {
+                        dictionary_shape(entries, &prepared.dictionary_label_ids).raw()
                     }
                     Instr::Update { labels, .. } => {
                         let idx = u32::try_from(tables.updates.len()).expect("aux overflow");
@@ -247,7 +258,30 @@ impl FlatPreparedTables {
     }
 }
 
-fn compile_record_names(names: &[&str]) -> CompiledRecordSpec {
+/// The interned `Prepared::sole_tags`, in the order of the ids, or `None` when
+/// all lists have to hold objects.
+pub(super) fn sole_tags(prepared: &Prepared) -> Option<Arc<[TagId]>> {
+    (!reads_items(prepared)).then(|| sorted_tags(&prepared.sole_tags))
+}
+
+/// The tags with these names, in the order of their numbers.
+pub(super) fn sorted_tags(names: &[String]) -> Arc<[TagId]> {
+    let mut tags: Vec<TagId> = names.iter().map(|name| intern_tag(name)).collect();
+    tags.sort_unstable();
+    tags.into()
+}
+
+pub(super) fn dictionary_shape(
+    entries: &[(usize, usize, bool)],
+    labels: &[DictLabelId],
+) -> DictShapeId {
+    let entries: Vec<_> = (entries.iter())
+        .map(|&(field, _, getter)| (labels[field], getter))
+        .collect();
+    DictShapeId::intern(&entries)
+}
+
+pub(super) fn compile_record_names(names: &[&str]) -> CompiledRecordSpec {
     let mut duplicate = None;
     let mut raw_fields: Vec<FieldId> = Vec::with_capacity(names.len());
     let mut keyed: Vec<(&str, FieldId, usize)> = Vec::with_capacity(names.len());

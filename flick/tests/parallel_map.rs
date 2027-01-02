@@ -30,14 +30,14 @@ import Parallel
 import Platform
 
 spin_hash : Int -> Int -> Int
-let rec spin_hash rounds acc =
+let spin_hash rounds acc =
   if rounds <= 0 then
     acc
   else
     spin_hash (rounds - 1) ((acc * 31 + 17) % 1000003)
 
 lcg_list : Int -> Int -> List Int -> List Int
-let rec lcg_list count seed acc =
+let lcg_list count seed acc =
   if count <= 0 then
     List.reverse acc
   else
@@ -52,7 +52,7 @@ let check_tabulate_case n chunk_size =
   let f i =
     // Earlier indices do heavier pure work so later chunks finish first on Go.
     let rounds = if i < 6 then 400 else 2
-    let w = Option.with_default 1 (List.get (i % List.length weights) weights)
+    let w = Option.with_default 1 (List.at (i % List.length weights) weights)
     spin_hash rounds (i * w + 1)
   let expected = Parallel.tabulate_reference n f
   Parallel.tabulate (Parallel.sequential chunk_size) n f == expected
@@ -67,7 +67,7 @@ let check_map_filter_case xs chunk_size =
   mapper : (Int -> (Int, Int))^{}
   let mapper x =
     let bucket = (x % 4 + 4) % 4
-    let bonus = Option.with_default 0 (HashMap.get bucket bonuses)
+    let bonus = Option.with_default 0 (HashMap.lookup bucket bonuses)
     (x, x * 3 + bonus)
   pred : (Int -> Bool)^{}
   let pred x = x % 2 == 0 || x > 5
@@ -214,4 +214,59 @@ fn parallel_map_runs_on_vm_1307() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+}
+
+#[test]
+#[ignore = "runs Native LLVM execution at W=1 and W=4; run `just e2e-tests`"]
+fn parallel_map_runs_on_native_2569() {
+    let manifest = APP.replace(
+        "[tools]\n",
+        "[tools]\n\"flick/native\" = [\"opt\", \"llc\", \"clang\"]\n",
+    );
+    let root = project(
+        "parallel_map_2569_native",
+        &[
+            ("flick.toml", manifest.as_str()),
+            ("src/App/Main.fl", MAIN_FL),
+        ],
+    );
+    if !common::has_llvm_native_tools() {
+        let ir = flick_in(
+            &root,
+            &[
+                "build",
+                "--target",
+                "native",
+                "--ir-only",
+                "--out-dir",
+                "dist",
+            ],
+        );
+        assert!(
+            ir.status.success(),
+            "native --ir-only build failed:\n{}",
+            String::from_utf8_lossy(&ir.stderr)
+        );
+        return;
+    }
+    let build = flick_in(&root, &["build", "--target", "native", "--out-dir", "dist"]);
+    assert!(
+        build.status.success(),
+        "native build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    for workers in ["1", "4"] {
+        let run = Command::new(root.join("dist/flick-main"))
+            .env("FLICK_MAX_WORKERS", workers)
+            .current_dir(&root)
+            .output()
+            .expect("native binary executes");
+        assert!(
+            run.status.success(),
+            "native W={workers} failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+    }
 }

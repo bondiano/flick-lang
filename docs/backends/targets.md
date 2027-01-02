@@ -49,6 +49,7 @@ it does not prove that every host API has been migrated.
 | Browser-only APIs | `tests/check/fail/ui/browser.fl` pins browser/server UI boundaries; those checks are not general package-target preflight |
 | Source maps and positions | `flick-core/tests/features.rs`, `flick/tests/unicode_path.rs`, `flick/tests/cli/wasm_demo.rs`, `flick/tests/cli/lsp_editor/`; Go uses the `//line` path in `codegen/go/mod.rs` |
 | Component selection | `flick/tests/backends.rs` checks literal third-party build/run/test, profile/cache/offline behavior, version/digest/target rejection and guest diagnostics |
+| Native LLVM profiles (`#494`, `#2537`, `#2542`) | `just conformance-native`, `just conformance-llvm-wasm`, and `flick/tests/backends/llvm_wasm_migration.rs` verify `native/linux-x86_64`, `native/wasm32`, `native/wasm32-node`, `native/wasm32-browser`, `native/wasm32-wasi`, and `native/wasm32-component` (including WIT/WASI/plugin/`storage.local`/`@no_alloc` parity and offline rollback to `flick/wasm`) in `debug`/`release`/offline/cache modes, T2 diagnostics, and `native/linux-aarch64` ELF64 cross-codegen (native AArch64 execution remains skipped on `x86_64` hosts; see [native-profile.md](native-profile.md) and [wasm-profile.md](wasm-profile.md)) |
 
 This table names evidence; it is not a claim that every suite was rerun for a
 documentation change. Check outcomes belong in the PR that changes behavior.
@@ -83,3 +84,33 @@ IDE analysis and `flick build`:
 `TargetRequest` carries the resolved active `tags` and optional `host-package`,
 and `BuildRequest` carries `package_targets` and std `root_handlers` for the
 selected environment. Host tool availability remains `FLICK-P015` / `FLICK-P029`.
+
+## Build profiles and native LLVM policies
+
+`--profile` (or `[build] profile` in `flick.toml`) selects a predictable
+tradeoff between edit latency and runtime optimization while preserving
+existing `debug` and `release` defaults, manifests, and cache keys:
+
+| Profile | Default target | Flick IR passes | LLVM IR (`opt`) | Target machine (`llc`) | Debug info | Link / LTO |
+| --- | --- | --- | --- | --- | --- | --- |
+| `debug` | Project target | Reference (`false`) | `O0` (`verify`) | `O0` | `full` | `none` |
+| `dev` | `vm` when `--target` omitted (no LLVM required) | Reference (`false`) | `O0` (if forced native) | `O0` | `full` | `none` |
+| `fast` | Project / `--target` | Optimized (`true`) | `O1` | `O1` | `full` | `none` |
+| `release` | Project / `--target` | Optimized (`true`) | `O2` | `O2` | `line-tables` | `none` (opt-in `--lto thin`) |
+| `max` | Project / `--target` | Optimized (`true`) | `O3` | `O3` | `none` | `thin` on ELF, `none` on `wasm32` |
+
+- **Ordinary Go comparison profile:** `release` (`O2`, no LTO, deterministic
+  without training data) is the preselected ordinary profile for combined
+  build-and-execution comparisons against `go build` (`#2547` / `#2527`).
+- **Orthogonal overrides on `flick/native`:** `--llvm-opt O0|O1|O2|O3`,
+  `--llc-opt O0|O1|O2|O3`, `--debug-info full|line-tables|none`,
+  `--lto none|thin|full`, and opt-in `--pgo-profile <path>` can be set
+  independently on CLI or under `[target.native]`.
+- **Cache keys and diagnostics:** the active profile and all resolved backend
+  options enter `BuildCommand::key`; changing any profile or option cleanly
+  invalidates cached artifacts without reusing another profile's output. Source
+  diagnostics and safety/cleanup checks remain identical across all profiles.
+- **Unsupported capability refusal:** `wasm32-unknown-unknown` explicitly
+  refuses `--lto thin|full` and `--pgo-profile` with `FLICK-P012`.
+- **Determinism:** omitting `--pgo-profile` produces deterministic builds
+  without any external training data.

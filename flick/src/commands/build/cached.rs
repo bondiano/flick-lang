@@ -1,6 +1,7 @@
 use crate::artifact::{Artifact, validate_destination_paths};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::project::{self, Host, Project};
+use flick_core::source::SourceMap;
 use tracing::debug;
 
 use super::{BuildCommand, BuildPlan, Emission};
@@ -55,19 +56,24 @@ impl BuildCommand {
             output.release,
             self.options.no_native_overrides
         );
+        let profile =
+            super::settings::resolve_profile(self.options.profile, Some(&project.config.build));
+        let target_arg = super::settings::effective_target(self.options.target.as_deref(), profile);
         cache::key_from(
             project,
             roots,
             &settings,
-            self.options.target.as_deref(),
+            target_arg,
             &output.options,
             |path| host.read(path),
         )
     }
 
-    /// The artifacts of an earlier build with the same key, written again.
+    /// The artifacts of an earlier build with the same key, written again; what
+    /// that build said, with its files in `sources`.
     pub(super) fn cached(
         &self,
+        sources: &mut SourceMap,
         project: &Project,
         output: &BuildPlan,
         progress: &Progress,
@@ -76,7 +82,7 @@ impl BuildCommand {
     ) -> Option<Vec<Diagnostic>> {
         progress.stage("Checking build cache");
         let state = state_root(project);
-        let Some(artifacts) = cache::load(&state, key) else {
+        let Some((artifacts, said)) = cache::load(&state, key) else {
             debug!(miss = %cache::missed(&state, key));
             return None;
         };
@@ -90,9 +96,11 @@ impl BuildCommand {
         progress.stage("Restoring cached artifacts");
         self.record(output, None, &output.entries, &artifacts);
         if current && !self.generation {
+            let mut diagnostics = said.restore(sources);
             let too_large = self.check_memory(output, &artifacts);
             if !too_large.is_empty() {
-                return Some(too_large);
+                diagnostics.extend(too_large);
+                return Some(diagnostics);
             }
             if !cache::outputs_current(&state, &output.out_dir, &paths) {
                 progress.stage("Recording build outputs");
@@ -108,13 +116,13 @@ impl BuildCommand {
                 }
             }
             return Some(match validate() {
-                Ok(()) => Vec::new(),
+                Ok(()) => diagnostics,
                 Err(error) => vec![super::stale_diagnostic(&error)],
             });
         }
         let mut emitted = Emission {
             artifacts,
-            diagnostics: Vec::new(),
+            diagnostics: said.restore(sources),
         };
         self.publish(
             Some(project),

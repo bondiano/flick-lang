@@ -1,6 +1,8 @@
 //! Shared extraction of `K::Attribute` CST nodes (`@name args...` and `@ns.name args...`).
 
-use super::cst::Node;
+use flick_ir::OptimizeMode;
+
+use super::cst::{Node, Token};
 use super::kind::SyntaxKind as K;
 
 /// The parsed header of a `K::Attribute` node.
@@ -66,6 +68,62 @@ pub fn inline_hint<'a>(node: &Node, src: &'a str) -> Option<Result<&'a str, &'st
         }
         _ => Err("`@inline` takes `always`, `never` or nothing"),
     })
+}
+
+/// The role of a same-name implementation marked with `@specialize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpecializeMode {
+    Pure,
+    Sync,
+}
+
+/// Returns the mode only for a well-formed, unqualified `@specialize` attribute.
+#[must_use]
+pub fn specialize_mode(node: &Node, src: &str) -> Option<SpecializeMode> {
+    let (mode, symbol) = specialization(node, src)?;
+    symbol.is_none().then_some(mode)
+}
+
+/// A binding-local specialization has one further argument, its host symbol.
+pub(super) fn specialization(node: &Node, src: &str) -> Option<(SpecializeMode, Option<Token>)> {
+    let parts = attr_parts(node, src)?;
+    if parts.namespaced || parts.name != "specialize" {
+        return None;
+    }
+    let mut args = node.child_tokens().filter(|t| t.start >= parts.name_end);
+    let word = args.next()?;
+    if word.kind != K::Ident {
+        return None;
+    }
+    let mode = match word.text(src) {
+        "pure" => SpecializeMode::Pure,
+        "sync" => SpecializeMode::Sync,
+        _ => return None,
+    };
+    let symbol = args.next();
+    if symbol.is_some_and(|s| s.kind != K::String) || args.next().is_some() {
+        return None;
+    }
+    Some((mode, symbol))
+}
+
+/// The single mode of `@optimize(speed)` or `@optimize speed`.
+#[must_use]
+pub fn optimize_mode(node: &Node, src: &str) -> Option<Result<OptimizeMode, &'static str>> {
+    let parts = attr_parts(node, src)?;
+    if parts.namespaced || parts.name != "optimize" {
+        return None;
+    }
+    let mut args = node.child_tokens().filter(|t| t.start >= parts.name_end);
+    let mut next = || args.next().map(|t| (t.kind, t.text(src)));
+    let mode = match (next(), next(), next(), next()) {
+        (Some((K::Ident, word)), None, None, None)
+        | (Some((K::LParen, _)), Some((K::Ident, word)), Some((K::RParen, _)), None) => {
+            OptimizeMode::from_argument(word)
+        }
+        _ => None,
+    };
+    Some(mode.ok_or("`@optimize` takes one mode, `speed`, `size` or `none`"))
 }
 
 /// The condition of a `@no_alloc` attribute: `None` inside for a bare one,

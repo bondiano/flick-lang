@@ -1,9 +1,15 @@
 # plugins
 
 The plugins of the standard library: `cli`, `derive` (derives, `server
-fn`, `codec`), `refined`, `sql`, `test` and `ui`. They are not WASM
+fn`, `codec`), `refined`, `sql` and `test`. They are not WASM
 components: `flick-core/src/plugin/first_party.rs` links them into every
 compiler build, the browser's too, as one plugin owned by `std`.
+
+`ui` and `machine` belong to the source packages of the same names, which
+ship them as components. After a change run `just package-plugin <name>` and
+set `plugin-sha256` in `packages/<name>/flick.toml` to the SHA-256 of
+`plugin/component.wasm` there. The Rust tests link the crate and do not
+notice an old component.
 
 ## Rules
 

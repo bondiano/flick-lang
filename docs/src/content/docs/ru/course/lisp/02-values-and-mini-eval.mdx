@@ -1,7 +1,7 @@
 ---
 title: "02. Значения и первый вычислитель"
 description: "Напишем чистый 35-строчный вычислитель Lisp с каррированием без парсера и эффектов, а затем спроектируем полноценный ADT Value, форматирование и структурное равенство."
-source_hash: "d744b97c51cab2ba"
+source_hash: "64cba09fff4a2151"
 ---
 
 import CourseChapter from "../../../../../components/CourseChapter.astro";
@@ -44,12 +44,12 @@ type MiniVal =
 type alias SymbolTable = List (String, MiniVal)
 
 lookup : String -> SymbolTable -> MiniVal
-let rec lookup name = fun
+let lookup name = fun
   | [] -> Num 0
   | [(k, v), ...rest] -> if k == name then v else lookup name rest
 
 mini_eval : SymbolTable -> SExp -> MiniVal
-let rec mini_eval table = fun
+let mini_eval table = fun
   | Lit n -> Num n
   | Sym name -> lookup name table
   | Call fn_expr arg_expr ->
@@ -67,11 +67,11 @@ let rec mini_eval table = fun
 # type MiniVal = Num Int | Fun (MiniVal -> MiniVal)
 # type alias SymbolTable = List (String, MiniVal)
 # lookup : String -> SymbolTable -> MiniVal
-# let rec lookup name = fun
+# let lookup name = fun
 #   | [] -> Num 0
 #   | [(k, v), ...rest] -> if k == name then v else lookup name rest
 # mini_eval : SymbolTable -> SExp -> MiniVal
-# let rec mini_eval table = fun
+# let mini_eval table = fun
 #   | Lit n -> Num n
 #   | Sym name -> lookup name table
 #   | Call fn_expr arg_expr ->
@@ -261,8 +261,8 @@ let truthy = fun
 2. **`repr`** используется в склейке строк `_++_`: строки выводятся *без*
    кавычек, чтобы `(_++_ "count: " 42)` возвращало `"count: 42"`.
 
-Функции `show_fn` и `show_value` рекурсивно вызывают друг друга (тело лямбды
-само имеет тип `Value`), поэтому во Flick они объединяются в блок `rec { ... }`:
+Тело лямбды само имеет тип `Value`, поэтому `show_fn` и `show_value`
+вызывают друг друга. Flick сам распознаёт взаимную рекурсию.
 
 ```flick
 # import BigInt
@@ -301,27 +301,25 @@ let show_params fn =
     if List.is_empty fn.params then ". \{rest}" else "\{String.join " " fn.params} . \{rest}"
   | None -> String.join " " fn.params
 
-rec {
-  show_fn : String -> Fn -> String
-  let show_fn label fn = "(\{label} (\{show_params fn}) \{show_value fn.body})"
+show_fn : String -> Fn -> String
+let show_fn label fn = "(\{label} (\{show_params fn}) \{show_value fn.body})"
 
-  show_value : Value -> String
-  let show_value = fun
-    | VNil -> "nil"
-    | VInt n -> BigInt.to_string n
-    | VFloat f -> show f
-    | VBool true -> "true"
-    | VBool false -> "false"
-    | VString s -> quote_string s
-    | VSymbol name -> name
-    | VList [] -> "nil"
-    | VList items -> "(\{String.join " " (List.map show_value items)})"
-    | VLambda fn -> show_fn "lambda" fn
-    | VMacro fn -> show_fn "macro" fn
-    | VSpecial form -> special_name form
-    | VOp op -> op_name op
-    | VPred pred -> pred_name pred
-}
+show_value : Value -> String
+let show_value = fun
+  | VNil -> "nil"
+  | VInt n -> BigInt.to_string n
+  | VFloat f -> show f
+  | VBool true -> "true"
+  | VBool false -> "false"
+  | VString s -> quote_string s
+  | VSymbol name -> name
+  | VList [] -> "nil"
+  | VList items -> "(\{String.join " " (List.map show_value items)})"
+  | VLambda fn -> show_fn "lambda" fn
+  | VMacro fn -> show_fn "macro" fn
+  | VSpecial form -> special_name form
+  | VOp op -> op_name op
+  | VPred pred -> pred_name pred
 
 repr : Value -> String
 let repr = fun
@@ -344,27 +342,25 @@ let repr = fun
 # type Value =
 #   | VNil | VInt BigInt | VFloat Float | VBool Bool | VString String
 #   | VSymbol String | VList (List Value) | VSpecial Special | VOp Op | VPred Pred
-rec {
-  eq_value : Value -> Value -> Bool
-  let eq_value = fun
-    | VNil, VNil -> true
-    | VInt x, VInt y -> x == y
-    | VFloat x, VFloat y -> x == y
-    | VBool x, VBool y -> x == y
-    | VString x, VString y -> x == y
-    | VSymbol x, VSymbol y -> x == y
-    | VList xs, VList ys -> eq_list xs ys
-    | VSpecial x, VSpecial y -> x == y
-    | VOp x, VOp y -> x == y
-    | VPred x, VPred y -> x == y
-    | _, _ -> false
+eq_value : Value -> Value -> Bool
+let eq_value = fun
+  | VNil, VNil -> true
+  | VInt x, VInt y -> x == y
+  | VFloat x, VFloat y -> x == y
+  | VBool x, VBool y -> x == y
+  | VString x, VString y -> x == y
+  | VSymbol x, VSymbol y -> x == y
+  | VList xs, VList ys -> eq_list xs ys
+  | VSpecial x, VSpecial y -> x == y
+  | VOp x, VOp y -> x == y
+  | VPred x, VPred y -> x == y
+  | _, _ -> false
 
-  eq_list : List Value -> List Value -> Bool
-  let eq_list = fun
-    | [], [] -> true
-    | [x, ...xrest], [y, ...yrest] -> eq_value x y && eq_list xrest yrest
-    | _, _ -> false
-}
+eq_list : List Value -> List Value -> Bool
+let eq_list = fun
+  | [], [] -> true
+  | [x, ...xrest], [y, ...yrest] -> eq_value x y && eq_list xrest yrest
+  | _, _ -> false
 ```
 
 ## Практика

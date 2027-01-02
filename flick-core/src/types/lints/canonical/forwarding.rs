@@ -289,7 +289,11 @@ impl Checker<'_> {
             || (!self.has_purity_overlay(arg.range())
                 && matches!(
                     unparen(arg).kind,
-                    K::FunExpr | K::SectionExpr | K::OperatorSection | K::AccessorExpr
+                    K::FunExpr
+                        | K::SectionExpr
+                        | K::OperatorSection
+                        | K::AccessorExpr
+                        | K::ProjectionExpr
                 ))
     }
 

@@ -7,18 +7,20 @@ use std::env;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
 
-use flick_core::project::CachedModule;
+use flick_core::ir::identity::{DirectoryHost, LayeredHost};
+use flick_core::project::{CachedModule, store};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::objects;
+use super::objects::Objects;
+use super::packages::{Entry, bounded_read};
+use super::server::{HttpHost, agent, plain_endpoint};
 use crate::fetch;
 
 const CATALOG_LIMIT: usize = 1 << 20;
-const PROTOCOL: &str = "flick-checked-package-catalog-v1";
+const PROTOCOL: &str = "flick-checked-package-catalog-v2";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,20 +41,24 @@ struct Catalog {
     entries: Vec<Entry>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    action: String,
-    object: String,
-}
-
 pub(super) struct Remote {
     policy: Policy,
     compiler: String,
     pub(super) scope: String,
     offline: bool,
-    actions: OnceLock<Option<BTreeMap<String, String>>>,
+    actions: OnceLock<Option<BTreeMap<String, Entry>>>,
     agent: ureq::Agent,
+    /// The objects kept for this policy, with the replica behind them.
+    pub(super) objects: Objects<LayeredHost<DirectoryHost, HttpHost>>,
+}
+
+/// Where what this policy trusts is kept in the cache directory `root`.
+pub(super) fn scoped(root: &Path, scope: &str) -> PathBuf {
+    root.join("package-trust").join(scope)
+}
+
+fn is_digest(text: &str) -> bool {
+    text.len() == 64 && (text.bytes()).all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 impl Remote {
@@ -61,10 +67,10 @@ impl Remote {
         if !path.is_absolute() {
             return None;
         }
-        let policy: Policy = serde_json::from_slice(&objects::bounded_read(&path, 8192)?).ok()?;
+        let policy: Policy = serde_json::from_slice(&bounded_read(&path, 8192)?).ok()?;
         if policy.namespace.is_empty()
             || policy.builder.is_empty()
-            || !objects::is_digest(&policy.catalog_sha256)
+            || !is_digest(&policy.catalog_sha256)
         {
             return None;
         }
@@ -84,7 +90,12 @@ impl Remote {
             hash.update(part.as_bytes());
         }
         let scope = fetch::hex(&hash.finalize());
+        let base = policy.endpoint.trim_end_matches('/').to_owned();
+        let replica = HttpHost::new(base, None, agent.clone());
+        let kept = DirectoryHost::new(&scoped(&store::cache_dir()?, &scope));
+        let objects = LayeredHost::new(kept, Some(replica), Vec::new());
         Some(Self {
+            objects: Objects::of(objects, Arc::default()),
             policy,
             compiler,
             scope,
@@ -112,7 +123,7 @@ impl Remote {
         (bytes.len() <= limit).then_some(bytes)
     }
 
-    fn catalog(&self) -> Option<BTreeMap<String, String>> {
+    fn catalog(&self) -> Option<BTreeMap<String, Entry>> {
         let bytes = self.fetch("catalog.json", CATALOG_LIMIT)?;
         if fetch::hex(&Sha256::digest(&bytes)) != self.policy.catalog_sha256 {
             return None;
@@ -130,9 +141,9 @@ impl Remote {
             if !entry
                 .action
                 .strip_prefix("locked-v1-")
-                .is_some_and(objects::is_digest)
-                || !objects::is_digest(&entry.object)
-                || entries.insert(entry.action, entry.object).is_some()
+                .is_some_and(is_digest)
+                || !entry.is_valid()
+                || entries.insert(entry.action.clone(), entry).is_some()
             {
                 return None;
             }
@@ -140,43 +151,18 @@ impl Remote {
         Some(entries)
     }
 
-    pub(super) fn load(&self, index: &Path, dir: &Path, action: &str) -> Option<Vec<CachedModule>> {
+    /// The modules of the package that the catalog names for `action`, whose
+    /// record then is at `index` as if they were checked here.
+    pub(super) fn load(&self, index: &Path, action: &str) -> Option<Vec<CachedModule>> {
         if !action.starts_with("locked-v1-") {
             return None;
         }
-        let actions = self.actions.get_or_init(|| self.catalog()).as_ref()?;
-        let address = actions.get(action)?;
-        let bytes = objects::bounded_read(&dir.join(address), objects::LIMIT)
-            .filter(|payload| objects::address(payload) == *address)
-            .or_else(|| self.fetch(&format!("objects/{address}"), objects::LIMIT))?;
-        let modules = objects::decode(address, &bytes)?;
-        // A read-only local cache can still consume an independently verified result.
-        let _ = objects::publish(index, dir, action, address, &bytes);
+        let entry = (self.actions.get_or_init(|| self.catalog()).as_ref()?).get(action)?;
+        let modules = entry.read(&self.objects)?;
+        // a cache that cannot be written still uses what it was given
+        let _ = entry.clone().write(index);
         Some(modules)
     }
-}
-
-/// The agent of a remote cache: no redirects, and five seconds at most.
-pub(crate) fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .user_agent(concat!("flick/", env!("CARGO_PKG_VERSION")))
-        .redirects(0)
-        .timeout(Duration::from_secs(5))
-        .build()
-}
-
-/// Whether `endpoint` is an HTTPS address, or HTTP on this machine, with no
-/// credentials, query or fragment.
-pub(crate) fn plain_endpoint(agent: &ureq::Agent, endpoint: &str) -> bool {
-    let Ok(base) = agent.get(endpoint).request_url() else {
-        return false;
-    };
-    let url = base.as_url();
-    url.query().is_none()
-        && url.fragment().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && (base.scheme() == "https" || (base.scheme() == "http" && base.host() == "127.0.0.1"))
 }
 
 fn compiler_digest() -> Option<String> {
@@ -184,28 +170,4 @@ fn compiler_digest() -> Option<String> {
     let mut file = File::open(env::current_exe().ok()?).ok()?;
     io::copy(&mut file, &mut hash).ok()?;
     Some(fetch::hex(&hash.finalize()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{agent, plain_endpoint};
-
-    #[test]
-    fn only_a_plain_https_or_local_http_endpoint_is_asked() {
-        let agent = agent();
-        for endpoint in ["https://cache.example.com/flick", "http://127.0.0.1:8080/"] {
-            assert!(plain_endpoint(&agent, endpoint), "{endpoint}");
-        }
-        for endpoint in [
-            "not a url",
-            "http://cache.example.com/",
-            "http://localhost:8080/",
-            "ftp://cache.example.com/",
-            "https://user:secret@cache.example.com/",
-            "https://cache.example.com/?key=1",
-            "https://cache.example.com/#part",
-        ] {
-            assert!(!plain_endpoint(&agent, endpoint), "{endpoint}");
-        }
-    }
 }

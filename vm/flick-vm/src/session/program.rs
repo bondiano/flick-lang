@@ -112,6 +112,10 @@ impl SessionProgram {
             .extend(remap_sites(&incoming.op_evidence, &id_map));
         self.program.debug.extend(incoming.debug.remapped(&id_map));
         (self.program.no_alloc).extend(remap_demands(&incoming.no_alloc, &id_map));
+        let sole_tags = &mut self.program.sole_tags;
+        sole_tags.extend_from_slice(&incoming.sole_tags);
+        sole_tags.sort_unstable();
+        sole_tags.dedup();
         for global in &incoming.globals {
             if self.known_globals.insert(global.name.clone()) {
                 let initializer = id_map
@@ -276,18 +280,16 @@ impl SessionProgram {
                 initializer: live_to_image[&g.initializer],
             })
             .collect();
-        (
-            Program {
-                functions,
-                globals,
-                op_spans: remap_sites(&self.program.op_spans, &live_to_image).collect(),
-                op_evidence: remap_sites(&self.program.op_evidence, &live_to_image).collect(),
-                no_alloc: remap_demands(&self.program.no_alloc, &live_to_image).collect(),
-                ..Default::default()
-            },
-            live_to_image,
-            image_owners,
-        )
+        let mut image = Program {
+            functions,
+            globals,
+            sole_tags: self.program.sole_tags.clone(),
+            no_alloc: remap_demands(&self.program.no_alloc, &live_to_image).collect(),
+            ..Default::default()
+        };
+        (image.op_spans).extend(remap_sites(&self.program.op_spans, &live_to_image));
+        (image.op_evidence).extend(remap_sites(&self.program.op_evidence, &live_to_image));
+        (image, live_to_image, image_owners)
     }
 }
 

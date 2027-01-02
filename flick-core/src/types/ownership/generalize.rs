@@ -157,7 +157,7 @@ impl Checker<'_> {
             }
             let dict_givens = self.ownership_givens(givens);
             if !matches!(
-                self.check_ownership(&zonked, &dict_givens, class, &mut Vec::new(), 0),
+                self.check_ownership(&zonked, &dict_givens, class),
                 Outcome::Solved(_)
             ) {
                 keep.push(check);

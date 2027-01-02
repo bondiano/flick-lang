@@ -4,7 +4,7 @@
 //! its type, an instance's method to the instance.
 
 use std::collections::HashMap;
-#[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "native-project", not(slim)))]
 use std::fs;
 
 use super::{Ide, Location, Symbol, Target, tree};
@@ -39,7 +39,7 @@ impl Source {
 impl Ide<'_> {
     /// The source of `module`, if the analysis or the compiler has it.
     pub fn source(&self, module: &str) -> Option<Source> {
-        if let Some(m) = self.analysis.module(module) {
+        if let Some(m) = self.analysis.by_id(module) {
             let text = &self.sources.get(m.file).text;
             return Some(Source {
                 target: Target::File(m.file),
@@ -57,7 +57,7 @@ impl Ide<'_> {
                 generated: String::new(),
             });
         }
-        #[cfg(all(feature = "native-project", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "native-project", not(slim)))]
         if let Some((_, Some(path))) = self.analysis.packages.get(module)
             && path.extension().is_some_and(|ext| ext == "fl")
             && let Ok(text) = fs::read_to_string(path)
@@ -89,7 +89,7 @@ impl Ide<'_> {
                 end: binder.1,
             }),
             Symbol::Entity(entity) => self.entity_definition(entity),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Symbol::Proof {
                 module,
                 class,
@@ -141,7 +141,7 @@ impl Ide<'_> {
                 _ => FileId::default(),
             };
             let generated = || {
-                let m = self.analysis.module(&entity.module)?;
+                let m = self.analysis.by_id(&entity.module)?;
                 m.expansion.as_ref().map(|e| e.declarations())
             };
             let found = declarations(&source.tree, &source.text, file)
@@ -164,7 +164,7 @@ impl Ide<'_> {
     /// The `let` of `method` in the instance `instance`, or its `deriving`.
     fn instance_method(&self, module: &str, instance: &str, method: &str) -> Option<Location> {
         let source = self.source(module)?;
-        let decl = match self.analysis.module(module) {
+        let decl = match self.analysis.by_id(module) {
             Some(m) => {
                 let info = m.typing.instances.iter().find(|i| i.name == instance)?;
                 tree::find(&m.tree, info.span)?.clone()

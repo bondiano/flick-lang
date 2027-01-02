@@ -88,6 +88,8 @@ ExportError: Profile.session -> JSON Schema: scoped resource has no wire codec
     }
   }
 }
+ExportError: Any -> JSON Schema: JSON value has no JSON form
+ExportError: All[] -> JSON Schema: JSON value has no JSON form
 Err (SchemaError [{ message = "not a valid Email", path = "(root)" }])
 ada@example.com
 value: {"_tag":"Branch#6cb650d9094f","_0":[{"_tag":"Leaf#14bfc88080cc","_0":1},{"_tag":"Leaf#14bfc88080cc","_0":1}]}

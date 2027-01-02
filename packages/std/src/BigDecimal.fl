@@ -225,7 +225,7 @@ let sum_all values = List.fold_left add (Decimal 0n 0.0) values
 multiply_all : List BigDecimal -> BigDecimal
 let multiply_all values =
   step : List BigDecimal -> BigDecimal -> BigDecimal
-  let rec step rest acc =
+  let step rest acc =
     match rest with
     | [] -> acc
     | [x, ...more] ->

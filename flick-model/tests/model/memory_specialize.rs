@@ -210,7 +210,7 @@ let opt_map f opt =
   | Some x -> Some (f x)
 
 sum_list : Int -> List Int -> Int
-let rec sum_list acc xs =
+let sum_list acc xs =
   match xs with
   | [] -> acc
   | [h, ...t] -> sum_list (acc + h) t
@@ -221,6 +221,19 @@ let area s =
   | Circle r -> r * r
   | Rect w h -> w * h
 
+// these two come back to themselves, so a release build cannot work them out
+shape : Int -> Bool -> Float -> Shape
+let shape turns round radius =
+  if turns > 0 then shape (turns - 1) round radius
+  else if round then Circle radius
+  else Rect 2.0 5.0
+
+positive : Int -> Float -> Option Float
+let positive turns n =
+  if turns > 0 then positive (turns - 1) n
+  else if n < 0.0 then None
+  else Some n
+
 read_outer : Outer -> String
 let read_outer o =
   match o with
@@ -229,9 +242,9 @@ let read_outer o =
 
 main : Float -> String
 let main radius =
-  let c = if radius < 0.0 then Rect 2.0 5.0 else Circle radius
-  let r = if radius < 0.0 then Circle radius else Rect 2.0 5.0
-  let mapped = opt_map (+ 1.5) (if radius < 0.0 then None else Some (area c + area r))
+  let c = shape 1 (radius >= 0.0) radius
+  let r = shape 1 (radius < 0.0) radius
+  let mapped = opt_map (+ 1.5) (positive 1 (area c + area r))
   let opt_val =
     match mapped with
     | Some v -> v
@@ -343,7 +356,7 @@ type Inner = Inner String Int
 type Outer = Outer Inner Int
 
 poly_bounce : forall a. Int -> a -> a
-let rec poly_bounce n x =
+let poly_bounce n x =
   if n <= 0 then x
   else
     let pair = poly_bounce (n - 1) (x, x)
@@ -471,13 +484,13 @@ module Main exposing (main)
 type IntList = Nil | Cons Int IntList
 
 bump : IntList -> IntList
-let rec bump xs =
+let bump xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> Cons (h + 1) (bump t)
 
 sum : IntList -> Int
-let rec sum xs =
+let sum xs =
   match xs with
   | Nil -> 0
   | Cons h t -> h + sum t

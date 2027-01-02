@@ -14,7 +14,7 @@ impl<'d> Gen<'_, 'd> {
     /// reordering is unobservable (an atom, or an empty `[]`/`()` in release).
     fn reorder_safe(&self, expr: &Expr, js: Js<'d>) -> bool {
         self.stable(js)
-            || (self.options.release
+            || (self.optimize_body()
                 && matches!(&expr.kind, ExprKind::List(xs) | ExprKind::Tuple(xs) if xs.is_empty()))
     }
 
@@ -24,7 +24,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Dictionary(fields) => self.record(None, fields, false),
             ExprKind::Update(record, fields) => {
                 #[cfg(feature = "release-opt")]
-                if self.options.release
+                if self.optimize_body()
                     && self.ownership_plan.exclusive_update(e).is_some()
                     && let Some(js) = self.exclusive_record_update(record, fields)
                 {
@@ -148,7 +148,7 @@ impl<'d> Gen<'_, 'd> {
 
     pub(super) fn record_overlay(&mut self, expr: &Expr, left: &Expr, right: &Expr) -> Js<'d> {
         #[cfg(feature = "release-opt")]
-        if self.options.release
+        if self.optimize_body()
             && self.ownership_plan.exclusive_update(expr).is_some()
             && let ExprKind::Record(fields) = &right.kind
             && let Some(js) = self.exclusive_record_update(left, fields)
@@ -169,7 +169,7 @@ impl<'d> Gen<'_, 'd> {
     /// allocating an intermediate right record or calling `$rt.recordOverlay`.
     #[cfg(feature = "release-opt")]
     pub(super) fn closed_record_overlay(&mut self, left: &Expr, right: &Expr) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         let Some(flick_ir::IrType::Record {

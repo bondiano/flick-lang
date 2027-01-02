@@ -62,7 +62,7 @@ impl Lower<'_> {
         self.active_for_loop = saved_for;
         self.higher_rank_locals = saved_hr;
         let body_block = body_block?;
-        let mut hints = BTreeMap::from([(0, CandidateShape::Never)]);
+        let mut hints: BTreeMap<_, _> = filled([(0, CandidateShape::Never)]);
         hints.extend(param_hint(first, 1));
         self.finish_with_hints(
             code,
@@ -72,7 +72,19 @@ impl Lower<'_> {
             },
             &hints,
         )?;
-        let result = if rest.is_empty() { body.ty.clone() } else { None };
+        let result = if rest.is_empty() {
+            body.ty.clone()
+        } else {
+            body.ty.clone().and_then(|res| {
+                rest.iter().rev().try_fold(res, |acc, param| {
+                    Some(TypeRef::new(flick_ir::IrType::Fun {
+                        param: param.ty.clone()?,
+                        stage: param.stage,
+                        result: acc,
+                    }))
+                })
+            })
+        };
         self.mark_function(code, kind, Some(span), result);
         block.emit(Operation::Closure { code, captures }, span)
     }

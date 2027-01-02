@@ -36,21 +36,22 @@ sql table Drift "drift" {
   amount : bigint not null as BigInt
 }
 
-add_user : Sql.Template Pg { name : String; email : Option String } { id : UserId }
+add_user : Sql.Template Pg Sql.WriteRows { name : String; email : Option String } { id : UserId }
 let add_user = sql p {
   insert_into Users
   values { name = p.name; email = p.email }
   returning { id = Users.id }
 }
 
-open_account : Sql.Template Pg { owner : UserId; balance : BigDecimal } { id : BigInt }
+open_account :
+  Sql.Template Pg Sql.WriteRows { owner : UserId; balance : BigDecimal } { id : BigInt }
 let open_account = sql p {
   insert_into Accounts
   values { user_id = p.owner; balance = p.balance }
   returning { id = Accounts.id }
 }
 
-balances : Sql.Template Pg {} { name : String; balance : Option BigDecimal }
+balances : Sql.Template Pg Sql.ReadOnly {} { name : String; balance : Option BigDecimal }
 let balances = sql {
   from user in Users
   left_join account in Accounts on account.user_id == user.id
@@ -61,7 +62,7 @@ let balances = sql {
 type alias BalanceRow = { name : String; balance : Option BigDecimal }
 
 /// One user's balances: the LEFT JOIN alone makes `balance` optional.
-balances_of : Sql.Template Pg { user_id : UserId } BalanceRow
+balances_of : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances_of = sql params {
   from user in Users
   left_join account in Accounts on account.user_id == user.id
@@ -84,7 +85,8 @@ deferred_balances :
   UserId -> Eff {Async, Database} {EncodeError, DbError, DecodeError} (List BalanceRow)
 let deferred_balances user_id = task { load_balances user_id }
 
-totals : Sql.Template Pg {} { name : String; accounts : BigInt; total : Option BigDecimal }
+totals :
+  Sql.Template Pg Sql.ReadOnly {} { name : String; accounts : BigInt; total : Option BigDecimal }
 let totals = sql {
   from user in Users
   left_join account in Accounts on account.user_id == user.id
@@ -93,7 +95,8 @@ let totals = sql {
   select { name = user.name; accounts = count account.id; total = sum account.balance }
 }
 
-deposit : Sql.Template Pg { account : BigInt; amount : BigDecimal } { balance : BigDecimal }
+deposit :
+  Sql.Template Pg Sql.WriteRows { account : BigInt; amount : BigDecimal } { balance : BigDecimal }
 let deposit = sql p {
   update Accounts
   set { balance = Accounts.balance + p.amount }
@@ -101,14 +104,14 @@ let deposit = sql p {
   returning { balance = Accounts.balance }
 }
 
-close : Sql.Template Pg { owner : UserId } { id : BigInt }
+close : Sql.Template Pg Sql.WriteRows { owner : UserId } { id : BigInt }
 let close = sql p {
   delete_from Accounts
   where Accounts.user_id == p.owner
   returning { id = Accounts.id }
 }
 
-names : Sql.Template Pg {} { name : String }
+names : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let names = sql {
   from u in Users
   where is_not_null u.email
@@ -120,7 +123,7 @@ let names = sql {
   })
 }
 
-savers : Sql.Template Pg {} { name : String }
+savers : Sql.Template Pg Sql.ReadOnly {} { name : String }
 let savers = sql {
   from u in Users
   where exists
@@ -139,7 +142,7 @@ let savers = sql {
   select u.name
 }
 
-named : Sql.Template Pg { name : String } { id : UserId }
+named : Sql.Template Pg Sql.ReadOnly { name : String } { id : UserId }
 let named = sql p {
   from u in Users
   where u.name == p.name
@@ -147,7 +150,7 @@ let named = sql p {
 }
 
 /// A single array per column, including user-defined ids and empty lists.
-by_lists : List UserId -> Sql.Template Pg { names : List String } { name : String }
+by_lists : List UserId -> Sql.Template Pg Sql.ReadOnly { names : List String } { name : String }
 let by_lists ids = sql p {
   from u in Users
   where in_list u.id $ids && in_list u.name p.names
@@ -165,7 +168,7 @@ let check_lists ada =
   Platform.stdout_line (show (Database.query (Sql.bind (by_lists []) { names })))
   Platform.stdout_line (show (Database.query (Sql.bind (by_lists [ada]) { names = [] })))
 
-accounts_of : UserId -> Sql.Template Pg {} { balance : BigDecimal }
+accounts_of : UserId -> Sql.Template Pg Sql.ReadOnly {} { balance : BigDecimal }
 let accounts_of owner = sql {
   from a in Accounts
   where a.user_id == $owner
@@ -173,7 +176,7 @@ let accounts_of owner = sql {
   select a.balance
 }
 
-set_email : UserId -> Option String -> Sql.Template Pg {} { email : Option String }
+set_email : UserId -> Option String -> Sql.Template Pg Sql.WriteRows {} { email : Option String }
 let set_email who email = sql {
   update Users
   set { email = $email }
@@ -183,7 +186,8 @@ let set_email who email = sql {
 
 /// With only an id, the generic plan can use users_pkey. With no
 /// filters there is no WHERE or JOIN, and an explicit NULL test binds nothing.
-lookup : Option UserId -> Option BigInt -> Option Unit -> Sql.Template Pg {} { name : String }
+lookup :
+  Option UserId -> Option BigInt -> Option Unit -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let lookup id account missing = sql {
   from u in Users
   join_some a in Accounts, $account on a.user_id == u.id && a.id == $account
@@ -210,7 +214,7 @@ let check_lookup ada first =
   Platform.stdout_line (show (Database.query joined))
 
 /// A non-null flag per user, without a join that multiplies rows.
-owners : Sql.Template Pg {} { name : String; active : Bool }
+owners : Sql.Template Pg Sql.ReadOnly {} { name : String; active : Bool }
 let owners = sql {
   from u in Users
   where exists (sql {
@@ -230,7 +234,7 @@ let owners = sql {
 }
 
 /// The users of a name, or all of them: a filter given or not.
-filtered : Option String -> Sql.Template Pg {} { name : String }
+filtered : Option String -> Sql.Template Pg Sql.ReadOnly {} { name : String }
 let filtered name = sql {
   from u in Users
   where_some $name, u.name == $name
@@ -247,28 +251,30 @@ sql table Roles "roles" {
   role : text not null as Role
 }
 
-having : Sql.Template Pg { role : Role } { id : BigInt }
+having : Sql.Template Pg Sql.ReadOnly { role : Role } { id : BigInt }
 let having = sql p {
   from r in Roles
   where r.role == p.role
   select r.id
 }
 
-roles : Sql.Template Pg {} { role : Role }
+roles : Sql.Template Pg Sql.ReadOnly {} { role : Role }
 let roles = sql {
   from r in Roles
   order_by r.id
   select r.role
 }
 
-drift : Sql.Template Pg {} { amount : BigInt }
+drift : Sql.Template Pg Sql.ReadOnly {} { amount : BigInt }
 let drift = sql {
   from d in Drift
   select d.amount
 }
 
 /// The one row a query returns, or `fallback`.
-one : (Sql.Template Pg p r, p, r) ->{Async, Database; EncodeError, DbError, DecodeError} r
+one :
+  (Sql.Template Pg (Sql.Contract op Sql.HasRows tags) p r, p, r) ->{Async, Database; EncodeError, DbError, DecodeError}
+  r
 let one (template, params, fallback) =
   match Database.query (Sql.bind template params) with
   | [row] -> row

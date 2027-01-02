@@ -46,6 +46,9 @@ struct ItemCx {
     trusted: bool,
     /// The proof being checked, where its rules are names.
     proof: Option<Range>,
+    /// That proof as a lemma of itself: its name, and its type at the types
+    /// of its statement.
+    own_proof: Option<(String, Type)>,
     /// The parameters of the class whose law is being checked: applied,
     /// each is a type the instance of a bundle fills in.
     law: Vec<u32>,
@@ -67,6 +70,8 @@ struct ItemCx {
     facts: Vec<proofs::Fact>,
     /// The facts around each body that runs apart, set aside.
     held_facts: Vec<Vec<proofs::Fact>>,
+    /// Control-flow reachability and loop exit targets for refinement proofs.
+    proof_flow: proofs::Flow,
     /// Nesting depth inside postfix `catch` arms, where `resume` is never bound.
     catch_arm: u32,
     /// Type-level equalities that wait for an unknown.

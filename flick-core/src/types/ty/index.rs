@@ -7,7 +7,7 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::ptr;
 use std::sync::Arc;
 
@@ -195,17 +195,16 @@ impl Index {
     /// arguments and the values a closure or a thunk keeps.
     #[must_use]
     pub fn map_types(&self, f: &mut dyn FnMut(&Type) -> Type) -> Index {
-        let mut all = |ts: &[Type]| ts.iter().map(&mut *f).collect::<Vec<_>>();
         match self {
             Index::Int(_) | Index::Char(_) => self.clone(),
-            Index::List(items) => Index::List(all(items)),
+            Index::List(items) => Index::List(items.iter().map(f).collect()),
             Index::Cons(head, tail) => {
-                let mut parts = all(&[(**head).clone(), (**tail).clone()]).into_iter();
-                let (head, tail) = (parts.next().expect("head"), parts.next().expect("tail"));
-                Index::Cons(Box::new(head), Box::new(tail))
+                let head = f(head);
+                Index::Cons(Box::new(head), Box::new(f(tail)))
             }
             Index::Succ(inner) => Index::Succ(Box::new(f(inner))),
             Index::Apply { fun, args } => {
+                let mut all = |ts: &[Type]| ts.iter().map(&mut *f).collect::<Vec<_>>();
                 let fun = match fun {
                     Fun::Closure { lam, env } => Fun::Closure {
                         lam: lam.clone(),
@@ -254,8 +253,11 @@ pub struct Body {
     /// Byte span `[start, end]` of the `type let` name in its defining file.
     pub at: Option<[u32; 2]>,
     /// Pre-order branch/arm byte spans `[start, end]` of `If` and `Match` nodes in `term`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub branches: Vec<[u32; 2]>,
+    /// Pre-order byte spans of the `App` nodes in `term`, one for each argument.
+    /// An interface does not keep them.
+    pub calls: Vec<[u32; 2]>,
 }
 
 impl PartialEq for Body {
@@ -275,14 +277,15 @@ impl Hash for Body {
 
 impl Body {
     /// Clears source spans so interface fingerprints ignore formatting edits.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub fn strip_spans(&mut self) {
         self.at = None;
         self.branches.clear();
+        self.calls.clear();
     }
 
     /// Finds the byte span of the `index`-th branch/arm of `target` inside `self.term`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[must_use]
     pub fn branch_span(&self, target: &Term, index: usize) -> Option<[u32; 2]> {
         fn walk(

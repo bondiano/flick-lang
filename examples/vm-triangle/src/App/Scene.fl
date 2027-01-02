@@ -156,7 +156,7 @@ type alias PixelExpect = {
 
 byte_at : List Int -> Int -> Int
 let byte_at xs i =
-  match List.get i xs with
+  match List.at i xs with
   | Some v -> v
   | None -> -999
 

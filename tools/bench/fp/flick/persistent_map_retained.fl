@@ -1,0 +1,94 @@
+// Idiomatic FP benchmark (#2548): persistent HashMap updates with midpoint snapshot retained
+// and independently verified unchanged after overwrites, removals, and new insertions.
+module Bench.Fp.PersistentMapRetained exposing (main, run_workload, bench_checksum)
+
+import HashMap
+import Host
+import Int
+import List
+
+type alias MapReport = {
+  snap_size : Int
+  snap_checksum : Int
+  snap_unchanged : Int
+  final_size : Int
+  final_checksum : Int
+  final_present : Int
+}
+
+phase1_value : Int -> Int
+let phase1_value k = (k * 17 + 5) % 997
+
+phase2_overwrite : Int -> Int
+let phase2_overwrite k = (k * 29 + 11) % 997
+
+phase2_new : Int -> Int
+let phase2_new k = (k * 43 + 7) % 997
+
+run_workload : Int -> MapReport
+let run_workload mid =
+  let total = mid * 2
+  let overwrite_end = mid / 2
+  let remove_end = overwrite_end + mid / 4
+  let snapshot =
+    List.fold_left (fun m k -> HashMap.insert k (phase1_value k) m) HashMap.empty (List.range 0 mid)
+  let overwritten =
+    List.fold_left
+      (fun m k -> HashMap.insert k (phase2_overwrite k) m)
+      snapshot
+      (List.range 0 overwrite_end)
+  let pruned =
+    List.fold_left (fun m k -> HashMap.remove k m) overwritten (List.range overwrite_end remove_end)
+  let latest =
+    List.fold_left (fun m k -> HashMap.insert k (phase2_new k) m) pruned (List.range mid total)
+  let (snap_checksum, snap_unchanged) =
+    List.fold_left
+      (fun (acc, ok) k ->
+        match HashMap.lookup k snapshot with
+        | Some v ->
+          let match_ok = if v == phase1_value k then ok + 1 else ok
+          ((acc * 31 + v) % 1000003, match_ok)
+        | None -> (acc, ok)
+      )
+      (0, 0)
+      (List.range 0 mid)
+  let (final_checksum, final_present) =
+    List.fold_left
+      (fun (acc, cnt) k ->
+        match HashMap.lookup k latest with
+        | Some v -> ((acc * 31 + v) % 1000003, cnt + 1)
+        | None -> (acc, cnt)
+      )
+      (0, 0)
+      (List.range 0 total)
+  {
+    snap_size = HashMap.size snapshot
+    snap_checksum
+    snap_unchanged
+    final_size = HashMap.size latest
+    final_checksum
+    final_present
+  }
+
+@export "bench_checksum"
+bench_checksum : Unit -> Int
+let bench_checksum () =
+  let r = run_workload 256
+  (r.snap_checksum + r.final_checksum) % 1000003
+
+main : Unit ->{IO} Unit
+let main () =
+  let r = run_workload 256
+  Host.raw_stdout_line
+    ("snap_size="
+      ++ Int.to_string r.snap_size
+      ++ " snap_checksum="
+      ++ Int.to_string r.snap_checksum
+      ++ " snap_unchanged="
+      ++ Int.to_string r.snap_unchanged
+      ++ " final_size="
+      ++ Int.to_string r.final_size
+      ++ " final_checksum="
+      ++ Int.to_string r.final_checksum
+      ++ " final_present="
+      ++ Int.to_string r.final_present)

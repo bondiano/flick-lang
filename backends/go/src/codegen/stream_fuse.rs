@@ -365,6 +365,9 @@ impl<'a> Gen<'a> {
     }
 
     pub(super) fn match_stream_pipeline<'e>(&self, e: &'e Expr) -> Option<StreamPipeline<'e>> {
+        if !self.expand_loops() {
+            return None;
+        }
         let (head, args) = peel_call(e);
         let ExprKind::Global { module, name, .. } = &head.kind else {
             return None;

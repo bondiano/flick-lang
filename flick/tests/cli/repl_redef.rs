@@ -83,6 +83,43 @@ call_greet ()
 }
 
 #[test]
+fn repl_redef_generalizes_the_type_for_queries_and_new_calls() {
+    let script = r#"let f x = x + 1
+let call () = f 10
+let saved = f
+(call (), saved 10)
+:redef let f x = x
+:t f
+:t saved
+let text = f "hello"
+text
+(call (), saved 10)
+:quit
+"#;
+    let output = run_repl_piped(script, &["--keep-going"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let results: Vec<_> = stdout
+        .lines()
+        .filter(|line| !line.starts_with("redefined "))
+        .collect();
+    assert_eq!(
+        results,
+        [
+            "(11, 11) : (Int, Int)",
+            "a -> a",
+            "Int -> Int",
+            "\"hello\" : String",
+            "(10, 11) : (Int, Int)",
+        ]
+    );
+}
+
+#[test]
 fn repl_redef_type_migration_and_migrate_command_via_cli() {
     let script = "\
 import Ref
@@ -121,5 +158,45 @@ Ref.get counter
     assert!(
         stdout.contains("migrated counter") && stdout.contains("\"6\" : String"),
         "expected :migrate result, stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+/// A compiled call passes the evidence of a class as an argument, so the
+/// definition behind it has to take the same.
+#[test]
+fn repl_redef_keeps_the_evidence_that_callers_pass() {
+    let phrases = [
+        "label : Int -> String\nlet label turns = \"old \" ++ show turns",
+        "let twice n = label n ++ label n",
+        "twice 3",
+        ":redef let label turns = \"new \" ++ show turns",
+        ":t label",
+        "twice 3",
+        ":redef label : Show a => a -> String\nlet label turns = \"any \" ++ show turns",
+        "twice 4",
+    ];
+    let mut args = vec!["--target", "vm", "--keep-going"];
+    args.extend(phrases.iter().flat_map(|phrase| ["--eval", phrase]));
+    let output = run_repl_piped("", &args);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let results: Vec<_> = stdout
+        .lines()
+        .filter(|line| !line.starts_with("redefined "))
+        .collect();
+    assert_eq!(
+        results,
+        [
+            "\"old 3old 3\" : String",
+            "Int -> String",
+            "\"new 3new 3\" : String",
+            "\"new 4new 4\" : String",
+        ],
+        "{stderr}"
+    );
+    let reason = "code compiled before passes no evidence, and the new definition takes `Show Int`";
+    assert!(
+        stderr.contains("refused `:redef` for `label`") && stderr.contains(reason),
+        "{stderr}"
     );
 }

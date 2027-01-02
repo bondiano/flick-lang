@@ -1,0 +1,66 @@
+// Idiomatic FP benchmark (#2548): scoped resource in a bounded parallel stream.
+// Exercises `scope`, `Resource.make`, `Scope.defer` LIFO release, bounded
+// `Stream.map_effect_par`, and deterministic teardown on typed error failure.
+module Bench.Fp.ScopedParallelStream exposing (main)
+
+import Host
+import Int
+import Resource
+import Stream
+
+type error StreamAbort = StreamAbort Int
+
+type Pool = Pool { tag : String; salt : Int }
+
+say : String ->{IO} Unit
+let say = Host.raw_stdout_line
+
+ended : Exit e b -> String
+let ended exit =
+  if Exit.is_success exit then
+    "succeeded"
+  else if Exit.has_interrupts exit then
+    "interrupted"
+  else
+    "failed"
+
+open_pool : String -> Int ->{IO, Async, Scope s} Pool^{s}
+let open_pool name salt =
+  Resource.make
+    (task {
+      say ("open:" ++ name)
+      Pool { tag = name; salt }
+    })
+    (fun (Pool info) exit -> say ("close:" ++ info.tag ++ ":" ++ ended exit))
+
+process_item : Pool^{s} -> Int -> Int
+let process_item (Pool info) x = (x * 37 + info.salt) % 1009
+
+run_success_scope : Unit ->{IO, Async} (Int, Int)
+let run_success_scope () = scope {
+  let pool = open_pool "pool" 13
+  Scope.defer (fun exit -> say ("defer:pool:" ++ ended exit))
+  Stream.range 1 128
+  |> Stream.map_effect_par { concurrency = Some 4; unordered = false } (process_item pool _)
+  |> Stream.filter (fun x -> x % 2 == 0)
+  |> Stream.run_fold (0, 0) (fun (acc, cnt) y -> ((acc * 31 + y) % 1000003, cnt + 1))
+}
+
+run_failing_scope : Unit ->{IO, Async; StreamAbort} Int
+let run_failing_scope () = scope {
+  let pool = open_pool "guarded" 29
+  Stream.range 1 16
+  |> Stream.map_effect_par { concurrency = Some 2; unordered = false } (fun x ->
+    if x == 5 then Fail.fail (StreamAbort x) else process_item pool x
+  )
+  |> Stream.run_fold 0 (fun acc y -> (acc + y) % 1000003)
+}
+
+main : Unit ->{IO, Async; AppError} Unit
+let main () =
+  let (checksum, kept) = run_success_scope ()
+  say ("stream checksum=" ++ Int.to_string checksum ++ " kept=" ++ Int.to_string kept)
+  let caught =
+    try run_failing_scope () with
+    | StreamAbort code -> code
+  say ("caught=" ++ Int.to_string caught)

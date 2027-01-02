@@ -1,0 +1,149 @@
+// Views kept from keyed changes: the rows, their order, the count and the
+// totals after every batch are those of filtering all rows anew.
+module Language.KeyedViews exposing (tests)
+
+import Gen
+import OrderedMap
+import Stream
+import Stream.Keyed exposing (Change(..))
+import Test
+
+type alias Order = { paid : Bool; region : Int; cents : Int }
+
+type alias View = Stream.Keyed.View String Int Int
+
+/// The paid orders by id with their cents, summed by region.
+paid : Stream.Keyed.Query Order Int Int
+let paid = { keep = .paid; project = .cents; group = .region; amount = .cents }
+
+/// An order of region 1.
+order : Bool -> Int -> Order
+let order paid cents = { paid; region = 1; cents }
+
+/// What a view shows: rows, count, total and groups.
+type alias Shown k = (List (k, Int), Int, Int, List (Int, Stream.Keyed.Sums))
+
+shown : Stream.Keyed.View k Int Int -> Shown k
+let shown view = (
+  Stream.Keyed.rows view,
+  Stream.Keyed.count view,
+  Stream.Keyed.total view,
+  Stream.Keyed.groups view,
+)
+
+/// The view after all `batches`.
+after : List (List (Change String Order)) -> View
+let after =
+  List.fold_left (fun view batch -> Stream.Keyed.apply paid batch view) Stream.Keyed.empty _
+
+/// The rows of a source after a batch: what the changes say, in order.
+changed :
+  OrderedMap.OrderedMap Int Order -> List (Change Int Order) -> OrderedMap.OrderedMap Int Order
+let changed rows changes =
+  List.fold_left
+    (fun rows change ->
+      match change with
+      | Put key row -> OrderedMap.insert key row rows
+      | Remove key -> OrderedMap.remove key rows
+    )
+    rows
+    changes
+
+/// What a view of `rows` shows, computed from all of them.
+anew : OrderedMap.OrderedMap Int Order -> Shown Int
+let anew rows =
+  let kept = List.filter (fun (_, row) -> row.paid) (Seq.to_list (OrderedMap.to_seq rows))
+  let total = List.fold_left (fun sum (_, row) -> sum + row.cents) 0 _
+  let sums region =
+    let own = List.filter (fun (_, row) -> row.region == region) kept
+    if List.is_empty own then [] else [(region, { count = List.length own; total = total own })]
+  (
+    List.map (fun (key, row) -> (key, row.cents)) kept,
+    List.length kept,
+    total kept,
+    List.flat_map sums (List.range 0 4),
+  )
+
+/// Batches of changes of a few keys, so that a key often changes twice.
+batches : Gen.Gen (List (List (Change Int Order)))
+let batches =
+  let change =
+    Gen.map
+      (fun ((key, op), (region, cents)) ->
+        if op == 0 then Remove key else Put key { paid = op < 3; region; cents }
+      )
+      (Gen.pair (Gen.pair (Gen.int 0 9) (Gen.int 0 4)) (Gen.pair (Gen.int 0 3) (Gen.int (-50) 50)))
+  Gen.list 12 (Gen.list 8 change)
+
+tests : List Test.Test
+let tests = [
+  Test.group "keyed views" [
+    Test.test "a changed row adds and takes back its own contribution" (fun () ->
+      let steps = [
+        [Put "A" (order true 500)],
+        [Put "B" (order false 300)],
+        [Put "B" (order true 300)],
+        [Put "A" (order true 150)],
+        [Remove "B"],
+      ]
+      let seen = List.map (fun n -> shown (after (List.take n steps))) (List.range 1 6)
+      Test.equal
+        [
+          ([("A", 500)], 1, 500, [(1, { count = 1; total = 500 })]),
+          ([("A", 500)], 1, 500, [(1, { count = 1; total = 500 })]),
+          ([("A", 500), ("B", 300)], 2, 800, [(1, { count = 2; total = 800 })]),
+          ([("A", 150), ("B", 300)], 2, 450, [(1, { count = 2; total = 450 })]),
+          ([("A", 150)], 1, 150, [(1, { count = 1; total = 150 })]),
+        ]
+        seen
+    ),
+    Test.test "the last change of a key in a batch wins" (fun () ->
+      Test.equal
+        ([("A", 2), ("C", 4)], 2, 6, [(1, { count = 2; total = 6 })])
+        (shown
+          (after [
+            [
+              Put "A" (order true 1),
+              Put "B" (order true 9),
+              Put "A" (order true 2),
+              Remove "B",
+              Remove "C",
+              Put "C" (order true 4),
+            ],
+          ]))
+    ),
+    Test.test "empty batches and missing keys change nothing" (fun () ->
+      let one = [Put "A" (order true 5)]
+      Test.all [
+        Test.equal (shown (after [one])) (shown (after [one, [], [Remove "Z"], []])),
+        Test.equal ([], 0, 0, []) (shown (after [[], [Remove "Z"]])),
+      ]
+    ),
+    Test.test "a row that moves leaves its group, and a group without rows is gone" (fun () ->
+      let moved = Put "A" { paid = true; region = 2; cents = 5 }
+      Test.equal
+        ([("A", 5)], 1, 5, [(2, { count = 1; total = 5 })])
+        (shown (after [[Put "A" (order true 5)], [moved]]))
+    ),
+    Test.property "every batch leaves what filtering all rows anew gives" batches (fun batches ->
+      let (_, _, seen) =
+        List.fold_left
+          (fun (view, rows, acc) batch ->
+            let next = Stream.Keyed.apply paid batch view
+            let source = changed rows batch
+            (next, source, [(anew source, shown next)] ++ acc)
+          )
+          (Stream.Keyed.empty, OrderedMap.empty, [])
+          batches
+      Test.equal (List.map (fun (source, _) -> source) seen) (List.map (fun (_, view) -> view) seen)
+    ),
+    Test.effect_test
+      "a stream gives one view for each batch and none before the first"
+      (task {
+        let changes =
+          Stream.from_list [[], [Put 1 (order true 3)], [Put 2 (order true 4), Remove 1]]
+        let views = Stream.run_collect (Stream.Keyed.live paid changes)
+        Test.check (Test.equal [[], [(1, 3)], [(2, 4)]] (List.map Stream.Keyed.rows views))
+      }),
+  ],
+]

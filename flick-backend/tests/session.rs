@@ -36,6 +36,7 @@ fn sample_program_cbor() -> Vec<u8> {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body: Expr::new(ExprKind::Lit(Lit::Int(42)), span),
             },
             span,

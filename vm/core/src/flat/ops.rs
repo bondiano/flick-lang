@@ -6,14 +6,40 @@ use super::heap::{FlatHeap, FlatId};
 use super::interners::{TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
     HEADER_WORDS, LIST_SLICE_WORDS, OBJ_AGGREGATE, OBJ_BOXED_F64, OBJ_CLOSURE, OBJ_COLD,
-    OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_I64, OBJ_LIST_SLICE, OBJ_RECORD,
-    OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64, OBJ_VAR_CELL, VAR_CELL_WORDS, word0_flags,
+    OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_FLAG_SCRATCH_ARENA, OBJ_FLAT_LIST, OBJ_I64,
+    OBJ_LIST, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_REUSE_TOKEN, OBJ_SEQ, OBJ_TAGGED, OBJ_U64,
+    OBJ_VAR_CELL, inline_slots, is_list, object_slots, pack_word0, pack_word1, word0_flags,
     word0_kind, word0_refcount, word0_slot_count, word0_with_refcount, word1_aux_id, word1_meta,
 };
 use super::val::FlatVal;
 use crate::heap::{Error, ObjectId};
 
-type HeaderInfo = (u8, u8, u16, u32, u32, u16, u16);
+type HeaderInfo = (u8, u8, u16, u32, u32, usize, u16);
+
+/// The header of a constructor, tuple or list in a block of `cap` words; `None`
+/// when a header cannot count that many fields.
+#[must_use]
+pub fn tagged_header(
+    tag: TagId,
+    ordinary_fields: usize,
+    fields: usize,
+    cap: usize,
+) -> Option<[u64; 2]> {
+    if tag == TAG_LIST && ordinary_fields == fields {
+        let len = u32::try_from(fields).ok()?;
+        return Some([pack_word0(OBJ_LIST, 0, 0, 1), pack_word1(len, cap, 0)]);
+    }
+    let (slots, ordinary) = (inline_slots(fields)?, u16::try_from(ordinary_fields).ok()?);
+    let flags = if ordinary_fields == fields {
+        OBJ_FLAG_ORDINARY_TAG
+    } else {
+        0
+    };
+    Some([
+        pack_word0(OBJ_TAGGED, flags, slots, 1),
+        pack_word1(tag.raw(), cap, ordinary),
+    ])
+}
 
 impl FlatHeap {
     pub fn from_int64(&mut self, n: i64) -> FlatVal {
@@ -70,6 +96,10 @@ impl FlatHeap {
     fn dup_ptr(&mut self, val: FlatVal) -> Result<FlatVal, Error> {
         let ptr = self.check_ptr(val)?;
         let w0 = self.word0(ptr);
+        if (word0_flags(w0) & OBJ_FLAG_SCRATCH_ARENA) != 0 {
+            self.scratch.stats.rc_ops_skipped += 1;
+            return Ok(val);
+        }
         if word0_kind(w0) == OBJ_REUSE_TOKEN {
             return Err(Error::ReuseTokenEscape);
         }
@@ -128,14 +158,15 @@ impl FlatHeap {
         ordinary_fields: usize,
         fields: &[FlatVal],
     ) -> FlatVal {
+        if tag == TAG_LIST && ordinary_fields == fields.len() {
+            return self.alloc_list(fields);
+        }
         let flags = if ordinary_fields == fields.len() {
             OBJ_FLAG_ORDINARY_TAG
         } else {
             0
         };
-        if let (Ok(sc), Ok(ord)) = (u16::try_from(fields.len()), u16::try_from(ordinary_fields))
-            && sc < u16::MAX
-        {
+        if let (Some(sc), Ok(ord)) = (inline_slots(fields.len()), u16::try_from(ordinary_fields)) {
             let total_words = HEADER_WORDS + sc as usize;
             let val = self.alloc_inline_header(OBJ_TAGGED, flags, sc, tag.raw(), total_words, ord);
             let ptr = val.ptr_word_idx().expect("inline tagged ptr");
@@ -147,12 +178,32 @@ impl FlatHeap {
         self.alloc_cold(
             OBJ_TAGGED,
             flags | OBJ_FLAG_COLD_PAYLOAD,
-            ColdObject::LargeTagged {
+            ColdObject::LargeAggregate {
                 tag,
                 ordinary_fields,
                 fields: fields.to_vec(),
             },
         )
+    }
+
+    /// Makes a list of `items`.
+    ///
+    /// # Panics
+    ///
+    /// When there are more items than a list can have.
+    pub fn alloc_list(&mut self, items: &[FlatVal]) -> FlatVal {
+        if let Some(header) = self.shared_header(items) {
+            return self.alloc_flat_items(header, items);
+        }
+        let len = u32::try_from(items.len()).expect("the length of a list");
+        let words = HEADER_WORDS + items.len();
+        let list = self.alloc_inline_header(OBJ_LIST, 0, 0, len, words, 0);
+        let ptr = list.ptr_word_idx().expect("a new object") as usize;
+        let slots = &mut self.words[ptr + HEADER_WORDS..ptr + words];
+        for (slot, item) in slots.iter_mut().zip(items) {
+            *slot = item.raw();
+        }
+        list
     }
 
     pub fn tagged_info(&self, val: FlatVal) -> Result<(TagId, usize, usize), Error> {
@@ -161,13 +212,17 @@ impl FlatHeap {
         }
         let ptr = self.check_ptr(val)?;
         let w0 = self.words[ptr as usize];
+        let w1 = self.words[ptr as usize + 1];
+        if is_list(w0) {
+            let len = word1_aux_id(w1) as usize;
+            return Ok((TAG_LIST, len, len));
+        }
         if word0_kind(w0) != OBJ_TAGGED {
             return Err(Error::ExpectedObject);
         }
-        let w1 = self.words[ptr as usize + 1];
         if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
             match self.cold_get(word1_aux_id(w1)) {
-                Some(ColdObject::LargeTagged {
+                Some(ColdObject::LargeAggregate {
                     tag,
                     ordinary_fields,
                     fields,
@@ -198,10 +253,14 @@ impl FlatHeap {
         }
         let ptr = self.check_ptr(val).ok()?;
         let w0 = self.words[ptr as usize];
+        let w1 = self.words[ptr as usize + 1];
+        if word0_kind(w0) == OBJ_LIST {
+            let matches = expected_tag == TAG_LIST && object_slots(w0, w1) == expected_arity;
+            return matches.then_some(ptr);
+        }
         if word0_kind(w0) != OBJ_TAGGED {
             return None;
         }
-        let w1 = self.words[ptr as usize + 1];
         if word0_slot_count(w0) as usize == expected_arity
             && (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0
             && word1_aux_id(w1) == expected_tag.raw()
@@ -220,9 +279,9 @@ impl FlatHeap {
         let w0 = self.words[ptr as usize];
         let kind = word0_kind(w0);
         let child = match kind {
-            OBJ_TAGGED | OBJ_RECORD | OBJ_AGGREGATE | OBJ_CLOSURE => {
+            OBJ_TAGGED | OBJ_LIST | OBJ_RECORD | OBJ_AGGREGATE | OBJ_CLOSURE => {
                 if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-                    let sc = word0_slot_count(w0) as usize;
+                    let sc = object_slots(w0, self.words[ptr as usize + 1]);
                     if index >= sc {
                         return Err(Error::MissingField {
                             object: ObjectId::from_raw(self.identity as usize, ptr as usize, 0),
@@ -234,8 +293,7 @@ impl FlatHeap {
                     let w1 = self.words[ptr as usize + 1];
                     match self.cold_get(word1_aux_id(w1)) {
                         Some(
-                            ColdObject::LargeTagged { fields, .. }
-                            | ColdObject::LargeRecord { fields, .. }
+                            ColdObject::LargeRecord { fields, .. }
                             | ColdObject::LargeAggregate { fields, .. }
                             | ColdObject::LargeClosure {
                                 captures: fields, ..
@@ -258,6 +316,13 @@ impl FlatHeap {
                         }
                     }
                 }
+            }
+            OBJ_FLAT_LIST if index < self.list_len(ptr) => return self.item(ptr, index),
+            OBJ_FLAT_LIST => {
+                return Err(Error::MissingField {
+                    object: ObjectId::from_raw(self.identity as usize, ptr as usize, 0),
+                    field: index,
+                });
             }
             OBJ_COLD | OBJ_SEQ => {
                 let w1 = self.words[ptr as usize + 1];
@@ -296,10 +361,7 @@ impl FlatHeap {
         reason = "execution ID fits u32 FlatHeap header aux field"
     )]
     pub fn alloc_var(&mut self, exec: usize, initial: FlatVal) -> FlatVal {
-        let val = self.alloc_inline_header(OBJ_VAR_CELL, 0, 1, exec as u32, VAR_CELL_WORDS, 0);
-        let ptr = val.ptr_word_idx().expect("var ptr");
-        self.words[ptr as usize + HEADER_WORDS] = initial.raw();
-        val
+        self.alloc_slot_cell(OBJ_VAR_CELL, exec as u32, initial)
     }
 
     pub fn var_get(&mut self, var: FlatVal, exec: usize) -> Result<FlatVal, Error> {
@@ -385,11 +447,8 @@ impl FlatHeap {
                 let len = self.words[ptr as usize + HEADER_WORDS + 1] as usize;
                 Ok((backing_id, offset, len))
             }
-            OBJ_TAGGED => {
-                let (tag, ord, len) = self.tagged_info(val)?;
-                if tag != TAG_LIST || ord != len {
-                    return Err(Error::PatternKind("list"));
-                }
+            OBJ_LIST | OBJ_FLAT_LIST => {
+                let len = self.list_len(ptr);
                 Ok((FlatId::from_ptr_val(val).expect("ptr"), 0, len))
             }
             _ => Err(Error::PatternKind("list")),

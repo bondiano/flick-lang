@@ -16,8 +16,8 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Namespace;
 use flick_core::ir::identity::{
     ActionError, CodeGroup, CodeMemberId, CodeRef, ContentId, DecodeLimits, ManifestExport,
-    ProgramClosure, ProgramManifest, SemanticRef, VerifiedObject, builtin_provenance,
-    canonical_export_with_provenance, code_text, parse_code,
+    PROGRAM_OUTPUT, ProgramClosure, ProgramManifest, SemanticRef, VerifiedObject,
+    builtin_provenance, canonical_export_with_provenance, code_text, parse_code,
 };
 use flick_core::ir::memory::Name;
 use flick_core::source::SourceMap;
@@ -27,7 +27,7 @@ use flick_vm::sandbox::SandboxConfig;
 
 use super::descriptor;
 use super::descriptor::parse_sandbox_config;
-use super::pin::{IMAGE, PROGRAM, image_key};
+use super::pin::{IMAGE, image_key};
 use super::{VmTier, literal, remote};
 use crate::args::{GlobalArguments, ProfileArgument, RunArguments};
 use crate::backends::options;
@@ -129,7 +129,7 @@ pub(crate) fn resolve(dir: &Path, code: CodeRef, release: bool) -> Result<Resolv
             ))
         })
     };
-    let closure = ProgramManifest::from_object(&hit.outputs[PROGRAM], DecodeLimits::DEFAULT)
+    let closure = ProgramManifest::from_object(&hit.outputs[PROGRAM_OUTPUT], DecodeLimits::DEFAULT)
         .and_then(|program| program.closure(&store, DecodeLimits::DEFAULT))
         .map_err(|error| {
             failed(format!(
@@ -138,7 +138,7 @@ pub(crate) fn resolve(dir: &Path, code: CodeRef, release: bool) -> Result<Resolv
             ))
         })?;
     let image_id = hit.outputs[IMAGE].id();
-    let image = VmImage::decode(&output(IMAGE)?)
+    let image = VmImage::decode(output(IMAGE)?)
         .map_err(|error| failed(format!("code group {group}: invalid VM image: {error}")))?;
     check_contract(&closure, code, module, name, &image)?;
     let modules = (closure.manifest.modules.iter())

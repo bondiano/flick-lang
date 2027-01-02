@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Dict, ForeignBackendSpec, NativeOverrideEnv, Type, Watched};
 use crate::plugin::expansion::Expansion;
 use crate::resolve::Interface;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::source::FileId;
 use crate::syntax::structure::Thresholds;
 
@@ -77,11 +77,11 @@ impl<'a> Options<'a> {
 }
 
 /// Unsealed module interface lookup used during IR type lowering.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) type ModuleLookup<'a> = &'a dyn Fn(&str) -> Option<Interface>;
 
 /// Source-file lookup for imported modules in the current `SourceMap`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) type ModuleFileLookup<'a> = &'a dyn Fn(&str) -> Option<FileId>;
 
 #[derive(Clone, Copy, Default)]
@@ -93,14 +93,17 @@ pub(crate) struct StaticContext<'a> {
     pub witnesses: &'a [Interface],
     /// Unsealed module lookup used only during IR type lowering so transparent
     /// aliases sealed behind a module contract expand to their concrete layout.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_lookup: Option<ModuleLookup<'a>>,
     /// Source file of an imported module in the current `SourceMap`, for related spans.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub module_file: Option<ModuleFileLookup<'a>>,
     /// Plugin expansion for the module being checked, so `CallSite` resolves
     /// generated-code spans back to their source origin line.
     pub expansion: Option<&'a Expansion>,
     /// Skip building interned IR types (for `flick check` / LSP runs that do not lower).
     pub skip_ir_types: bool,
+    /// Give the types of every function to the logic, also of one without a
+    /// contract.
+    pub logic_types: bool,
 }

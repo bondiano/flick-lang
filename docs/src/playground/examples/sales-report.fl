@@ -13,7 +13,7 @@ let totals orders =
   let paid = List.filter .paid orders
   List.fold_left
     (fun report order ->
-      let previous = Option.with_default 0 (HashMap.get order.category report)
+      let previous = Option.with_default 0 (HashMap.lookup order.category report)
       HashMap.insert order.category (previous + order.cents) report
     )
     HashMap.empty

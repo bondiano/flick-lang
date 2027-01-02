@@ -133,8 +133,15 @@ type let SubNat a b = a - b
     let mut session = Session::new();
     assert_eq!(json(&session.update(source)), Value::Array(Vec::new()));
 
-    let full =
-        json(&session.eval_type_query(r#"RepeatSym 4 "x""#, 100_000, 500, 250_000, 1_048_576, 128));
+    let full = json(&session.eval_type_query(
+        r#"RepeatSym 4 "x""#,
+        100_000,
+        500,
+        250_000,
+        1_048_576,
+        128,
+        0,
+    ));
     assert_eq!(full["status"], "computed", "{full}");
     assert_eq!(full["value"], r#"["x", "x", "x", "x"]"#);
     let steps = u32::try_from(full["stats"]["steps"].as_u64().expect("steps")).expect("u32");
@@ -147,27 +154,166 @@ type let SubNat a b = a - b
         250_000,
         1_048_576,
         128,
+        0,
     ));
     assert_eq!(under["status"], "exhausted", "{under}");
     assert_eq!(under["budget_kind"], "steps", "{under}");
 
-    let at_boundary =
-        json(&session.eval_type_query(r#"RepeatSym 4 "x""#, steps, 500, 250_000, 1_048_576, 128));
+    let at_boundary = json(&session.eval_type_query(
+        r#"RepeatSym 4 "x""#,
+        steps,
+        500,
+        250_000,
+        1_048_576,
+        128,
+        0,
+    ));
     assert_eq!(at_boundary["status"], "computed", "{at_boundary}");
     assert_eq!(at_boundary["stats"], full["stats"]);
 
     let sym_under =
-        json(&session.eval_type_query(r#"JoinMany 4 "abcd""#, 100_000, 500, 250_000, 39, 128));
+        json(&session.eval_type_query(r#"JoinMany 4 "abcd""#, 100_000, 500, 250_000, 39, 128, 0));
     assert_eq!(sym_under["status"], "exhausted", "{sym_under}");
     assert_eq!(sym_under["budget_kind"], "symbol_bytes", "{sym_under}");
     assert_eq!(sym_under["stats"]["symbol_bytes_allocated"], 24);
 
     let sym_at =
-        json(&session.eval_type_query(r#"JoinMany 4 "abcd""#, 100_000, 500, 250_000, 40, 128));
+        json(&session.eval_type_query(r#"JoinMany 4 "abcd""#, 100_000, 500, 250_000, 40, 128, 0));
     assert_eq!(sym_at["status"], "computed", "{sym_at}");
     assert_eq!(sym_at["stats"]["symbol_bytes_allocated"], 40);
 
     let domain =
-        json(&session.eval_type_query("SubNat 0 1", 100_000, 500, 250_000, 1_048_576, 128));
+        json(&session.eval_type_query("SubNat 0 1", 100_000, 500, 250_000, 1_048_576, 128, 0));
     assert_eq!(domain["status"], "domain", "{domain}");
+}
+
+/// Whether a reduction fits its budget depends on that reduction alone: not
+/// on the declarations before it, nor on what the session checked earlier.
+#[test]
+fn budget_verdicts_do_not_depend_on_declaration_order_or_earlier_edits() {
+    let checked_in = |path: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/check")
+            .join(path);
+        read_to_string(path).expect("checked-in budget fixture")
+    };
+    let over = "Pick No 0 (Down 99998)";
+    let fixtures = [
+        (checked_in("fail/types/type_budget_after.fl"), true),
+        (checked_in("fail/types/type_budget_before.fl"), true),
+        (checked_in("pass/types/type_budget_fit.fl"), false),
+        (checked_in("fail/types/type_budget_alone.fl"), true),
+    ];
+    let mut session = Session::new();
+    for (source, exceeds) in fixtures.iter().chain(fixtures.iter().rev()) {
+        let diagnostics = json(&session.update(source));
+        let found: Vec<_> = diagnostics
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .map(|d| (d["code"].as_str(), d["from"].as_u64(), d["to"].as_u64()))
+            .collect();
+        let expected = exceeds.then(|| {
+            let from = source.find(over).expect(over);
+            (
+                Some("FLICK-T100"),
+                u64::try_from(from).ok(),
+                u64::try_from(from + over.len()).ok(),
+            )
+        });
+        assert_eq!(found, Vec::from_iter(expected), "{source}\n{diagnostics}");
+    }
+
+    let query =
+        |expr: &str| json(&session.eval_type_query(expr, 100_000, 500, 250_000, 1_048_576, 128, 0));
+    assert_eq!(query(over)["budget_kind"], "steps");
+    for fits in ["Down 99998", "Pick No 0 (Down 99997)"] {
+        let report = query(fits);
+        assert_eq!(report["status"], "computed", "{report}");
+        assert_eq!(report["stats"]["steps"], 100_000, "{report}");
+    }
+}
+
+/// What an arm learns of an index holds in that arm alone, whatever the
+/// session checked before.
+#[test]
+fn branch_equalities_of_indices_stay_local_between_edits() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/check/pass/types/index_givens.fl");
+    let source = read_to_string(path).expect("checked-in fixture");
+    let mut session = Session::new();
+    assert_eq!(json(&session.update(&source)), Value::Array(Vec::new()));
+    for (right, wrong) in [
+        (
+            "nil : Vec m a -> Vec (Add 0 m) a",
+            "nil : Vec m a -> Vec (Add 1 m) a",
+        ),
+        // the answer of the other arm
+        (
+            "VCons x rest -> VCons x (append rest ys)",
+            "VCons _ _ -> ys",
+        ),
+    ] {
+        assert!(source.contains(right), "{right}");
+        let diagnostics = json(&session.update(&source.replacen(right, wrong, 1)));
+        let codes: Vec<_> = (diagnostics.as_array().expect("diagnostics").iter())
+            .map(|d| d["code"].as_str())
+            .collect();
+        assert_eq!(codes, [Some("FLICK-T008")], "{wrong}\n{diagnostics}");
+        assert_eq!(json(&session.update(&source)), Value::Array(Vec::new()));
+    }
+}
+
+#[test]
+fn eval_type_query_says_which_limit_stopped_it_and_which_call_spent_it() {
+    // The first line holds characters of two UTF-16 units and of four bytes.
+    let source = r"module Main exposing (..) // 🦀🦀
+
+kind Truth = Yes | No
+
+type Pick : Truth -> Nat -> Nat -> Nat
+type let Pick b x y = if b then x else y
+
+type Down : Nat -> Nat
+type let rec Down n =
+  match n with
+  | 0 -> 0
+  | Succ m -> Down m
+";
+    let mut session = Session::new();
+    assert_eq!(json(&session.update(source)), Value::Array(Vec::new()));
+    let query = |expr: &str, steps: u32, nodes: u32, calls: u32| {
+        json(&session.eval_type_query(expr, steps, 500, nodes, 1_048_576, 128, calls))
+    };
+    let byte = source.find("Down m").expect("the recursive call");
+    let recursive = crate::utf16_offset(source, u32::try_from(byte).expect("u32"));
+    let assert_blames_recursion = |report: &Value| {
+        let most = &report["costs"]["calls"][0];
+        assert_eq!(most["place"], "call", "{report}");
+        assert_eq!(most["function"], "Down", "{report}");
+        assert_eq!(most["from"], recursive, "{report}");
+        assert_eq!(most["to"], recursive + 6, "{report}");
+    };
+
+    let steps = query("Pick No 0 (Down 10000)", 1_000, 250_000, 2);
+    assert_eq!(steps["budget_kind"], "steps", "{steps}");
+    assert_eq!(steps["limit"], 1_000, "{steps}");
+    assert_blames_recursion(&steps);
+
+    let nodes = query("Pick No 0 (Down 10000)", 10_003, 2_500, 2);
+    assert_eq!(nodes["budget_kind"], "nodes", "{nodes}");
+    assert_eq!(nodes["limit"], 2_500, "{nodes}");
+    assert_blames_recursion(&nodes);
+
+    let full = query("Pick No 0 (Down 10000)", 10_003, 250_000, 2);
+    assert_eq!(full["value"], "0", "{full}");
+    assert_eq!(full["stats"]["max_depth_seen"], 3, "{full}");
+    assert_blames_recursion(&full);
+
+    let unused = query("Pick Yes 0 (Down 10000)", 10_003, 250_000, 2);
+    assert_eq!(unused["value"], "0", "{unused}");
+    assert_eq!(unused["costs"]["calls"][0]["place"], "expression");
+    assert_eq!(unused["costs"]["calls"][1], Value::Null, "{unused}");
+
+    assert_eq!(query("Down 3", 100, 100, 0)["costs"], Value::Null);
 }

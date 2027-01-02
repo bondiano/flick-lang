@@ -96,11 +96,19 @@ impl<'d> Gen<'_, 'd> {
             | StorageOp::ArrayLength
             | StorageOp::ArrayLoad { .. }
             | StorageOp::ArrayStore { .. }
-            | StorageOp::ArrayToList { .. } => self.local_array(storage),
+            | StorageOp::ArrayToList { .. } => self.local_array(expr, storage),
             StorageOp::SlotLength
             | StorageOp::SlotLoad { .. }
             | StorageOp::SlotStore { .. }
             | StorageOp::SlotToList { .. } => self.slot(storage),
+            StorageOp::StackBufferMake { .. }
+            | StorageOp::StackBufferLength
+            | StorageOp::StackBufferLoad { .. }
+            | StorageOp::StackBufferStore { .. }
+            | StorageOp::StackBufferCopyOut { .. }
+            | StorageOp::StackBufferAddr { .. } => self.leaf(
+                "(() => { throw new Error(\"FLICK-T150: physical host stack buffers are not supported on JavaScript\"); })()",
+            ),
             StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 unreachable!("backend storage capabilities checked before emission")
             }

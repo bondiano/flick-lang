@@ -111,6 +111,23 @@ fn private_module_class_import_fixes_respect_package_ownership() {
 }
 
 #[test]
+fn import_completion_respects_package_ownership() {
+    for (prefix, visible) in [("Lib", false), ("App", true)] {
+        let main = format!("{HEADER}import {prefix}.Hidden exposing ()\n");
+        let f = fixture(&main);
+        let ide = f.ide();
+        let file = f.file("App.Main");
+        let modules = ide.complete(file, f.at("App.Main", ".Hidden", 0), true);
+        assert_eq!(modules.iter().any(|c| c.label == "Hidden"), visible);
+        let names = ide.complete(file, f.at("App.Main", "()", 0) + 1, false);
+        assert_eq!(names.iter().any(|c| c.label == "seed"), visible);
+        if !visible {
+            assert!(names.is_empty());
+        }
+    }
+}
+
+#[test]
 fn private_module_qualified_completion_respects_package_ownership() {
     for (path, visible) in [
         ("Lib.Hidden", false),

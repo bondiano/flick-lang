@@ -26,7 +26,7 @@ let main () =
       Chunk.to_list (Chunk.to_chunk (Chunk.make_by 3 (* 10))),
       Chunk.to_list (Chunk.to_chunk (Chunk.range 1 4)),
     ))
-  line "size" (show (Chunk.size c, Chunk.is_empty nothing, Chunk.is_empty c, Chunk.get 2 c))
+  line "size" (show (Chunk.size c, Chunk.is_empty nothing, Chunk.is_empty c, Chunk.at 2 c))
   let first = Chunk.non_empty c
   line "non_empty" (show (Option.is_some first, Option.is_some (Chunk.non_empty nothing)))
   match first with

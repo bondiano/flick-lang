@@ -10,7 +10,9 @@ use flick_core::project::Host;
 use flick_core::project::workspace::{self, Workspace};
 use flick_core::source::SourceMap;
 
-use crate::args::{CommandArguments, Commands, MigrateArguments, Migration};
+use crate::args::{
+    AgentArguments, AgentQuery, CommandArguments, Commands, MigrateArguments, Migration,
+};
 use crate::command::Outcome;
 use crate::sources::FsHost;
 
@@ -21,13 +23,19 @@ pub fn members(args: &CommandArguments) -> Result<Option<Vec<String>>, Outcome> 
     let projectless = matches!(
         args.cmd,
         Commands::Lsp(_)
+            | Commands::Mcp(_)
+            | Commands::Agent(AgentArguments {
+                query: AgentQuery::Fix(_),
+                ..
+            })
             | Commands::Repl(_)
             | Commands::InspectBatch(_)
-            | Commands::PrepareBuiltins
+            | Commands::PrepareBuiltins { .. }
             | Commands::New(_)
             | Commands::Init(_)
             | Commands::Explain(_)
             | Commands::Doctor(_)
+            | Commands::Store(_)
     );
     if args.global.project.is_some() || (projectless && args.global.package.is_none()) {
         return Ok(None);

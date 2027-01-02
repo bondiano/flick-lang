@@ -31,16 +31,14 @@ export interface BrowserTestOptions {
 
 const modules = import.meta.glob<Namespace>([
   "../../../runtime/dist/**/*.js",
+  "../../../runtime/dist/browser/dom.mjs",
   "../../../packages/effect-ts/dist/index.js",
   "../../../packages/effect-ts/dist/bridge.js",
   "../../../packages/effect-ts/dist/cli/index.js",
-  "../../../packages/effect-ts/dist/ui/index.js",
-  "../../../packages/effect-ts/dist/ui/react/index.js",
   "../../../packages/effect-ts/dist/effect/*.js",
   "../../../packages/effect-ts/dist/effect/http/*.js",
   // These adapters (including Response through Multipart) load Node services.
   "!../../../packages/effect-ts/dist/effect/http/{HttpServer,HttpPlatform,HttpMiddleware,HttpStaticServer,HttpServerResponse,Multipart}.js",
-  "../../../packages/effect-ts/dist/effect/reactivity/*.js",
   "../../../packages/effect-ts/dist/effect/observability/*.js",
   "../../../packages/effect-ts/dist/effect/devtools/DevTools.js",
   "../../../packages/effect-ts/dist/effect/rpc/Rpc.js",

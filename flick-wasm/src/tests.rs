@@ -1,6 +1,49 @@
 use super::Session;
 use serde_json::Value;
 
+/// Registers a package of the checkout as the page does, with `plugin` in the
+/// process instead of its component.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn populate_test_package(
+    virtual_pkgs: &mut crate::VirtualPackages,
+    package: &str,
+    plugin: impl flick_plugin::Plugin + Send + Sync + 'static,
+) {
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use flick_core::plugin::Native;
+
+    fn collect(root: &Path, dir: &Path) -> BTreeMap<String, String> {
+        let mut out = BTreeMap::new();
+        for entry in fs::read_dir(dir).expect("read the sources of a package") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                out.extend(collect(root, &path));
+            } else if path.extension().and_then(|e| e.to_str()) == Some("fl") {
+                let rel = path
+                    .strip_prefix(root)
+                    .expect("relative")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, fs::read_to_string(&path).expect("read .fl"));
+            }
+        }
+        out
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../packages/{package}/src"));
+    virtual_pkgs.register_package(package, collect(&root, &root));
+    virtual_pkgs.register_plugin(package, Arc::new(Native::new(package, plugin)));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn populate_test_ui(virtual_pkgs: &mut crate::VirtualPackages) {
+    populate_test_package(virtual_pkgs, "ui", flick_plugin_ui::UiPlugin);
+}
+
 #[test]
 fn playground_compiles_and_queries_an_inline_module() {
     let source = "module Main exposing (main)\n\nimport Host\nimport Platform\nmodule Child exposing (answer) =\n  let answer = 42\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show Child.answer)\n";
@@ -39,6 +82,62 @@ fn a_playground_program_runs_on_flicks_own_runtime() {
         "{runner}"
     );
     assert!(!runner.contains("@flick-lang/effect-ts"), "{runner}");
+}
+
+#[test]
+fn playground_checks_constant_preconditions_across_edits() {
+    let source = r"module Main exposing (..)
+
+import Host
+import Platform
+
+// 💰
+withdraw : Int -> Int -> Int
+let withdraw balance amount where require (0 <= amount && amount <= balance) =
+  balance - amount
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (withdraw 1000 350))
+";
+    let mut session = Session::new();
+    assert_eq!(session.update(source), "[]");
+
+    let call = "withdraw (-1000) 150505";
+    let invalid = source.replace("withdraw 1000 350", call);
+    let diagnostics: Value = serde_json::from_str(&session.update(&invalid)).expect("JSON");
+    let assert_span = |location: &Value, text: &str| {
+        let start = invalid
+            .split_once(text)
+            .expect("span")
+            .0
+            .encode_utf16()
+            .count();
+        assert_eq!(location["from"], start, "{diagnostics}");
+        assert_eq!(
+            location["to"],
+            start + text.encode_utf16().count(),
+            "{diagnostics}"
+        );
+    };
+    let error = &diagnostics[0];
+    assert_eq!(error["code"], "FLICK-T148", "{diagnostics}");
+    assert_eq!(error["severity"], "error");
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains("balance = -1000"), "{message}");
+    assert!(message.contains("amount = 150505"), "{message}");
+    assert_span(error, call);
+    assert_span(
+        &error["related"][0],
+        "require (0 <= amount && amount <= balance)",
+    );
+
+    assert_eq!(
+        session.update(&invalid.replace(call, "withdraw 1000 (500 + 500)")),
+        "[]"
+    );
+    let dynamic = source.replace("withdraw 1000 350", "spend 350")
+        + "\nspend : Int -> Int\nlet spend amount = withdraw 1000 amount\n";
+    assert_eq!(session.update(&dynamic), "[]");
 }
 
 #[test]
@@ -237,5 +336,26 @@ fn playground_rebuilds_release_js_after_inline_hint_and_body_edits() {
             js.contains(&format!("export const known = {expect_known};")),
             "step {idx}:\n{js}"
         );
+    }
+}
+
+#[test]
+fn playground_rebuilds_after_optimize_mode_edits() {
+    let mut session = Session::new();
+    for mode in ["speed", "size", "none", "speed"] {
+        let source = format!(
+            "module Main exposing (result)\n\n@inline\nmix : Int -> Int\nlet mix x = x * 3 + x * 5 + x * 7\n\n@optimize({mode})\nresult : Int -> Int\nlet result x = mix x + 1\n"
+        );
+        let diags: Value = serde_json::from_str(&session.update(&source)).expect("JSON");
+        assert_eq!(diags, serde_json::json!([]));
+        for profile in ["debug", "release"] {
+            let out: Value = serde_json::from_str(&session.emit(profile)).expect("emit");
+            let js = out["js"].as_str().expect("js output");
+            assert_eq!(
+                js.contains("mix(x)"),
+                profile == "debug" || mode != "speed",
+                "{mode} {profile}: {js}"
+            );
+        }
     }
 }

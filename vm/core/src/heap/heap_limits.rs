@@ -98,6 +98,7 @@ fn data_byte_size(data: &Data) -> usize {
         }
         Data::CliSpec(spec) => spec.byte_size(),
         Data::Queue(queue) => queue.byte_size(),
+        Data::TransientSession(session) => session.byte_size(),
         Data::HamtLeaf { entries, .. } => entries
             .iter()
             .map(|(k, v)| value_inline_bytes(k).saturating_add(value_inline_bytes(v)))
@@ -224,6 +225,7 @@ impl Heap {
             let slot = &mut self.objects[index];
             slot.object = Some(Object {
                 references: 1,
+                ref_handles: None,
                 owner_module: self.active_module,
                 ascii_state,
                 bytes,
@@ -236,6 +238,7 @@ impl Heap {
                 generation: 0,
                 object: Some(Object {
                     references: 1,
+                    ref_handles: None,
                     owner_module: self.active_module,
                     ascii_state,
                     bytes,
@@ -482,9 +485,14 @@ impl Heap {
         }
     }
 
-    /// Merges counters from an isolated [`crate::flat::FlatHeap`] execution into
-    /// this heap's cumulative statistics (with `ext.live_objects == 0`).
-    pub fn merge_external_stats(&mut self, ext: &Stats, ext_peak_bytes: usize) {
+    /// Merges the counters of a finished [`FlatHeap`] execution into
+    /// this heap's. Objects left in that heap stay in `live_objects`, so
+    /// [`Heap::finish`] reports the leak.
+    pub fn merge_flat_heap(&mut self, flat: &FlatHeap) {
+        let ext = flat.stats();
+        if let Err(Error::LiveObjects(left)) = flat.finish() {
+            self.stats.live_objects += left;
+        }
         self.stats.allocations += ext.allocations;
         self.stats.frees += ext.frees;
         self.stats.dups += ext.dups;
@@ -497,6 +505,10 @@ impl Heap {
         self.stats.cells_detached_on_teardown += ext.cells_detached_on_teardown;
         self.stats.arenas_allocated += ext.arenas_allocated;
         self.stats.arenas_freed += ext.arenas_freed;
-        self.peak_live_bytes = self.peak_live_bytes.max(ext_peak_bytes);
+        self.stats.transient_sessions_entered += ext.transient_sessions_entered;
+        self.stats.transient_in_place_edits += ext.transient_in_place_edits;
+        self.stats.transient_copied_nodes += ext.transient_copied_nodes;
+        self.peak_live_bytes = self.peak_live_bytes.max(flat.peak_live_bytes());
+        self.storage = self.storage.most(self.storage_now() + flat.storage());
     }
 }

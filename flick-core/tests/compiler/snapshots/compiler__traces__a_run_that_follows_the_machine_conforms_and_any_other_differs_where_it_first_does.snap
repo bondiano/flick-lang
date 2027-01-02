@@ -1,0 +1,62 @@
+---
+source: flick-core/tests/compiler/traces.rs
+expression: found
+---
+the run
+  conforms: 10 turns, 3 rejected, 4 commands, 3 sent, 1 late, open []
+takes what is too much
+  differs in line 3, turn 2, Writing+Append: the decision
+    recorded accepted
+    expected rejected as `GuardFailed`
+refuses what it may take
+  differs in line 4, turn 3, Writing+Seal: the decision
+    recorded rejected
+    expected accepted
+another reason
+  differs in line 3, turn 2, Writing+Append: the reason
+    recorded Unhandled
+    expected GuardFailed
+another reason of the machine's own
+  differs in line 13, turn 8, Uncertain+Cancel: the reason
+    recorded Denied Other
+    expected Denied Pending
+another state
+  differs in line 2, turn 1, Writing+Append: the new state
+    recorded { bytes = 3, phase = Writing }
+    expected { bytes = 2; phase = Writing }
+another command
+  differs in line 5, turn 4, Sealed+Publish: command 2
+    recorded Commit 1
+    expected Commit 2
+the commands the other way round
+  differs in line 5, turn 4, Sealed+Publish: command 1
+    recorded Commit 2
+    expected Audit
+a command that is not recorded
+  differs in line 5, turn 4, Sealed+Publish: the number of commands
+    recorded 1
+    expected 2
+runs what nobody asked for
+  differs in line 6, turn 4, no rule: a command
+    recorded attempt a1 runs command 1 of turn 3
+    expected that turn asked for no such command
+runs a command twice
+  differs in line 7, turn 4, no rule: a command
+    recorded attempt again runs command 2 of turn 4
+    expected that command was sent before
+an outcome of nothing
+  differs in line 7, turn 5, no rule: an outcome
+    recorded an outcome of attempt a9
+    expected no such attempt was sent
+takes the outcome of an earlier attempt
+  differs in line 11, turn 7, no rule: an outcome
+    recorded `CommitRejected` taken as the outcome of attempt a1
+    expected it is late: it has its outcome already
+calls the outcome it waits for late
+  differs in line 11, turn 6, no rule: an outcome
+    recorded `CommitRejected` came late for attempt a2
+    expected the attempt still waits for its outcome
+tries again while it does not know
+  differs in line 13, turn 8, Uncertain+Publish: the decision
+    recorded accepted
+    expected rejected as `Unhandled`

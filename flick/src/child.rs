@@ -3,13 +3,14 @@
 //! one kind in JSON mode. SIGINT and SIGTERM sent to `flick` reach the
 //! child, and `flick` ends only after the child has, with its exit code.
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
-use std::{io, thread};
+use std::{io, mem, thread};
 
+use serde::{Deserialize, Serialize};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::flag;
 
@@ -17,10 +18,23 @@ use crate::args::{DiagnosticsFormat, GlobalArguments};
 use crate::{report, timings};
 
 static LAST: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
+static AWAITED: AtomicBool = AtomicBool::new(false);
 
-/// The last signal `flick` received, `0` for none. The first call makes
-/// SIGINT and SIGTERM set it instead of ending `flick`.
+/// The last signal `flick` received, `0` for none. From the first call on,
+/// SIGINT and SIGTERM set it, and the caller decides how `flick` ends.
 pub fn signals() -> Arc<AtomicUsize> {
+    AWAITED.store(true, Ordering::Relaxed);
+    received()
+}
+
+/// Whether a caller of [`signals`] decides how `flick` ends.
+pub fn awaited() -> bool {
+    AWAITED.load(Ordering::Relaxed)
+}
+
+/// [`signals`] for a caller that itself ends `flick` on a signal unless one
+/// is [`awaited`].
+pub fn received() -> Arc<AtomicUsize> {
     Arc::clone(LAST.get_or_init(|| {
         let last = Arc::new(AtomicUsize::new(0));
         for signal in [SIGINT, SIGTERM] {
@@ -101,6 +115,102 @@ fn start(
         }));
     }
     Ok(Running { child, relays })
+}
+
+/// A piece of what a child wrote.
+#[derive(Serialize, Deserialize)]
+pub struct Piece {
+    pub stderr: bool,
+    #[serde(with = "serde_bytes")]
+    pub bytes: Vec<u8>,
+}
+
+/// What a child wrote, in the order it was read.
+pub type Written = Vec<Piece>;
+
+/// Runs `command` as [`spawn`] does, and keeps what it writes.
+pub fn record(
+    command: &mut Command,
+    global: &GlobalArguments,
+    kind: &'static str,
+    signals: &AtomicUsize,
+) -> io::Result<(ExitStatus, Written)> {
+    timings::stage("Running a child process");
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let written = Arc::new(Mutex::new(Written::new()));
+    let relays = [
+        child
+            .stdout
+            .take()
+            .map(|out| tee(out, false, global, kind, &written)),
+        child
+            .stderr
+            .take()
+            .map(|err| tee(err, true, global, kind, &written)),
+    ];
+    let relays = relays.into_iter().flatten().collect();
+    let status = Running { child, relays }.wait(signals)?;
+    let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
+    Ok((status, mem::take(&mut *written)))
+}
+
+/// Shows each piece of `stream` as it comes and keeps it in `written`.
+fn tee(
+    stream: impl Read + Send + 'static,
+    stderr: bool,
+    global: &GlobalArguments,
+    kind: &'static str,
+    written: &Arc<Mutex<Written>>,
+) -> thread::JoinHandle<()> {
+    let global = global.clone();
+    let written = Arc::clone(written);
+    // an event holds whole lines
+    let lines = stderr && matches!(global.diagnostics, DiagnosticsFormat::Json);
+    thread::spawn(move || {
+        let mut stream = BufReader::new(stream);
+        loop {
+            let mut bytes = Vec::new();
+            let read = if lines {
+                stream.read_until(b'\n', &mut bytes).map(|_| ())
+            } else {
+                stream
+                    .fill_buf()
+                    .map(|ready| bytes.extend_from_slice(ready))
+            };
+            if read.is_err() || bytes.is_empty() {
+                break;
+            }
+            if !lines {
+                stream.consume(bytes.len());
+            }
+            let piece = Piece { stderr, bytes };
+            let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
+            show_piece(&piece, &global, kind);
+            written.push(piece);
+        }
+    })
+}
+
+/// Writes what [`record`] kept, as the child's run showed it.
+pub fn show(written: &Written, global: &GlobalArguments, kind: &str) {
+    for piece in written {
+        show_piece(piece, global, kind);
+    }
+}
+
+fn show_piece(piece: &Piece, global: &GlobalArguments, kind: &str) {
+    if !piece.stderr {
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(&piece.bytes).and_then(|()| out.flush());
+    } else if matches!(global.diagnostics, DiagnosticsFormat::Json) {
+        let line = String::from_utf8_lossy(&piece.bytes);
+        report::event(global, kind, "stderr", line.trim_end_matches(['\r', '\n']));
+    } else {
+        let _ = io::stderr().lock().write_all(&piece.bytes);
+    }
 }
 
 pub struct Running {

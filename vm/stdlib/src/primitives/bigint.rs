@@ -15,7 +15,7 @@ struct Integer {
 
 impl Integer {
     fn parse(text: &str, charge: &mut Charge<'_>) -> Result<Self, Error> {
-        let canonical = normalize_bigint(text, &mut *charge)?;
+        let canonical = normalize_bigint(text, charge)?;
         let (negative, digits) = canonical
             .strip_prefix('-')
             .map_or((false, canonical.as_str()), |digits| (true, digits));
@@ -44,25 +44,28 @@ impl Integer {
     }
 }
 
-pub(super) fn arithmetic(
+/// What `op` gives for two numbers, by their digits. Errors come from `charge`,
+/// which is told of all work before it is done, and from operands that are no
+/// numbers.
+pub fn arithmetic(
     op: Arith,
     left: &str,
     right: &str,
-    mut charge: impl FnMut(usize) -> Result<(), Error>,
+    charge: &mut Charge<'_>,
 ) -> Result<String, Error> {
-    let left = Integer::parse(left, &mut charge)?;
-    let mut right = Integer::parse(right, &mut charge)?;
+    let left = Integer::parse(left, charge)?;
+    let mut right = Integer::parse(right, charge)?;
     if op == Arith::Sub && !zero(&right.digits) {
         right.negative = !right.negative;
     }
     let result = match op {
-        Arith::Add | Arith::Sub => add(&left, &right, &mut charge)?,
+        Arith::Add | Arith::Sub => add(&left, &right, charge)?,
         Arith::Mul => Integer {
             negative: left.negative != right.negative,
-            digits: multiply(&left.digits, &right.digits, &mut charge)?,
+            digits: multiply(&left.digits, &right.digits, charge)?,
         },
         Arith::Div | Arith::Rem => {
-            let (quotient, remainder) = divide(&left.digits, &right.digits, &mut charge)?;
+            let (quotient, remainder) = divide(&left.digits, &right.digits, charge)?;
             Integer {
                 negative: if op == Arith::Div {
                     left.negative != right.negative
@@ -82,11 +85,11 @@ pub(super) fn arithmetic(
             }
             Integer {
                 negative: left.negative && !right.digits[0].is_multiple_of(2),
-                digits: power(left.digits, right.digits, &mut charge)?,
+                digits: power(left.digits, right.digits, charge)?,
             }
         }
     };
-    result.render(&mut charge)
+    result.render(charge)
 }
 
 fn zero(digits: &[u8]) -> bool {

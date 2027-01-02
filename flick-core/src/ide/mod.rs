@@ -6,6 +6,7 @@ mod actions;
 mod complete;
 mod complete_foreign;
 mod complete_section;
+pub mod context;
 mod debug_sites;
 mod enrich;
 mod expect;
@@ -14,11 +15,12 @@ mod highlights;
 mod hints;
 mod hover;
 mod imports;
+mod modules;
 mod navigate;
 mod paths;
 mod placeholders;
 mod plugins;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod proof_complete;
 mod proof_symbols;
 mod proofs;
@@ -45,9 +47,9 @@ use std::path::PathBuf;
 use crate::iface::{Entity, Interface, Namespace};
 use crate::locals;
 use crate::project::{Analysis, Analyzed};
-use crate::resolve::{declarations, import_entries};
+use crate::resolve::declarations;
 use crate::source::{FileId, SourceMap};
-use crate::syntax::cst::{Node, Token};
+use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::{self, Dict, Ref};
 
@@ -73,7 +75,7 @@ pub struct Location {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Symbol {
     Entity(Entity),
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     /// A proof declaration, or the law of a class.
     Proof {
         module: String,
@@ -125,7 +127,7 @@ impl<'a> Ide<'a> {
 
     /// The interface of any module the analysis knows.
     pub fn interface(&self, module: &str) -> Option<&'a Interface> {
-        if let Some(m) = self.analysis.module(module) {
+        if let Some(m) = self.analysis.by_id(module) {
             return Some(&m.interface);
         }
         #[cfg(feature = "native-project")]
@@ -139,7 +141,7 @@ impl<'a> Ide<'a> {
     pub fn symbol_at(&self, file: FileId, offset: u32) -> Option<(Symbol, (u32, u32))> {
         let m = self.module(file)?;
         let text = self.text(file);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(symbol) = self.proof_symbol_at(file, offset) {
             return Some(symbol);
         }
@@ -166,7 +168,7 @@ impl<'a> Ide<'a> {
                     Symbol::Local { file, binder, name }
                 }
                 Ref::PackedField { .. } => return None,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 Ref::Value { module, name } if proof_symbols::is_lemma(module) => {
                     proof_symbols::lemma_symbol(&m.name, name)
                 }
@@ -226,12 +228,13 @@ impl<'a> Ide<'a> {
         if tree::find(&m.tree, range).is_some() {
             return None;
         }
-        let Ref::Value { module, name } = r else {
-            return None;
-        };
-        let symbol = match name.split_once('$') {
-            Some((ty, _)) => entity(module, Namespace::Type, ty),
-            None => entity(module, Namespace::Value, name),
+        let symbol = match r {
+            Ref::Value { module, name } => match name.split_once('$') {
+                Some((ty, _)) => entity(module, Namespace::Type, ty),
+                None => entity(module, Namespace::Value, name),
+            },
+            Ref::Constructor(c) => entity(&c.module, Namespace::Constructor, &c.name),
+            _ => return None,
         };
         Some((symbol, range))
     }
@@ -258,119 +261,6 @@ impl<'a> Ide<'a> {
                     (token.start, token.end),
                 )
             })
-    }
-
-    fn module_at(&self, m: &Analyzed, offset: u32) -> Option<(Symbol, (u32, u32))> {
-        let text = self.text(m.file);
-        let path = tree::path_to(&m.tree, offset);
-        for &node in path.iter().rev() {
-            if !node
-                .child_tokens()
-                .any(|t| t.kind == K::Con && t.start <= offset && offset <= t.end)
-            {
-                continue;
-            }
-            if !matches!(
-                node.kind,
-                K::NameExpr
-                    | K::NameType
-                    | K::ConPat
-                    | K::ModulePath
-                    | K::ImportDecl
-                    | K::ImportItem
-            ) {
-                continue;
-            }
-            let mut names: Vec<_> = node
-                .child_tokens()
-                .filter(|t| matches!(t.kind, K::Con | K::Ident))
-                .collect();
-            if matches!(node.kind, K::NameExpr | K::NameType | K::ConPat) {
-                names.pop();
-            }
-            if !names.iter().any(|t| t.start <= offset && offset <= t.end) {
-                continue;
-            }
-            let module = if node.kind == K::ImportDecl {
-                node.nodes()
-                    .find(|n| n.kind == K::ModulePath)?
-                    .text(text)
-                    .split_whitespace()
-                    .collect()
-            } else if node.kind == K::ImportItem {
-                let decl = path.iter().rev().find(|n| n.kind == K::ImportDecl)?;
-                import_entries(decl, text)
-                    .into_iter()
-                    .find(|e| e.item.is_some_and(|i| i.range() == node.range()))?
-                    .module
-            } else {
-                let qualifier = names
-                    .iter()
-                    .map(|t| t.text(text))
-                    .collect::<Vec<_>>()
-                    .join(".");
-                if node.kind == K::ModulePath {
-                    if let Some(decl) = path.iter().rev().find(|n| n.kind == K::ImportDecl)
-                        && path.iter().any(|n| n.kind == K::ImportItem)
-                    {
-                        import_entries(decl, text)
-                            .into_iter()
-                            .find(|e| e.path.range() == node.range())
-                            .map_or(qualifier, |e| e.module)
-                    } else {
-                        qualifier
-                    }
-                } else {
-                    self.unalias(m, qualifier)
-                }
-            };
-            if self.interface(&module).is_some() {
-                return Some((
-                    Symbol::Module(module),
-                    (names.first()?.start, names.last()?.end),
-                ));
-            }
-            // `Api.Users.api` on `Api`: the qualifier up to the cursor, when
-            // the whole one is no module
-            let upto = names
-                .iter()
-                .position(|t| offset <= t.end)
-                .map_or(names.len(), |i| i + 1);
-            if upto < names.len()
-                && let Some(module) = self.qualifier_module(m, &names[..upto])
-            {
-                return Some((
-                    Symbol::Module(module),
-                    (names.first()?.start, names[upto - 1].end),
-                ));
-            }
-        }
-        None
-    }
-
-    /// The module the qualifier `names` stands for, by an import's alias or
-    /// as written, if the analysis knows it.
-    fn qualifier_module(&self, m: &Analyzed, names: &[Token]) -> Option<String> {
-        let text = self.text(m.file);
-        let qualifier = names
-            .iter()
-            .map(|t| t.text(text))
-            .collect::<Vec<_>>()
-            .join(".");
-        let module = self.unalias(m, qualifier);
-        self.interface(&module).is_some().then_some(module)
-    }
-
-    /// The module `qualifier` stands for in `m`: the one an import names
-    /// with this alias, or `qualifier` as written.
-    fn unalias(&self, m: &Analyzed, qualifier: String) -> String {
-        let text = self.text(m.file);
-        m.tree
-            .nodes()
-            .filter(|n| n.kind == K::ImportDecl)
-            .flat_map(|n| import_entries(n, text))
-            .find(|e| e.alias.as_deref() == Some(qualifier.as_str()))
-            .map_or(qualifier, |e| e.module)
     }
 
     /// A declaration's own name, a binder, or a name in `exposing`.
@@ -434,7 +324,7 @@ impl<'a> Ide<'a> {
                     .find(|n| n.kind == K::ImportDecl)
                     .and_then(|decl| {
                         let item = path.iter().rev().find(|n| n.kind == K::ImportItem);
-                        import_entries(decl, text)
+                        m.import_entries(decl, text)
                             .into_iter()
                             .find(|e| match item {
                                 Some(item) => e.item.is_some_and(|i| i.range() == item.range()),
@@ -522,7 +412,11 @@ mod companion_tests;
 #[cfg(test)]
 mod component_hover_tests;
 #[cfg(test)]
+mod context_tests;
+#[cfg(test)]
 mod contract_hover_tests;
+#[cfg(test)]
+mod effects_tests;
 #[cfg(test)]
 mod enum_hover_tests;
 #[cfg(test)]
@@ -538,6 +432,8 @@ mod hints_tests;
 #[cfg(test)]
 mod hover_tests;
 #[cfg(test)]
+mod import_completion_tests;
+#[cfg(test)]
 mod kind_hover_tests;
 #[cfg(test)]
 mod let_else_tests;
@@ -547,6 +443,8 @@ mod migration_tests;
 mod operator_hover_tests;
 #[cfg(test)]
 mod optional_paths_tests;
+#[cfg(test)]
+mod own_module_tests;
 #[cfg(test)]
 mod paths_tests;
 #[cfg(test)]

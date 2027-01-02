@@ -314,7 +314,7 @@ fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
     eval_ok(&mut engine, "let! counter = Ref.make 5");
     eval_ok(
         &mut engine,
-        "diverge : Int -> String\nlet rec diverge x = diverge (x + 1)",
+        "diverge : Int -> String\nlet diverge x = diverge (x + 1)",
     );
     match engine.migrate("counter", "diverge") {
         EngineResponse::Error { message, .. } => {

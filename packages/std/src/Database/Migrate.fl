@@ -27,39 +27,37 @@ type alias Applied = { version : Int }
   deriving Schema
 
 /// A statement whose rows nobody reads.
-statement : String -> Sql.Query Pg Unknown
-let statement text = Sql.unsafe_query [Sql.unsafe_text text] (Codec.json Schema.unknown)
+statement : String -> Sql.Query Pg Sql.WriteOnly {}
+let statement text = Sql.unsafe_execute [Sql.unsafe_text text]
 
 /// The lock every migrator of a database takes until its transaction ends.
-lock : Sql.Query Pg Unknown
+lock : Sql.Query Pg Sql.WriteOnly {}
 let lock = statement "select pg_advisory_xact_lock(7302964166741229)"
 
-table : Sql.Query Pg Unknown
+table : Sql.Query Pg Sql.WriteOnly {}
 let table =
   statement
     "create table if not exists flick_migrations (version integer primary key, name text not null, applied_at timestamptz not null default now())"
 
-latest : Sql.Query Pg Applied
+latest : Sql.Query Pg Sql.ReadOnly Applied
 let latest =
   Sql.unsafe_query
     [Sql.unsafe_text "select coalesce(max(version), 0)::int as version from flick_migrations"]
     (Codec.json Applied.schema)
 
-record : Migration -> Sql.Query Pg Unknown
+record : Migration -> Sql.Query Pg Sql.WriteOnly {}
 let record step =
-  Sql.unsafe_query
-    [
-      Sql.unsafe_text "insert into flick_migrations (version, name) values (",
-      Sql.param Int.json step.version,
-      Sql.unsafe_text ", ",
-      Sql.param String.json step.name,
-      Sql.unsafe_text ")",
-    ]
-    (Codec.json Schema.unknown)
+  Sql.unsafe_execute [
+    Sql.unsafe_text "insert into flick_migrations (version, name) values (",
+    Sql.param Int.json step.version,
+    Sql.unsafe_text ", ",
+    Sql.param String.json step.name,
+    Sql.unsafe_text ")",
+  ]
 
 /// The first step whose version is not above the one before it.
 out_of_order : List Migration -> Option Migration
-let rec out_of_order steps =
+let out_of_order steps =
   match steps with
   | [first, second, ...rest] ->
     if second.version <= first.version then Some second else out_of_order ([second] ++ rest)

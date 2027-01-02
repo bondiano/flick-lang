@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { Cache, Chunk, Effect, Equal, Hash, Option, Result, Schema } from "effect";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   codecBlock,
@@ -39,7 +38,6 @@ import { flickModify, flickModifyAt, flickModifyHash, flickSetMany } from "../sr
 import { flickToType } from "../src/effect/Schema.ts";
 import { flickMakeCombiner, flickMakeReducer } from "../src/effect/Struct.ts";
 import * as TxHashMap from "../src/effect/TxHashMap.ts";
-import { family, flickState, readable } from "../src/effect/reactivity/Atom.ts";
 import {
   hashMapFromSeq,
   hashMapGet,
@@ -161,7 +159,7 @@ test("unsorted codecBlock preserves Schema.toType validation, flick/block AOT me
   assert.deepEqual(keysOf(dec.success), ["a", "z"]);
 });
 
-test("Effect Cell identity and Reactivity.Atom.family align with Flick structural/identity contract", () => {
+test("Effect Cell identity aligns with Flick structural/identity contract", () => {
   const c1 = refMake(1);
   const c2 = refMake(1);
   assert.equal(Equal.equals(c1, c2), false);
@@ -169,25 +167,6 @@ test("Effect Cell identity and Reactivity.Atom.family align with Flick structura
   const h1 = Hash.hash(c1);
   refSet(c1, 2);
   assert.equal(Hash.hash(c1), h1);
-
-  let created = 0;
-  const byKey = family((key: unknown) => ({ id: ++created, key }));
-  assert.equal(byKey({ z: 1, a: "x" }), byKey({ a: "x", z: 1 }));
-  assert.equal(created, 1);
-
-  // GADT held dictionary keys ($0) are ignored even inside Result/Option
-  const g1 = Result.succeed(gadt({ _tag: "Box", _0: 1, $0: { tag: "first" } }));
-  const g2 = Result.succeed(gadt({ _tag: "Box", _0: 1, $0: { tag: "second" } }));
-  assert.equal(byKey(g1), byKey(g2));
-  assert.equal(created, 2);
-
-  // Distinct mutable cells never conflate and mutating a cell keeps its bucket
-  const cellAtom = byKey(c1);
-  assert.notEqual(cellAtom, byKey(c2));
-  assert.equal(byKey(c1), cellAtom);
-  refSet(c1, 3);
-  assert.equal(byKey(c1), cellAtom);
-  assert.equal(created, 4);
 });
 
 test("Effect HashMap overwrites replace keys unconditionally without observing value identity or conflating -0.0", () => {
@@ -223,46 +202,6 @@ test("Effect HashMap overwrites replace keys unconditionally without observing v
   const zgot = hashMapGet("z", zm);
   assert.ok(Option.isSome(zgot));
   assert.equal(Object.is(zgot.value, -0), true);
-});
-
-test("Effect reactive atoms compare values structurally with SameValue without observing data identity", () => {
-  const registry = AtomRegistry.make();
-  const rec = flickState<{ readonly x: number }>({ x: 1 });
-  const derived = readable((get) => ({ x: get(rec).x }));
-  const constantDerived = readable((get) => ({ tag: get(rec).x > 0 ? "pos" : "neg" }));
-  let recCalls = 0;
-  let derivedCalls = 0;
-  let constantCalls = 0;
-  registry.subscribe(rec, () => { recCalls++; }, { immediate: true });
-  registry.subscribe(derived, () => { derivedCalls++; }, { immediate: true });
-  registry.subscribe(constantDerived, () => { constantCalls++; }, { immediate: true });
-  assert.equal(recCalls, 1);
-  assert.equal(derivedCalls, 1);
-  assert.equal(constantCalls, 1);
-
-  registry.set(rec, { x: 1 });
-  assert.equal(recCalls, 1);
-  assert.equal(derivedCalls, 1);
-  assert.equal(constantCalls, 1);
-
-  registry.set(rec, { x: 2 });
-  assert.equal(recCalls, 2);
-  assert.equal(derivedCalls, 2);
-  assert.equal(constantCalls, 1);
-
-  const num = flickState(0);
-  let numCalls = 0;
-  registry.subscribe(num, () => { numCalls++; }, { immediate: true });
-  registry.set(num, -0);
-  assert.equal(numCalls, 2);
-
-  const c1 = refMake(1);
-  const c2 = refMake(1);
-  const refAtom = flickState(c1);
-  let refCalls = 0;
-  registry.subscribe(refAtom, () => { refCalls++; }, { immediate: true });
-  registry.set(refAtom, c2);
-  assert.equal(refCalls, 2);
 });
 
 test("Effect Filter.equalsStrict uses structural SameValue without observing data identity", () => {
@@ -386,17 +325,7 @@ test("Effect GADT values skip held dictionaries while plain $-prefixed objects a
   assert.equal(Result.isFailure(filterEqualsStrict(refA)(refB)), true);
   assert.equal(Result.isFailure(filterEqualsStrict(schemaV1)({})), true);
 
-  const byKey = family((key: unknown) => ({ key }));
-  assert.notEqual(byKey(refA), byKey(refB));
-  assert.notEqual(byKey(schemaV1), byKey({}));
-  const registry = AtomRegistry.make();
-  const doc = flickState<Record<string, string>>(refA);
-  let docCalls = 0;
-  registry.subscribe(doc, () => { docCalls++; }, { immediate: true });
-  registry.set(doc, refB);
-  assert.equal(docCalls, 2);
-
-  // Effect Chunk distinguishes 0.0 from -0.0 under sameValue, Filter.equalsStrict, and Atom updates
+  // Effect Chunk distinguishes 0.0 from -0.0 under sameValue and Filter.equalsStrict
   const chPos = Chunk.fromIterable([0]);
   const chNeg = Chunk.fromIterable([-0]);
   const chRecPos = Chunk.fromIterable([{ x: 0 }]);
@@ -408,12 +337,6 @@ test("Effect GADT values skip held dictionaries while plain $-prefixed objects a
   assert.equal(Result.isFailure(filterEqualsStrict(chPos)(chNeg)), true);
   assert.equal(Result.isFailure(filterEqualsStrict(chRecPos)(chRecNeg)), true);
   assert.equal(Result.isSuccess(filterEquals(chPos)(chNeg)), true);
-  const chunkAtom = flickState(chPos);
-  let chunkCalls = 0;
-  registry.subscribe(chunkAtom, () => { chunkCalls++; }, { immediate: true });
-  registry.set(chunkAtom, chNeg);
-  assert.equal(chunkCalls, 2);
-
   // Effect's native Equal/Hash and polymorphic stdlib structures ignore $0 via GADT_PROTO
   assert.equal(Equal.equals(g1, g2), true);
   assert.equal(Hash.hash(g1), Hash.hash(g2));

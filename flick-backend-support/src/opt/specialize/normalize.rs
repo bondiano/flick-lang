@@ -14,6 +14,9 @@ use crate::dict_norm::{
 /// and construction-pure superclass projection.
 pub(in crate::opt) fn normalize_module_dicts(module: &mut Module, instances: &dyn InstanceLookup) {
     for item in &mut module.items {
+        if !item.allows_optimization() {
+            continue;
+        }
         match &mut item.kind {
             ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
                 normalize_expr_dicts(body, instances);

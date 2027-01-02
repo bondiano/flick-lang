@@ -1,0 +1,15 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: formatted(&source).trim_start_matches(HEADER)
+---
+spec Rules for Door {
+  temporal "one" = (phase Open) leads_to phase Closed or (state.opened > 1)
+  /// both
+  temporal "two" =
+    phase Open leads_to
+      (phase Closed or phase Open)
+
+  temporal "three" = always (phase Open or (phase Closed or true))
+  fairness weak Knock _
+  fairness strong House.Knock 2
+}

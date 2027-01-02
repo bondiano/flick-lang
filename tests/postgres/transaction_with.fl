@@ -1,0 +1,223 @@
+// Against a real PostgreSQL: Database.transaction_with (RepeatableRead
+// snapshot isolation across concurrent writes for rows + total + in_list,
+// read_only write rejection with SQLSTATE 25006, compatible nested savepoint,
+// incompatible nested options failing with SQLSTATE 25001 before SQL) and
+// proof-tagged tenant scopes executed through a Record.HasField executor.
+// Run by `flick/tests/sql_postgres.rs`.
+module App.TransactionWith exposing (main)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Sql.Scope
+import Database exposing (Database)
+import Database.Migrate exposing (MigrationError(..))
+import Deferred
+import Host
+import Platform
+
+type TenantProof = TenantProof
+
+sql migration 1 "articles" {
+  create table articles (
+    id bigint primary key generated always as identity,
+    tenant text not null,
+    title text not null
+  );
+  create table article_tags (
+    article_id bigint not null references articles(id),
+    tag text not null
+  );
+}
+
+for_tenant :
+  String -> Sql.Scope Pg { tenant : TenantProof } { tenant : Sql.Column String Sql.NonNull w }
+let for_tenant tid =
+  Sql.Scope.tag
+    (Record.label : Record.Label "tenant")
+    TenantProof
+    (sql scope on row { where row.tenant == $tid })
+
+run_tenant_read :
+  Record.HasField "tenant" tags TenantProof =>
+  Sql.Query Pg (Sql.Contract Sql.Read Sql.HasRows tags) a ->{Async, Database; EncodeError, DbError, DecodeError}
+  List a
+let run_tenant_read = Database.read
+
+insert_article : Sql.Template Pg Sql.WriteRows { tenant : String; title : String } { id : BigInt }
+let insert_article = sql p {
+  insert_into Articles
+  values { tenant = p.tenant; title = p.title }
+  returning { id = Articles.id }
+}
+
+insert_tag : Sql.Template Pg Sql.WriteOnly { article_id : BigInt; tag : String } {}
+let insert_tag = sql p {
+  insert_into ArticleTags
+  values { article_id = p.article_id; tag = p.tag }
+}
+
+tenant_rows :
+  String ->
+  Sql.Template
+    Pg
+    (Sql.Contract Sql.Read Sql.HasRows { tenant : TenantProof })
+    {}
+    {
+      id : BigInt
+      title : String
+    }
+let tenant_rows tid = sql {
+  from a in Articles
+  use $(for_tenant tid)
+  order_by a.id
+  select a.id, a.title
+}
+
+tenant_total :
+  String ->
+  Sql.Template Pg (Sql.Contract Sql.Read Sql.HasRows { tenant : TenantProof }) {} { total : BigInt }
+let tenant_total tid = sql {
+  from a in Articles
+  use $(for_tenant tid)
+  select { total = count_all }
+}
+
+tags_for : List BigInt -> Sql.Template Pg Sql.ReadOnly {} { tag : String }
+let tags_for ids = sql {
+  from t in ArticleTags
+  where in_list t.article_id $ids
+  order_by t.article_id, t.tag
+  select t.tag
+}
+
+seed_article :
+  String -> String -> String ->{Async, Database; EncodeError, DbError, DecodeError} BigInt
+let seed_article tenant title tag =
+  match Database.query (Sql.bind insert_article { tenant; title }) with
+  | [row] ->
+    ignore (Database.execute (Sql.bind insert_tag { article_id = row.id; tag }))
+    row.id
+  | _ -> 0n
+
+check_snapshot :
+  Unit ->{Host.Console, Alloc, State, Async, Database; EncodeError, DbError, DecodeError} Unit
+let check_snapshot () =
+  let reader_started : Deferred.Deferred none Unit = Deferred.make ()
+  let writer_done : Deferred.Deferred none Unit = Deferred.make ()
+  let snapshot_results =
+    parallel_all 2 [
+      task {
+        Database.transaction_with
+          { isolation = Database.RepeatableRead; read_only = true }
+          (task {
+            let rows = run_tenant_read (Sql.bind (tenant_rows "acme") {})
+            ignore (Deferred.succeed () reader_started)
+            Deferred.await_ writer_done
+            let total =
+              match run_tenant_read (Sql.bind (tenant_total "acme") {}) with
+              | [r] -> r.total
+              | _ -> 0n
+            let tags = Database.read (Sql.bind (tags_for (List.map .id rows)) {})
+            "snapshot rows="
+              ++ show (List.map .title rows)
+              ++ " total="
+              ++ show total
+              ++ " tags="
+              ++ show (List.map .tag tags)
+          })
+      },
+      task {
+        Deferred.await_ reader_started
+        ignore (seed_article "acme" "third" "concurrent")
+        ignore (Deferred.succeed () writer_done)
+        "writer committed"
+      },
+    ]
+  List.each Platform.stdout_line snapshot_results
+  let after_rows = run_tenant_read (Sql.bind (tenant_rows "acme") {})
+  Platform.stdout_line ("after rows=" ++ show (List.map .title after_rows))
+
+check_nesting : Unit ->{Host.Console, Async, Database; EncodeError, DbError, DecodeError} Unit
+let check_nesting () =
+  let ro_write =
+    try
+      Database.transaction_with
+        { isolation = Database.RepeatableRead; read_only = true }
+        (task {
+          ignore (Database.query (Sql.bind insert_article { tenant = "acme"; title = "blocked" }))
+          "unexpected"
+        })
+    with
+    | DbError e -> "read_only_write " ++ e.code
+  Platform.stdout_line ro_write
+  let nesting =
+    Database.transaction_with
+      { isolation = Database.RepeatableRead; read_only = true }
+      (task {
+        let same_ok =
+          Database.transaction_with
+            { isolation = Database.RepeatableRead; read_only = true }
+            (task { show (List.length (run_tenant_read (Sql.bind (tenant_rows "acme") {}))) })
+        let plain_ok =
+          Database.transaction
+            (task { show (List.length (run_tenant_read (Sql.bind (tenant_rows "acme") {}))) })
+        let iso_err =
+          try
+            Database.transaction_with
+              { isolation = Database.Serializable; read_only = true }
+              (task { "unexpected" })
+          with
+          | DbError e -> e.code
+        let rw_err =
+          try
+            Database.transaction_with
+              { isolation = Database.RepeatableRead; read_only = false }
+              (task { "unexpected" })
+          with
+          | DbError e -> e.code
+        "nested same=" ++ same_ok ++ " plain=" ++ plain_ok ++ " iso=" ++ iso_err ++ " rw=" ++ rw_err
+      })
+  Platform.stdout_line nesting
+
+check_plain_conflict : Unit ->{Host.Console, Async, Database; DbError} Unit
+let check_plain_conflict () =
+  let plain_conflict =
+    Database.transaction
+      (task {
+        let ok =
+          Database.transaction_with
+            { isolation = Database.ReadCommitted; read_only = true }
+            (task { "rc_ro_ok" })
+        let err =
+          try
+            Database.transaction_with
+              { isolation = Database.RepeatableRead; read_only = true }
+              (task { "unexpected" })
+          with
+          | DbError e -> e.code
+        "plain_nested " ++ ok ++ " " ++ err
+      })
+  Platform.stdout_line plain_conflict
+
+run :
+  Unit ->{Host.Console, Alloc, State, Async, Database; MigrationError, EncodeError, DbError, DecodeError}
+  Unit
+let run () =
+  ignore (Database.Migrate.run migrations)
+  ignore (seed_article "acme" "first" "fp")
+  ignore (seed_article "acme" "second" "sql")
+  ignore (seed_article "other" "secret" "private")
+  check_snapshot ()
+  check_nesting ()
+  check_plain_conflict ()
+
+main : Unit ->{Host.Environment, Host.Console, Alloc, State, Async; AppError} Unit
+let main () =
+  let url = Option.with_default "" (Platform.env "DATABASE_URL")
+  let cfg = { ...Database.config url; max_connections = 4 }
+  provide (Database.pg cfg) {
+    try run () with
+    | MigrationError message -> Platform.stdout_line ("migration error " ++ message)
+    | DbError e -> Platform.stdout_line ("database error " ++ e.code ++ " " ++ e.message)
+    | EncodeError e -> Platform.stdout_line ("encode error " ++ e.parameter ++ " " ++ e.message)
+    | DecodeError e -> Platform.stdout_line ("decode error " ++ e.column ++ ": " ++ e.message)
+  }

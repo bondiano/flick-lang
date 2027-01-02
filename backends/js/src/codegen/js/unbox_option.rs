@@ -94,7 +94,7 @@ impl<'d> Gen<'_, 'd> {
         rest: &[IrStmt],
         result: &Expr,
     ) -> Option<String> {
-        if !self.kernel || !self.options.release || self.options.typescript() {
+        if !self.kernel || !self.optimize_body() || self.options.typescript() {
             return None;
         }
         let IrStmt::Let {

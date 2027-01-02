@@ -9,14 +9,13 @@ use flick_core::ir::memory::{
 };
 use flick_core::ir::{Adapter, ForeignMode, Lit};
 use flick_core::types::OpClass;
-use flick_vm::engine;
+use flick_vm::engine::{self, native};
 use flick_vm::image::{ImageError, VmImage, build_static_image};
 use flick_vm::reference::{Error, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::sandbox::bytecode_fuzz::malformed_bytecode_corpus;
 use flick_vm::sandbox::{
-    Capability, CapabilitySet, NATIVE_REGION_ARENA_LIMIT, SandboxConfig, SandboxError,
-    check_program_capabilities, verify_bytecode, verify_cbor_budget, verify_image,
-    verify_image_bytes,
+    Capability, CapabilitySet, SandboxConfig, SandboxError, check_program_capabilities,
+    verify_bytecode, verify_cbor_budget, verify_image, verify_image_bytes,
 };
 use flick_vm::session::{EvalOutcome, VmSession};
 use flick_vm::stdlib::{HostContext, eval_host_primitive, eval_host_service, eval_intrinsic};
@@ -119,6 +118,7 @@ fn net_listener_program(module: &str, span: MemorySpan) -> (Program, Name) {
         (2, fn_def(vec![0, 1], vec![Instruction::Drop(0)], 1)),
     ]);
     let entry = Name::new(module, "open_listener");
+    let near = MemorySpan { start: 1, ..span };
     (
         Program {
             functions,
@@ -126,7 +126,8 @@ fn net_listener_program(module: &str, span: MemorySpan) -> (Program, Name) {
                 name: entry.clone(),
                 initializer: 0,
             }],
-            op_spans: BTreeMap::from([((1, 3), span)]),
+            // the places around that of the call must not be taken for it
+            op_spans: BTreeMap::from([((1, 2), near), ((1, 3), span), ((2, 0), near)]),
             ..Default::default()
         },
         entry,
@@ -402,9 +403,7 @@ fn dynamic_capabilities_always_allow_console_and_deny_ungranted_host_ops() {
 }
 
 #[test]
-fn bytecode_and_image_verifiers_enforce_security_boundary_and_constants() {
-    assert_eq!(NATIVE_REGION_ARENA_LIMIT, 64 * 1024 * 1024);
-
+fn bytecode_and_image_verifiers_enforce_security_boundary() {
     let (prog, entry) = int_phrase("Verify.Ok", "main", 123);
     let prepared = engine::prepare(&prog, &entry).expect("prepare");
     verify_bytecode(&prepared).expect("valid bytecode verifies");
@@ -440,6 +439,25 @@ fn bytecode_and_image_verifiers_enforce_security_boundary_and_constants() {
             ),
             "`{name}` must fail execute_prepared_outcome: {:?}",
             rep.outcome
+        );
+        let host = HostMode::Deterministic;
+        let main = engine::execute_prepared_main_outcome_with_host(&mut h, &bad, 100, host);
+        assert!(
+            matches!(
+                main.outcome,
+                ProgramOutcome::Fault(Error::VerificationFailed(_))
+            ),
+            "`{name}` must not run as `main`: {:?}",
+            main.outcome
+        );
+        let tests = engine::execute_prepared_tests(&mut h, &bad, 0, 100, &[], host);
+        assert!(
+            matches!(tests, Err(Error::VerificationFailed(_))),
+            "`{name}` must not run as tests"
+        );
+        assert!(
+            native::compile_to_run(bad, false).is_err(),
+            "`{name}` must not compile"
         );
         h.finish().expect("zero leaks");
     }

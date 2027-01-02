@@ -4,22 +4,19 @@
 
 use flick_core::ir::BinOp;
 use flick_core::numeric::{Arith, Num};
+use flick_vm_core::flat::FlatVal;
 use wasm_encoder::{BlockType, Instruction, ValType};
 
-use super::arena::{GL_BAILOUT_CODE, mem0};
 use super::emit_calls::FnEmitter;
 use super::emit_ops_cmp::{emit_bool_logic, emit_fast_compare, emit_i64_cmp_i32};
+use super::heap::numbers::emit_operator;
+use super::heap::wide::emit_make;
 use super::layout::{
-    BAILOUT_GUARD, OBJ_BOXED_F64, OBJ_I64, OBJ_KIND_MASK, OBJ_U64, OBJ_VAR_CELL, SMALL_FLOAT32,
-    SMALL_INT8, SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_MASK,
-    TAG_PTR, TAG_SHIFT, val_bool, val_int, val_small_num, val_unit,
+    BAILOUT_GUARD, OBJ_I64, OBJ_KIND_MASK, OBJ_U64, SMALL_FLOAT32, SMALL_UINT8, SMALL_UINT16,
+    SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT, mem0, val_bool, val_int,
+    val_small_num, val_unit,
 };
 use crate::opcode::{Immediate, ValueSource};
-
-pub(crate) const IMP_PRIM_BINARY: u32 = 0;
-pub(crate) const IMP_PRIM_INTRINSIC: u32 = 1;
-pub(crate) const IMP_PRIM_MATCH: u32 = 2;
-pub(crate) const IMP_PRIM_RECORD_UPDATE: u32 = 3;
 
 pub(crate) fn push_ops(em: &mut FnEmitter<'_, '_>, ops: &[Instruction<'_>]) {
     for op in ops {
@@ -39,14 +36,12 @@ pub(crate) fn emit_load_immediate(em: &mut FnEmitter<'_, '_>, imm: Immediate) {
             em.f.instruction(&Instruction::I64Const(val_int(v) as i64));
         }
         Immediate::Int8(v) => {
-            em.f.instruction(&Instruction::I64Const(
-                val_small_num(SMALL_INT8, i32::from(v) as u32) as i64,
-            ));
+            let value = FlatVal::from_int8(v);
+            (em.f).instruction(&Instruction::I64Const(value.raw().cast_signed()));
         }
         Immediate::Int16(v) => {
-            em.f.instruction(&Instruction::I64Const(
-                val_small_num(SMALL_INT16, i32::from(v) as u32) as i64,
-            ));
+            let value = FlatVal::from_int16(v);
+            (em.f).instruction(&Instruction::I64Const(value.raw().cast_signed()));
         }
         Immediate::UInt8(v) => {
             em.f.instruction(&Instruction::I64Const(
@@ -66,70 +61,28 @@ pub(crate) fn emit_load_immediate(em: &mut FnEmitter<'_, '_>, imm: Immediate) {
                 val_small_num(SMALL_FLOAT32, v.to_bits()) as i64,
             ));
         }
+        // the bits of some NaNs are those of tagged values
         Immediate::Float(v) => {
-            let bits = v.to_bits();
-            if (bits & TAG_MASK) == TAG_MASK {
-                emit_alloc_word_obj(em, OBJ_BOXED_F64, bits);
-            } else {
-                em.f.instruction(&Instruction::I64Const(bits as i64));
-            }
+            let v = if v.is_nan() { f64::NAN } else { v };
+            em.f.instruction(&Instruction::I64Const(v.to_bits() as i64));
         }
         Immediate::Int64(v) => {
-            emit_alloc_word_obj(em, OBJ_I64, v as u64);
+            em.f.instruction(&Instruction::I64Const(v));
+            emit_box_i64(em);
         }
         Immediate::UInt64(v) => {
-            emit_alloc_word_obj(em, OBJ_U64, v);
+            em.f.instruction(&Instruction::I64Const(v as i64));
+            emit_box_u64(em);
         }
     }
 }
 
-pub(crate) fn emit_alloc_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32, word: u64) {
-    em.f.instruction(&Instruction::I64Const(word as i64));
-    emit_box_word_obj(em, kind);
-}
-
-/// Boxes the `i64` payload on top of the stack into a 16-byte word object
-/// (`OBJ_I64`, `OBJ_U64`, `OBJ_BOXED_F64`, or `OBJ_BOXED_AGG`). Clobbers `s_i64_2` and `s_i32_0`.
-pub(crate) fn emit_box_word_obj(em: &mut FnEmitter<'_, '_>, kind: u32) {
-    push_ops(
-        em,
-        &[
-            Instruction::LocalSet(em.s_i64_2),
-            Instruction::I32Const(16),
-            Instruction::Call(super::arena::FN_ARENA_ALLOC),
-            Instruction::LocalTee(em.s_i32_0),
-            Instruction::I32Eqz,
-        ],
-    );
-    em.push_if(BlockType::Empty);
-    push_ops(em, &[Instruction::I64Const(0), Instruction::Return]);
-    em.pop_end();
-    push_ops(
-        em,
-        &[
-            Instruction::LocalGet(em.s_i32_0),
-            Instruction::I32Const(kind as i32),
-            Instruction::I32Store(mem0(0, 2)),
-            Instruction::LocalGet(em.s_i32_0),
-            Instruction::I32Const(0),
-            Instruction::I32Store(mem0(4, 2)),
-            Instruction::LocalGet(em.s_i32_0),
-            Instruction::LocalGet(em.s_i64_2),
-            Instruction::I64Store(mem0(8, 3)),
-            Instruction::I64Const((TAG_MASK | (TAG_PTR << TAG_SHIFT)) as i64),
-            Instruction::LocalGet(em.s_i32_0),
-            Instruction::I64ExtendI32U,
-            Instruction::I64Or,
-        ],
-    );
-}
-
 pub(crate) fn emit_box_i64(em: &mut FnEmitter<'_, '_>) {
-    emit_box_word_obj(em, OBJ_I64);
+    emit_make(em, OBJ_I64);
 }
 
 pub(crate) fn emit_box_u64(em: &mut FnEmitter<'_, '_>) {
-    emit_box_word_obj(em, OBJ_U64);
+    emit_make(em, OBJ_U64);
 }
 
 pub(crate) fn emit_box_small_num(em: &mut FnEmitter<'_, '_>, subtag: u32) {
@@ -169,14 +122,9 @@ pub(crate) fn emit_load_i64_source(em: &mut FnEmitter<'_, '_>, src: ValueSource)
             let s = em.slot(slot);
             em.f.instruction(&Instruction::LocalGet(s));
             emit_unbox_i64(em);
+            em.drop_value(s);
         }
-        ValueSource::Cell(var_slot) => {
-            let s = em.slot(var_slot);
-            em.f.instruction(&Instruction::LocalGet(s));
-            emit_expect_tag_ptr_kind(em, OBJ_VAR_CELL);
-            em.f.instruction(&Instruction::I64Load(mem0(8, 3)));
-            emit_unbox_i64(em);
-        }
+        ValueSource::Cell(_) => unreachable!("read before the instruction"),
     }
 }
 
@@ -187,12 +135,7 @@ pub(crate) fn emit_load_source(em: &mut FnEmitter<'_, '_>, src: ValueSource) {
             em.f.instruction(&Instruction::LocalGet(s));
         }
         ValueSource::Immediate(imm) => emit_load_immediate(em, imm),
-        ValueSource::Cell(var_slot) => {
-            let s = em.slot(var_slot);
-            em.f.instruction(&Instruction::LocalGet(s));
-            emit_expect_tag_ptr_kind(em, OBJ_VAR_CELL);
-            em.f.instruction(&Instruction::I64Load(mem0(8, 3)));
-        }
+        ValueSource::Cell(_) => unreachable!("read before the instruction"),
     }
 }
 
@@ -207,7 +150,7 @@ pub(crate) fn emit_expect_tag_ptr_kind(em: &mut FnEmitter<'_, '_>, expected_kind
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
     em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
-    em.f.instruction(&Instruction::I32WrapI64);
+    em.emit_object_address();
     em.f.instruction(&Instruction::LocalTee(em.s_i32_2));
     em.f.instruction(&Instruction::I32Load(mem0(0, 2)));
     em.f.instruction(&Instruction::I32Const(OBJ_KIND_MASK as i32));
@@ -218,15 +161,6 @@ pub(crate) fn emit_expect_tag_ptr_kind(em: &mut FnEmitter<'_, '_>, expected_kind
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
     em.f.instruction(&Instruction::LocalGet(em.s_i32_2));
-}
-
-pub(crate) fn emit_binary_compute(
-    em: &mut FnEmitter<'_, '_>,
-    op: BinOp,
-    left: ValueSource,
-    right: ValueSource,
-) {
-    emit_binary_compute_into(em, op, left, right, false);
 }
 
 pub(crate) fn emit_binary_compute_into(
@@ -281,28 +215,29 @@ pub(crate) fn emit_binary_compute_into(
         BinOp::And | BinOp::Or => {
             emit_bool_logic(em, op == BinOp::And);
         }
-        BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+        BinOp::Eq
+        | BinOp::NotEq
+        | BinOp::Same
+        | BinOp::NotSame
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge => {
             emit_fast_compare(em, op);
         }
         _ => {
-            emit_prim_binary_fallback(em, op);
+            emit_other(em, op);
         }
     }
 }
 
-pub(crate) fn emit_prim_binary_fallback(em: &mut FnEmitter<'_, '_>, op: BinOp) {
-    let op_idx = em.ctx.tables.intern_bin_op(op);
-    em.f.instruction(&Instruction::I32Const(op_idx));
-    em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
-    em.f.instruction(&Instruction::LocalGet(em.s_i64_1));
-    em.f.instruction(&Instruction::Call(IMP_PRIM_BINARY));
-    em.f.instruction(&Instruction::LocalSet(em.s_i64_2));
-    em.f.instruction(&Instruction::GlobalGet(GL_BAILOUT_CODE));
-    em.push_if(BlockType::Empty);
-    em.f.instruction(&Instruction::I64Const(0));
-    em.f.instruction(&Instruction::Return);
-    em.pop_end();
-    em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
+/// Leaves what `op` gives for the operands in `s_i64_0` and `s_i64_1`, which the
+/// code around it has no way for. Bails out when nothing else does either.
+pub(crate) fn emit_other(em: &mut FnEmitter<'_, '_>, op: BinOp) {
+    if emit_operator(em, op).is_none() {
+        em.emit_bail(BAILOUT_GUARD);
+        em.f.instruction(&Instruction::I64Const(0));
+    }
 }
 
 pub(crate) fn emit_check_both_tag(em: &mut FnEmitter<'_, '_>, tag: u64) {
@@ -479,7 +414,7 @@ fn emit_float_arith(em: &mut FnEmitter<'_, '_>, arith: Arith) {
     em.f.instruction(&Instruction::I64Eq);
     em.f.instruction(&Instruction::I32Or);
     em.push_if(BlockType::Result(ValType::I64));
-    emit_prim_binary_fallback(em, BinOp::Arith(arith, Num::Float));
+    emit_other(em, BinOp::Arith(arith, Num::Float));
     em.push_else();
     em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
     em.f.instruction(&Instruction::F64ReinterpretI64);
@@ -492,6 +427,12 @@ fn emit_float_arith(em: &mut FnEmitter<'_, '_>, arith: Arith) {
         Arith::Div => Instruction::F64Div,
         _ => unreachable!(),
     });
+    emit_box_float(em);
+    em.pop_end();
+}
+
+/// Makes a value of the float on the stack.
+pub(super) fn emit_box_float(em: &mut FnEmitter<'_, '_>) {
     em.f.instruction(&Instruction::I64ReinterpretF64);
     em.f.instruction(&Instruction::LocalTee(em.s_i64_2));
     em.f.instruction(&Instruction::I64Const(TAG_MASK as i64));
@@ -502,6 +443,5 @@ fn emit_float_arith(em: &mut FnEmitter<'_, '_>, arith: Arith) {
     em.f.instruction(&Instruction::I64Const(f64::NAN.to_bits() as i64));
     em.push_else();
     em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
-    em.pop_end();
     em.pop_end();
 }

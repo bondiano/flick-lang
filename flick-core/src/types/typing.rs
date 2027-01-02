@@ -1,8 +1,4 @@
-//! What code generation needs to know from type checking, recorded by the
-//! source range of the node it is about: what a name refers to, which
-//! application stages run through the runtime, where a pure function is lifted
-//! into a runtime position, and which dictionaries a use of a constrained
-//! value receives.
+//! Type-checking results recorded by CST source range for lowering and IDE queries.
 
 pub use flick_ir::{Constructor, GenericInfo, InstanceInfo, Lift, default_method};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -10,7 +6,7 @@ use std::sync::Arc;
 
 use super::classes::{Dict, ViaInstance};
 use super::env::Abi;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::kinds::Kind;
 use super::services::OpClass;
 use super::ty::{Stage, Type};
@@ -24,14 +20,14 @@ mod finish;
 mod info;
 #[cfg(feature = "ide")]
 pub use info::DeferInfo;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) use info::PendingConUse;
 #[cfg(feature = "ide")]
 pub(crate) use info::PendingResultService;
 pub(super) use info::{AtOnceSite, OpenScopes, PendingPureImpl};
 pub use info::{
     Coercion, DefaultShape, ForeignInfo, FunctionMarks, Identity, IndexWorker, Range, Ref,
-    StorageSpreadInfo, passes_dictionary, range,
+    StackBufferCallKind, StackBufferSite, StorageSpreadInfo, passes_dictionary, range,
 };
 mod owner_productivity;
 mod owner_templates;
@@ -42,6 +38,7 @@ mod record;
 mod rollback;
 #[cfg(feature = "ide")]
 mod shared;
+mod specializations;
 mod stages;
 pub use owners::{ForeignOwnerNode, ForeignOwnerPolicy, Owner, StageKey};
 use owners::{OwnerContext, OwnerStage};
@@ -52,6 +49,11 @@ pub use stages::{AdtCtorLift, DataLift};
 
 #[derive(Debug, Default)]
 pub struct Typing {
+    /// Includes inferred recursion, which lowering must also see.
+    pub recursive_lets: HashSet<Range>,
+    /// Whether a function stays recursive after its removable marker is dropped.
+    #[cfg(feature = "ide")]
+    pub(crate) redundant_rec: HashMap<Range, bool>,
     /// Every top-level entity of the module with its type (see
     /// [`Checker::declarations`]).
     pub declarations: Arc<Interface>,
@@ -81,6 +83,8 @@ pub struct Typing {
     /// Bounded callback borrows `borrow_owned` (`exclusive = true`) / `borrow_read` (`false`),
     /// keyed by 2-arg call range.
     pub storage_borrows: HashMap<Range, (String, bool)>,
+    /// Statically verified `Buffer.Stack.{make,with_buffer,with_budget}` call sites (`#2038`).
+    pub stack_buffers: HashMap<Range, StackBufferSite>,
     /// Fresh skolem region names assigned to rank-2 callback borrows.
     pub borrow_regions: HashMap<u32, String>,
     /// The public runtime values captured by each `pack M as Sig`.
@@ -187,7 +191,7 @@ pub struct Typing {
     pub labels: HashMap<Range, String>,
     /// Top-level tagged definitions identified by `Module.name`.
     pub labelled: BTreeMap<String, Label>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     /// Top-level functions marked with `@export "name"` for host export.
     pub host_exports: Vec<flick_ir::HostExport>,
     pub function_marks: FunctionMarks,
@@ -256,47 +260,47 @@ pub struct Typing {
     pending_values: Vec<(Range, Type)>,
     /// Full interned IR types for expressions, names and binders (populated
     /// when IR lowering is requested).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_values: HashMap<Range, flick_ir::TypeRef>,
     /// Post-coercion target types at ranges with implicit coercions.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_coercion_targets: HashMap<Range, flick_ir::TypeRef>,
     /// Post-lift target types at ranges with container-aware data lifts.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_data_lift_targets: HashMap<Range, flick_ir::TypeRef>,
     /// Layout-relevant type arguments instantiating polymorphic globals,
     /// constructors, and methods, keyed by use range.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_type_args: HashMap<Range, Vec<flick_ir::TypeRef>>,
     /// Instantiated field types at constructor uses (`ExprKind::Con`, `Pat::Con`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_con_fields: HashMap<Range, Vec<flick_ir::TypeRef>>,
     /// Module type declarations (data, error, nominal) with constructor fields.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_type_decls: Vec<flick_ir::TypeDecl>,
     /// Lowered schemes of top-level values and foreigns:
     /// `name -> (type_params, dict_constraints, ty)`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_top_schemes:
         HashMap<String, (Vec<String>, Vec<flick_ir::Constraint>, flick_ir::TypeRef)>,
     /// Lowered schemes of local `let` / `let rec` functions keyed by `K::LetDecl` range.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_local_schemes:
         HashMap<Range, (Vec<String>, Vec<flick_ir::Constraint>, flick_ir::TypeRef)>,
     /// Declared constructor field types for constructors of this module, by name.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub ir_ctor_fields: HashMap<String, Vec<flick_ir::TypeRef>>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_ir_values: Vec<(Range, Type)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_coercion_targets: Vec<(Range, Type)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_data_lift_targets: Vec<(Range, Type)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_type_args: Vec<(Range, Vec<(Kind, Type)>)>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_con_uses: Vec<PendingConUse>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_ir_local_schemes: Vec<(Range, Type)>,
     #[cfg(feature = "ide")]
     /// The record each field label belongs to, at the label: in a field
@@ -317,30 +321,30 @@ pub struct Typing {
     #[cfg(feature = "ide")]
     pub(crate) pending_result_services: Vec<(Range, Vec<PendingResultService>)>,
     #[cfg(feature = "ide")]
-    /// The transparent aliases the module declares, exported or not: their
-    /// parameters and bodies.
+    /// Parameters and bodies of all transparent aliases, including private ones.
     pub aliases: HashMap<String, (Vec<String>, Type)>,
     /// Calls whose solved Scope requirement identifies a lexical owner.
     pub owners: HashMap<Range, Owner>,
     #[cfg(feature = "ide")]
-    /// Lexical owner and mode resolved for each `defer` / `errdefer` statement,
-    /// keyed by its keyword range.
+    /// Lexical owner and mode by defer or errdefer keyword range.
     pub defers: HashMap<Range, DeferInfo>,
     /// Pending: uses whose types are known once the module is solved.
     pending_labels: Vec<(Range, Type)>,
-    pub(in crate::types) forced_runtime: HashSet<u32>,
-    pub(in crate::types) pure_dispatched_tags: HashSet<u32>,
-    pub(in crate::types) widened_links: Vec<(u32, u32)>,
-    pub(in crate::types) pending_lifts: Vec<(Range, Type, Type, bool)>,
-    pub(in crate::types) pending_widened_calls: Vec<(Range, super::ty::Effects)>,
-    pub(in crate::types) pending_widened_stages: Vec<(Range, usize, super::ty::Effects)>,
+    pub(super) forced_runtime: HashSet<u32>,
+    pub(super) pure_dispatched_tags: HashSet<u32>,
+    pub(super) widened_links: Vec<(u32, u32)>,
+    pub(super) pending_lifts: Vec<(Range, Type, Type, bool)>,
+    pub(super) pending_widened_calls: Vec<(Range, super::ty::Effects)>,
+    pub(super) pending_widened_stages: Vec<(Range, usize, super::ty::Effects)>,
+    pub(crate) specializations: HashMap<Range, String>,
+    pub(crate) automatic: Option<Box<Typing>>,
     pub pure_impls: Vec<(String, Vec<(String, Type)>)>,
     pub pure_impl_dispatch: HashMap<Range, (String, String)>,
-    pub(in crate::types) pure_dispatched_apps: HashSet<Range>,
-    pub(in crate::types) pending_pure_impls: Vec<PendingPureImpl>,
-    pub(in crate::types) pending_pure_impl_chain: HashMap<Range, usize>,
-    pub(in crate::types) pending_forced_runtime: Vec<(u32, Vec<Range>)>,
-    pub(in crate::types) pending_widened_at_once: Vec<(Range, Vec<AtOnceSite>)>,
+    pub(super) pure_dispatched_apps: HashSet<Range>,
+    pub(super) pending_pure_impls: Vec<PendingPureImpl>,
+    pub(super) pending_pure_impl_chain: HashMap<Range, usize>,
+    pub(super) pending_forced_runtime: Vec<(u32, Vec<Range>)>,
+    pub(super) pending_widened_at_once: Vec<(Range, Vec<AtOnceSite>)>,
     /// The services of a call that needs, or whose row may still grow to
     /// need, `Scope r`, and the lexical evidence available at the call.
     pub(super) pending_owners: Vec<(Range, Type, OwnerContext)>,
@@ -350,23 +354,21 @@ pub struct Typing {
     pending_dicts: Vec<(Range, u32, Dict)>,
     /// The proof declarations, as the checker settled them.
     pub proofs: Vec<super::proof_decls::ProofInfo>,
-    #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ide", not(slim)))]
     pub proof_evidence: Vec<super::proof_decls::ProofEvidence>,
     /// The laws of the module's classes, typed as proofs are.
     pub laws: Vec<super::proof_decls::ProofInfo>,
-    /// The function contracts, as the checker settled them.
+    /// What it settled of functions for the verifier.
     pub contracts: Vec<super::contracts::ContractInfo>,
-    /// Local `let` / `let rec` signatures and annotations keyed by `K::LetDecl`
-    /// range, keeping enclosing `Type::Skolem` ids until lowering resolves
-    /// scope regions to their unique IR names.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Local schemes by declaration, retaining skolems until region lowering.
+    #[cfg(not(slim))]
     pub local_schemes: HashMap<Range, Type>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub(super) pending_local_schemes: Vec<(Range, Type)>,
     /// Source `scope` expression range for each scope skolem id.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub scope_skolems: HashMap<u32, Range>,
     /// Source name of each skolem id referenced in `local_schemes`.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub skolem_names: HashMap<u32, String>,
 }

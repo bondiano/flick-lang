@@ -4,7 +4,7 @@ import Bridge exposing (attributes, copy_text)
 import Icons
 import JsError exposing (JsError(..))
 import State exposing (Backend(..), Model, tr)
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
@@ -32,7 +32,7 @@ peer_leave : Unit ->{IO} Unit
 foreign peer_leave from "./peer-session.ts" "peerLeave"
   arity 0
 
-disclosure : { id : String; target : String } -> String -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+disclosure : { id : String; target : String } -> String -> Bool -> (Unit ->{IO} Unit) -> Ui
 let disclosure { id; target } label expanded toggle =
   attributes
     [("aria-expanded", if expanded then "true" else "false"), ("aria-controls", target)]
@@ -45,7 +45,7 @@ let disclosure { id; target } label expanded toggle =
 has_connection : Model -> Bool
 let has_connection m = m.peer.role != "local" || m.peer.phase != "idle" || m.peer.room_active
 
-peer_toggle : Atom.Writable Model -> Model -> Ui
+peer_toggle : Site.Port Model -> Model -> Ui
 let peer_toggle model m =
   let toggle =
     attributes
@@ -60,7 +60,7 @@ let peer_toggle model m =
             disabled = false
             on_click =
               Ui.Event.latest (fun _ -> task {
-                Atom.update model ({ ..._1; peer_open = not _1.peer_open })
+                Site.dispatch model ({ ..._1; peer_open = not _1.peer_open })
               })
           }
           [Icons.peers, Ui.text (tr m.locale "Connect REPLs" "Связать REPL")]))
@@ -69,7 +69,7 @@ let peer_toggle model m =
     if not m.peer_open && has_connection m then leave_button model m else Ui.empty,
   ]
 
-action : String -> String -> Bool -> (Unit ->{IO, Atom.Write, Async} Unit) -> Ui
+action : String -> String -> Bool -> (Unit ->{IO, Async} Unit) -> Ui
 let action id label disabled act =
   Ui.with_host
     { ...Ui.host; id = Some id; class_name = Some "fr-btn" }
@@ -77,26 +77,26 @@ let action id label disabled act =
       Ui.text label,
     ])
 
-clear_fields : Atom.Writable Model ->{Atom.Write} Unit
-let clear_fields = Atom.update _ ({ ..._; peer_input = ""; peer_copy_note = "" })
+clear_fields : Site.Port Model ->{IO} Unit
+let clear_fields = Site.dispatch _ ({ ..._; peer_input = ""; peer_copy_note = "" })
 
-create_invite : Atom.Writable Model ->{Atom.Write, Async} Unit
+create_invite : Site.Port Model ->{IO, Async} Unit
 let create_invite model =
   clear_fields model
   peer_offer ()
 
-disconnect : Atom.Writable Model ->{IO, Atom.Write} Unit
+disconnect : Site.Port Model ->{IO} Unit
 let disconnect model =
   clear_fields model
   peer_leave ()
 
-copy_shared : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
+copy_shared : Site.Port Model -> Model -> String -> String ->{IO, Async} Unit
 let copy_shared model m value fallback =
   let ok =
     try copy_text value with
     | JsError _ -> false
   let note = if ok then tr m.locale "Copied" "Скопировано" else fallback
-  Atom.update model (fun cur ->
+  Site.dispatch model (fun cur ->
     if cur.peer.code == value || cur.peer.room_link == value then
       ({ ...cur; peer_copy_note = note })
     else
@@ -133,7 +133,7 @@ let copy_feedback m =
   else
     Ui.with_host { ...Ui.host; role = Some "status" } (Ui.paragraph [Ui.text m.peer_copy_note])
 
-code_output : Atom.Writable Model -> Model -> Ui
+code_output : Site.Port Model -> Model -> Ui
 let code_output model m = ui {
   div { class_name = "fr-peer-code-row" }
     Ui.with_host
@@ -151,7 +151,7 @@ let code_output model m = ui {
   copy_feedback m
 }
 
-code_input : Atom.Writable Model -> Model -> Ui
+code_input : Site.Port Model -> Model -> Ui
 let code_input model m =
   let accepting = m.peer.phase == "offer"
   let label =
@@ -160,38 +160,36 @@ let code_input model m =
     else
       tr m.locale "Paste an invitation" "Вставьте приглашение"
   let disabled = String.trim m.peer_input == "" || m.loading || m.running
-  Ui.keyed
-    m.peer.phase
-    (ui {
-      div { class_name = "fr-peer-code-row" }
-        Ui.with_host
-          {
-            ...Ui.host
-            id = Some "fr-peer-input"
-            aria_label = Some label
-            auto_capitalize = Some false
-            auto_correct = Some false
-            wrap = Some false
-          }
-          textarea {
-            value = m.peer_input
-            placeholder = label
-            on_input =
-              Ui.Event.latest (fun ev -> task {
-                Atom.update model ({ ..._; peer_input = ev.value })
-              })
-          }
-        if accepting then
-          action "fr-peer-accept" (tr m.locale "Connect guest" "Подключить гостя") disabled (fun () ->
-              peer_accept m.peer_input
-            )
-        else
-          action "fr-peer-answer" (tr m.locale "Create reply" "Создать ответ") disabled (fun () ->
-            peer_answer m.peer_input
+  Ui.keyed m.peer.phase (ui {
+    div { class_name = "fr-peer-code-row" }
+      Ui.with_host
+        {
+          ...Ui.host
+          id = Some "fr-peer-input"
+          aria_label = Some label
+          auto_capitalize = Some false
+          auto_correct = Some false
+          wrap = Some false
+        }
+        textarea {
+          value = m.peer_input
+          placeholder = label
+          on_input =
+            Ui.Event.latest (fun ev -> task {
+              Site.dispatch model ({ ..._; peer_input = ev.value })
+            })
+        }
+      if accepting then
+        action "fr-peer-accept" (tr m.locale "Connect guest" "Подключить гостя") disabled (fun () ->
+            peer_accept m.peer_input
           )
-    })
+      else
+        action "fr-peer-answer" (tr m.locale "Create reply" "Создать ответ") disabled (fun () ->
+          peer_answer m.peer_input
+        )
+  })
 
-invite_controls : Atom.Writable Model -> Model -> Ui
+invite_controls : Site.Port Model -> Model -> Ui
 let invite_controls model m = ui {
   div { class_name = "fr-peer-code-row" }
     action "fr-peer-offer" (tr m.locale "Create invitation" "Создать приглашение") (m.loading
@@ -213,7 +211,7 @@ let invite_controls model m = ui {
             "Чтобы пригласить гостей, переключитесь на ВМ.")
 }
 
-outgoing : Atom.Writable Model -> Model -> Ui
+outgoing : Site.Port Model -> Model -> Ui
 let outgoing model m = ui {
   div { class_name = "fr-peer-outgoing" }
     paragraph
@@ -227,7 +225,7 @@ let outgoing model m = ui {
     code_output model m
 }
 
-leave_button : Atom.Writable Model -> Model -> Ui
+leave_button : Site.Port Model -> Model -> Ui
 let leave_button model m =
   let label =
     if m.peer.role == "guest" then
@@ -253,7 +251,7 @@ let connection_status m =
     }
     (Ui.paragraph [Ui.text (status m)])
 
-handshake_controls : Atom.Writable Model -> Model -> Ui
+handshake_controls : Site.Port Model -> Model -> Ui
 let handshake_controls model m = ui {
   if m.peer.phase == "idle" && m.peer.role != "guest" then invite_controls model m else empty
   if m.peer.code != "" then outgoing model m else empty
@@ -306,7 +304,7 @@ let setup_guide m =
   | Some url -> Ui.link { href = url } [Ui.text label]
   | None -> Ui.text label
 
-room_server_field : Atom.Writable Model -> Model -> Ui
+room_server_field : Site.Port Model -> Model -> Ui
 let room_server_field model m = ui {
   div { class_name = "fr-room-row" }
     Ui.with_host
@@ -322,16 +320,16 @@ let room_server_field model m = ui {
         placeholder = "https://rooms.example.org"
         on_input =
           Ui.Event.latest (fun ev -> task {
-            Atom.update model ({ ..._; room_server_input = ev.value })
+            Site.dispatch model ({ ..._; room_server_input = ev.value })
           })
       }
     setup_guide m
 }
 
-start_room : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+start_room : Site.Port Model -> String ->{IO, Async} Unit
 let start_room model origin =
   clear_fields model
-  Atom.update model ({ ..._; peer_direct_open = false })
+  Site.dispatch model ({ ..._; peer_direct_open = false })
   peer_create_room origin
 
 primary : Ui -> Ui
@@ -361,7 +359,7 @@ let server_disclosure m =
       "The room server can read shared commands, results and session history."
       "Сервер комнаты видит общие команды, результаты и историю сессии."
 
-own_server_form : Atom.Writable Model -> Model -> Ui
+own_server_form : Site.Port Model -> Model -> Ui
 let own_server_form model m =
   let origin = String.trim m.room_server_input
   let disabled = origin == "" || m.backend != Vm || m.running || m.loading
@@ -378,14 +376,14 @@ let own_server_form model m =
       )
   }
 
-own_server : Atom.Writable Model -> Model -> Ui
+own_server : Site.Port Model -> Model -> Ui
 let own_server model m = ui {
   div { class_name = "fr-peer-direct-section" }
     disclosure { id = "fr-room-server-toggle"; target = "fr-room-server-panel" } (tr
         m.locale
         "Use your own room server"
         "Свой сервер комнат") m.room_server_open
-      (fun () -> Atom.update model ({ ..._1; room_server_open = not _1.room_server_open }))
+      (fun () -> Site.dispatch model ({ ..._1; room_server_open = not _1.room_server_open }))
     Ui.with_host {
       ...Ui.host
       id = Some "fr-room-server-panel"
@@ -395,7 +393,7 @@ let own_server model m = ui {
         if m.room_server_open then own_server_form model m else empty
 }
 
-create_controls : Atom.Writable Model -> Model -> Ui
+create_controls : Site.Port Model -> Model -> Ui
 let create_controls model m = ui {
   div { class_name = "fr-room-row" }
     primary
@@ -442,7 +440,7 @@ let join_controls m = ui {
   paragraph (text (server_disclosure m))
 }
 
-room_link : Atom.Writable Model -> Model -> Ui
+room_link : Site.Port Model -> Model -> Ui
 let room_link model m = ui {
   paragraph
     text
@@ -452,7 +450,7 @@ let room_link model m = ui {
         "Отправьте эту ссылку всем участникам комнаты.")
   div { class_name = "fr-room-row" }
     Ui.keyed m.peer.room_link
-      attributes [("readOnly", "readonly")]
+      attributes [("readonly", "readonly")]
         Ui.with_host {
           ...Ui.host
           id = Some "fr-room-link"
@@ -474,7 +472,7 @@ let room_link model m = ui {
   copy_feedback m
 }
 
-classroom_controls : Atom.Writable Model -> Model -> Ui
+classroom_controls : Site.Port Model -> Model -> Ui
 let classroom_controls model m =
   if m.peer.room_link != "" then
     room_link model m
@@ -485,14 +483,14 @@ let classroom_controls model m =
   else
     Ui.empty
 
-direct_section : Atom.Writable Model -> Model -> Ui
+direct_section : Site.Port Model -> Model -> Ui
 let direct_section model m = ui {
   div { class_name = "fr-peer-direct-section" }
     disclosure { id = "fr-peer-direct-toggle"; target = "fr-peer-direct" } (tr
         m.locale
         "Direct connection"
         "Прямое подключение") m.peer_direct_open
-      (fun () -> Atom.update model ({ ..._1; peer_direct_open = not _1.peer_direct_open }))
+      (fun () -> Site.dispatch model ({ ..._1; peer_direct_open = not _1.peer_direct_open }))
     Ui.with_host {
       ...Ui.host
       id = Some "fr-peer-direct"
@@ -509,7 +507,7 @@ let show_direct m =
     && not (String.starts_with "room-" m.peer.phase)
     && m.peer.role != "guest"
 
-peer_panel : Atom.Writable Model -> Model -> Ui
+peer_panel : Site.Port Model -> Model -> Ui
 let peer_panel model m =
   if not m.peer_open then
     Ui.with_host

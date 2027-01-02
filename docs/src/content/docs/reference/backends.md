@@ -115,6 +115,67 @@ The Wasm backend supports `storage.local` for `mut` regions, local records with 
 
 Checking covers the code reachable from entries and exports. `FLICK-P012` identifies operations outside the current profile. These include `BigInt` arithmetic, floating-point power and remainder, `Show` for floats and strings, open records, runtime type-class dictionaries whose concrete types have been erased, streaming generators, suspension and effect handlers, and arbitrary FFI. Plugins can use synchronous WIT imports. [Writing a plugin in Flick](../plugins/#writing-one-in-flick)
 
+### Bytes at the boundary of a module
+
+A module and its host share only the memory of the module. A component copies `Bytes` on both sides of each crossing. The host of a core module that `flick/native` builds reads them where they are:
+
+| | From the module to its host | From the host to the module |
+| - | - | - |
+| Core module (`native/wasm32-node`, `native/wasm32-browser`) | No copy | One copy, by the host |
+| Component, as `list<u8>` | Two copies: the adapter makes a buffer, the host reads it | Two copies: the host fills a buffer, the adapter makes a value |
+
+A core module is `module.wasm` and its loader `program.mjs`. The loader exports `bytesOf`, which checks each access:
+
+```js
+import { bytesOf, instantiate } from "./dist/program.mjs";
+
+// foreign write from "wit:host" "write"
+const write = (at) => bytes.borrow(at, (view) => file.writeSync(view.bytes));
+const guest = await instantiate(wasm, { "wit:host": { write } });
+const bytes = bytesOf(guest);
+
+const input = bytes.copy(data);
+const result = bytes.own(guest["App.encode"](bytes.give(input)));
+console.log(result.bytes.length);
+result.release();
+```
+
+Each call moves its values. An argument of an import and a result of an export belong to the host, which has to release them. An argument of an export and a result of an import belong to the module.
+
+| Function | Use it for | Who owns the bytes then |
+| - | - | - |
+| `own(address)` | A result of an export, or an argument of an import that the host keeps | The host, until `release` |
+| `borrow(address, use)` | An argument of an import that the host only reads | Nobody: the view is released when `use` returns or throws, and a promise that `use` returns does not extend it |
+| `copy(source)` | A `Uint8Array` of the host, or a view of any module | The host, until `release` |
+| `give(view)` | An argument of an export, or a result of an import | The module, and the view ends |
+| `lend(view)` | The same, when the host needs the bytes again | Both: the view stays valid |
+
+- A view has `memory`, `offset`, `length` and `bytes`, a `Uint8Array` of exactly this range. Each use of a view that has ended is a `TypeError`. An address where no live `Bytes` are, or a length that reaches past the end of the memory, is a `RangeError`.
+- Keep the view and not the array. Memory that grows leaves its arrays empty, and the next read of `view.bytes` gives another. An array that you use after `release` shows what the module put there since, which nothing can check.
+- Only read the array. Other values of the module may have the same bytes.
+- Use `own` or `borrow` once for each address that a call gives: each ends one ownership, and a second one would end that of another holder.
+- `lend` and `give` refuse a view of another module, and `give` and `release` refuse one inside `borrow`. The refused view stays valid.
+- When a function of the host throws, its loans end. What the interrupted call held stays allocated, so go on with a new instance. The same holds after a trap, which also ends a call for which the host gives no more memory.
+- A module without imports exports what `bytesOf` needs only when it is built with `--wasm-cabi`.
+
+This is only for `Bytes` that are an argument or a result themselves. Any other value with a heap object, such as a record, a list or an `Option` with `Bytes` inside, or a mutable buffer, crosses as an address with no described layout. The host can pass it back or end its ownership with `flick_release`, and cannot read it.
+
+A module cannot lend a part of mutable storage to its host: an import that takes a `Range` or a `Writer` is `FLICK-P012`, and nothing is written. `wasm/node` and `wasm/browser` refuse an `owned` argument as well, and their loader has no `bytesOf`.
+
+## Storage capability negotiation matrix
+
+Every backend component advertises its verified mutable-storage capabilities in `describe` and re-checks the reached program in both `check-target` and `generate`. Unsupported operations are refused with `FLICK-P012` before output publication; a component never accepts an explicit atomic or zero-copy requirement by substituting a blocking or copying implementation.
+
+| Backend / profile | Verified native capabilities | Pure parallel combinators | Declined (`FLICK-P012`) |
+| - | - | - | - |
+| `flick/native` (`linux-x86_64`, `linux-aarch64`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `storage.atomic`, `storage.publication`, `storage.publication.rc`, `memory.no-alloc` | Work-stealing native thread pool (and `Sequential` / `Workers 1` fallback) | Undeclared capabilities or unsupported private storage |
+| `flick/native` (`wasm32*`) | `storage.local`, `storage.confined`, `storage.exclusive`, `storage.borrow`, `memory.no-alloc`, `memory.linear` | Permitted sequential fallback matching oracle | `storage.atomic`, `storage.publication`, `storage.publication.rc` |
+| `flick/wasm` | `storage.local`, `memory.no-alloc` | Permitted sequential fallback matching oracle | `storage.atomic`, `storage.transfer`, `storage.publication` |
+| `flick/js`, `flick/go` | Target runtime representations (`storage.local` where supported by runtime); `flick/js` also `storage.reuse` | Permitted sequential fallback matching oracle | Undeclared/unsupported low-level storage capabilities |
+| External Lua (`bondiano/flick-lua`) & third-party components | Negotiated strictly from each component's pinned `describe` / `check-target` capabilities (prospective external profiles) | Permitted sequential fallback when pure | Any reached storage capability missing from `describe` / `check-target` |
+
+Capability changes alter the backend descriptor and component pin SHA-256, invalidating cached build artifacts. Unreached built-in code demands no storage capability, and older programs that use no storage operations remain valid against components with empty capability sets.
+
 ## JavaScript runtime modes
 
 On `flick/js`, the JavaScript runtime mode is independent of component identity:
@@ -171,7 +232,7 @@ world backend {
 
 ### Key contract guarantees
 
-- **Sandboxed pure guest:** `inputs.read` is the only import. WASI filesystem, clock, randomness, network and process APIs are denied and trap if called. Every byte the guest reads must come from the content-addressed request manifest.
+- **Sandboxed pure guest:** `inputs.read` is the only import that gives data. With `spans` a guest can say what it works on, for `--timings`; it gets no time back. WASI filesystem, clock, randomness, network and process APIs are denied and trap if called. Every byte the guest reads must come from the content-addressed request manifest.
 - **Explicit handshake & preflight:** `describe` declares exact `[minimum, maximum_exclusive)` ranges for `backend-api`, `ir`, `language` and `runtime-abis`, supported environments/profiles/modes, options, `launch-runtimes`, `host-tools`, foreign metadata and optional `value-abi`. Unsupported IR constructs are refused with source spans in `check-target` (`FLICK-P012`). The preflight gates generation: the host may run `generate` beside it, and a refusal discards whatever `generate` returned.
 - **Host tool grants (`[tools]`):** a backend never spawns processes directly. Instead, `BuildResult.steps` declares a DAG of `toolchain-step` records referencing pinned host tools (`node`, `go`, `pnpm`). The project must explicitly grant every tool in `[tools]`:
 
@@ -201,7 +262,7 @@ The portable backend delivery contract versions its surfaces independently (`0.x
 | `flick/go@0.5.0` | Official Go component | CLI Wasmtime host (default for `--target go`) | `whole-program` | `go/native` (`[tools] "flick/go" = ["go"]`) |
 | `flick/wasm@0.5.0` | WebAssembly generator | Component in the CLI Wasmtime host | `whole-program` | `wasm/wasi`, `wasm/component`, `wasm/node`, `wasm/browser` |
 | `flick/lua@0.1.0` | External Lua component ([`bondiano/flick-lua`](https://github.com/bondiano/flick-lua)) | Explicit `[build.backend]` pin or `FLICK_BACKENDS_PATH` | `whole-program` | `lua/love`, `lua/wow-retail`, `lua/wow-forever`, custom `[host]` |
-| Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` only, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
+| Third-party component (`[build.backend]`) | External backend | CLI Wasmtime host (`inputs.read` and `spans`, pinned SHA-256) | `per-module` and/or `whole-program` as declared | Any `<backend>/<host>` declared by `describe` |
 | Native Rust `flick_backend::Backend` | Development & parity adapter | In-process Rust tests only (never a silent production fallback) | Matches component contract | Development/parity suites |
 | `flick-vm-wasm` | Browser & Node.js VM runtime | `wasm-bindgen` (`wasm32-unknown-unknown`) over `flick-vm` (`--no-default-features --features record-shapes,wasm-region-emit`) | Executes verified `.fvm` images on the Engine, with native code as browser WebAssembly regions | Browser & Node.js hosts with JS callbacks |
 
@@ -486,7 +547,7 @@ Go.
 `flick-vm` builds cleanly for `wasm32-unknown-unknown` (both with default features and `--no-default-features`) without pulling OS-only or native-codegen runtime dependencies (`tokio`, `hyper`, `wasmtime`, `wasmparser`, `libffi`, `rustix`, or `mio`). The `flick-vm-wasm` crate exposes a `wasm-bindgen` `VmSession` and `ReplVmSession` for browsers and Node.js:
 
 - **Byte-buffer images:** `load_image(bytes)` verifies and links `.fvm` images from `Uint8Array` buffers, and `save_image()` snapshots live session state back to `Uint8Array`.
-- **The Engine's native code as browser WebAssembly regions (`wasm-region-emit`):** `flick-vm-wasm` emits the same core WebAssembly integer-loop and pure-region modules via pure-Rust `wasm-encoder` (`default-features = false`) and instantiates them synchronously through the host browser or Node.js `WebAssembly.Module` + `WebAssembly.Instance` engine once a lazy compile-cost threshold is met (with `"flick_vm"` host imports bridged back to Rust via `RegionPrimBridge`). Enabled by default (`native: true` in session config, toggleable via `set_native_enabled(bool)`), with `region_stats()`, `active_region_handles()`, live `swap_definitions_from_image(...)` invalidation, deterministic `Drop` cleanup of JS module handles on hot swap, unload, reset, and shutdown, and transparent fallback to the interpreted Engine bytecode on guard failure, trap, 64 MiB arena limit, or deep recursion.
+- **The Engine's native code as browser WebAssembly regions (`wasm-region-emit`):** `flick-vm-wasm` emits the same core WebAssembly integer-loop and pure-region modules via pure-Rust `wasm-encoder` (`default-features = false`) and instantiates them synchronously through the host browser or Node.js `WebAssembly.Module` + `WebAssembly.Instance` engine once a lazy compile-cost threshold is met (the module shares the memory of the VM, works on its heap in place, and imports the VM's own exports as `"flick_vm"`). Enabled by default (`native: true` in session config, toggleable via `set_native_enabled(bool)`), with `region_stats()`, `active_region_handles()`, live `swap_definitions_from_image(...)` invalidation, deterministic `Drop` cleanup of JS module handles on hot swap, unload, reset, and shutdown, and transparent fallback to the interpreted Engine bytecode on guard failure, trap, or deep recursion.
 - **Sandboxing and limits:** `VmSession` enforces the same capability sets (`CapabilitySet`) and resource limits (`fuel`, `heapBytes`, `wallTimeMs`, `maxStackDepth`) as native `flick-vm`, with `wallTimeMs` backed by JS `performance.now()`. Default sessions start with the untrusted preset (pure computation and console only).
 - **JS host callbacks:** embedders plug optional JS callbacks via `set_host_callbacks` for `writeStdout`, `writeStderr`, `currentTimeMillis`, `currentTimeNanos`, `monotonicTimeNanos`, `randomNext`, `envVar`, `envVars`, and capability-gated `fetch` (requiring `"net"`).
 - **Single-threaded cooperative stepping:** `start_eval(module, name, mainProtocol)` begins an evaluation that advances in bounded fuel slices via `step(fuel)` (returning `yielded`, `completed`, `limitExceeded`, or `faulted`). Calling `abandon()` unwinds open scopes and runs LIFO finalizers without leaking heap slots or corrupting the session for subsequent evaluations.

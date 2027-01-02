@@ -258,7 +258,43 @@ const TRANSACTION = /*#__PURE__*/ Symbol.for("@flick-lang/runtime/Database.trans
 
 type Runner = (text: string, values: ReadonlyArray<unknown>) => Effect.Effect<PgResult, DbError>;
 
-type Transaction = <A, E, R>(body: Effect.Effect<A, E, R>) => Effect.Effect<A, E | DbError, Exclude<R, Database>>;
+interface TxOptions {
+  readonly isolation: string;
+  readonly readOnly: boolean;
+}
+
+const DEFAULT_TX_OPTIONS: TxOptions = { isolation: "READ COMMITTED", readOnly: false };
+
+const ALLOWED_ISOLATIONS = new Set(["READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE"]);
+
+const txStateError = (message: string): DbError => dbError({ code: "25001", message });
+
+const checkIsolation = (isolation: string): DbError | undefined =>
+  ALLOWED_ISOLATIONS.has(isolation) ? undefined : txStateError(`unsupported transaction isolation level: ${isolation}`);
+
+const nestedTxConflict = (active: TxOptions, requested: TxOptions): DbError | undefined => {
+  const invalid = checkIsolation(requested.isolation);
+  if (invalid !== undefined) return invalid;
+  if (active.isolation !== requested.isolation) {
+    return txStateError(
+      `cannot change transaction isolation level from ${active.isolation} to ${requested.isolation} inside an active transaction`,
+    );
+  }
+  if (active.readOnly && !requested.readOnly) {
+    return txStateError("cannot start a read-write nested transaction inside a read-only transaction");
+  }
+  return undefined;
+};
+
+const beginStatement = (options: TxOptions | undefined): string =>
+  options === undefined
+    ? "BEGIN"
+    : `BEGIN ISOLATION LEVEL ${options.isolation}, ${options.readOnly ? "READ ONLY" : "READ WRITE"}`;
+
+type Transaction = <A, E, R>(
+  body: Effect.Effect<A, E, R>,
+  options?: TxOptions,
+) => Effect.Effect<A, E | DbError, Exclude<R, Database>>;
 
 /** `Database.Database` running each query with `runner`. */
 const implementation = (runner: Runner, transaction: Transaction) => {
@@ -294,13 +330,16 @@ const bracketed = <A, E, R>(
   client: PgClient,
   cancel: Cancel,
   depth: number,
+  active: TxOptions,
   body: Effect.Effect<A, E, R>,
   [open, close, undo]: readonly [string, string, ReadonlyArray<string>],
 ): Effect.Effect<A, E | DbError, Exclude<R, Database>> => {
   const on = (text: string) => onClient(client, cancel, text, []);
   return Effect.gen(function* () {
     yield* on(open);
-    const exit = yield* Effect.exit(Effect.provideService(body, DatabaseService, pinned(client, cancel, depth + 1)));
+    const exit = yield* Effect.exit(
+      Effect.provideService(body, DatabaseService, pinned(client, cancel, depth + 1, active)),
+    );
     if (Exit.isSuccess(exit)) {
       // the commit waits for its answer: an interruption could not tell whether it happened
       yield* Effect.uninterruptible(Effect.mapError(on(close), depth === 0 ? commitUnknown : (e) => e));
@@ -312,12 +351,18 @@ const bracketed = <A, E, R>(
 };
 
 /** The database of a transaction's connection; a nested one is a savepoint. */
-const pinned = (client: PgClient, cancel: Cancel, depth: number): Database =>
+const pinned = (client: PgClient, cancel: Cancel, depth: number, active: TxOptions): Database =>
   implementation(
     (text, values) => onClient(client, cancel, text, values),
-    (body) => {
+    (body, options) => {
+      if (options !== undefined) {
+        const conflict = nestedTxConflict(active, options);
+        if (conflict !== undefined) return Effect.fail(conflict);
+      }
+      const next: TxOptions =
+        options === undefined ? active : { isolation: active.isolation, readOnly: active.readOnly || options.readOnly };
       const name = `flick_savepoint_${depth}`;
-      return bracketed(client, cancel, depth, body, [
+      return bracketed(client, cancel, depth, next, body, [
         `SAVEPOINT ${name}`,
         `RELEASE SAVEPOINT ${name}`,
         [`ROLLBACK TO SAVEPOINT ${name}`, `RELEASE SAVEPOINT ${name}`],
@@ -329,12 +374,18 @@ const pinned = (client: PgClient, cancel: Cancel, depth: number): Database =>
 export const databaseOf = (pool: PgPool, cancel: Cancel = cancelRequest): Database =>
   implementation(
     (text, values) => run(pool, cancel, text, values),
-    (body) =>
-      Effect.acquireUseRelease(
+    (body, options) => {
+      if (options !== undefined) {
+        const invalid = checkIsolation(options.isolation);
+        if (invalid !== undefined) return Effect.fail(invalid);
+      }
+      const active = options ?? DEFAULT_TX_OPTIONS;
+      return Effect.acquireUseRelease(
         connected(pool),
-        (client) => bracketed(client, cancel, 0, body, ["BEGIN", "COMMIT", ["ROLLBACK"]]),
+        (client) => bracketed(client, cancel, 0, active, body, [beginStatement(options), "COMMIT", ["ROLLBACK"]]),
         handBack,
-      ),
+      );
+    },
   );
 
 /** Whether `database` is this adapter's, which runs transactions. */
@@ -350,6 +401,21 @@ export const pgTransaction = <A, E, R>(
   Effect.flatMap(Effect.service(DatabaseService), (database): Effect.Effect<A, E | DbError, Exclude<R, Database>> => {
     if (!hasTransaction(database)) return Effect.die(new Error("this `Database` runs no transactions"));
     return database[TRANSACTION](body);
+  });
+
+/**
+ * `Database.transaction_with opts body`: starts a transaction with explicit
+ * isolation level and read-only mode, or opens a savepoint when nested with
+ * compatible options; rejects incompatible nested options with SQLSTATE 25001.
+ */
+export const pgTransactionWith = <A, E, R>(
+  isolation: string,
+  readOnly: boolean,
+  body: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | DbError, Exclude<R, Database> | Database> =>
+  Effect.flatMap(Effect.service(DatabaseService), (database): Effect.Effect<A, E | DbError, Exclude<R, Database>> => {
+    if (!hasTransaction(database)) return Effect.die(new Error("this `Database` runs no transactions"));
+    return database[TRANSACTION](body, { isolation, readOnly });
   });
 
 interface PgConfig {

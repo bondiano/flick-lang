@@ -1,7 +1,7 @@
 //! Checking `@native "<binding>" when <cond>` overrides on top-level `let` definitions.
 
 use std::collections::BTreeSet;
-use std::slice;
+use std::{iter, slice};
 
 use flick_ir::ForeignMode;
 
@@ -11,12 +11,12 @@ use super::spec::{ForeignBackendSpec, core_foreign_meta};
 use super::{Checker, ForeignInfo};
 use crate::diagnostics::{Diagnostic, codes, suggest};
 use crate::source::Span;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, native_is_pure};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::when;
 use crate::types::bindings::let_parts;
 use crate::types::ty::Type;
-use crate::types::typing::Range;
+use crate::types::typing::{Range, Typing};
 
 /// Selected `@native` override metadata for a top-level `let` declaration.
 #[derive(Debug, Clone)]
@@ -33,6 +33,18 @@ pub struct NativeOverrideInfo {
     /// override lowering (validation still ran), and for a clause the active
     /// environment does not select.
     pub enabled: bool,
+}
+
+impl Typing {
+    /// Backend validation and editor checks cover both calling conventions.
+    /// Selection and lowering still treat each set of clauses independently.
+    pub(crate) fn all_native_overrides(
+        &self,
+    ) -> impl Iterator<Item = &(Range, NativeOverrideInfo)> {
+        iter::once(self)
+            .chain(self.automatic.as_deref())
+            .flat_map(|facts| &facts.native_overrides)
+    }
 }
 
 /// A `type` with `@native when <cond>`: the backend's own type where the
@@ -127,10 +139,11 @@ impl Checker<'_> {
         &mut self,
         decl: &Node,
         scheme: Option<&Type>,
+        pure_variant: bool,
     ) -> bool {
         let overrides: Vec<&Node> = decl
             .nodes()
-            .filter(|n| n.kind == K::NativeOverride)
+            .filter(|n| n.kind == K::NativeOverride && native_is_pure(n, self.text) == pure_variant)
             .collect();
         if overrides.is_empty() {
             return false;

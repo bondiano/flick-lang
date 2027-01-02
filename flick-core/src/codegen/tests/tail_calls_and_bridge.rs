@@ -3,7 +3,7 @@ fn a_tail_call_assigns_only_the_arguments_it_changes() {
     let js = compile(
         "module App.Loop exposing (..)\n\
          import List\nfind : (a -> Bool) -> List a -> Option a\n\
-         let rec find p xs =\n  match xs with\n  | [] -> None\n  | [x, ...rest] -> if p x then Some x else find p (List.drop 1 rest)\n",
+         let find p xs =\n  match xs with\n  | [] -> None\n  | [x, ...rest] -> if p x then Some x else find p (List.drop 1 rest)\n",
     );
     let find = export_of(&js, "find");
     assert!(find.contains("for (;;)"), "{find}");
@@ -18,9 +18,9 @@ fn a_constrained_function_loops_on_a_call_passing_its_own_dictionaries() {
     let js = compile(
         "module App.Loop exposing (..)\n\
          elem : Eq a => a -> List a -> Bool\n\
-         let rec elem y xs =\n  match xs with\n  | [] -> false\n  | [x, ...rest] -> if x == y then true else elem y rest\n\
+         let elem y xs =\n  match xs with\n  | [] -> false\n  | [x, ...rest] -> if x == y then true else elem y rest\n\
          nest : forall a. Show a => Float -> a -> String\n\
-         let rec nest n x = if n == 0 then show x else nest (n - 1) [x]\n",
+         let nest n x = if n == 0 then show x else nest (n - 1) [x]\n",
     );
     let elem = export_of(&js, "elem");
     assert!(elem.contains("for (;;)"), "{elem}");
@@ -35,9 +35,9 @@ fn the_right_operand_of_and_and_or_is_a_tail_position() {
     let js = compile(
         "module App.Loop exposing (..)\n\
          all : (a -> Bool) -> List a -> Bool\n\
-         let rec all p xs =\n  match xs with\n  | [] -> true\n  | [x, ...rest] -> p x && all p rest\n\
+         let all p xs =\n  match xs with\n  | [] -> true\n  | [x, ...rest] -> p x && all p rest\n\
          any : (a -> Bool) -> List a -> Bool\n\
-         let rec any p xs =\n  match xs with\n  | [] -> false\n  | [x, ...rest] -> p x || any p rest\n",
+         let any p xs =\n  match xs with\n  | [] -> false\n  | [x, ...rest] -> p x || any p rest\n",
     );
     let all = export_of(&js, "all");
     assert!(
@@ -56,15 +56,11 @@ fn the_right_operand_of_and_and_or_is_a_tail_position() {
 #[test]
 fn mutually_tail_recursive_functions_run_as_one_loop() {
     let text = "module App.Parity exposing (..)\n\
-         rec {\n\
-         \x20 is_even : Float -> Bool\n  let is_even n = if n == 0 then true else is_odd (n - 1)\n\
-         \x20 is_odd : Float -> Bool\n  let is_odd n = if n == 0 then false else is_even (n - 1)\n\
-         }\n\
-         rec {\n\
-         \x20 a : Float -> Float -> Float\n  let a acc n = if n == 0 then acc else b (acc + 1) (n - 1)\n\
-         \x20 b : Float -> Float -> Float\n  let b acc n = if n == 0 then acc else c acc (n - 1)\n\
-         \x20 c : Float -> Float -> Float\n  let c acc n = if n == 0 then acc else a (a 0 acc) (n - 1)\n\
-         }\n";
+         is_even : Float -> Bool\nlet is_even n = if n == 0 then true else is_odd (n - 1)\n\
+         is_odd : Float -> Bool\nlet is_odd n = if n == 0 then false else is_even (n - 1)\n\
+         a : Float -> Float -> Float\nlet a acc n = if n == 0 then acc else b (acc + 1) (n - 1)\n\
+         b : Float -> Float -> Float\nlet b acc n = if n == 0 then acc else c acc (n - 1)\n\
+         c : Float -> Float -> Float\nlet c acc n = if n == 0 then acc else a (a 0 acc) (n - 1)\n";
     for release in [false, true] {
         let js = compile_with(text, release, Labels::default()).code;
         let parity = js.split("export const").next().unwrap_or_default();
@@ -92,20 +88,36 @@ fn mutually_tail_recursive_functions_run_as_one_loop() {
 }
 
 #[test]
+fn a_function_over_local_state_loops_on_its_tail_call() {
+    let text = "module App exposing (..)\n\n\
+         fill : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let fill i a = if Local.Array.try_set a i i then fill (i + 1) a else i\n\n\
+         ping : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let ping i a = if Local.Array.try_set a i 0 then pong (i + 1) a else i\n\n\
+         pong : Int -> Local.Array.Array s Int ->{mut s} Int\n\
+         let pong i a = if Local.Array.try_set a i 1 then ping (i + 1) a else i\n";
+    for js in [compile(text), on_rt(text)] {
+        let fill = export_of(&js, "fill");
+        assert!(fill.contains("for (;;)"), "{fill}");
+        assert!(!fill.contains("fill("), "{fill}");
+        assert!(js.contains("const ping$rec = ($f, $l0, $l1) =>"), "{js}");
+        assert!(!js.contains("pong("), "{js}");
+    }
+}
+
+#[test]
 fn a_loop_walks_a_list_by_offset_unless_its_rest_escapes() {
     let text = "module App.Walk exposing (..)\n\
          pairs : Float -> List Float -> Float\n\
-         let rec pairs acc xs =\n  match xs with\n  | [a, b, ...rest] -> pairs (acc + a * b) rest\n  | [a] -> acc + a\n  | _ -> acc\n\
+         let pairs acc xs =\n  match xs with\n  | [a, b, ...rest] -> pairs (acc + a * b) rest\n  | [a] -> acc + a\n  | _ -> acc\n\
          restart : Float -> List Float -> Float\n\
-         let rec restart n xs =\n  match xs with\n  | [] -> if n == 0 then 0 else restart (n - 1) [1, 2]\n  | [_, ...rest] -> restart n rest\n\
+         let restart n xs =\n  match xs with\n  | [] -> if n == 0 then 0 else restart (n - 1) [1, 2]\n  | [_, ...rest] -> restart n rest\n\
          sum : List Float -> Float\n\
-         let rec sum xs =\n  match xs with\n  | [] -> 0\n  | [x, ...rest] -> x + sum rest\n\
+         let sum xs =\n  match xs with\n  | [] -> 0\n  | [x, ...rest] -> x + sum rest\n\
          total : Float -> List Float -> Float\n\
-         let rec total acc xs =\n  match xs with\n  | [] -> acc\n  | [x, ...rest] -> if x > 9 then acc + sum rest else total (acc + x) rest\n\
-         rec {\n\
-         \x20 even_len : List a -> Bool\n  let even_len xs =\n    match xs with\n    | [] -> true\n    | [_, ...rest] -> odd_len rest\n\
-         \x20 odd_len : List a -> Bool\n  let odd_len xs =\n    match xs with\n    | [] -> false\n    | [_, ...rest] -> even_len rest\n\
-         }\n";
+         let total acc xs =\n  match xs with\n  | [] -> acc\n  | [x, ...rest] -> if x > 9 then acc + sum rest else total (acc + x) rest\n\
+         even_len : List a -> Bool\nlet even_len xs =\n  match xs with\n  | [] -> true\n  | [_, ...rest] -> odd_len rest\n\
+         odd_len : List a -> Bool\nlet odd_len xs =\n  match xs with\n  | [] -> false\n  | [_, ...rest] -> even_len rest\n";
     for release in [false, true] {
         let js = compile_with(text, release, Labels::default()).code;
         let pairs = export_of(&js, if release { "pairs$2" } else { "pairs" });
@@ -134,15 +146,12 @@ fn a_loop_walks_a_list_by_offset_unless_its_rest_escapes() {
 }
 
 #[test]
-fn an_atom_write_names_its_place() {
-    let text = "module App.Counter exposing (..)\n\nimport Atom\nimport Action\nimport Ui\n\
-         count : Atom.Writable Float\nlet count = Atom.make 0\n\
-         reset : Action.Action Ui.ClickSnapshot\n\
-         let reset = Action.exhaust (fun _ -> task {\n  Atom.set count 0\n  Atom.update count (+ 1)\n})\n";
-    let code = compile(text);
-    // each write's `CallSite` is the record of its own place
-    assert!(code.contains("place: \"App.Counter:10\""), "{code}");
-    assert!(code.contains("place: \"App.Counter:11\""), "{code}");
+fn a_portable_view_needs_no_renderer_imports() {
+    let code = compile(
+        "module App.Counter exposing (view)\nimport Ui.Node as N\nview : Int -> N.Node Unit\nlet view n = N.button [N.on_click ()] [N.text (show n)]\n",
+    );
+    assert!(code.contains("button"), "{code}");
+    assert!(!code.contains("react-dom"), "{code}");
 }
 
 #[test]
@@ -206,7 +215,7 @@ fn compile_rt(text: &str, release: bool) -> String {
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     js(&ir, &options).code
 }
@@ -261,7 +270,7 @@ fn rt_hoists_closed_operations_and_keeps_local_dict_at_call_site() {
             lang: &known,
             adapter_stubs: None,
             types: None,
-        sync_foreigns: None,
+        sync_calls: None,
         };
         let platform_js = js(&platform, &options).code;
         assert!(
@@ -351,12 +360,12 @@ fn trailing_clause_fun_flattens_into_js_worker_and_tco_loop() {
     let src = "module App.Clause exposing (..)\n\
                type Frm = F0 | F1 Frm Int | F2 Frm Int Int\n\
                local_slot : Int -> Frm -> Int\n\
-               let rec local_slot idx = fun\n\
+               let local_slot idx = fun\n\
                \x20 | F0 -> 0\n\
                \x20 | F1 p v0 -> if idx == 0 then v0 else local_slot (idx - 1) p\n\
                \x20 | F2 p v0 v1 -> if idx == 0 then v0 else if idx == 1 then v1 else local_slot (idx - 2) p\n\
                sum_slots : Int -> Frm -> Int -> Int\n\
-               let rec sum_slots n frm acc =\n\
+               let sum_slots n frm acc =\n\
                \x20 if n <= 0 then acc else sum_slots (n - 1) frm (acc + local_slot (n % 3) frm)\n";
     let js = compile_with(src, true, Labels::default()).code;
     assert!(

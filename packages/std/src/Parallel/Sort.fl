@@ -1,4 +1,4 @@
-/// Deterministic stable parallel sorting (`#1309`).
+/// Deterministic stable parallel sorting (`#1309`, `#2569`).
 ///
 /// Tie contract: `sort_by` and `sort` are strictly **stable** — whenever
 /// `cmp left right != GT` (`LT` or `EQ`), `left` precedes `right`, preserving
@@ -17,42 +17,227 @@ private module Parallel.Sort exposing (
 import List
 import OwnedArray
 
-merge_stable : (a -> a -> Ordering)^c -> List a -> List a -> List a -> List a
-let rec merge_stable cmp left right acc =
-  match (left, right) with
-  | ([], []) -> List.reverse acc
-  | ([], [r, ...rs]) -> merge_stable cmp [] rs ([r] ++ acc)
-  | ([l, ...ls], []) -> merge_stable cmp ls [] ([l] ++ acc)
-  | ([l, ...ls], [r, ...rs]) ->
-    match cmp l r with
-    | GT -> merge_stable cmp ([l] ++ ls) rs ([r] ++ acc)
-    | _ -> merge_stable cmp ls ([r] ++ rs) ([l] ++ acc)
+merge_stable : (a -> a -> Ordering)^c -> List a -> List a -> List a
+let merge_stable cmp left right =
+  let l_len = List.length left
+  let r_len = List.length right
+  let loop i j acc =
+    if i >= l_len then
+      if j >= r_len then
+        acc
+      else
+        match List.at j right with
+        | Some r -> loop i (j + 1) (acc ++ [r])
+        | None -> acc
+    else if j >= r_len then
+      match List.at i left with
+      | Some l -> loop (i + 1) j (acc ++ [l])
+      | None -> acc
+    else
+      match (List.at i left, List.at j right) with
+      | (Some l, Some r) ->
+        match cmp l r with
+        | GT -> loop i (j + 1) (acc ++ [r])
+        | _ -> loop (i + 1) j (acc ++ [l])
+      | _ -> acc
+  loop 0 0 []
 
-merge_run_pairs_seq : (a -> a -> Ordering)^c -> List (List a) -> List (List a) -> List (List a)
-let rec merge_run_pairs_seq cmp runs acc =
-  match runs with
-  | [] -> List.reverse acc
-  | [only] -> List.reverse ([only] ++ acc)
-  | [a, b, ...rest] -> merge_run_pairs_seq cmp rest ([merge_stable cmp a b []] ++ acc)
+msort_range : (a -> a -> Ordering)^c -> List a -> Int -> Int -> List a
+let msort_range cmp xs lo hi =
+  let len = hi - lo
+  if len <= 0 then
+    []
+  else if len == 1 then
+    match List.at lo xs with
+    | Some x -> [x]
+    | None -> []
+  else
+    let mid = lo + len / 2
+    let left = msort_range cmp xs lo mid
+    let right = msort_range cmp xs mid hi
+    merge_stable cmp left right
 
-merge_all_runs_seq : (a -> a -> Ordering)^c -> List (List a) -> List a
-let rec merge_all_runs_seq cmp runs =
-  match runs with
-  | [] -> []
-  | [single] -> single
-  | _ -> merge_all_runs_seq cmp (merge_run_pairs_seq cmp runs [])
-
-/// Bottom-up stable merge sort preserving exact original order on ties.
+/// Linear-merge stable sort preserving exact original order on ties.
 sort_by_reference : (a -> a -> Ordering)^c -> List a -> List a
 let sort_by_reference cmp xs =
-  match xs with
-  | [] -> []
-  | [_] -> xs
-  | _ -> merge_all_runs_seq cmp (List.map List.singleton xs)
+  let n = List.length xs
+  if n <= 1 then xs else msort_range cmp xs 0 n
 
 /// Sequential stable reference sort using `Ord`.
 sort_reference : Ord a => List a -> List a
 let sort_reference xs = sort_by_reference compare xs
+
+copy_list_to_slice :
+  DeepImmutable a => List a -> OwnedArray.Slice s a -> (Int, Int, Int) ->{State} Unit
+let copy_list_to_slice src dst (i0, stop, k0) =
+  let loop i k =
+    if i >= stop then
+      ()
+    else
+      match List.at i src with
+      | Some v ->
+        let _ = OwnedArray.slice_set dst k v
+        loop (i + 1) (k + 1)
+      | None -> ()
+  loop i0 k0
+
+merge_list_runs_into :
+  DeepImmutable a =>
+  (a -> a -> Ordering)^{} -> List a -> OwnedArray.Slice s a -> (Int, Int, Int) ->{State} Unit
+let merge_list_runs_into cmp src dst (lo, mid, hi) =
+  let loop i j k =
+    if i >= mid then
+      copy_list_to_slice src dst (j, hi, k)
+    else if j >= hi then
+      copy_list_to_slice src dst (i, mid, k)
+    else
+      match (List.at i src, List.at j src) with
+      | (Some l, Some r) ->
+        match cmp l r with
+        | GT ->
+          let _ = OwnedArray.slice_set dst k r
+          loop i (j + 1) (k + 1)
+        | _ ->
+          let _ = OwnedArray.slice_set dst k l
+          loop (i + 1) j (k + 1)
+      | _ -> ()
+  loop lo mid lo
+
+merge_pass_list_to_slice :
+  DeepImmutable a =>
+  (a -> a -> Ordering)^{} -> List a -> OwnedArray.Slice s a -> (Int, Int) ->{State} Unit
+let merge_pass_list_to_slice cmp src dst (width, n) =
+  let loop lo =
+    if lo >= n then
+      ()
+    else
+      let mid = if lo + width < n then lo + width else n
+      let hi = if lo + 2 * width < n then lo + 2 * width else n
+      merge_list_runs_into cmp src dst (lo, mid, hi)
+      loop hi
+  loop 0
+
+insert_down :
+  DeepImmutable a =>
+  (a -> a -> Ordering)^{} -> OwnedArray.Slice s a -> (Int, Int) -> a ->{State} Unit
+let insert_down cmp s (lo, j0) key =
+  let loop j =
+    if j <= lo then
+      let _ = OwnedArray.slice_set s j key
+      ()
+    else
+      match OwnedArray.slice_get s (j - 1) with
+      | Ok prev ->
+        match cmp prev key with
+        | GT ->
+          let _ = OwnedArray.slice_set s j prev
+          loop (j - 1)
+        | _ ->
+          let _ = OwnedArray.slice_set s j key
+          ()
+      | Err _ -> ()
+  loop j0
+
+insertion_sort_run :
+  DeepImmutable a => (a -> a -> Ordering)^{} -> OwnedArray.Slice s a -> (Int, Int) ->{State} Unit
+let insertion_sort_run cmp s (lo, hi) =
+  let loop i =
+    if i >= hi then
+      ()
+    else
+      match OwnedArray.slice_get s i with
+      | Ok key ->
+        insert_down cmp s (lo, i) key
+        loop (i + 1)
+      | Err _ -> ()
+  loop (lo + 1)
+
+insertion_sort_blocks :
+  DeepImmutable a => (a -> a -> Ordering)^{} -> OwnedArray.Slice s a -> (Int, Int) ->{State} Unit
+let insertion_sort_blocks cmp s (block, n) =
+  let loop lo =
+    if lo >= n then
+      ()
+    else
+      let hi = if lo + block < n then lo + block else n
+      insertion_sort_run cmp s (lo, hi)
+      loop hi
+  loop 0
+
+sort_slice_fast :
+  DeepImmutable a => (a -> a -> Ordering)^{} -> OwnedArray.Slice s a ->{State} List a
+let sort_slice_fast cmp s =
+  let n = OwnedArray.slice_length s
+  if n <= 1 then
+    OwnedArray.slice_to_list s
+  else
+    let run_w = 16
+    insertion_sort_blocks cmp s (run_w, n)
+    if n <= run_w then
+      OwnedArray.slice_to_list s
+    else
+      match OwnedArray.slice_get s 0 with
+      | Err _ -> []
+      | Ok first ->
+        let loop width cur =
+          if width >= n then
+            cur
+          else
+            let dst = OwnedArray.make n first
+            let ((), dst1) = OwnedArray.borrow dst (merge_pass_list_to_slice cmp cur _ (width, n))
+            loop (width * 2) (OwnedArray.into_list dst1)
+        loop run_w (OwnedArray.slice_to_list s)
+
+merge_lists_into :
+  DeepImmutable a =>
+  (a -> a -> Ordering)^{} -> List a -> List a -> OwnedArray.Slice s a ->{State} Unit
+let merge_lists_into cmp left right dst =
+  let l_len = List.length left
+  let r_len = List.length right
+  let loop i j k =
+    if i >= l_len then
+      if j >= r_len then
+        ()
+      else
+        match List.at j right with
+        | Some r ->
+          let _ = OwnedArray.slice_set dst k r
+          loop i (j + 1) (k + 1)
+        | None -> ()
+    else if j >= r_len then
+      match List.at i left with
+      | Some l ->
+        let _ = OwnedArray.slice_set dst k l
+        loop (i + 1) j (k + 1)
+      | None -> ()
+    else
+      match (List.at i left, List.at j right) with
+      | (Some l, Some r) ->
+        match cmp l r with
+        | GT ->
+          let _ = OwnedArray.slice_set dst k r
+          loop i (j + 1) (k + 1)
+        | _ ->
+          let _ = OwnedArray.slice_set dst k l
+          loop (i + 1) j (k + 1)
+      | _ -> ()
+  loop 0 0 0
+
+merge_stable_fast : DeepImmutable a => (a -> a -> Ordering)^{} -> List a -> List a ->{State} List a
+let merge_stable_fast cmp left right =
+  let l_len = List.length left
+  let r_len = List.length right
+  if l_len == 0 then
+    right
+  else if r_len == 0 then
+    left
+  else
+    match List.at 0 left with
+    | None -> right
+    | Some first ->
+      let out = OwnedArray.make (l_len + r_len) first
+      let ((), out1) = OwnedArray.borrow out (merge_lists_into cmp left right _)
+      OwnedArray.into_list out1
 
 merge_pair_slice :
   DeepImmutable a => (a -> a -> Ordering)^{} -> OwnedArray.Slice s (List a) ->{State} List a
@@ -64,22 +249,49 @@ let merge_pair_slice cmp s =
     match OwnedArray.slice_get s 0 with
     | Ok only -> only
     | Err _ -> []
-  else
+  else if len == 2 then
     match (OwnedArray.slice_get s 0, OwnedArray.slice_get s 1) with
-    | (Ok left, Ok right) -> merge_stable cmp left right []
+    | (Ok left, Ok right) -> merge_stable_fast cmp left right
     | (Ok left, Err _) -> left
     | _ -> []
+  else
+    let m01 =
+      match (OwnedArray.slice_get s 0, OwnedArray.slice_get s 1) with
+      | (Ok a, Ok b) -> merge_stable_fast cmp a b
+      | (Ok a, Err _) -> a
+      | _ -> []
+    let m23 =
+      if len == 3 then
+        match OwnedArray.slice_get s 2 with
+        | Ok c -> c
+        | Err _ -> []
+      else
+        match (OwnedArray.slice_get s 2, OwnedArray.slice_get s 3) with
+        | (Ok c, Ok d) -> merge_stable_fast cmp c d
+        | (Ok c, Err _) -> c
+        | _ -> []
+    merge_stable_fast cmp m01 m23
 
 merge_runs_par :
   DeepImmutable a =>
   OwnedArray.Schedule -> (a -> a -> Ordering)^{} -> List (List a) ->{State, Async} List a
-let rec merge_runs_par sched cmp runs =
-  match runs with
-  | [] -> []
-  | [single] -> single
-  | _ ->
+let merge_runs_par sched cmp runs =
+  let n = List.length runs
+  if n == 0 then
+    []
+  else if n == 1 then
+    match List.at 0 runs with
+    | Some only -> only
+    | None -> []
+  else if n == 2 then
+    match (List.at 0 runs, List.at 1 runs) with
+    | (Some left, Some right) -> merge_stable_fast cmp left right
+    | (Some left, None) -> left
+    | _ -> []
+  else
     let run_arr = OwnedArray.from_list runs
-    let pair_cfg = { schedule = sched; chunk_size = 2 }
+    let group = if n >= 8 then 4 else 2
+    let pair_cfg = { schedule = sched; chunk_size = group }
     let (merged, back) =
       OwnedArray.parallel_chunks pair_cfg run_arr (fun (_, s) -> merge_pair_slice cmp s)
     ignore back
@@ -94,19 +306,25 @@ sort_by :
   DeepImmutable a =>
   OwnedArray.ChunkConfig -> (a -> a -> Ordering)^{} -> List a ->{State, Async} List a
 let sort_by config cmp xs =
-  match xs with
-  | [] -> []
-  | [_] -> xs
-  | _ ->
+  let n = List.length xs
+  if n <= 1 then
+    xs
+  else
     let arr = OwnedArray.from_list xs
-    let (runs, back) =
-      OwnedArray.parallel_chunks config arr (fun (_, s) ->
-        sort_by_reference cmp (OwnedArray.slice_to_list s)
-      )
+    let (runs, back) = OwnedArray.parallel_chunks config arr (fun (_, s) -> sort_slice_fast cmp s)
     ignore back
     merge_runs_par config.schedule cmp runs
 
 /// Sorts `xs` stably in ascending `Ord` order across disjoint private
 /// `OwnedArray` partitions, matching `List.sort` and `sort_reference`.
 sort : (DeepImmutable a, Ord a) => OwnedArray.ChunkConfig -> List a ->{State, Async} List a
-let sort config xs = sort_by config compare xs
+let sort config xs =
+  let n = List.length xs
+  if n <= 1 then
+    xs
+  else
+    let arr = OwnedArray.from_list xs
+    let (runs, back) =
+      OwnedArray.parallel_chunks config arr (fun (_, s) -> List.sort (OwnedArray.slice_to_list s))
+    ignore back
+    merge_runs_par config.schedule compare runs

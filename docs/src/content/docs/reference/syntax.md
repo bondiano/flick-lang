@@ -55,7 +55,7 @@ UTF-8 byte ranges; layout columns count characters.
 | placeholder | `_[1-9][0-9]*`, at most `_255` | a numbered parameter of an expression section; never a name (`FLICK-S021`), and outside a section an error (`FLICK-S022`); `_0`, `_01` and `_256` are errors (`FLICK-S020`); `_1_value` stays a name |
 
 Qualified names are written without spaces around `.`: `Users.get`,
-`Ui.Event.exhaust`, `Sql.Template`. `user.name` is field access.
+`Ui.Core.stay`, `Sql.Template`. `user.name` is field access.
 
 ### Float literals
 
@@ -123,7 +123,7 @@ let examples =
 ### Operators and punctuation
 
 ```text
-( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => \ | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -153,8 +153,8 @@ Contextual words are ordinary names everywhere except in one position:
   and `:` in a type (see [packed modules](../modules/#packed-modules-and-existential-results));
 - foreign modes `pure`, `effect`, `blocked`, the sources `global` and `inline`
   after `from`, and `inline` after `foreign module`;
-- `always` and `never` after `@inline` (see [inline hints](#inline-hints)), and
-  `when` after `@no_alloc`;
+- `always` and `never` after `@inline` (see [inline hints](#inline-hints)),
+  `pure` and `sync` after `@specialize`, `pure` after `@native`, and `when` after `@no_alloc`;
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and
@@ -165,11 +165,7 @@ Contextual words are ordinary names everywhere except in one position:
   [sql.md](../sql/));
 - `cli` before a string and `{`: a block of the plugin of `std`, which reads
   its clauses (see [command-line applications](../cli-dsl/));
-- `codec` before a schema and `{`, `server` before `fn` or a name, and
-  `component` before the name of a top-level declaration: blocks of the plugin
-  of `std` (see [the codec DSL](../schema/#the-codec-dsl),
-  [server functions](../server-fn/) and [ui.md](../ui/#components)). Every
-  module has these blocks of `std` without an import;
+- `codec` before a schema and `{`, and `server` before `fn` or a name introduce the [codec DSL](../schema/#the-codec-dsl) and [server functions](../server-fn/);
 - `and` between the bindings of a `do` group, `x <- a and y <- b`;
 - `use` at the start of a block statement that has `<-` before its end,
   `use c <- ScopedRef.use r` (see [Expressions](#expressions));
@@ -207,7 +203,7 @@ See [modules.md](../modules/).
 | `let` | binds a value or a function, at the top level or in a block | `let total = a + b` |
 | `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region; in foreign metadata it is a word (`pointer mut 0`) | `let mut total = 0` |
 | `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
-| `rec` | `let rec` lets a function call itself; `type let rec` lets a type-level function call itself on a smaller part of a parameter; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
+| `rec` | `let rec` binds the function in its own body even when it shadows another name. `rec { … }` explicitly groups top-level functions. Type-level recursion on a smaller part of a parameter still requires `type let rec` | `let rec go n = …` |
 | `assert` | With `no-let-assert = false`, a failed pattern in `let assert` raises a defect | `let assert [x, ..._] = xs as "no items"` |
 | `type` | declares an ADT, `type alias` a transparent alias | `type Shape = Circle Float \| Empty` |
 | `opaque` | hides a type's representation outside its module | `opaque type alias UserId = String` |
@@ -233,7 +229,7 @@ and [ffi.md](../ffi/).
 
 | Keyword | Meaning | Example |
 | - | - | - |
-| `fun` | an anonymous function | `fun x -> x + 1` |
+| `fun` | an anonymous function | `fun x -> x + 1`, `\x -> x + 1` |
 | `if` `then` `else` | a conditional expression; without `else` it is `Unit` | `if n == 0 then 1 else n` |
 | `match` `with` | pattern matching | `match shape with \| Circle r -> r` |
 | `when` | a guard on a match arm | `\| Rect w h when w == h -> "square"` |
@@ -295,10 +291,9 @@ as record labels: `{ echo = … }`.
 | `ui` | a UI block: its code with the names of `Ui` in sight | `ui { … }` |
 | `refined` | a type whose values pass a check, with `parse`, `value` and `check` | `refined type Port = Float where fun n -> n > 0` |
 
-See [schema.md](../schema/) and [ui.md](../ui/). A UI block, a component,
-`component counter () = …`, a command-line interface, `cli "deploy" { … }`,
-and a typed SQL query, `sql { from u in Users; select u }`, are blocks of
-the plugin of `std`, not keywords: each word starts a block where a block
+See [schema.md](../schema/) and [ui.md](../ui/). The `ui { … }` block,
+a command-line interface, `cli "deploy" { … }`, and a typed SQL query,
+`sql { from u in Users; select u }`, are plugin blocks. Each name starts a block where a block
 may start, and is a name elsewhere. See
 [cli-dsl.md](../cli-dsl/) and [sql.md](../sql/). So are `suite "name" { … }`
 and `test "name" { … }`, only at the start of a top-level declaration, and
@@ -331,7 +326,8 @@ with what the keyword does:
 
 Other keywords show nothing on hover; the names around them show their types.
 Hovering on the brackets of tight indexing (`xs[i]`, `arr[i] = v`) shows the
-result or slot type (`Option v` for reads) and the resolved `Index` or
+result or slot type (`v` for proved reads on concrete proof-capable
+collections, `Option v` otherwise) and the resolved `proven …get`, `Index`, or
 `IndexMut` instance.
 
 ## Operator table
@@ -355,7 +351,7 @@ There are no user-defined operators. From weakest to strongest:
 | 9 | prefix `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` left, `<<` right; they do not mix: `f >> g << h` is an error |
 | 10 | function application `f x y` | left |
-| 11 | `.field`, `.?field`, tight `[index]`, `Module.name`, postfix `?`; an accessor `.a.b` or `.a.?b` is one atom | left |
+| 11 | `.field`, `.?field`, tight `[index]`, `Module.name`, postfix `?`; each of `.a.b`, `.a.?b` and `.{ a; b }` is one atom | left |
 
 `-x ** 2` is `-(x ** 2)`; `-a * b` is `(-a) * b`; `await f x` is
 `await (f x)`; `0..n - 1` is `0..(n - 1)`, and `i < 0..n` compares with the range.
@@ -481,7 +477,7 @@ decl        = signature | let | rec_group | type_decl | kind_decl | error_decl
             | kind_sig | type_let
             | service | class | instance | foreign | module_contract | inline_module | proof
             | head { head_arg } ("{" { token } "}" | { token })   // a plugin's, to the next decl
-attribute   = "@" name { name | String }   // before a declaration, a member or a variant
+attribute   = "@" name { name | String } | "@optimize" "(" ("speed" | "size" | "none") ")"   // before a declaration, a member or a variant
 inline_module = "module" Con ["exposing" exposing] "=" indented { import | decl }
 module_contract = "type" "module" Con "=" indented { module_member }
 module_application = "module" Con "=" ModulePath "(" ModulePath { "," ModulePath } ")"
@@ -551,8 +547,11 @@ A function's contract follows `where` between its parameters and its `=`:
 `require e`, a `Bool` of the parameters, and `ensure e`, a function of the
 result to a `Bool`, one entry a line or one inline. The compiler types a
 contract against the function's signature, in a context of its own, so it
-adds nothing to the function's type or its dictionaries; it runs nowhere.
-`flick prove` checks it.
+adds nothing to the function's type or its dictionaries. Neither clause
+runs at runtime. Ordinary compilation rejects calls that demonstrably
+violate `require` ([FLICK-T148](../errors/flick-t148/)). Use `flick prove`
+to [verify the contract](../proofs/#function-contracts).
+
 If checking the certificate rules out every input before reaching the body,
 `flick prove` reports `FLICK-T146`. The implication holds, but its `ensure`
 clauses give no guarantee for actual calls. A single reachable branch is
@@ -583,9 +582,9 @@ two. Writing `of` before the fields is `FLICK-S010`.
 error with fields is `type error E = E T …`. A constructor named otherwise is
 `FLICK-S007`.
 Every named function has its full signature right above its `let` (see [Direct effectful calls](../../spec/01-direct-calls/)),
-except an instance method, whose signature comes from its class; the
-parser accepts a signature without a definition, and later phases check the
-pairing.
+except that an instance method may take its signature from its class and
+a [specialization](#effect-specialization) from the general declaration.
+The parser accepts a signature without a definition. Later phases check the pairing.
 
 ```flick
 module App.Shapes exposing (Shape(..), area)
@@ -637,13 +636,11 @@ foreign read_text from "./fs.js" "readText"
   catch FsError.from_js
   cancel signal
 
-rec {
-  is_even : Float -> Bool
-  let is_even n = if n == 0 then true else is_odd (n - 1)
+is_even : Float -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
 
-  is_odd : Float -> Bool
-  let is_odd n = if n == 0 then false else is_even (n - 1)
-}
+is_odd : Float -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
 ```
 
 ## Attributes
@@ -666,22 +663,75 @@ type Gauge = Gauge Float
 | `@implicit` | an instance | the instance converts between two types where the expected type is known | [implicit conversions](../classes/#implicit-conversions) |
 | `@derive` | a class | a plugin derives it: that of the class's package, or of the package named, `@derive std` | [deriving](../classes/#deriving) |
 | `@ts` (and backend type-form attributes such as `@go`) | a type or a service | backend-declared foreign type form, `none`, or `import` of a type of a package | [the form of a type](../codegen/#the-form-of-a-type) |
-| `@native` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
+| `@native`, `@native pure` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
 | `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
+| `@specialize pure`, `@specialize sync` | a top-level signature, `let` or `foreign`, a grouped foreign entry, or a metadata line on a foreign binding | an alternative implementation of the same function for a narrower callback type | [effect specialization](#effect-specialization) |
+| `@optimize(speed)`, `@optimize(size)`, `@optimize(none)` | the signature or `let` of a top-level function | favors speed, compact code or minimal optimization in release | [optimization goals](#optimization-goals) |
 | `@no_alloc`, `@no_alloc when wasm` | the signature or `let` of a top-level function | the target confirms that the function allocates no memory while it runs, or the build fails | [functions that do not allocate](#functions-that-do-not-allocate) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
 | `@capability Class`, `@capability Class when Class a, …` | a type without constructors or a body, or a native type | it has a storage capability, `Send`, `Share` or `DeepImmutable`, when each listed parameter has the class listed with it | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
 | `@reviewed "pkg@1.2.0 sha256:…"` | a type with `@capability` claims | the package and version whose representation someone reviewed for the claims; needed outside the built-in modules | [claimed contracts](../ownership/#storage-capabilities-send-share-deepimmutable) |
-| `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label atom`, says which builds keep them | [observability](../observability/#ui-actions-and-atom-writes) |
+| `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label gauge`, says which builds keep them | [observability](../observability/#labels) |
 | `@cell`, `@maker`, `@owner` | a type; a value; a service | each value of the type holds one value; the value makes an atom, an action or a view; the service's handler owns what is made under it | [checks of calls](../plugins/#checks-of-calls) |
 | `@lang`, `@sync` | a declaration; a service | built-in modules only: a lang item the compiler knows by its role; a service whose operations run at once | [direct calls](../../spec/01-direct-calls/) |
 | `@name` / `@ns.name` (plugin-declared) | a declaration, variant, or record type field | plugin-defined metadata exposed to derives and editor hover | [plugins](../plugins/#what-a-plugin-gives) |
 
 An unknown attribute, a misplaced one, or one with arguments it does not take
-is `FLICK-S014`; `@inline` and `@no_alloc` have
-[codes](#inline-hints) [of their own](#functions-that-do-not-allocate). Hovering
-an attribute in the editor shows what it says.
+usually gives `FLICK-S014`. [Inline hints](#inline-hints),
+[optimization goals](#optimization-goals) and
+[allocation checks](#functions-that-do-not-allocate) have dedicated codes.
+Hovering an attribute in the editor shows what it says.
+
+### Effect specialization
+
+A higher-order function needs only one public signature. The compiler can
+check the same Flick body with both the general and the pure callback type.
+This is how `Option.map` works. Here `bump` calls `apply` with empty service
+and error rows (`r = none`, `e = none`).
+
+```flick
+apply : (a ->{r; e} b) -> a ->{r; e} b
+let apply f x = f x
+
+bump : Int -> Int
+let bump = apply (+ 1)
+```
+
+A pure callback leaves the operation's own effects in place. For example,
+the row `{Async | r; e}` of `SynchronizedRef.update` becomes `{Async}`.
+In the result of `Stream.map`, the sums `r + r2` and `e + e2` simplify
+to the source stream's `r` and `e` when the callback is pure.
+
+For a different algorithm, put `@specialize pure` before another `let` of
+the same name in the same module, outside any `rec` group. The compiler
+derives the variant's type from the general signature. For `apply` it gets
+`(a -> b) -> a -> b`. Callers see only the general signature.
+
+```flick
+# apply : (a ->{r; e} b) -> a ->{r; e} b
+# let apply f x = f x
+#
+@specialize pure
+let apply f x = x |> f
+```
+
+If a variant needs stricter ownership bounds, you can write its signature
+between `@specialize pure` and `let`. The compiler checks it against the
+general signature and checks each body. The author must ensure
+that both implementations give the same result and preserve callback order
+and error handling. For `List.map`, the pure implementation requires elements
+that can be copied. A list of linear values uses the general implementation
+even when the callback is pure.
+
+`@specialize sync` can cover a callback that needs no services but can still
+fail. For example, `Codec.transform` handles a decoder of type
+`a ->{; SchemaError} b` this way. It uses the pure variant for `a -> b`
+and the general one when the decoder needs services.
+
+A [foreign binding](../ffi/#specializing-foreign-functions) can name just the
+second host symbol. To share the Flick body and override only its pure
+variant on some targets, use [`@native pure`](../ffi/#native-overrides).
 
 ### Inline hints
 
@@ -710,15 +760,52 @@ let describe = fun
 
 The compiler checks the hint and carries it with the function: on its value in
 the IR, on every copy specialization makes of it and in the summary of an
-exported function in its published `.iface`. No optimizer pass reads it yet, so
-it does not change generated code; that is the rest of
-[#2088](https://github.com/bondiano/flick-lang/issues/2088). A selected
-`@native` override still takes precedence over the Flick body, and the hint
+exported function in its published `.iface`. The release inliner uses this
+hint when deciding whether to expand a call. A selected `@native` override
+still takes precedence over the Flick body, and the hint
 promises nothing about purity, termination, allocation or a host compiler. A
 malformed or misplaced hint is `FLICK-S032`, a second hint of one function
 `FLICK-T112`, and a hint before a declaration that is no Flick function with a
 body, such as a value, a type, a record field or a `foreign` declaration,
 `FLICK-T113`.
+
+### Optimization goals
+
+Use `@optimize` once before the signature or the `let` of a top-level
+function, including a member of a `rec` group. The goal applies to the
+body, its nested lambdas and copies made by specialization. You can also
+write the mode without parentheses, as in `@optimize speed`.
+
+```flick
+@optimize(speed)
+score : Int -> Int
+let score x = x * 3 + x * 5
+
+@optimize(size)
+report : Int -> String
+let report x = show (score x)
+
+@optimize(none)
+trace : Int -> String
+let trace x = report (x + 1)
+```
+
+| Goal | What the release optimizer does |
+| - | - |
+| `speed` | Tries additional safe inlining opportunities within the compiler's work and growth limits. |
+| `size` | Keeps a call when expanding it would grow the simplified IR. An explicit `@inline always` on the callee can override this size preference. |
+| `none` | Skips optional body rewrites and prevents inlining into or out of this function. |
+
+An unannotated function uses the target's default policy. Debug builds
+ignore the goal. The compiler still checks types and ownership, lowers
+calls to the target's calling convention and checks `@no_alloc`. A selected
+`@native` implementation replaces the Flick body as usual. These hints
+cannot guarantee a particular running time or binary size, or prevent a
+host compiler or JIT from optimizing the generated code.
+
+A missing or invalid mode gives `FLICK-S034`. Using the attribute twice,
+putting it on a non-function or combining `@optimize(none)` with `@inline`
+or `@inline always` gives `FLICK-T147`. You can combine it with `@inline never`.
 
 ### Functions that do not allocate
 
@@ -734,18 +821,20 @@ import Bytes
 /// How many bytes from `i` on are at least 128.
 @no_alloc when wasm
 count_high : Bytes.Bytes -> Int -> Int -> Int
-let rec count_high bytes i total =
+let count_high bytes i total =
   if i >= 0 && i < Bytes.length bytes then
-    let found = if Bytes.get_proven i bytes >= 128 then 1 else 0
+    let found = if Bytes.get i bytes >= 128 then 1 else 0
     count_high bytes (i + 1) (total + found)
   else
     total
 ```
 
-Direct WebAssembly and the Engine of the VM confirm the demand: each follows
-every call of the code that will run, in debug and in release builds apart, and
-names the calls that lead to an allocation. The VM keeps more values in objects,
-so it confirms fewer functions: see
+Direct WebAssembly, the native backend and the Engine of the VM confirm the
+demand: each follows every call of the code that will run, in debug and in
+release builds apart, and names the calls that lead to an allocation. The native
+backend, also for `native/wasm32`, has a list of the functions of its runtime
+that take no memory; a call of any other one is an allocation. The VM keeps more
+values in objects, so it confirms fewer functions: see
 [what the VM confirms](../vm/#functions-that-do-not-allocate). JavaScript and Go
 refuse a program that runs such a function, since the JavaScript engine and the
 Go compiler decide about memory on their own. `@no_alloc when wasm` limits the
@@ -763,12 +852,15 @@ guarantee.
 | the arguments, and buffers the caller made | no: they exist before the entry |
 | writing into, or copying into, memory that already exists | no |
 | taking and returning a ready slot of a reserved pool, or a bump inside a reserved arena | no, but a wrapper around the result is one |
-| the adapter a component puts around an export to convert its arguments and result | no: it runs outside the function, and it does allocate |
+| the adapter a component puts around an export to convert its arguments and result | no: it runs outside the function, and it does allocate; [`--memory-report`](../cli/#memory-profile-and-report) lists these adapters |
 | stack space | no: `@no_alloc` does not bound the stack |
-| what leads only to a defect, such as building its message | not on the VM, since the function never returns; direct WebAssembly counts it |
+| what leads only to a defect, such as building its message | not on the VM and not in the runtime of the native backend, since the function never returns; direct WebAssembly counts it |
 
-So reading with `Bytes.get` allocates its `Some` where `Bytes.get_proven` reads the
-byte alone, and `Buffer.Local.set` writes in place. The demand says nothing about
+So `Bytes.get` reads the byte alone, and `Buffer.Local.set` writes in place,
+where `Bytes.at` allocates its `Some`. Direct WebAssembly builds none when a
+`match` takes the result of `Bytes.at` apart at once, with arms such as
+`Some byte`, `Some 10 | Some 13`, `None` and `_`; a result that has a name, also by
+`as`, or goes to another function is built. The demand says nothing about
 running time, suspension or copying. The optimizer never expands such a function
 at its calls, so the checked code is the code that runs. Every copy
 specialization makes is checked, and a function the program never reaches
@@ -785,10 +877,10 @@ type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
             | ["~" | "erased"] (named_param | union) ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
-named_param = "(" name ":" type ")"            // optional parameter name left of `->`
-            | "fun" atom_pattern { atom_pattern } "->" index_block
+            | lambda_head atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
+named_param = "(" name ":" type ")"            // optional parameter name left of `->`
 effects     = "{" [services] [";" [row]] "}"   // written `->{` with no space
             | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // a row of services
@@ -865,20 +957,24 @@ slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
   order and waits when its subject is not known: `ElemOrSelf t` stays as it
   is until `t` is, and equals another type only once it reduces
   (`FLICK-T101`): a call is never taken apart, so `F a ~ F b` says nothing
-  of `a` and `b`. A function whose own type waits on a call, such as
-  `pick : ElemOrSelf t -> t -> ElemOrSelf t`, compiles: each use passes
-  what the call reduces to there. A declared type whose field, or whose
-  opaque body, waits on such a call compiles the same way: `type Holder t =
-  Holder (ElemOrSelf t)` takes the call's answer as one more parameter, and
-  `Holder (List Int)` passes `Int`. A call over the index of a GADT
-  constructor is not compiled yet (`FLICK-P012`).
+  of `a` and `b`. Two calls of one function that wait are equal when
+  their arguments reduce to the same: `F (1 + 1)` is `F 2`. A function
+  whose own type waits on a call, such as `pick : ElemOrSelf t -> t ->
+  ElemOrSelf t`, compiles: each use passes what the call reduces to
+  there. A declared type whose field, or whose opaque body, waits on such
+  a call compiles the same way: `type Holder t = Holder (ElemOrSelf t)`
+  takes the call's answer as one more parameter, and `Holder (List Int)`
+  passes `Int`. A call over the index of a GADT constructor is not
+  compiled yet (`FLICK-P012`).
   A type-level function goes where a function is expected, not where a
   declared type matches its parameter (`FLICK-T102`). The same reduction
   computes the record types in [Row primitives](../classes/#row-primitives),
   and a `type let` of another module reduces from the body its interface
   carries. An exposed `type let` may name, in its kind and in what it
   reduces to, only what its module exposes, and may not see through an
-  opaque alias of its module (`FLICK-T105`). A reduction has a budget of steps (`FLICK-T100`); a primitive
+  opaque alias of its module (`FLICK-T105`). A reduction has a budget of
+  steps, nesting and size, and the error names the limit that ran out and
+  the calls that spent it (`FLICK-T100`); a primitive
   outside its domain, such as a division by zero, or an operation that
   rejects its input is `FLICK-T096`.
 - `type let rec F …` may call itself, and the checker keeps its body only
@@ -982,8 +1078,9 @@ statement   = "let" pattern "=" block "else" block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
-expr        = "fun" atom_pattern { atom_pattern } "->" block
-            | "fun" fun_clause { fun_clause }
+lambda_head = "fun" | "\"
+expr        = lambda_head atom_pattern { atom_pattern } "->" block
+            | lambda_head fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
             | [label [":"]] "while" expr "do" block
             | "break" [label] [expr] | "continue" [label]
@@ -1002,7 +1099,7 @@ argument    = "_" | postfix                     // at most one `_` per applicati
 postfix     = atom { step | "[" expr "]" | "?" } // no space before any of them
 step        = "." name | ".?" name              // no space inside
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
-            | accessor
+            | accessor | projection
             | "true" | "false" | "()" | "(" expr ")" | "(" expr ":" type ")"
             | "(" section_op ")" | "(" section_op operand ")" | "(" operand section_op ")"
                                             // `-` has no right section: `(- x)` negates; `FLICK-S023`
@@ -1023,12 +1120,39 @@ operand     = expr                              // binds tighter than its sectio
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
 record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // no space inside
+projection  = ".{" field { (";" | line break) field } [";"] "}"
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
 clause_list = for_clause { ";" | line break | before "if" … for_clause }
 for_clause  = or_pattern "<-" expr | "if" expr | let_decl
 clause      = ("from" | "join" | "left_join") name "in" expr
             | clause_word expr { "," expr }
+```
+
+You can write `\` in place of `fun`. The same parameter and pattern rules
+apply. For example, `\x y -> x + y` takes two arguments and `\(x, y) -> x + y`
+takes one pair. This also works for functions with clauses
+(`\ | Some x -> x | None -> 0`) and for type-level functions.
+`flick fmt --layout-only` keeps the spelling you chose and puts the first
+parameter right after `\`.
+
+```flick
+sum_of_squares : List Int -> Int
+let sum_of_squares = List.fold_left (\sum x -> sum + x * x) 0
+```
+
+For a lambda that just reads a field, the default [`short-functions` rule](../project/)
+requires an accessor. In the example below, `flick check --fix` rewrites the
+call to `List.map .email users` whether you start the lambda with `fun` or `\`.
+
+```flick keep
+type alias User = { email : String }
+
+users : List User
+let users = [{ email = "ada@example.org" }]
+
+emails : List String
+let emails = List.map (\user -> user.email) users
 ```
 
 `do { … }` sequences its statements through the Prelude's `Monad`:
@@ -1045,7 +1169,7 @@ and the rest of the block is a pure function: a runtime call there is
 the clauses on each iteration. `x <- source` takes the elements of an
 `Iterable` source (`List`, `Seq`) and skips those the pattern does not match,
 `if c` skips the element unless `c`, and `let` scopes over the rest; the
-clauses make Sync calls at most (`Atom.Read`), reading the services of the
+clauses make Sync calls at most, reading the services of the
 stage that builds the sequence. `[for … yield e]`, a `for` alone in brackets, is the strict
 `List` of the same elements, built with a loop. Without braces the clauses
 are separated by `;`, and a guard's `if` starts a new one. `do body` in place
@@ -1133,7 +1257,7 @@ let read_next s = Ok ((try_into s)? + 1)
 
 `todo` (optionally followed by a string) is an expression of any type, and
 `echo` without an operand is a function, as in `x |> echo`. So is `not`,
-the function `Bool -> Bool`: `List.map not flags`, `Atom.update open not`. As
+the function `Bool -> Bool`: `List.map not flags`, `Option.map not flag`. As
 an argument of an application `not` is always that function, so `f not x`
 passes it and `f (not x)` negates `x`. `_` is a type
 only in a signature or annotation. As a direct argument of an application, `_`
@@ -1197,6 +1321,28 @@ name_of : User -> String
 let name_of user = user |> .name
 ```
 
+Use a projection such as `.{ id; email }` to select several fields from the
+same record. For each user, `contacts` builds a record containing only `id`
+and `email`, leaving out `active`.
+
+```flick
+type alias User = { id : Int; email : String; active : Bool }
+type alias Contact = { id : Int; email : String }
+
+contacts : List User -> List Contact
+let contacts = List.map .{ id; email } _
+```
+
+A projection is a unary function. Call it directly (`.{ id; email } user`)
+or pipe a record into it (`user |> .{ id; email }`). The braces determine
+the result even for a single field. `.id user` returns the value while
+`.{ id } user` returns the record `{ id = user.id }`.
+
+Keep the dot and opening brace together. List at least one field, separate
+labels with a semicolon or a line break and use each label only once.
+To rename a field or read a nested one, use a lambda such as
+`\u -> { city = u.address.city }`.
+
 A step written `.?name` is optional: it reads a field of the `Option` right
 before it. On `Some r` it reads `r.name` and the path goes on; on `None` the
 whole path is `None`, and no step after it is read. Rooted or an accessor, the
@@ -1216,9 +1362,13 @@ postfix `?` followed by a plain field, so a `None` returns from the function;
 applies to its result: `value.?field?` is `(value.?field)?`.
 
 An adjacent `[expr]` with no intervening space indexes a collection through the
-`Prelude` class `Index c k r v` and always returns `Option v` without hidden
+`Prelude` class `Index c k r v` and defaults to `Option v` without hidden
 out-of-bounds defects: `xs[0]`, `config["port"] orelse 8080`, `users[0]?.name`,
 `users[0].?name`, `matrix[i]?[j]`, `state.items[k]`, `List.map (_[0]) rows`.
+On concrete proof-capable collections (`List`, `Bytes`, `Chunk`, `Buffer`,
+`HashMap`), when path facts or loop invariants prove the read and context does
+not expect an `Option`, `c[k]` infers `v` directly and lowers to the proven
+`get` operation.
 Keeping a space before `[` preserves function application to a list literal:
 `f [1, 2]` calls `f` on `[1, 2]`, and `flick fmt` keeps `xs[i]` tight and
 `f [1, 2]` spaced.
@@ -1300,7 +1450,7 @@ let read_config path =
     File.read_all file
   }
 
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances =
   sql params {
     from user in Users

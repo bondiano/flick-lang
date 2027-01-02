@@ -51,14 +51,8 @@ impl Machine<'_, '_> {
             && self.has_native_region(code)
         {
             let args_vec: Vec<FlatVal> = args.collect();
-            if let Some(res_reg) = self.try_run_native_region(code, &args_vec, 1) {
-                let mut roots = Vec::new();
-                for arg in args_vec {
-                    KernelValue::push_roots(arg, &mut roots);
-                }
-                self.heap.drop_values(roots)?;
-                self.pending = Some(res_reg);
-                return self.deliver_end(end);
+            if let Some(result) = self.try_run_native_region(code, &args_vec, 1) {
+                return self.finish_native_region(result, args_vec, Some(end));
             }
             let base = self.registers.len();
             self.registers
@@ -128,18 +122,12 @@ impl Machine<'_, '_> {
             && self.registers[frame.base..].iter().all(|v| v.is_uninit())
     }
 
-    #[cfg_attr(
-        not(feature = "wasm-region-emit"),
-        expect(
-            clippy::unnecessary_wraps,
-            reason = "returns Result when wasm-region-emit is enabled"
-        )
-    )]
     pub(super) fn reuse_frame(
         &mut self,
         code: usize,
         values: impl IntoIterator<Item = FlatVal>,
     ) -> Result<(), Error> {
+        self.reset_or_pop_frame_scratch(code)?;
         #[cfg(feature = "wasm-region-emit")]
         {
             let param_len = self.image.functions[code].params.len();
@@ -153,16 +141,9 @@ impl Machine<'_, '_> {
                     for slot in vals.iter_mut().take(param_len) {
                         args_vec.push(mem::replace(slot, FlatVal::UNINIT));
                     }
-                    if let Some(res_reg) = self.try_run_native_region(code, &args_vec, 0) {
-                        let mut roots = Vec::new();
-                        for arg in args_vec {
-                            KernelValue::push_roots(arg, &mut roots);
-                        }
-                        for arg in vals {
-                            KernelValue::push_roots(arg, &mut roots);
-                        }
-                        self.heap.drop_values(roots)?;
-                        return self.return_reg(res_reg);
+                    if let Some(result) = self.try_run_native_region(code, &args_vec, 0) {
+                        args_vec.extend(vals);
+                        return self.finish_native_region(result, args_vec, None);
                     }
                     for (slot, arg) in vals.iter_mut().take(param_len).zip(args_vec) {
                         *slot = arg;
@@ -388,7 +369,7 @@ impl Machine<'_, '_> {
         } else {
             self.heap.admit_ordinary(reg)?;
         }
-        let mut frame = self.frames.pop().expect("returning frame");
+        let frame = self.frames.pop().expect("returning frame");
         let base = frame.base;
         let has_heap = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         if has_heap {
@@ -396,11 +377,7 @@ impl Machine<'_, '_> {
         } else {
             self.registers.truncate(base);
         }
-        let gen_frames = self.release_frame_resources(&mut frame)?;
-        self.restore_evidence();
-        self.deliver_end(frame.end)?;
-        self.queue_discard_frames(gen_frames);
-        Ok(())
+        self.finish_return_with_scratch(frame)
     }
 
     pub(super) fn deliver_end(&mut self, end: End) -> Result<(), Error> {

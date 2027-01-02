@@ -36,6 +36,33 @@ fn diag_line_and_slice<'a>(source: &'a str, range: &Value) -> (usize, &'a str) {
 }
 
 #[test]
+fn check_validates_the_adapter_of_a_pure_override() {
+    let source = r#"module App exposing (apply)
+
+apply : (Int ->{r; e} Int) -> Int ->{r; e} Int
+let apply f x = f x
+  @native pure "host.apply" when js
+    arity 2
+    retention call
+    variadic
+"#;
+    let root = project(
+        "native_pure_bad_adapter",
+        &[("flick.toml", CONFIG), ("src/App.fl", source)],
+    );
+    let output = flick_in(&root, &["check", "--offline", "--diagnostics", "json"]);
+    assert!(!output.status.success());
+    let diags = parse_json_diags(&output.stderr);
+    let error = diags
+        .iter()
+        .find(|d| d["code"] == "FLICK-F001")
+        .unwrap_or_else(|| panic!("expected FLICK-F001 in {diags:?}"));
+    let (_, word) = diag_line_and_slice(source, &error["range"]);
+    assert_eq!(word, "variadic");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[test]
 #[ignore = "requires just wasm-backends"]
 fn native_override_runs_js_go_and_fixture_fallback_with_same_output() {
     let source = "\
@@ -69,8 +96,7 @@ let main () =
         "js build failed: {}",
         String::from_utf8_lossy(&js_build.stderr)
     );
-    let emitted_js =
-        fs::read_to_string(js_root.join("dist/_flick/App.js")).expect("emitted App.js");
+    let emitted_js = fs::read_to_string(js_root.join("dist/App.js")).expect("emitted App.js");
     assert!(
         emitted_js.contains("Math.hypot"),
         "expected JS override Math.hypot in:\n{emitted_js}"
@@ -170,7 +196,7 @@ fn a_built_in_native_clause_is_selected_for_the_build_environment() {
 module App exposing (main)\n\nimport List
 
 main : Unit -> Unit
-let main () = ignore (List.map (fun x -> x + 1) [1, 2])
+let main () = ignore (List.map (+ 1) [1, 2])
 ";
     let root = project(
         "native_ov_builtin",
@@ -240,7 +266,7 @@ let main () = ignore (pick 1)
         "bun implication build failed: {}",
         String::from_utf8_lossy(&built.stderr)
     );
-    let emitted = fs::read_to_string(bun_root.join("dist/_flick/App.js")).expect("App.js");
+    let emitted = fs::read_to_string(bun_root.join("dist/App.js")).expect("App.js");
     assert!(
         emitted.contains("x + 20") && !emitted.contains("x + 10"),
         "expected `bun` override to win over `js` in:\n{emitted}"

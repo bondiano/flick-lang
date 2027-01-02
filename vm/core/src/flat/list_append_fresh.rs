@@ -1,16 +1,10 @@
 //! Prefix-slice unwrapping, fresh fallback, and tests for
 //! [`super::list_append`].
 
-use super::cold::ColdObject;
 use super::heap::{FlatHeap, FlatId};
-use super::interners::TAG_LIST;
-use super::layout::{
-    HEADER_WORDS, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_ORDINARY_TAG, OBJ_TAGGED, pack_word0, pack_word1,
-    word0_flags, word0_refcount, word0_slot_count, word1_aux_id, word1_cap_words,
-};
+use super::layout::{HEADER_WORDS, OBJ_LIST, block_size, item_words};
 use super::val::FlatVal;
 use crate::heap::Error;
-use crate::sandbox::LimitKind;
 
 impl FlatHeap {
     pub(super) fn unwrap_flat_prefix_slice(
@@ -25,51 +19,12 @@ impl FlatHeap {
         self.words[slice_ptr as usize + HEADER_WORDS + 1] = 0;
         self.drop_val(left)?;
 
-        let w0 = self.word0(backing_ptr);
-        let w1 = self.word1(backing_ptr);
-        let dead_tail = if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-            let sc = word0_slot_count(w0) as usize;
-            let mut dead = Vec::with_capacity(sc.saturating_sub(prefix_len));
-            let base = backing_ptr as usize + HEADER_WORDS;
-            for i in prefix_len..sc {
-                dead.push(FlatVal::from_raw(self.words[base + i]));
-                self.words[base + i] = 0;
-            }
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "prefix_len <= sc < u16::MAX"
-            )]
-            {
-                self.words[backing_ptr as usize] = pack_word0(
-                    OBJ_TAGGED,
-                    OBJ_FLAG_ORDINARY_TAG,
-                    prefix_len as u16,
-                    word0_refcount(w0),
-                );
-                self.words[backing_ptr as usize + 1] =
-                    pack_word1(TAG_LIST.raw(), word1_cap_words(w1), prefix_len as u16);
-            }
-            dead
-        } else {
-            let cold_idx = word1_aux_id(w1);
-            let dead = {
-                let Some(ColdObject::LargeTagged {
-                    ordinary_fields,
-                    fields,
-                    ..
-                }) = self.cold_get_mut(cold_idx)
-                else {
-                    let _ = self.drop_val(backing_val);
-                    return Err(Error::PatternKind("list"));
-                };
-                let dead: Vec<FlatVal> = fields.drain(prefix_len..).collect();
-                *ordinary_fields = fields.len();
-                dead
-            };
-            self.sub_live_bytes(dead.len().saturating_mul(8));
-            dead
-        };
-        if let Err(err) = self.drop_values(dead_tail) {
+        let (first, _) = self.item_place(backing_ptr, prefix_len);
+        let (end, _) = self.item_place(backing_ptr, self.list_len(backing_ptr));
+        let dead = &self.words[first..end];
+        let dead = dead.iter().map(|&item| FlatVal::from_raw(item)).collect();
+        self.set_list_len(backing_ptr, prefix_len);
+        if let Err(err) = self.drop_values(dead) {
             let _ = self.drop_val(backing_val);
             return Err(err);
         }
@@ -83,58 +38,36 @@ impl FlatHeap {
         left_view: (FlatId, usize, usize),
         right_view: (FlatId, usize, usize),
     ) -> Result<FlatVal, Error> {
-        let (left_id, left_off, left_len) = left_view;
-        let (right_id, right_off, right_len) = right_view;
-        let total_len = left_len
-            .checked_add(right_len)
+        let (left_id, _, left_len) = left_view;
+        let total = left_len
+            .checked_add(right_view.2)
             .ok_or(Error::ConstructorFieldOverflow)?;
-        let alloc_bytes = if total_len < u16::MAX as usize {
-            (Self::rounded_words(HEADER_WORDS + total_len) as usize).saturating_mul(8)
-        } else {
-            (HEADER_WORDS * 8)
-                .saturating_add(24)
-                .saturating_add(total_len.saturating_mul(8))
-        };
-        if let Err(err) = self.reserve_growth_bytes(alloc_bytes) {
+        let (first, stride) = item_words(self.word0(left_id.word_idx));
+        let words = block_size(first + total * stride);
+        if let Err(err) = self.reserve_growth_bytes(words * 8) {
             self.drop_values(vec![left, right])?;
             return Err(err);
         }
 
-        let mut fields = Vec::new();
-        if fields.try_reserve(total_len).is_err() {
-            self.drop_values(vec![left, right])?;
-            self.byte_limit_exceeded = true;
-            return Err(Error::LimitExceeded(LimitKind::HeapMemory));
-        }
-
-        let left_copy = match self.copy_flat_slice_values(left_id.word_idx, left_off, left_len) {
-            Ok(vals) => vals,
-            Err(err) => {
-                self.drop_values(vec![left, right])?;
-                return Err(err);
-            }
+        let out = match self.items_header(left_id.word_idx) {
+            Some(header) => self.alloc_flat_list(header, total),
+            None => self.alloc_inline_header(OBJ_LIST, 0, 0, 0, words, 0),
         };
-        fields.extend(left_copy);
-        self.drop_val(left)?;
-
-        let right_copy = if let Some(r_ptr) = self.is_unique_flat_list(right)? {
-            let vals = self.take_unique_flat_list_fields(r_ptr)?;
-            self.drop_val(right)?;
-            vals
-        } else {
-            let vals = match self.copy_flat_slice_values(right_id.word_idx, right_off, right_len) {
-                Ok(v) => v,
+        let ptr = self.check_ptr(out)?;
+        let mut len = 0;
+        for (list, view) in [(left, left_view), (right, right_view)] {
+            match self.take_tail(list, view, ptr) {
+                Ok(tail) => self.extend_unique_list(ptr, len, &tail, words, out),
                 Err(err) => {
-                    self.drop_values(fields)?;
-                    self.drop_val(right)?;
+                    if len == 0 {
+                        self.drop_val(right)?;
+                    }
+                    self.drop_val(out)?;
                     return Err(err);
                 }
             };
-            self.drop_val(right)?;
-            vals
-        };
-        fields.extend(right_copy);
-        let out = self.construct_tagged(TAG_LIST, fields.len(), &fields);
+            len += view.2;
+        }
         if let Err(err) = self.check_byte_limit() {
             let _ = self.drop_val(out);
             return Err(err);
@@ -145,7 +78,9 @@ impl FlatHeap {
 
 #[cfg(test)]
 mod list_append_tests {
+    use super::super::interners::TAG_LIST;
     use super::*;
+    use crate::sandbox::LimitKind;
 
     fn int_list(heap: &mut FlatHeap, values: &[i32]) -> FlatVal {
         let vals: Vec<FlatVal> = values.iter().copied().map(FlatVal::from_int).collect();
@@ -154,43 +89,41 @@ mod list_append_tests {
 
     fn collect_ints(heap: &FlatHeap, value: FlatVal) -> Vec<i32> {
         let (id, off, len) = heap.list_view(value).expect("list view");
-        let w0 = heap.word0(id.word_idx);
-        let mut out = Vec::with_capacity(len);
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-            for i in 0..len {
-                out.push(heap.slot(id.word_idx, off + i).as_int().expect("int"));
-            }
-        } else if let Some(ColdObject::LargeTagged { fields, .. }) =
-            heap.cold_get(word1_aux_id(heap.word1(id.word_idx)))
-        {
-            for v in &fields[off..off + len] {
-                out.push(v.as_int().expect("int"));
-            }
-        } else {
-            unreachable!("expected flat list");
-        }
-        out
+        let items = (off..off + len).map(|i| heap.slot(id.word_idx, i));
+        items.map(|item| item.as_int().expect("int")).collect()
     }
 
     #[test]
     fn list_concat_owned_reuses_unique_list_and_tracks_live_bytes() {
         let mut heap = FlatHeap::new();
         let mut acc = int_list(&mut heap, &[]);
+        let mut moves = 0;
         for i in 0..200 {
             let tail = int_list(&mut heap, &[i]);
             let prev_ptr = acc.ptr_word_idx();
             acc = heap.list_concat_owned(acc, tail).expect("append");
-            if i > 0 {
-                assert_eq!(
-                    acc.ptr_word_idx(),
-                    prev_ptr,
-                    "unique backing mutated in place"
-                );
-            }
+            moves += usize::from(acc.ptr_word_idx() != prev_ptr);
         }
+        assert!(moves < 10, "the list moved {moves} times");
         assert_eq!(collect_ints(&heap, acc), (0..200).collect::<Vec<_>>());
         assert_eq!(heap.stats.reuses, 199);
         heap.drop_val(acc).expect("drop");
+        heap.finish().expect("no leaks");
+    }
+
+    #[test]
+    fn a_growing_list_stays_in_blocks() {
+        let mut heap = FlatHeap::new();
+        let mut acc = int_list(&mut heap, &[]);
+        let step = 1000;
+        for start in (0..200_000).step_by(1000) {
+            let tail = int_list(&mut heap, &(start..start + step).collect::<Vec<_>>());
+            acc = heap.list_concat_owned(acc, tail).expect("append");
+        }
+        assert_eq!(collect_ints(&heap, acc), (0..200_000).collect::<Vec<_>>());
+        assert_eq!(heap.flat_stats.cold_objects_allocated, 0);
+        heap.drop_val(acc).expect("drop");
+        assert_eq!(heap.live_bytes(), 0);
         heap.finish().expect("no leaks");
     }
 

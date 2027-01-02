@@ -43,7 +43,7 @@ let words_unfold chars =
 
 // Explicit fixed-point combinator for strict functions
 fix : ((a -> b) -> a -> b) -> a -> b
-let rec fix f x = f (fix f) x
+let fix f x = f (fix f) x
 
 words_fix : List String -> List (List String)
 let words_fix =
@@ -58,7 +58,7 @@ let words_fix =
 ```
 
 Notice `fix` in a strict language: `fix f` must take the argument `x` explicitly
-(`let rec fix f x = f (fix f) x`) so the recursive call waits until `x` arrives
+(`let fix f x = f (fix f) x`) so the recursive call waits until `x` arrives
 instead of diverging immediately.
 
 ### Splitting into two alternating subsequences
@@ -300,7 +300,7 @@ only the next element when forced:
 type Stream a = Cons a (Unit -> Stream a)
 
 take_stream : Int -> Stream a -> List a
-let rec take_stream n s =
+let take_stream n s =
   if n <= 0 then
     []
   else
@@ -308,17 +308,17 @@ let rec take_stream n s =
     | Cons x rest -> [x] ++ take_stream (n - 1) (rest ())
 
 map_stream : (a -> b) -> Stream a -> Stream b
-let rec map_stream f (Cons x rest) = Cons (f x) (fun () -> map_stream f (rest ()))
+let map_stream f (Cons x rest) = Cons (f x) (fun () -> map_stream f (rest ()))
 
 filter_stream : (a -> Bool) -> Stream a -> Stream a
-let rec filter_stream p (Cons x rest) =
+let filter_stream p (Cons x rest) =
   if p x then Cons x (fun () -> filter_stream p (rest ())) else filter_stream p (rest ())
 
 from_stream : Int -> Stream Int
-let rec from_stream n = Cons n (fun () -> from_stream (n + 1))
+let from_stream n = Cons n (fun () -> from_stream (n + 1))
 
 zip_with_stream : (a -> b -> c) -> Stream a -> Stream b -> Stream c
-let rec zip_with_stream f (Cons x rx) (Cons y ry) =
+let zip_with_stream f (Cons x rx) (Cons y ry) =
   Cons (f x y) (fun () -> zip_with_stream f (rx ()) (ry ()))
 
 tail_stream : Stream a -> Stream a
@@ -326,7 +326,7 @@ let tail_stream (Cons _ rest) = rest ()
 
 // Self-referential Fibonacci stream
 fibs_stream : Unit -> Stream Int
-let rec fibs_stream () =
+let fibs_stream () =
   Cons 0 (fun () ->
     Cons 1 (fun () -> zip_with_stream (+) (fibs_stream ()) (tail_stream (fibs_stream ())))
   )
@@ -335,13 +335,13 @@ let rec fibs_stream () =
 primes_trial : Unit -> Stream Int
 let primes_trial () =
   sieve : Stream Int -> Stream Int
-  let rec sieve (Cons p xs) =
+  let sieve (Cons p xs) =
     Cons p (fun () -> sieve (filter_stream (fun n -> n % p != 0) (xs ())))
   sieve (from_stream 2)
 
 // Ordered stream difference and Sieve of Eratosthenes
 diff_stream : Stream Int -> Stream Int -> Stream Int
-let rec diff_stream (Cons x rx) (Cons y ry) =
+let diff_stream (Cons x rx) (Cons y ry) =
   if x < y then
     Cons x (fun () -> diff_stream (rx ()) (Cons y ry))
   else if x > y then
@@ -350,19 +350,19 @@ let rec diff_stream (Cons x rx) (Cons y ry) =
     diff_stream (rx ()) (ry ())
 
 multiples_from : Int -> Int -> Stream Int
-let rec multiples_from start step =
+let multiples_from start step =
   Cons start (fun () -> multiples_from (start + step) step)
 
 primes_eratosthenes : Unit -> Stream Int
 let primes_eratosthenes () =
   sieve : Stream Int -> Stream Int
-  let rec sieve (Cons p xs) =
+  let sieve (Cons p xs) =
     Cons p (fun () -> sieve (diff_stream (xs ()) (multiples_from (p * p) p)))
   sieve (from_stream 2)
 
 // Ordered merge without duplicates, and Hamming numbers (2^i * 3^j * 5^k)
 union_stream : Stream Int -> Stream Int -> Stream Int
-let rec union_stream (Cons x rx) (Cons y ry) =
+let union_stream (Cons x rx) (Cons y ry) =
   if x < y then
     Cons x (fun () -> union_stream (rx ()) (Cons y ry))
   else if x > y then
@@ -371,7 +371,7 @@ let rec union_stream (Cons x rx) (Cons y ry) =
     Cons x (fun () -> union_stream (rx ()) (ry ()))
 
 hamming : Unit -> Stream Int
-let rec hamming () =
+let hamming () =
   Cons 1 (fun () ->
     let s2 = map_stream (* 2) (hamming ())
     let s3 = map_stream (* 3) (hamming ())
@@ -447,7 +447,7 @@ let parity_of_four = apply_all 4 [is_even, is_odd]
 
 // Powerset (all subsequences) via monadic filter_m over the List monad!
 filter_m : Monad m => (a -> m Bool) -> List a -> m (List a)
-let rec filter_m pred xs =
+let filter_m pred xs =
   match xs with
   | [] -> pure []
   | [x, ...rest] -> do {
@@ -541,7 +541,7 @@ horsemen_solutions : Int -> Int -> Option String
 let horsemen_solutions max_param count =
   let initial = [(tails (List.range 1 (max_param + 1)), [])]
   step : Int -> List (List (List Int), List Int) -> List (List (List Int), List Int)
-  let rec step k states =
+  let step k states =
     if k <= 0 then states else step (k - 1) (flat_map extend_horsemen states)
   match List.head (step (count - 1) initial) with
   | Some (_, chosen) -> Some (format_speeds chosen)
@@ -588,12 +588,12 @@ is no cycle):
 loeb : List (List (Unit -> a) -> a) -> List (Unit -> a)
 let loeb formulas =
   go : Unit -> List (Unit -> a)
-  let rec go () = List.map (fun formula -> fun () -> formula (go ())) formulas
+  let go () = List.map (fun formula -> fun () -> formula (go ())) formulas
   go ()
 
 cell_at : Int -> a -> List (Unit -> a) -> a
 let cell_at index fallback sheet =
-  match List.get index sheet with
+  match List.at index sheet with
   | Some thunk -> thunk ()
   | None -> fallback
 
@@ -652,14 +652,14 @@ type Poly a = Poly (List a)
   deriving Eq, Show
 
 add_coeffs : Ring a => List a -> List a -> List a
-let rec add_coeffs xs ys =
+let add_coeffs xs ys =
   match (xs, ys) with
   | (fs, []) -> fs
   | ([], gs) -> gs
   | ([f, ...fs], [g, ...gs]) -> [add f g] ++ add_coeffs fs gs
 
 mul_coeffs : Ring a => List a -> List a -> List a
-let rec mul_coeffs xs ys =
+let mul_coeffs xs ys =
   match (xs, ys) with
   | ([], _) -> []
   | (_, []) -> []
@@ -677,7 +677,7 @@ instance Ring a => Ring (Poly a) =
 
 // Integer exponentiation comes for free for any Ring!
 pow_ring : Ring a => a -> Int -> a
-let rec pow_ring base n =
+let pow_ring base n =
   if n <= 0 then
     one
   else if n % 2 == 0 then

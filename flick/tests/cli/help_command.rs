@@ -99,6 +99,9 @@ fn help_lists_std_schema_export_as_contributed_and_not_core() {
         pack_help.contains("--out-dir") && pack_help.contains("--target"),
         "{pack_help}"
     );
+
+    let prove_help = stdout(&["prove", "--help"]);
+    assert!(prove_help.contains("--against <REV>"), "{prove_help}");
 }
 
 #[test]
@@ -140,7 +143,9 @@ fn core_help_mentions_no_target_ecosystem() {
         Some("expand"),
         Some("doctor"),
         Some("inspect"),
+        Some("agent"),
         Some("lsp"),
+        Some("mcp"),
     ];
     let forbidden_substrings = [
         "npm",

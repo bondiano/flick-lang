@@ -3,7 +3,7 @@ source: flick-core/src/build/mod.rs
 expression: json
 ---
 {
-  "iface-version": 59,
+  "iface-version": 62,
   "compiler": "0.5.0",
   "module": "App.Shapes",
   "exports": [
@@ -388,7 +388,7 @@ expression: json
     ]
   },
   "dependencies": {
-    "Geo": "3508914fa267b24f"
+    "Geo": "a107c49259aaa693"
   },
   "targets": [
     "js"

@@ -45,6 +45,7 @@ pub(super) fn emit_js_with_reviewed_primitives(
         primitives: &primitives,
         inline_cost: &portable::NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     let counters = portable::optimize_with_cost(&mut ir, &ctx).eval;
     let resolved = resolved_by(&ir, &str::to_owned);
@@ -63,7 +64,7 @@ pub(super) fn emit_js_with_reviewed_primitives(
         lang: &known,
         adapter_stubs: None,
         types: None,
-        sync_foreigns: None,
+        sync_calls: None,
     };
     (js(&ir, &options).code, counters)
 }
@@ -89,7 +90,7 @@ fn expected_live_primitives()
             NativePrimitive::StringContains,
         ),
         ("List.Core", "length", NativePrimitive::ListLength),
-        ("List.Core", "get", NativePrimitive::ListGet),
+        ("List.Core", "at", NativePrimitive::ListGet),
     ]
 }
 
@@ -107,9 +108,7 @@ fn live_builtin_native_primitives_match_js_and_go_contracts() {
         for bridge in [
             EffectBridge::Absent,
             EffectBridge::Available,
-            EffectBridge::AvailableWithUi,
             EffectBridge::AvailableWithWeb,
-            EffectBridge::AvailableWithUiAndWeb,
         ] {
             let prims =
                 ReviewedPrimitives::for_js(builtins, &|_| true, &known, rt, bridge, &|_, _| None);

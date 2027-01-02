@@ -1,0 +1,125 @@
+// What a proof may not assume of itself, and what a definition that calls
+// itself needs so that a proof unfolds it. Each proof below fails.
+module App.Induction exposing (..)
+
+append : List a -> List a -> List a
+let append xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ append rest ys
+
+proof unsplit (xs : List a) where equal (append xs []) xs = unsplit xs
+
+proof unchanged (xs : List a) where equal (append xs []) xs =
+  match xs with
+  | [] -> refl
+  | [_, ..._] -> unchanged xs
+
+proof growing (xs : List a) where equal (append xs []) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> growing ([x] ++ rest)
+
+proof other_list (xs : List a) (ys : List a) where equal (append xs []) xs =
+  match ys with
+  | [] -> other_list ys ys
+  | [_, ...rest] -> other_list rest ys
+
+proof either_list (xs : List a) (ys : List a) where equal (append xs []) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] ->
+    match ys with
+    | [] -> cong (fun r -> [x] ++ r) (either_list rest ys)
+    | [_, ...less] -> either_list xs less
+
+proof twice_is_once (xs : List a) where equal (append xs xs) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [x] ++ r) (twice_is_once rest)
+
+proof no_base (xs : List a) where equal (append xs []) [] =
+  match xs with
+  | [] -> refl
+  | [_, ...rest] -> no_base rest
+
+proof commutes (xs : List a) (ys : List a) where equal (append xs ys) (append ys xs) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun r -> [x] ++ r) (commutes rest ys)
+
+// the lists trade places, so neither is always the shorter one
+interleave : List a -> List a -> List a
+let interleave xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ interleave ys rest
+
+proof trades (ys : List Int) where equal (interleave [] ys) ys = refl
+
+same : List a -> List a
+let same xs = xs
+
+// `same rest` is as short, but it is no rest that a `match` gave
+through_a_call : List a -> List a
+let through_a_call xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> [x] ++ through_a_call (same rest)
+
+proof by_a_call where equal (through_a_call [1]) [1] = refl
+
+evens : List a -> List a
+let evens xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> [x] ++ odds rest
+
+odds : List a -> List a
+let odds xs =
+  match xs with
+  | [] -> []
+  | [_, ...rest] -> evens rest
+
+proof by_turns where equal (evens [1, 2]) [1] = refl
+
+type Rose = Rose (List Rose)
+
+proof of_a_tree (t : Rose) where equal t t = refl
+
+type Bad = Bad (Bad -> Int)
+
+proof of_a_knot (b : Bad) where equal b b = refl
+
+proof of_any_end (xs : List a) where equal (xs ++ []) xs = refl
+
+double : List a -> List a
+let double xs =
+  match xs with
+  | [] -> []
+  | [x, ...rest] -> [x, x] ++ double rest
+
+proof disproved where equal (double [true]) [] = refl
+
+// a list too long to compute says nothing of the statement
+proof exhausted
+where equal (double (double (double (double (double (double (double (double (double (double [true]))))))))))
+  [] =
+  refl
+
+//~ FLICK-T083 @11:61-11:71 `unsplit` uses itself at no shorter list
+//~ FLICK-T083 @16:18-16:30 `unchanged` uses itself at no shorter list
+//~ FLICK-T083 @21:21-21:42 `growing` uses itself at no shorter list
+//~ FLICK-T083 @25:11-25:27 `other_list` uses itself at no shorter list
+//~ FLICK-T083 @34:23-34:42 `either_list` uses itself at a shorter list of another parameter than before
+//~ FLICK-T081 @39:21-39:66 `cong` supplies `[x] ++ (App.Induction.append rest rest) = [x] ++ rest`
+//~ FLICK-T081 @44:21-44:33 `no_base` proves `App.Induction.append rest [] = []`
+//~ FLICK-T081 @48:11-48:15 does not close the goal `ys = App.Induction.append ys []`
+//~ FLICK-T082 @58:1-58:70 unless every call passes the rest of the same list parameter
+//~ FLICK-T082 @70:1-70:60 unless every call passes the rest of the same list parameter
+//~ FLICK-T082 @84:1-84:53 `App.Induction.evens` → `App.Induction.odds` names itself: recursion is outside the domain
+//~ FLICK-T082 @88:1-88:50 `Rose` is recursive: of such types, a proof reads only lists
+//~ FLICK-T082 @92:1-92:49 `Bad` is recursive: of such types, a proof reads only lists
+//~ FLICK-T082 @94:45-94:47 only a written list stands before `++` in a proof
+//~ FLICK-T080 @102:50-102:54 `[true, true]` and `[]` are different values
+//~ FLICK-T084 @108:3-108:7 ran out of its budget: nothing is proved

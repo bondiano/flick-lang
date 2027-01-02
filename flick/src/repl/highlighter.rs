@@ -467,7 +467,7 @@ fn lexical_roles(raw: &[RawToken], len: usize) -> Vec<HighlightRole> {
 }
 
 fn lexical_role(kind: K) -> HighlightRole {
-    if kind.is_keyword() {
+    if kind.is_keyword() || kind == K::Backslash {
         return HighlightRole::Keyword;
     }
     match kind {

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::{RawLint, settings};
+use super::{RawLint, settings, written};
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::{FileId, Span};
 use crate::types::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds};
@@ -58,4 +58,19 @@ fn require_signatures_defaults_to_exported_and_validates_values() {
     );
     let at = err.span.expect("the value's span");
     assert_eq!(&text[at.start as usize..at.end as usize], "\"none\"");
+}
+
+#[test]
+fn the_written_settings_are_the_manifests_own() {
+    let settings = "[lint]\nshort-functions = \"require\"\nallow = [\"FLICK-T021\"]\n\n[lint.max-params-by-function]\n\"App.Main.derive\" = 9\n";
+    assert_eq!(
+        written(&format!("schema-version = 1\n{settings}")),
+        [
+            "allow = [\"FLICK-T021\"]",
+            "max-params-by-function = { \"App.Main.derive\" = 9 }",
+            "short-functions = \"require\"",
+        ]
+    );
+    // the defaults of an absent table are not the project's policy
+    assert!(written("schema-version = 1\n").is_empty());
 }

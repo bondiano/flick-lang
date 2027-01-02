@@ -138,10 +138,7 @@ impl WireRegistrar for ForeignState {
         }
         let cid = self.next_cell_id;
         self.next_cell_id += 1;
-        self.cells.insert(
-            cid,
-            CellHandle::from_raw(cell.id(), cell.execution()),
-        );
+        self.cells.insert(cid, cell.clone());
         self.cell_by_id.insert(cell.id(), cid);
         cid
     }

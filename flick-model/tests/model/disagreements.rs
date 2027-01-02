@@ -611,3 +611,74 @@ let read_local n = scope s {{
     .expect("flick-core rejects local signature inside scope s");
     assert!(err.contains("FLICK-G003"), "{err}");
 }
+
+/// The argument of `Twice` doubles on each level, so a derivation of a
+/// capability has to stop before the types fill the memory.
+#[test]
+fn a_type_that_grows_on_each_level_is_checked() {
+    prints(
+        r"module App.Main exposing (main)
+
+import Host
+import Platform
+
+type Twice a = Last a | Next (Twice (a, a))
+
+is_last : Twice a -> Bool
+let is_last twice =
+  match twice with
+  | Last _ -> true
+  | Next _ -> false
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (is_last (Next (Last (1, 2)))))
+",
+        "false\n",
+    );
+}
+
+/// A step in a block of a callback on the region of the callback's argument,
+/// which the call gives later: the step is not one of the inner block, and
+/// the argument lives as long as the outer one.
+#[test]
+fn a_step_waits_for_the_region_of_its_handle() {
+    prints(
+        r"module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n }
+
+add : Local s Counter -> Int ->{mut s} Unit
+let add c n = c.value = c.value + n
+
+given : (a ->{r} Unit) -> a ->{r} Unit
+let given f x = f x
+
+inside : Unit -> Int
+let inside () = mut {
+  let c = counter 1
+  given
+    (fun e ->
+      let sum = mut {
+        let d = counter 2
+        List.each (add d) [1]
+        List.each (add e) [4]
+        d.value
+      }
+      add e sum
+    )
+    c
+  c.value
+}
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line (show (inside ()))
+",
+        "8\n",
+    );
+}

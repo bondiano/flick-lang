@@ -5,6 +5,7 @@
 
 use flick_ir::{Arith, BinOp, Expr, ExprKind, IrType, Lang, Lit, Num};
 use flick_pretty::{Document, DocumentArena, docvec};
+use serde::{Deserialize, Serialize};
 
 use super::Gen;
 use super::adt::AdtShape;
@@ -14,7 +15,7 @@ use super::record::RecordShape;
 use flick_backend_support::Known;
 
 /// A type whose values are Go's own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(super) enum Native {
     Int,
     Float,

@@ -1,9 +1,12 @@
 ---
 source: plugins/sql/tests/query.rs
+assertion_line: 38
 expression: code
 ---
 Sql.Derive.with ((Sql.Proxy ()), (Sql.Proxy ()), ("x")) (fun (px0, px1, c0) ->
   (Sql.Derive.query
+    Sql.Derive.pg_dialect
+    Sql.Derive.read_contract
     ((fun p ->
       (Sql.Derive.with
         (((Sql.Derive.columns Users.table) : _), ((Sql.Derive.columns Accounts.table) : _))

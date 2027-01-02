@@ -162,6 +162,9 @@ const replayFailure = (res: Pick<SubmitResult, "outcome" | "taintedLost">): stri
   return "message" in outcome ? outcome.message : outcome.kind.replaceAll("_", " ");
 };
 
+// Only an explicit Stop can turn a terminated worker into an interrupted phrase.
+const stoppedByUser = new Error("VM stopped by user");
+
 /** Stateful browser REPL controller managing VM (#1028), JS (#1029), and storage (#1031). */
 export class ReplSessionHost {
   private readonly vmClient: WorkerClient<VmWorkerOperation, VmWorkerEvent>;
@@ -180,8 +183,11 @@ export class ReplSessionHost {
   private interruptView: Int32Array | undefined;
   private currentBackend: ReplBackend = "vm";
   private vmInitialized = false;
+  private vmRestart: Promise<SwitchBackendReport> | undefined;
   private jsInitialized = false;
-  private activeEval = false;
+  /** The number of the evaluation that runs, or 0. */
+  private activeEval = 0;
+  private lastEval = 0;
   /** Where a paused phrase stopped, `Module.fn:42`, for the prompt. */
   private pausedAt: string | null = null;
   private isStorageAvailable = true;
@@ -239,13 +245,30 @@ export class ReplSessionHost {
    * Selects the official packages the phrases see, of those offered, with
    * the ones they use, and starts the session again: its phrases saw others.
    */
-  async selectPackages(packages: ReadonlyArray<string>): Promise<ReadonlyArray<string>> {
+  async selectPackages(
+    packages: ReadonlyArray<string>,
+    backend?: ReplBackend,
+  ): Promise<ReadonlyArray<string>> {
     await this.reset();
     await this.ensureVm();
-    this.selectedPackages = await this.vmClient.request<ReadonlyArray<string>>({
+    if (backend !== undefined) {
+      this.currentBackend = backend;
+      if (backend === "js") await this.ensureJs();
+    }
+    const reply = await this.vmClient.request<
+      | ReadonlyArray<string>
+      | { readonly packages: ReadonlyArray<string>; readonly offeredPackages?: ReadonlyArray<string> }
+    >({
       action: "select_packages",
       packages,
+      backend: this.currentBackend,
     });
+    if ("packages" in reply) {
+      this.selectedPackages = reply.packages;
+      if (Array.isArray(reply.offeredPackages)) this.offered = reply.offeredPackages;
+    } else {
+      this.selectedPackages = reply;
+    }
     return this.selectedPackages;
   }
 
@@ -280,6 +303,7 @@ export class ReplSessionHost {
       config: this.config,
       interruptBuffer: this.interruptBuffer,
       packages: this.selectedPackages,
+      backend: this.currentBackend,
     });
     if (Array.isArray(init.offeredPackages)) this.offered = init.offeredPackages;
     if (
@@ -482,7 +506,7 @@ export class ReplSessionHost {
     }
 
     await this.ensureVm();
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       if (this.currentBackend === "vm") {
         const res = await this.vmClient.request<SubmitResult>({
@@ -535,8 +559,13 @@ export class ReplSessionHost {
         }
       }
       return jsOutcome;
+    } catch (error) {
+      if (error !== stoppedByUser) throw error;
+      // The next phrase may use any of the declarations being replayed.
+      await this.vmRestart;
+      return { kind: "interrupted", stdout: "", stderr: "" };
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 
@@ -554,7 +583,7 @@ export class ReplSessionHost {
     if (this.currentBackend !== "vm") {
       return { kind: "fault", message: "debugging needs :backend vm", stdout: "", stderr: "" };
     }
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       const res = await this.vmClient.request<SubmitResult>({ action: "debug", input, width });
       this.pausedAt = res.debugLocation ?? null;
@@ -563,7 +592,7 @@ export class ReplSessionHost {
       }
       return res.outcome;
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 
@@ -636,12 +665,26 @@ export class ReplSessionHost {
     if (target === "js") await this.ensureJs();
     this.currentBackend = target;
     if (target !== "vm") this.pausedAt = null;
-    const switched = await this.vmClient.request<{ readonly debugging?: boolean } | undefined>({
+    const switched = await this.vmClient.request<
+      | {
+          readonly debugging?: boolean;
+          readonly offeredPackages?: ReadonlyArray<string>;
+          readonly packages?: ReadonlyArray<string>;
+        }
+      | undefined
+    >({
       action: "switch_backend",
       backend: target,
     });
+    if (Array.isArray(switched?.offeredPackages)) this.offered = switched.offeredPackages;
+    if (Array.isArray(switched?.packages)) this.selectedPackages = switched.packages;
     const report = await this.syncEntriesToTarget(target);
-    return { ...report, inactiveBreakpoints: target !== "vm" && switched?.debugging === true };
+    return {
+      ...report,
+      inactiveBreakpoints: target !== "vm" && switched?.debugging === true,
+      offeredPackages: this.offered,
+      packages: this.selectedPackages,
+    };
   }
 
   private async syncEntriesToTarget(target: ReplBackend): Promise<SwitchBackendReport> {
@@ -1145,6 +1188,7 @@ export class ReplSessionHost {
    */
   async interrupt(): Promise<{ readonly restarted: boolean; readonly lostLetBang: ReadonlyArray<string> }> {
     if (this.currentBackend === "vm") {
+      if (this.vmRestart) return { restarted: true, lostLetBang: (await this.vmRestart).lostLetBang };
       if (this.interruptView !== undefined) {
         Atomics.store(this.interruptView, 0, 1);
       }
@@ -1153,18 +1197,13 @@ export class ReplSessionHost {
           // Interrupt signal races worker termination during unresponsive loops.
         });
       }
-      const settled = await this.waitForIdle(this.interruptGraceMs);
+      const settled = await this.waitForEval(this.interruptGraceMs);
       if (settled) {
         if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
         return { restarted: false, lostLetBang: [] };
       }
-      this.vmClient.terminate();
-      this.vmInitialized = false;
-      this.vmAppliedIds.clear();
-      this.pausedAt = null;
-      if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
-      await this.ensureVm();
-      const report = await this.syncEntriesToTarget("vm");
+      this.vmRestart ??= this.restartStoppedVm().finally(() => { this.vmRestart = undefined; });
+      const report = await this.vmRestart;
       return { restarted: true, lostLetBang: report.lostLetBang };
     }
 
@@ -1177,12 +1216,24 @@ export class ReplSessionHost {
     return { restarted: true, lostLetBang: report.lostLetBang };
   }
 
-  private waitForIdle(timeoutMs: number): Promise<boolean> {
-    if (!this.activeEval) return Promise.resolve(true);
+  private async restartStoppedVm(): Promise<SwitchBackendReport> {
+    this.vmClient.terminateWithError(stoppedByUser);
+    this.vmInitialized = false;
+    this.vmAppliedIds.clear();
+    this.pausedAt = null;
+    if (this.interruptView !== undefined) Atomics.store(this.interruptView, 0, 0);
+    await this.ensureVm();
+    return this.syncEntriesToTarget("vm");
+  }
+
+  /** Whether the evaluation that runs now ends in time; the next one can start before this looks again. */
+  private waitForEval(timeoutMs: number): Promise<boolean> {
+    const evaluation = this.activeEval;
+    if (evaluation === 0) return Promise.resolve(true);
     return new Promise((resolve) => {
       const deadline = Date.now() + timeoutMs;
       const poll = (): void => {
-        if (!this.activeEval) {
+        if (this.activeEval !== evaluation) {
           resolve(true);
           return;
         }
@@ -1234,7 +1285,7 @@ export class ReplSessionHost {
         },
       };
     }
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       return await this.vmClient.request<MeasureResult>({
         action: "measure_alloc",
@@ -1244,7 +1295,7 @@ export class ReplSessionHost {
         limits,
       });
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 
@@ -1316,7 +1367,7 @@ export class ReplSessionHost {
   ): Promise<MeasureResult> {
     await this.ensureVm();
     const count = Math.max(1, Math.floor(runs));
-    this.activeEval = true;
+    this.activeEval = ++this.lastEval;
     try {
       if (this.currentBackend === "vm") {
         return await this.vmClient.request<MeasureResult>({
@@ -1426,7 +1477,7 @@ export class ReplSessionHost {
         stderr: firstStderr,
       };
     } finally {
-      this.activeEval = false;
+      this.activeEval = 0;
     }
   }
 

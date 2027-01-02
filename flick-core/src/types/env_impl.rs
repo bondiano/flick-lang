@@ -58,12 +58,20 @@ impl<'b> Env<'b> {
         // A public value can carry `Module Sig` or `exists K : Sig. T` while
         // the consumer imports only that value's module. Learn the contract's
         // definition for opening it without bringing its names into scope.
+        // So can a value that the module passes on: its owner says which of its
+        // parameters take a task and what else a call of it has to know.
         let mut pending: Vec<_> = env
             .interfaces
             .values()
             .flatten()
-            .flat_map(iface_support::dependencies)
-            .map(|e| e.module)
+            .flat_map(|interface| {
+                let passed_on = (interface.exports.iter())
+                    .filter(|e| e.entity.module != interface.module)
+                    .map(|e| e.entity.module.clone());
+                (iface_support::dependencies(interface).into_iter())
+                    .map(|e| e.module)
+                    .chain(passed_on)
+            })
             .collect();
         // The interface map has no iteration order. Consult support owners
         // in a reproducible order before recording lookups or diagnostics.
@@ -291,7 +299,7 @@ impl<'b> Env<'b> {
     }
 
     /// Top-level values and foreigns declared by the current module.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub fn local_values(&self) -> impl Iterator<Item = (&str, &Type)> {
         let module = self.module.as_str();
         self.values.iter().filter_map(move |(entity, ty)| {

@@ -60,6 +60,13 @@ pub enum FallbackReason {
     /// Open-row polymorphic function whose row tail remains polymorphic across
     /// a fallback boundary.
     OpenRowPolymorphic,
+    /// Cold polymorphic specialization deferred to uniform boxed cells because
+    /// the specialization budget was prioritized for hotter call sites under a
+    /// validated VM profile (`#2565`).
+    ProfileBudgetFallback,
+    /// A call that knows only types, where every value is the same kind of
+    /// cell: a copy would have the same code.
+    UniformCells,
 }
 
 impl fmt::Display for FallbackReason {
@@ -71,6 +78,10 @@ impl fmt::Display for FallbackReason {
             FallbackReason::GadtDictionary => write!(f, "GADT dictionary or existential"),
             FallbackReason::PolymorphicForeign => write!(f, "polymorphic foreign binding"),
             FallbackReason::OpenRowPolymorphic => write!(f, "open-row polymorphic record"),
+            FallbackReason::ProfileBudgetFallback => {
+                write!(f, "specialization budget prioritized for hotter calls")
+            }
+            FallbackReason::UniformCells => write!(f, "the same code for every type"),
         }
     }
 }
@@ -186,6 +197,7 @@ pub struct SpecializedDef {
     pub ty: Option<TypeRef>,
     /// The `@inline` hint of its source definition, which every copy keeps.
     pub inline: Option<InlineHint>,
+    pub optimize: Option<flick_ir::OptimizeMode>,
     /// Representation of the definition's value (`Unboxed` for specialized,
     /// `Boxed` for fallback).
     pub rep: ValueRep,

@@ -345,7 +345,7 @@ const createIdeExtensions = (
     ViewPlugin.fromClass(ReplIdePlugin),
     EditorView.lineWrapping,
     tooltips({ position: "fixed" }),
-    autocompletion({ override: [replCompletions], interactionDelay: 0 }),
+    autocompletion({ override: [replCompletions], interactionDelay: 0, defaultKeymap: false }),
   ];
 };
 
@@ -376,7 +376,10 @@ export const createReplEditor = (
 
   const handleEnter = (view: EditorView): boolean => {
     if (completionStatus(view.state) === "active") {
-      return acceptCompletion(view) || true;
+      // If the suggestion is already typed, Enter still submits the phrase.
+      // Whether the worker returned its completions in time must not change that.
+      const before = view.state.doc;
+      if (!acceptCompletion(view) || !before.eq(view.state.doc)) return true;
     }
     const text = view.state.doc.toString();
     const trimmed = text.trim();

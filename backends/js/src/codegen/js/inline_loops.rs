@@ -22,7 +22,7 @@ impl<'d> Gen<'_, 'd> {
         args: &[&Expr],
         piped: bool,
     ) -> Option<Js<'d>> {
-        if !self.kernel || !self.options.release || self.options.typescript() {
+        if !self.kernel || !self.expand_loops() || self.options.typescript() {
             return None;
         }
         if let Some(unboxed) = self.emit_unboxed_list_consumer(module, name, args, piped) {

@@ -50,7 +50,7 @@ export const loadHighlighting = (): Promise<void> => {
     if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: 1000 });
     else setTimeout(resolve, 0);
     await promise;
-    highlighter = await createHighlighterCore({
+    const ready = await createHighlighterCore({
       engine: createJavaScriptRegexEngine(),
       themes: [theme],
       langs: [
@@ -60,6 +60,18 @@ export const loadHighlighting = (): Promise<void> => {
         typescript.default,
       ],
     });
+    // Compile lazy regular expressions on a fixed, short sample. Only the
+    // bootstrap has no deadline. All user input keeps Shiki's line budget.
+    const samples = {
+      flick: 'let value = "text"',
+      fln: 'value = "text"',
+      javascript: 'const value = "text";',
+      typescript: 'export const value: string = "text";',
+    };
+    for (const [lang, sample] of Object.entries(samples)) {
+      ready.codeToTokensBase(sample, { lang, theme: "flick-signal", tokenizeTimeLimit: 0 });
+    }
+    highlighter = ready;
   })().catch((error: unknown) => {
     loading = undefined;
     throw error;

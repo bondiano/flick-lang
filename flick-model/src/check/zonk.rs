@@ -2,14 +2,17 @@
 //! §1.2); an opaque alias of the module being checked is its
 //! representation there (`docs/formal/elaboration.md#an-opaque-alias-inside-its-module-resolves-through-its-representation`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+
+use flick_core::types::lang::{self, Lang};
 
 use super::dicts::arg;
 use super::generalize::substitute;
 use super::regions::{arg_caps, drop_empty_live, live_arg, live_service};
 use super::{Checker, Solved};
 use crate::syntax::{Name, Path};
+use crate::type_let::symbol_text;
 use crate::types::{Caps, Fields, Row, Scheme, Stage, Type, Var};
 use crate::variance::spine;
 
@@ -37,6 +40,9 @@ impl Checker<'_> {
     /// [`Checker::follow`] but for calls, which a reduction follows itself.
     pub(super) fn unfolded(&self, t: &Type) -> Type {
         let t = self.heads(t);
+        if let Some(projected) = self.project_field(&t) {
+            return self.unfolded(&projected);
+        }
         let transparent = self.decls.unfold_transparent(&t);
         if transparent != t {
             return self.unfolded(&transparent);
@@ -45,6 +51,30 @@ impl Checker<'_> {
             Some(u) => self.unfolded(&u),
             None => t,
         }
+    }
+
+    /// Projects `Record.Field "l" T` to `{ l : T }` once its label is a known
+    /// symbol, matching `row_primitives::record_shape` and `flick-core`.
+    fn project_field(&self, t: &Type) -> Option<Type> {
+        let Type::App(head, val) = t else {
+            return None;
+        };
+        let Type::App(con, lbl) = self.heads(head) else {
+            return None;
+        };
+        let Type::Con(p) = &*con else {
+            return None;
+        };
+        if !lang::is(Lang::Field, &p.module, &p.name) {
+            return None;
+        }
+        let lbl = self.follow(&lbl);
+        let label = symbol_text(&lbl, '"')?;
+        Some(Type::Record(Fields {
+            fields: BTreeMap::from([(Name::from(label.as_str()), (**val).clone())]),
+            tail: None,
+            excluded: BTreeSet::new(),
+        }))
     }
 
     /// [`Checker::follow`] but for opaque aliases, which stay nominal: what

@@ -1,6 +1,6 @@
 ---
 title: "Errors, services, resources and concurrency"
-source_hash: "aa0ff744b20d02c9"
+source_hash: "29230f094096e3cf"
 ---
 
 ## Expected errors
@@ -441,16 +441,18 @@ Module `Arena` provides `make`, `alloc`, and `get`: an arena strongly holds slot
 
 ### `Ref` reference-cycle policy
 
-The acyclic reference-counting boundary and the policy for cycles through mutable cells are specified explicitly, with no tracing cycle collector and no weak `Ref` contents:
+Ordinary `Ref.make` allocates in the execution's root cell arena. A cell can outlive the nearest `scope`. It strongly owns its contents, and reads retain the current value.
+
+At allocation safepoints the VM periodically discounts the arena's private owners and references internal to the candidate graph. Reference counts copies of nonowning cell handles separately. The Engine counts flat pointers, including when native code is enabled. Both preserve every node with an external reference and all nodes reachable from it. The VM detaches the contents of all selected unreachable cells before dropping the values and cells. After work and finalizers stop, teardown applies the same two steps to all remaining cells.
 
 | Graph class | Status | Reclamation boundary and diagnostic policy |
 | - | - | - |
 | Plain immutable values (ADTs, records, tuples, lists, strings, `BigInt`, closures, tasks, dictionaries, layers) | Supported (acyclic by construction) | Prompt deterministic reclamation via `dup`/`drop` and FBIP; recursive functions use lexical code/self references and dictionary getters are uncached. Any leaked object is a hard heap-finish error (`LiveObjects`), never silently swept. |
-| Direct `Ref` self-cycles, mutual `Ref ↔ Ref` cycles, and `Ref → closure / ADT / record → Ref` cycles | Supported (root-arena retained) | Ordinary `Ref.make` allocates in the execution's root cell arena, not the nearest `scope`. Cell contents are strong, reads retain them, and a `Ref` handle is a nonowning capability that adds no RC edge. The compiler does not reject such cycles. At execution teardown, after work and finalizers stop, two-phase arena close detaches every contents slot first and then releases all values and cell storage by ordinary `drop`, breaking every cycle without tracing. |
-| Broken cycles via overwrite (`Ref.set` / `Ref.modify`) | Supported (prompt old-subgraph reclamation) | Overwriting a cell installs the replacement and immediately drops the old contents via ordinary RC (reclaiming the cyclic subgraph promptly when no other strong root holds it); the cell slot itself remains owned by the root arena until execution teardown. |
+| Direct `Ref` self-cycles, mutual `Ref ↔ Ref` cycles, and `Ref → closure / ADT / record → Ref` cycles | Supported | Reachable cycles preserve cell identity and values, including when reachable only through a closure. |
+| Broken cycles via overwrite (`Ref.set` / `Ref.modify`) | Supported | The cell installs the replacement before dropping the old contents. Other aliases remain valid. |
 | Frame-local `let mut` cycles | Supported (frame-scoped cell) | Mutable local variables are owned by their frame; frame exit or unwind detaches all variable slots before dropping values. |
 | `Lazy` cell cycles | Supported with self-force defect | `Lazy` cells are root-arena owned and detached at teardown; re-entrant self-forcing raises a runtime `LazyCycle` defect. |
-| Prompt mid-execution collection of unreachable `Ref` cycles | Not guaranteed (explicitly unsupported) | Unreachable `Ref` cells (cyclic or acyclic) may retain memory until overwritten or until root-arena teardown. Use `Arena s`, `ScopedRef`, `let mut`, or explicit `Ref.set` overwrite when scoped reclamation is needed. |
+| Unreachable `Ref` cells, cyclic or acyclic | Periodic VM collection | No collection deadline or pause bound. Use `Arena s`, `ScopedRef` or `let mut` for scoped lifetimes. |
 | Strong reference cycles across FFI / host boundaries | Unsupported without an explicit release contract | Counted RC cannot inspect mutable host edges; defensive JS boundary copying rejects active-path cycles, and host retention requires an explicit `Scope`/`Resource`/dispose contract. |
 
 **Diagnostic and runtime reporting policy.** Well-typed `Ref` cycles are accepted with no compile-time diagnostic. Counted execution never disguises leaks at shutdown: `Heap::finish` strictly requires `live_objects == 0` and `allocations == frees` after explicit outcome release and root-arena teardown, and `cells_detached_on_teardown` separately reports `Ref` cells still holding heap objects at root-arena teardown. Acyclic corpus reclamation is measured separately from the `Ref` cycle suite.

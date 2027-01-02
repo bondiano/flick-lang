@@ -2,7 +2,6 @@
 //! and session execution hooks for the Engine.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
 
 use flick_core::ir::memory::{self, CodeId, HostPrimitive, Intrinsic, Name, Program};
 
@@ -14,14 +13,14 @@ use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
 use super::flat_cold_boundary::{
-    export_outcome_with_seen, export_persistent_filtered, import_persistent_consuming,
-    import_values_consuming, new_flat_heap_like,
+    export_outcome_with_seen, import_values_consuming, new_flat_heap_like,
 };
+use super::flat_persist_sync::{PersistSync, drop_flat_outcome, drop_flat_persistent_roots};
 use super::machine::Machine;
 use super::machine_native::NativeRuntime;
 use super::no_alloc::confirm_no_alloc;
 use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
-use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
+use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts, initializers};
 use crate::native::ExecutionCounters;
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -52,11 +51,9 @@ fn make_prepared_ops(ops: Vec<(String, String)>) -> Vec<PreparedOp> {
 }
 
 fn interner_from_vec<T: Ord + Clone>(values: Vec<T>) -> Interner<T> {
-    let entries = values
-        .iter()
-        .enumerate()
-        .map(|(idx, v)| (v.clone(), idx))
-        .collect();
+    // `collect` sorts first, and each type has a sort of its own in the browser module
+    let mut entries = BTreeMap::new();
+    entries.extend((values.iter().enumerate()).map(|(idx, v)| (v.clone(), idx)));
     Interner { entries, values }
 }
 
@@ -116,6 +113,15 @@ pub fn prepare_session_for_plugins_with_opts(
     prepare_session_inner(program, entry, root, extra_codes, opts, true)
 }
 
+/// Takes in the functions `codes` that the program has, and adds their places to `held`.
+fn hold(lowering: &mut Lowering<'_>, codes: &BTreeSet<CodeId>, held: &mut BTreeSet<usize>) {
+    for &code in codes {
+        if lowering.program.functions.contains_key(&code) {
+            held.insert(lowering.codes.intern(code));
+        }
+    }
+}
+
 fn prepare_session_inner(
     program: &Program,
     entry: &Name,
@@ -125,11 +131,7 @@ fn prepare_session_inner(
     plugins: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
+    let initializers = initializers(program);
     if !initializers.contains_key(entry) {
         return Err(PrepareError::UnknownEntry(entry.clone()));
     }
@@ -150,18 +152,15 @@ fn prepare_session_inner(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse: opts.fuse,
+        opts,
         plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
     };
     let entry_id = lowering.intern_global(entry);
     let root_id = root.map(|root_name| lowering.intern_global(root_name));
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let mut held = BTreeSet::new();
+    hold(&mut lowering, extra_codes, &mut held);
     let mut functions = Vec::new();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
         functions.push(lowering.prepare_function(code, &program.functions[&code])?);
@@ -178,11 +177,12 @@ fn prepare_session_inner(
         .map(|s| DictLabelId::intern(s))
         .collect();
     let mut prepared = Prepared {
-        functions,
+        functions: functions.into(),
         record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: entry_id,
         root: root_id,
@@ -201,6 +201,9 @@ fn prepare_session_inner(
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: program.c_structs.clone(),
+        sole_tags: program.sole_tags.clone(),
+        arena_plans: BTreeMap::new(),
+        arena_report: super::opt_auto_arena::VmArenaReport::default(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, true);
@@ -215,10 +218,6 @@ fn prepare_session_inner(
 /// Newly swapped globals have their initializer code indices updated and all
 /// newly reachable replacement functions are compiled, fused, appended, and
 /// verified through [`verify_bytecode`].
-#[expect(
-    clippy::too_many_lines,
-    reason = "incremental hot-swap bytecode image extension"
-)]
 pub fn extend_prepared(
     prepared: &mut Prepared,
     program: &Program,
@@ -226,17 +225,8 @@ pub fn extend_prepared(
     extra_codes: &BTreeSet<CodeId>,
 ) -> Result<(), PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
-    for name in &prepared.global_names {
-        if !initializers.contains_key(name) {
-            return Err(PrepareError::UnknownEntry(name.clone()));
-        }
-    }
-    for name in target_globals {
+    let initializers = initializers(program);
+    for name in prepared.global_names.iter().chain(target_globals) {
         if !initializers.contains_key(name) {
             return Err(PrepareError::UnknownEntry(name.clone()));
         }
@@ -262,7 +252,7 @@ pub fn extend_prepared(
         operations: interner_from_vec(op_pairs),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: prepared.native_calls.clone(),
-        fuse: true,
+        opts: PrepareOpts::all(),
         plugins: false,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi: true,
@@ -274,11 +264,8 @@ pub fn extend_prepared(
     for name in target_globals {
         lowering.intern_global(name);
     }
-    for &code in extra_codes {
-        if program.functions.contains_key(&code) {
-            lowering.codes.intern(code);
-        }
-    }
+    let mut held = prepared.held.clone();
+    hold(&mut lowering, extra_codes, &mut held);
 
     let mut functions = prepared.functions.clone();
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
@@ -302,6 +289,7 @@ pub fn extend_prepared(
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held,
         global_names: lowering.globals.values,
         entry: prepared.entry,
         root: prepared.root,
@@ -320,6 +308,9 @@ pub fn extend_prepared(
         pure_unit_arms: prepared.pure_unit_arms.clone(),
         binary_closures: prepared.binary_closures.clone(),
         c_structs: program.c_structs.clone(),
+        sole_tags: program.sole_tags.clone(),
+        arena_plans: prepared.arena_plans.clone(),
+        arena_report: prepared.arena_report,
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     confirm_no_alloc(program, &mut candidate)?;
@@ -467,81 +458,47 @@ fn execute_session_prepared_inner<'p, 'h>(
             );
         }
     };
-    let (flat_globals, flat_cells, flat_lazies) =
-        match import_persistent_consuming(heap, &mut flat, image, persistent) {
-            Ok(loaded) => loaded,
-            Err(err) => {
-                let _ = flat.drop_values(flat_args);
-                let _ = flat.finish();
-                return (
-                    ExecutionReport {
-                        outcome: ProgramOutcome::Fault(err),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    },
-                    ExecutionCounters::default(),
-                );
-            }
-        };
+    // A synchronous call may run between slices of other tasks. Reuse
+    // their cold cell identities and respect their outstanding pins.
+    let mut sync = PersistSync::default();
     let (k_outcome, counters, out_st, stdout, stderr) = {
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             flat_args,
             fuel,
             host_mode,
             Vec::new(),
             false,
         );
-        machine.set_execution(execution);
         machine.host_callbacks = host_callbacks;
         machine.native = native;
-        machine.globals = flat_globals;
-        machine.cells = flat_cells;
-        machine.lazies = flat_lazies;
         machine.native_ffi = persistent.native_ffi.clone();
         #[cfg(feature = "vm-plugins")]
         {
-            machine.plugins = persistent.plugins.clone();
+            machine.plugins.clone_from(&persistent.plugins);
         }
-        let result = machine
-            .start_global_top(entry_id)
+        let imported = sync.sync_in_machine(heap, &mut machine, persistent);
+        let loaded = imported.is_ok();
+        let result = imported
+            .and_then(|()| machine.start_global_top(entry_id))
             .and_then(|()| machine.run());
         let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
             Ok(outcome) => outcome,
             Err(error) => KernelOutcome::Fault(error),
         };
-        let norm_res = machine.normalize_session_closures();
-        let g = mem::take(&mut machine.globals);
-        let c = mem::take(&mut machine.cells);
-        let l = mem::take(&mut machine.lazies);
-        persistent.native_ffi.extend(&machine.native_ffi);
-        let (rg, rc, rl, out_st) = export_persistent_filtered(
-            machine.heap,
-            heap,
-            machine.image,
-            g,
-            c,
-            l,
-            None,
-            None,
-            None,
-            persistent,
-        );
-        machine.globals = rg;
-        machine.cells = rc;
-        machine.lazies = rl;
-        let counters = machine.take_counters();
-        let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
-            match outcome {
-                KernelOutcome::Returned(v) | KernelOutcome::Raised(v) => {
-                    let _ = machine.heap.drop_val(v);
-                }
-                KernelOutcome::Failed(c) => {
-                    let _ = machine.heap.drop_cause(c);
-                }
-                KernelOutcome::Fault(_) => {}
+        let saved = machine.normalize_session_closures().and_then(|()| {
+            if loaded {
+                sync.sync_out_machine(heap, &mut machine, persistent)?;
             }
+            Ok(())
+        });
+        let out_st = sync.build_out_state(heap);
+        drop_flat_persistent_roots(&mut machine);
+        let counters = machine.take_counters();
+        let outcome = if let Err(error) = saved.and(machine.cleanup()) {
+            drop_flat_outcome(machine.heap, outcome);
             KernelOutcome::Fault(error)
         } else {
             outcome
@@ -549,9 +506,7 @@ fn execute_session_prepared_inner<'p, 'h>(
         (outcome, counters, out_st, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_with_seen(&mut flat, heap, k_outcome, out_st);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     (
         ExecutionReport {
             outcome,

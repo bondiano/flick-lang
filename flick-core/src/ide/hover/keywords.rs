@@ -70,6 +70,7 @@ impl Ide<'_> {
             K::MatchKw => ("match … with", "The value of the arm that matches."),
             K::IfKw => ("if … then … else …", "The value of the branch taken."),
             K::FunKw => ("fun … -> …", "An anonymous function."),
+            K::Backslash => (r"\… -> …", "An anonymous function."),
             K::LetKw if parent.kind == K::LetDecl && parent.has_token(K::ElseKw) => (
                 "let … = … else …",
                 "Binds the pattern for the remainder of the current block; if the pattern \
@@ -91,7 +92,7 @@ impl Ide<'_> {
                 return Some((
                     format!("await … : {ran}"),
                     format!("Runs `{shown}` once in the current fiber."),
-                    (kw.start, kw.end),
+                    at,
                 ));
             }
             K::IgnoreKw => {
@@ -105,19 +106,11 @@ impl Ide<'_> {
                          and discards its result.",
                     );
                 }
-                return Some((
-                    format!("ignore : {shown} -> Unit"),
-                    note,
-                    (kw.start, kw.end),
-                ));
+                return Some((format!("ignore : {shown} -> Unit"), note, at));
             }
             _ => return None,
         };
-        Some((
-            format!("{head} : {shown}"),
-            note.to_owned(),
-            (kw.start, kw.end),
-        ))
+        Some((format!("{head} : {shown}"), note.to_owned(), at))
     }
 
     /// `require` and `ensure` inside a function contract, which only
@@ -139,12 +132,14 @@ impl Ide<'_> {
             K::RequireKw => (
                 "require …",
                 "Contract precondition (`Bool` of the function's parameters). \
-                 Unchecked by `flick check`; run `flick prove` to verify.",
+                 `flick check` rejects direct calls in this module when constant arguments \
+                 violate this condition. Use `flick prove` to verify calls in contracted functions.",
             ),
             K::EnsureKw => (
                 "ensure …",
                 "Contract postcondition (`Result -> Bool`). \
-                 Unchecked by `flick check`; run `flick prove` to verify.",
+                 `flick check` checks the type. Use `flick prove` to verify the result \
+                 for all inputs that meet the preconditions.",
             ),
             _ => return None,
         };

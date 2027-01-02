@@ -246,6 +246,12 @@ impl SchedulerHost for Machine<'_, '_> {
         Ok(())
     }
 
+    fn s_debug_fiber_ended(&mut self, fid: usize) {
+        if let Some(run) = &mut self.debug {
+            run.fiber_ended(fid);
+        }
+    }
+
     fn s_spawn_supervisor_fiber(
         &mut self,
         owner: usize,

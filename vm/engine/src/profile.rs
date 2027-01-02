@@ -2,7 +2,6 @@
 //! stack profiler for REPL `:time` and `:profile` (`#1020`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -18,43 +17,60 @@ use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome};
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
-use super::flat_cold_boundary::{
-    export_outcome_with_seen, export_persistent_filtered, import_persistent_consuming,
-    new_flat_heap_like,
-};
+use super::flat_cold_boundary::{export_outcome_with_seen, new_flat_heap_like};
+use super::flat_persist_sync::{PersistSync, drop_flat_outcome};
 use super::machine::{End, Frame, Machine, MemoRestore, Provider};
 use super::opcode::{Instr, Prepared};
+use super::profile_record::VmProfileRecorder;
 
 /// Default instruction-dispatch sampling interval for `:profile`.
 pub const DEFAULT_SAMPLE_INTERVAL: u64 = 64;
 
-/// VM dispatch, frame, and native-region entry counts collected during an
-/// instrumented Engine run (`:time`).
+/// VM dispatch, frame, record-cache, heap, and scratch-arena counters (`:time`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EngineMetrics {
     pub dispatches: u64,
     pub frames: u64,
     pub native_region_entries: u64,
-    /// Indexed record reads, including ones that fall back to a name lookup.
     pub record_slot_reads: u64,
-    /// Indexed reads whose guarded slot was unavailable.
     pub record_slot_fallbacks: u64,
-    /// Named projections that needed a lookup, including indexed or cache misses.
     pub record_name_reads: u64,
-    /// Label equality checks in linear searches and static-slot guards.
     pub record_label_comparisons: u64,
-    /// Per-instruction shape probes that reused a known slot.
     pub record_cache_hits: u64,
-    /// Per-instruction shape probes that needed a name lookup.
     pub record_cache_misses: u64,
-    /// Populated (shape, slot) entries at the end of the run.
     pub record_cache_entries: u64,
-    /// Bytes reserved by the inline cache backing vector, excluding allocator headers.
     pub record_cache_bytes: u64,
-    /// Backing vector allocations and growths during the run.
     pub record_cache_allocations: u64,
-    /// Guarded Engine fast paths that fell back to baseline instructions.
     pub guard_fallbacks: u64,
+    pub indirect_applies: u64,
+    pub heap_allocations: u64,
+    pub heap_dups: u64,
+    pub heap_drops: u64,
+    pub heap_peak_live_bytes: u64,
+    /// Bounded scratch-arena counters (`#2564`).
+    pub scratch_scopes_opened: u64,
+    pub scratch_scope_resets: u64,
+    pub scratch_allocs: u64,
+    pub scratch_rc_ops_skipped: u64,
+    pub scratch_finalizers_run: u64,
+    pub scratch_spike_slabs_freed: u64,
+    pub scratch_peak_bytes: u64,
+}
+
+pub(super) fn snapshot_heap_metrics(flat: &FlatHeap, metrics: &mut EngineMetrics) {
+    let st = flat.stats();
+    let sc = flat.scratch_stats();
+    metrics.heap_allocations = st.allocations as u64;
+    metrics.heap_dups = st.dups as u64;
+    metrics.heap_drops = st.drops as u64;
+    metrics.heap_peak_live_bytes = flat.peak_live_bytes() as u64;
+    metrics.scratch_scopes_opened = sc.scopes_opened;
+    metrics.scratch_scope_resets = sc.scope_resets;
+    metrics.scratch_allocs = sc.scratch_allocs;
+    metrics.scratch_rc_ops_skipped = sc.rc_ops_skipped;
+    metrics.scratch_finalizers_run = sc.finalizers_run;
+    metrics.scratch_spike_slabs_freed = sc.spike_slabs_freed;
+    metrics.scratch_peak_bytes = sc.peak_scratch_bytes;
 }
 
 /// Source-mapped identity of one profiled Engine bytecode function.
@@ -90,6 +106,7 @@ pub(super) struct Instrumentation {
     total_samples: u64,
     by_code: BTreeMap<usize, (u64, u64)>,
     stacks: BTreeMap<Vec<usize>, u64>,
+    vm_recorder: Option<VmProfileRecorder>,
 }
 
 impl Instrumentation {
@@ -105,6 +122,44 @@ impl Instrumentation {
             total_samples: 0,
             by_code: BTreeMap::new(),
             stacks: BTreeMap::new(),
+            vm_recorder: None,
+        }
+    }
+
+    pub(super) fn with_vm_recorder(recorder: VmProfileRecorder) -> Self {
+        let mut inst = Self::new(None);
+        inst.vm_recorder = Some(recorder);
+        inst
+    }
+
+    pub(super) fn into_vm_recorder(self) -> Option<VmProfileRecorder> {
+        self.vm_recorder
+    }
+
+    pub(super) fn on_enter(&mut self, code: usize) {
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_enter(code);
+        }
+    }
+
+    #[cfg(feature = "wasm-region-emit")]
+    pub(super) fn on_native_bypass(&mut self, code: usize, reason: &'static str) {
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_native_bypass(code, reason);
+        }
+    }
+
+    pub(super) fn on_before_step(
+        &mut self,
+        code: usize,
+        instr: &Instr,
+        base: usize,
+        frames: &[Frame],
+        registers: &[FlatVal],
+        heap: &FlatHeap,
+    ) {
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_before_step(code, instr, base, frames, registers, heap);
         }
     }
 
@@ -121,9 +176,20 @@ impl Instrumentation {
         }
     }
 
-    pub(super) fn on_after_step(&mut self, prev_depth: usize, curr_depth: usize, _instr: &Instr) {
+    pub(super) fn on_after_step_at(
+        &mut self,
+        prev_depth: usize,
+        code: usize,
+        pc: usize,
+        frames: &[Frame],
+        instr: &Instr,
+    ) {
+        let curr_depth = frames.len();
         if curr_depth > prev_depth {
             self.metrics.frames += (curr_depth - prev_depth) as u64;
+        }
+        if let Some(rec) = self.vm_recorder.as_mut() {
+            rec.on_after_step(prev_depth, code, pc, frames, instr);
         }
     }
 
@@ -178,11 +244,18 @@ fn first_span(prepared: &Prepared, code: usize) -> Option<MemorySpan> {
         .and_then(|f| f.spans.iter().copied().flatten().next())
 }
 
-const fn direct_code_ref(instr: &Instr) -> Option<usize> {
+pub(super) fn for_each_child_code_ref(instr: &Instr, mut visit: impl FnMut(usize)) {
     match instr {
-        Instr::ClosureSpec(op) => Some(op.base_code),
+        Instr::ClosureSpec(op) => {
+            visit(op.base_code);
+            visit(op.spec_code);
+        }
         Instr::CallDirect(op) | Instr::TailCallDirect(op) if op.guard_globals.is_empty() => {
-            Some(op.code)
+            visit(op.code);
+        }
+        Instr::TryCall(op) => {
+            visit(op.body_code);
+            visit(op.sel_code);
         }
         Instr::Closure { code, .. }
         | Instr::Call { code, .. }
@@ -193,8 +266,8 @@ const fn direct_code_ref(instr: &Instr) -> Option<usize> {
         | Instr::Within { code, .. }
         | Instr::WithOwnerEvidence { code, .. }
         | Instr::GenerateStrict { code, .. }
-        | Instr::GenerateLazy { code, .. } => Some(*code),
-        _ => None,
+        | Instr::GenerateLazy { code, .. } => visit(*code),
+        _ => {}
     }
 }
 
@@ -248,15 +321,13 @@ fn resolve_code_metadata(prepared: &Prepared) -> BTreeMap<usize, ProfileFrame> {
             continue;
         };
         for instr in &func.instructions {
-            let Some(child) = direct_code_ref(instr) else {
-                continue;
-            };
-            if global_owners.contains_key(&child) || attributed.contains_key(&child) {
-                continue;
-            }
-            let child_span = first_span(prepared, child).or(parent_span);
-            attributed.insert(child, (parent_name.clone(), child_span));
-            queue.push_back(child);
+            for_each_child_code_ref(instr, |child| {
+                if !global_owners.contains_key(&child) && !attributed.contains_key(&child) {
+                    let child_span = first_span(prepared, child).or(parent_span);
+                    attributed.insert(child, (parent_name.clone(), child_span));
+                    queue.push_back(child);
+                }
+            });
         }
     }
 
@@ -323,48 +394,28 @@ pub fn execute_session_prepared_measured(
         );
     };
 
-    let keep_globals: BTreeSet<Name> = persistent.globals.keys().cloned().collect();
-    let keep_cells = persistent.cells.len();
-    let keep_lazies = persistent.lazies.len();
-
     let mut flat = new_flat_heap_like(heap);
-    let (flat_globals, flat_cells, flat_lazies) =
-        match import_persistent_consuming(heap, &mut flat, image, persistent) {
-            Ok(loaded) => loaded,
-            Err(err) => {
-                let _ = flat.finish();
-                return (
-                    ExecutionReport {
-                        outcome: ProgramOutcome::Fault(err),
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    },
-                    EngineMetrics::default(),
-                    None,
-                );
-            }
-        };
-
+    let mut sync = PersistSync::default();
     let (k_outcome, metrics, profile, out_st, stdout, stderr) = {
         let mut machine = Machine::new(
             &mut flat,
             image,
+            execution,
             Vec::new(),
             fuel,
             host_mode,
             Vec::new(),
             false,
         );
-        machine.set_execution(execution);
         machine.attn.set_external_interrupt(external_interrupt);
         machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
-        machine.globals = flat_globals;
-        machine.cells = flat_cells;
-        machine.lazies = flat_lazies;
         machine.native_ffi = persistent.native_ffi.clone();
 
-        let setup_res =
-            install_engine_session_context(heap, &mut machine, root_layer, provided_layers);
+        let imported = sync.sync_in_machine(heap, &mut machine, persistent);
+        let loaded = imported.is_ok();
+        let setup_res = imported.and_then(|()| {
+            install_engine_session_context(heap, &mut machine, root_layer, provided_layers)
+        });
         let result = setup_res.and_then(|()| {
             let before_depth = machine.frames.len();
             machine.start_global_top(entry_id)?;
@@ -401,38 +452,17 @@ pub fn execute_session_prepared_measured(
             Err(error) => KernelOutcome::Fault(error),
         };
 
-        // Restore only pre-existing persistent globals/cells/lazies so ephemeral
-        // measurement artifacts are cleaned up with zero session leaks.
-        let g = mem::take(&mut machine.globals);
-        let c = mem::take(&mut machine.cells);
-        let l = mem::take(&mut machine.lazies);
-        let (rg, rc, rl, out_st) = export_persistent_filtered(
-            machine.heap,
-            heap,
-            machine.image,
-            g,
-            c,
-            l,
-            Some(&keep_globals),
-            Some(keep_cells),
-            Some(keep_lazies),
-            persistent,
-        );
-        machine.globals = rg;
-        machine.cells = rc;
-        machine.lazies = rl;
-
-        let norm_res = machine.normalize_session_closures();
-        let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
-            match outcome {
-                KernelOutcome::Returned(v) | KernelOutcome::Raised(v) => {
-                    let _ = machine.heap.drop_val(v);
-                }
-                KernelOutcome::Failed(c) => {
-                    let _ = machine.heap.drop_cause(c);
-                }
-                KernelOutcome::Fault(_) => {}
+        // A profile run updates previously imported mutable slots only.
+        // Leave new globals, cells and lazies to the machine's cleanup.
+        let saved = machine.normalize_session_closures().and_then(|()| {
+            if loaded {
+                sync.sync_out(machine.heap, heap, machine.image, &[], &[], &[], persistent)?;
             }
+            Ok(())
+        });
+        let out_st = sync.build_out_state(heap);
+        let outcome = if let Err(error) = saved.and(machine.cleanup()) {
+            drop_flat_outcome(machine.heap, outcome);
             KernelOutcome::Fault(error)
         } else {
             outcome
@@ -443,6 +473,7 @@ pub fn execute_session_prepared_measured(
             .take()
             .expect("instrumented machine carries instrumentation");
         machine.record_reads.snapshot(&mut inst.metrics);
+        snapshot_heap_metrics(machine.heap, &mut inst.metrics);
         let metrics = inst.metrics;
         let profile = sample_interval.map(|_| inst.into_profile(image));
         (
@@ -455,9 +486,7 @@ pub fn execute_session_prepared_measured(
         )
     };
     let outcome = export_outcome_with_seen(&mut flat, heap, k_outcome, out_st);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     (
         ExecutionReport {
             outcome,

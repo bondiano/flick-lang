@@ -203,9 +203,17 @@ fn a_record_under_a_constructor_lies_in_its_value() {
 
 #[test]
 fn generic_owner_transport_keeps_the_default_fiber_owner() {
-    let go = app(
-        "module App exposing (main, forward)\nforward : (Unit ->{r} a) ->{r} a\nlet forward body = body ()\nmain : Unit ->{} Unit\nlet main () = forward (fun () -> ())\n",
-    );
+    let go = app(r"module App exposing (main, forward)
+
+service Tick =
+  tick : Unit -> Unit
+
+forward : (Unit ->{r} a) ->{r} a
+let forward body = body ()
+
+main : Unit ->{} Unit
+let main () = provide (Layer.succeed Tick { tick = fun () -> () }) { forward Tick.tick }
+");
     assert!(go.contains("flickrt.ReadOwnerEvidence("), "{go}");
     assert!(go.contains("flickrt.WithOwnerEvidence("), "{go}");
     assert!(
@@ -215,9 +223,20 @@ fn generic_owner_transport_keeps_the_default_fiber_owner() {
 }
 
 #[test]
+fn pure_forwarding_needs_no_fiber_owner() {
+    let go = app(
+        "module App exposing (main, forward)\nforward : (Unit ->{r} a) ->{r} a\nlet forward body = body ()\nmain : Unit ->{} Unit\nlet main () = forward (fun () -> ())\n",
+    );
+    assert!(go.contains("F_App__forward_pure("), "{go}");
+    assert!(!go.contains("flickrt.ReadOwnerEvidence("), "{go}");
+    assert!(!go.contains("flickrt.WithOwnerEvidence("), "{go}");
+    assert!(!go.contains("flickrt.Within("), "{go}");
+}
+
+#[test]
 fn wildcard_tailrec_carry_is_a_valid_go_local() {
     let go = app(
-        "module App exposing (spin, main)\nspin : Unit -> Unit\nlet rec spin () = spin ()\nmain : Unit -> Unit\nlet main () = spin ()\n",
+        "module App exposing (spin, main)\nspin : Unit -> Unit\nlet spin () = spin ()\nmain : Unit -> Unit\nlet main () = spin ()\n",
     );
     let variable = go
         .lines()
@@ -242,7 +261,7 @@ fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison()
          type Tree = Leaf | Node Tree Int Tree\n  deriving Show\n\n\
          type Erased a = EEmpty | EVal a\n\n\
          depth : Tree -> Int\n\
-         let rec depth tree =\n  match tree with\n  | Leaf -> 0\n  | Node l _ r -> 1 + depth l + depth r\n\n\
+         let depth tree =\n  match tree with\n  | Leaf -> 0\n  | Node l _ r -> 1 + depth l + depth r\n\n\
          is_empty : Erased a -> Bool\n\
          let is_empty e =\n  match e with\n  | EEmpty -> true\n  | EVal _ -> false\n\n\
          poly : a -> a\n\

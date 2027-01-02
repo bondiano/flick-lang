@@ -1,0 +1,72 @@
+// Tracking current values of mutable Int locals via SSA versions and immutable snapshots (#2760).
+module App.MutRefinements exposing (..)
+
+import List
+
+// A freshly guarded `let mut` index read through an immutable snapshot succeeds.
+fresh_guard_snapshot : Int -> List Int -> Int
+let fresh_guard_snapshot start xs =
+  let mut i = start
+  i = i + 1
+  if i >= 0 && i < List.length xs then {
+    let idx = i
+    List.get idx xs
+  } else
+    0
+
+// An immutable snapshot `let previous = low` keeps its facts after `low` is updated.
+snapshot_survives_update : Int -> Int -> List Int -> Int
+let snapshot_survives_update start middle xs =
+  let mut low = start
+  if low >= 0 && low < List.length xs then {
+    let previous = low
+    low = middle + 1
+    List.get previous xs
+  } else
+    0
+
+// Updating `high = middle` leaves facts about unrelated local `low` intact.
+unrelated_write_preserves_facts : Int -> Int -> List Int -> Int
+let unrelated_write_preserves_facts start middle xs =
+  let mut low = start
+  let mut high = List.length xs
+  low = low + 1
+  if low >= 0 && low < high then {
+    high = middle
+    let snap = low
+    List.get snap xs
+  } else
+    0
+
+// Unmodified outer `let mut` survives a loop that only modifies another variable.
+unmodified_survives_loop : Int -> List Int -> Int
+let unmodified_survives_loop start xs =
+  let mut i = start
+  let mut count = 0
+  i = i + 1
+  if i >= 0 && i < List.length xs then {
+    loop {
+      count = count + 1
+      break ()
+    }
+    let idx = i
+    List.get idx xs
+  } else
+    0
+
+// Guarded fallthrough past `break` with a snapshot of the current mutable value.
+fallthrough_with_snapshot : Int -> List Int -> Option Int
+let fallthrough_with_snapshot start values =
+  let mut low = start
+  let mut high = List.length values
+  low = low + 1
+  if low < 0 then {
+    high = 0
+    None
+  } else {
+    loop {
+      if low >= high then break None
+      let snap = low
+      break (Some (List.get snap values))
+    }
+  }

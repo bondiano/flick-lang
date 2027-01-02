@@ -91,11 +91,24 @@ call that waits, a primitive applied outside its domain (`FLICK-T096`), and
 an exhausted budget (`FLICK-T100`). None of them is a proof of inequality.
 A call that reduces to another value than the one expected is a mismatch
 (`FLICK-T003`); an equality that still waits at the end of its definition
-is `FLICK-T101`. No reduction is cached, so a reduction that waits, runs
-out of budget or is cancelled never stands for a normal form. A
-`same_type` proof over computed types carries the checker's reduction as
-conversion evidence. The proof kernel retraces that evidence with its own
-reducer before it accepts `refl` ([proofs.md](proofs.md#2-statements)).
+is `FLICK-T101`. A `same_type` proof over computed types carries the
+checker's reduction as conversion evidence. The proof kernel retraces that
+evidence with its own reducer before it accepts `refl`
+([proofs.md](proofs.md#2-statements)).
+
+Each reduction has its own budget, and what it costs depends on that
+reduction alone. Independent declarations may change places, and an editor
+may check a module again, without a change of outcome. Within one reduction,
+once a call with closed arguments is reduced to a closed normal form, each
+later use of the same call takes one step, plus the nodes and the symbol
+bytes of that form; fixed bounds on the size of the arguments and on the
+number of kept forms decide what is shared. The kept forms are dropped with
+the reduction, and one that waits, runs out of budget or is cancelled is
+never among them, so it never stands for a normal form. A reduction repeated
+to explain an error shares and costs the same; one that records conversion
+evidence shares nothing, since the kernel takes every step. The reference
+model shares nothing either: it may exhaust its budget on a call that the
+checker brings to its value by sharing.
 
 ## Conversion
 
@@ -105,13 +118,31 @@ Two types are equal when, after both sides reduce as far as they can:
    constructors are injective, so `3 ~ Succ n` gives `n = 2` and
    `[a, b] ~ [Yes, No]` gives `a = Yes` and `b = No`;
 2. ordinary types compare as before; `List a ~ List b` still gives `a ~ b`;
-3. a call that waits is equal to a type only if the two are the same call
-   with the same arguments. Otherwise the equality is an **obligation**: it
-   is kept and decided again once its unknowns are solved, and one still
-   undecided at the end of the definition is `FLICK-T101`. A call of an
-   operation of the core library on records is the exception: one that
-   waits is equal only to itself, and any other equality with it fails at
-   once, as `Row.Labels a ~ Row.Labels b` does.
+3. a call that waits is equal to a type only if the two are the **same
+   call**: one function, and arguments that have one normal form each.
+   Otherwise the equality is an **obligation**: it is kept with the
+   equalities of the GADT branches it arose in, and decided again under
+   exactly those once its unknowns are solved. One still undecided at the
+   end of the definition is `FLICK-T101`. A call of an operation of the core
+   library on records is the exception: one that waits is equal only to the
+   same call, and any other equality with it fails at once, as
+   `Row.Labels a ~ Row.Labels b` does.
+
+A waiting call keeps its arguments as they were written, so the comparison
+reduces them, though the call never asked for them: `Add (Succ k) m` with
+`Add (Succ k) m = Add k (Succ m)` is the written `Add k (Succ m)`. An
+argument that itself waits is compared the same way. An expression that
+waits, such as `n + 1` or a `fun`, is the same as one of the same form whose
+parts are the same: a name around it stands for its value, so the place it
+was written in does not matter, and a name it binds stands for one new
+variable on both sides. No law of arithmetic is used: `n + 1` and `1 + n`
+stay apart. An argument outside the domain of an operation has no normal
+form and is compared as it stands.
+
+This is congruence, the direction that holds for every function: from
+`a ~ b` follows `F a ~ F b`. The comparison has a budget of its own, so its
+answer does not depend on what was checked before it; one that runs out of
+it is `FLICK-T100`.
 
 A call is never taken apart. From `F a ~ F b` nothing follows of `a` and
 `b`, since a function may return one answer for many arguments: with
@@ -125,8 +156,12 @@ says nothing of `Yes ~ No`.
   bind a numeric unknown or fail the occurs check), and decides obligations
   when classes are solved.
 - **GADT refinement** reduces the constructor's index. Index data refines
-  by constructors; a waiting call yields *unknown*, never *impossible*, so a
-  branch neither learns nor prunes from it.
+  by constructors; a waiting call yields nothing against the same call and
+  *unknown* against another type, never *impossible*, so a
+  branch neither learns nor prunes from it. Inside the branch a rigid
+  variable stands for what the branch learned, so a call that waited for it
+  reduces: under `n ≡ Succ k`, `Add n m` is `Succ (Add k m)`. Neither a
+  sibling branch nor an equality from outside the `match` may use that.
 - **Class search** matches against reduced constraints. A waiting call in a
   constraint makes the match wait, and a call in an instance head is never
   inverted to choose an instance argument.
@@ -146,8 +181,10 @@ record operations `Row.{Labels,Lookup,HasKey,MapTypes,FilterKeys,RenameKeys,Over
 in canonical UTF-16 label order (`flick-model/src/type_let/prims.rs`), under
 distinct stops `Stop::{Stuck,Domain,Budget,Limit}`. Unification in the model
 never takes a call apart; domain and budget stops fail before any reflexive
-shortcut (`flick-model/src/check/type_calls.rs`), a waiting call of a record
-primitive is equal only to itself, and an equality that still waits when a
+shortcut (`flick-model/src/check/type_calls.rs`), two waiting calls are
+compared by the normal forms of their arguments with the model's own reducer
+(`flick-model/src/type_let/same.rs`), a waiting call of a record primitive is
+equal only to the same call, and an equality that still waits when a
 top-level check ends is the model error `≡-Call`. A query of a field of an open
 record answers in the model from the `Record.Lacks` constraints around it.
 
@@ -363,6 +400,12 @@ higher-order static index calculus and its checked conversion boundary:
   Vec n a` in `Flick.Typ` and convert `Vec 3 String` to `Vec (Add 1 2) String`
   across a proved certificate.
 
+- **Explicit induction, an experiment**
+  (`Formal/TypeIndex/Induction/`, [index-induction.md](index-induction.md)).
+  `replay_sound` proves that a checked proof by induction over a natural or a
+  list holds at every value of its parameters. The checker of programs has no
+  such rule: `Add n 0` and `n` stay different to it for an unknown `n`.
+
 **Primitive assumptions and excluded scope.** The mechanized primitives cover
 closed structural records (`Row.{Labels,HasKey,Lookup,MapTypes}` in canonical
 UTF-16 label order), exact 128-bit `Flick.TypeLiterals` (`natSub`, `divRem`,
@@ -382,6 +425,7 @@ backends.
 | --- | --- |
 | Ordered arms, apartness and waiting; apartness under substitution | `tests/check/pass/types/type_eval.fl`, `type_conversion.fl`, `vec_replicate.fl`; `flick-model/tests/model/type_lets.rs`; `apart_subst_stable`, `map_not_yes_no`, `map_id_blocked`, `map_id_law_conv`, `map_id_law_eval` (`Formal/TypeIndex/{Syntax,Examples}.lean`) |
 | Both substitutions into one open call agree with the compiler | `flick-model/tests/model/type_lets.rs` |
+| Two waiting calls whose arguments have one normal form; calls that stay apart; the budget of the comparison at its limit and in any order | `tests/check/{pass,fail}/types/type_calls.fl`, `tests/check/{pass,fail}/types/type_budget_calls.fl`, `tests/run/codegen/waiting_calls.fl`, `flick-model/tests/model/type_{lets,calls}.rs`; the congruence rules of `Conv` (`Formal/TypeIndex/Reduce/Step.lean`) |
 | No decomposition of a call in unification, GADT and class search | `tests/check/{pass,fail}/types/type_conversion.fl`, `flick-model/tests/model/type_conversion_certs.rs`, `noninjective_app_counterexample` (`Formal/TypeIndex/Examples.lean`) |
 | Capture-free substitution, α-equivalence, lazy arguments, budget and domain errors | `tests/check/{pass,fail}/types/type_eval.fl`, `flick-model/tests/model/type_conversion_certs.rs`, `Term.subst_comp`, `eraseNames_alpha_eq`, `normTraced_alpha_det`, `normTraced_fuel_det`, `unselected_record_obligation_lazy`, `domain_stop_not_reflexive` (`Formal/TypeIndex/{Syntax,Reduce,Examples}.lean`) |
 | Hidden type parameters of a declared type: its `waits`, nested types, opaque bodies, an abstract import; the run on JS, Go, the VM and the model | `flick-core/src/types/type_let/hidden_tests.rs`, `tests/check/pass/types/type_conversion.fl`, `tests/run/codegen/waiting_fields.fl` |

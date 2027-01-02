@@ -200,6 +200,17 @@ signature and golden certificates.
   `TypeLiterals`, excludes runtime value binders, $\Pi$, $\Sigma$ and dependent
   erasure, and does not prove `flick-core`, interface loading or backends.
 
+- **Explicit induction over a static index, an experiment**
+  (`Formal/TypeIndex/Induction/{Scoped,SubstStep,Rule,Sound}.lean`,
+  [`index-induction.md`](../docs/formal/index-induction.md)): `Conv.subst` carries
+  conversion of open terms to every instance, `checkProof` checks a proof tree
+  with induction on a natural or a list, and `replay_sound` proves that replayed
+  evidence holds at every value of its parameters. `FormalCert/Gen/Induction.lean`
+  replays the evidence the compiler's tests export, and
+  `FormalCert/Induction.lean` reads it as `Add n 0 = n`, the equal lengths of a
+  `Vec`, `Down n = 0`, `Map Id xs = xs` and `Add n m = Add m n`. No checker of
+  programs uses the rule.
+
 - **Record spread** (`Formal/RecordSpread.lean`): finite field-map overlay
   selects the right input at every overlapping label, preserves field-map
   equivalence and unique labels, and associates by lookup. Its pointwise
@@ -300,7 +311,16 @@ signature and golden certificates.
   `Formal/MemoryArena.lean` additionally proves exact
   per-object owner/slot inventories for root-cell allocation, strong reads,
   replacement and detach-all close, including aliases and independent
-  machine roots. `Formal/MemoryScopes.lean` covers multi-slot storage with
+  machine roots. For selective collection, `collect_preserves_lookup` proves
+  that every cell reachable from external support keeps its original lookup
+  and slot, including along cyclic paths. It assumes the supplied graph covers
+  the paths in question, subtracting arena owners and internal edges leaves
+  at least the external support, and marks include every positive residual
+  and are closed under outgoing edges. `collect_balance` proves that surviving
+  cells and the detached batch together preserve each object's multiplicity
+  for any marks. These results do not verify the Rust graph traversal,
+  completeness of reclamation, collection frequency or a memory bound.
+  `Formal/MemoryScopes.lean` covers multi-slot storage with
   one private owner per arena, allocation/read, selected-owner close
   preserving arbitrary other owners and external roots, and the M2 multi-phase
   owner close lifecycle (`open_` -> `closing` -> `finalizing` -> `closed`):
@@ -311,8 +331,8 @@ signature and golden certificates.
   (`closeLifecycle_idempotent`), and closed owners/arenas reject admission
   (`closed_rejects_make/alloc/get`) across success, failure, and cancellation
   outcomes. `Formal/MemoryMachine.lean` (`MemoryMachine/{Syntax,State,Unwind,
-  UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,Progress,
-  Properties,Trace}.lean`) mechanizes the full operational semantics of
+  UnwindProofs,StepBase,StepIntrinsics,StepOpsData,StepOps,Step,HostLease,
+  Progress,Properties,Trace}.lean`) mechanizes the full operational semantics of
   `flick_ir::memory` (`#979`): all 50 `Operation` variants, `Dup`/`Drop`,
   `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control`
   effect handlers (with `ResumeTwice` defect and discontinuation),
@@ -324,6 +344,9 @@ signature and golden certificates.
   finalization strictly before arena retirement across all four exit paths
   (`closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`),
   clearing marked buffer slots on owner close (`ArenaBlock.reclaim_zeroed`),
+  keeping a pool slot a host operation works with from being leased until that
+  operation ends, once (`ArenaBlock.acquire_not_in_flight`,
+  `ArenaBlock.ended_forever`, `retire_block`),
   one-shot continuation defect/discontinuation (`control_resume_twice_defects`,
   `control_discontinue_triggers_discard`), exhaustive op/instruction rule
   coverage (`every_memOp_has_rule`, `every_instr_has_rule`, cross-checked in
@@ -357,7 +380,11 @@ signature and golden certificates.
   operations, and `run_forward`/`run_backward` carry the simulation over runs
   in both directions. Fused instructions are modelled but not covered by the
   theorem; the theorem is about the model of `prepare` that the certificates
-  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250`)
+  check, not about `prepare` itself. `Bytecode/Contract.lean` joins it with
+  the contracts of `Formal/Contract` for functions of `Bool`
+  (`contract_reaches_bytecode`), and `FormalCert/Gate.lean` carries one function of
+  a source file down to its emitted bytecode
+  (`docs/formal/contract-to-bytecode.md`). `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250`)
   models the fourteen bytecode preparation optimization passes (`poolClosedDicts`,
   `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
   `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,
@@ -375,8 +402,17 @@ signature and golden certificates.
   (`FlatVal.taggedWord_tag_inj`), zero string allocations on hot construct/match/
   field operations (`flat{Construct,Match,Field,FieldSlot}_zero_string_allocs`),
   and simulation/bytecode refinement against Reference `MemoryMachine.Heap`
-  (`flatBytecode_step_refines`, `flatBytecode_run_refines`). `Formal/Axioms.lean`
-  (and `Formal/Axioms/Memory.lean`) pins
+  (`flatBytecode_step_refines`, `flatBytecode_run_refines`).
+  `Formal/FlatHeap/FlatList*.lean` add lists that keep the fields of their items
+  side by side in one block. Building one, reading, lending, taking and putting
+  an item, appending, and turning one into an ordinary list with an object for
+  each item give the list or item the ordinary layout would, change nothing for
+  the owners of other values, and keep the count of every object equal to the
+  number of pointers to it (`{makeList,readItem,lendItem,takeItem,putItem,append,boxItems}_ok`);
+  `FlatListRef.lean` states the same in terms of the lists of the Reference
+  (`means_of_flatSim`, `{makeList,readItem,lendItem,takeItem,putItem,mapItem,append,boxItems}_means`),
+  and `ItemWords.lean` has the facts about the words alone. `Formal/Axioms.lean`
+  (and `Formal/Axioms/{Memory,FlatLists}.lean`) pins
   all main `MemoryPass`, `MemoryInsert`, `MemoryReuse`, `MemoryAggregate`,
   `MemoryArena`, `MemoryScopes`, `MemorySoundness`, `MemoryMachine`,
   `FlatHeap`, and `Bytecode` theorems using `#guard_msgs` (standard Lean axioms
@@ -401,6 +437,17 @@ signature and golden certificates.
   shape matching, invariant atomic groups, captured closure evaluation,
   public-member projection and explicit/local/global dictionary precedence;
   see the [module boundary model](../docs/formal/modules.md).
+- **One model in two representations** (`Formal/Representation.lean`, `Formal/Representation/`,
+  [`cubical.md`](../docs/formal/cubical.md)): the control of the experiments in Cubical Agda.
+  `Preserves.holds` moves each law of what can be seen from one protocol to another along a map
+  that keeps the operations and reaches every state; `Preserves.holds_of_runs` needs no such reach
+  and speaks of the states of a run. `Upload.lean` applies them to 25 states with names and with
+  numbers, and refutes six wrong tables; `Bags.lean` has bags as a relation, as a quotient and as
+  counts. `Chart.lean` relates a chart with a queue to its flat table on the theory of
+  `Formal/Simulation.lean`: the same runs between two turns, progress by a weight of the raised
+  events, and weak fairness of the table only from strong fairness of the chart; `Editor.lean` is
+  an example with its wrong tables and a chart that raises for ever. These are theorems about the
+  models, not about the compiler.
 - **Hot swap and typed migrations** (`Formal/HotSwap.lean`, [`hot-swap.md`](../docs/formal/hot-swap.md), [`sessions.md`](../docs/formal/sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)):
   models a live session with global cells, compatible swaps (`SchemeSubsumes`:
   generalizing schemes accepted, narrowing schemes, widening effect rows, and
@@ -444,16 +491,30 @@ signature and golden certificates.
   path from a typed configuration a settled cell keeps its outcome, and a later force of it
   steps to the term of that outcome without changing the store (`Step.done_stays`,
   `Step.force_done`).
-- **The logic of `T.prove`** (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`, [`refinements.md`](../docs/formal/refinements.md)
-  §4–§5): formulas run left to right with three-valued evaluation (`eval`: true, false, or a
+- **The logic of `T.prove` and proven loop reads** (`Formal/Refine.lean`, `Formal/Refine/Numbers.lean`, `Formal/Refine/Bounds.lean`, `Formal/Refine/Order.lean`, `Formal/Refine/Store.lean`, `Formal/Refine/Arith.lean`, `Formal/Refine/LoopBounds.lean`, [`refinements.md`](../docs/formal/refinements.md)
+  §4–§5, §10): formulas run left to right with three-valued evaluation (`eval`: true, false, or a
   call that never returns). `sound`: in a world where every fact ran to its result, what
   `holds` decides from the learned knowledge (`assume`, `learn`, any budget) is what the
   formula gives there, for any theory of atoms sound in that world. `numbers_sound`: atoms
   with their results together with an interval per compared subject (`Num.learn_sound`,
   `Num.decide_sound`) are such a theory, over any total preorder with a NaN point every
   ordered comparison finds false; `intNum` and `Interval.int_side` cover `Int`'s closed ends.
-  `unobserved_or_true` and `or_true_decides_neither` pin definedness. Separate from the core:
-  it proves the decision procedure, not the Rust checker or IEEE arithmetic of a runtime.
+  `unobserved_or_true` and `or_true_decides_neither` pin definedness.
+  `Store.lean` proves immutable snapshot stability across store updates (`snapshot_stable_across_update`)
+  and that `break_`/`continue_` in an assignment RHS does not apply the write (`assignL_*_no_write`).
+  `Arith.lean` proves difference transitivity, exactness of signed 32-bit `wrap`/`safeDiv` on
+  representable inputs, overflow-safe midpoint and successor bounds (`safeMidpoint_bounds`,
+  `safe_midpoint_at_int_max`), and the wrapping counterexample for `(low + high) / 2`
+  (`wrapping_midpoint_counterexample`). `LoopBounds.lean` proves inductive header-invariant
+  preservation over normal and matching `continue_` back-edges (`reachable_header_preserves`,
+  `reachable_proven_read`), Binary Search read safety and absence of out-of-reach failures
+  for arbitrary lists and comparison oracles (`binary_search_reads_proven`,
+  `binary_search_never_out_of_reach`, under `(xs.length : Int) ≤ maxVal 32 true`), and
+  counterexamples for non-strict guards (`non_strict_guard_counterexample`) and broken
+  `continue` edges (`broken_continue_counterexample`). All theorems are pinned in
+  `Formal/Axioms/Refine.lean` under standard Lean axioms only (zero `sorry`). Separate from
+  the core: these theorems prove the abstract logic, fixed-width arithmetic, and loop
+  invariant model — not the Rust checker (`flick-core`) or JS, Go, or VM runtimes.
 - **Fixed-width numeric specification** (`Formal/FixedWidth.lean`, [`numeric-policy.md`](../docs/backends/numeric-policy.md)):
   models two's-complement wrapping (`wrap_inRange`, `wrap_id`, `wrap_mod_equiv`,
   `wrap_neg_add_cancel`), total `/` and `%` with zero-divisor returning `0` and signed
@@ -466,22 +527,27 @@ signature and golden certificates.
   with zero `sorry` and no extra axioms. Separate from the core: it proves the numeric
   specification contract, not the Rust compiler or JS/Go runtime implementations.
   The policy's definitions (`wrap`, `safeDiv`, `safeRem`, `maskShift`) live in the
-  `prelude` module `Formal/NumericPolicy.lean`, which the Anneal specification of
+  module `Formal/NumericPolicy.lean`, which the Aeneas specification of
   `flick-scalar` imports, so the Rust verified there and this model state one policy
-  ([`anneal.md`](../docs/formal/anneal.md)).
+  ([`aeneas.md`](../docs/formal/aeneas.md)).
 - **The logic of `proof`** (`Formal/Proofs/`, [`proofs.md`](../docs/formal/proofs.md)): λPT,
   the total calculus a statement is about, has rigid type variables, `unit`, products, sums,
-  functions, `let`, `case` and the globals of an acyclic environment, with by-value big-step
-  evaluation (`Typing.lean`). A data type that does not contain itself is a sum of products of
+  functions, finite lists with their recursor, `let`, `case` and the globals of an acyclic
+  environment, with by-value big-step evaluation (`Typing.lean`). A data type that does not contain itself is a sum of products of
   its fields. The logical equality `R` relates functions that take related arguments to related
   results (funext), and is a partial equivalence (`Rel.lean`). `fundamental`: a typed term is
   related to itself under every instance of its type variables and every related
   substitutions, so every typed term terminates (`terminates`). Each reduction step, under
-  binders too, is an equality (`Step.sound`, `Reduce.lean`), as erasing annotations is.
+  binders too, is an equality (`Step.sound`, `Reduce.lean`), as erasing annotations is
+  (`same_normal_form`, `Normal.lean`).
   `check_sound`: every statement the certificate checker accepts, with `refl` by erased
-  normal forms, `symm`, `trans`, `cong`, `funext`, splits of a unit, a pair or a sum, premises
-  and lemmas, holds; a lemma's premises are facts of the statement with the same erased normal
-  forms (`lemmaF`); `checkAll_sound` for a list checked in order (`CheckSound.lean`).
+  normal forms, `symm`, `trans`, `cong`, `funext`, splits of a unit, a pair, a sum or a list,
+  premises, lemmas and induction on a list, holds; a lemma's premises are facts of the
+  statement with the same erased normal forms (`lemmaF`); `checkAll_sound` for a list checked
+  in order (`CheckSound.lean`). Inside an induction the statement is a lemma (`ih`) at any
+  values of its variables whose list is shorter: the rest a split of that list gave, or of
+  such a rest. The proof is by strong induction on the length, for every value of the other
+  variables at once (`Ind.Ok`).
   `bundle_sound` (`Bundles.lean`): a dictionary is a record, a chain of pairs whose fields are
   its methods and the dictionaries of its superclasses, and a method call projects its field.
   A law is a statement over its parameters and a variable for each method it names, which at a
@@ -500,8 +566,123 @@ signature and golden certificates.
   kernel, replays all twelve laws of `packages/core/proofs/Laws/Option.fl` over the five
   definitions they unfold (`Flick.PT.Gen.Option.sound`); a test of `flick-core` fails when the
   proofs or the definitions change and the file is not written again, and a broken `map2`
-  makes `decide` refute the replay. It proves the calculus and its checker, not the Rust kernel
+  makes `decide` refute the replay. `FormalCert/Gen/Lists.lean` replays the inductive proofs of
+  `tests/check/pass/proofs/lists.fl` over functions that call themselves at the rest of a list,
+  each read as the recursor `rec_` (`Flick.PT.Gen.Lists.sound`). It proves the calculus and its checker, not the Rust kernel
   or the translation of Flick's terms into λPT.
+- **The arithmetic certificates of contracts** (`Formal/Omega/`,
+  [`proofs.md` §12](../docs/formal/proofs.md#12-the-contracts-of-puretotalv2)): the checker of
+  `flick-core/src/logic/omega/mod.rs`, whole, over linear forms with `Int` coefficients
+  (`Check.lean`). `check_sound` (`Sound.lean`): a certificate that `check` accepts, of positive
+  combinations, divisions with the constant rounded down, fresh variables, splits and a
+  negative constant, leaves its hypotheses no integer point. It has no premise but the
+  acceptance. An operation that is checked in Rust gives `none` outside `i128`, and a fresh
+  variable past `maxIndex`, the host's largest `usize`, is refused, so a limit yields no proof;
+  `i128_ediv` covers the division Rust leaves unchecked. `Range.lean` relates the integers to
+  the wrap of `Formal/NumericPolicy.lean`: with an accepted pair of certificates per operation
+  (`range_sound`), every intermediate result of an expression of literals, names, `+`, `-` and
+  negation is in range (`verify_sound`), and the program computes the value over the integers
+  for every `Int` arguments its contract allows (`body_wrapped`). `never_accepted`: where an
+  allowed argument takes an intermediate result out of range, no certificate is accepted, also
+  for `x + 1 - 1`, whose last result is right at every `x` (`looks_right`).
+  `FormalCert/Gen/Omega.lean`, which `just formal-proofs` writes from the compiler's search,
+  prover and checkers, replays accepted and altered certificates with the answers the Rust
+  checkers gave; a test of `flick-core` fails when it is stale. The search and its budget are
+  not modeled, and it proves the model, not the Rust code.
+- **The contracts of functions** (`Formal/Contract/`,
+  [`proofs.md` §12](../docs/formal/proofs.md#12-the-contracts-of-puretotalv2)): the checker of
+  `flick-core/src/logic/contract/verify/`, whole, over the terms the compiler extracts from the
+  IR (`Term.lean`, `Check.lean`): `let`, functions, data and tuples with nested patterns,
+  branches, dead paths, unfolded definitions, calls by contract, `require` and `ensure`.
+  `Run.lean` gives the terms their values: the body wraps, a clause computes over the integers,
+  and a third reading has a value only where each result is an `Int`. A function or a method
+  that a clause names wraps as the program does; only the operators of `Int` are the clause's
+  own arithmetic. `Meets` is what a contract promises. `checkFn_sound` (`Sound.lean`): a
+  function with an accepted certificate meets its contract if the functions it calls meet
+  theirs. `session_sound` (`Session.lean`): checked one after another in any order, each
+  accepted function meets its contract with no premise left, since a call of a function that is
+  not accepted yet is refused (`no_own_contract`). `vacuous_sound`: the answer `vacuous` means
+  that no arguments satisfy the `require` clauses. `HoldsOf.wrapped` (`Ranged.lean`): where an
+  `ensure` clause has a value in the third reading, it is true as the program computes it.
+  `session_never` with `breaks_sound` (`Compute.lean`): a contract that one call breaks is never
+  accepted. `FormalCert/Gen/Contract.lean`, which `just formal-proofs` writes from a project the
+  compiler checks and lowers, replays accepted certificates, altered ones with the obligation
+  each fails, a circle of two contracts, a class method with arithmetic in a clause, and the old
+  certificates on changed sources; a test of `flick-core` fails when it is stale. Fuel stands
+  for the budgets of steps and depth, and a value that does not have the type of the contract is
+  refused where Rust relies on the type checker. The type checker, the lowering, the extraction
+  and the match of the Rust code with the model are trusted.
+- The conditions of a machine ([docs/formal/proofs.md](../docs/formal/proofs.md) §13):
+  `Contract/Machine.lean` has the two contracts that `flick spec verify --backend proof` asks of
+  a machine, one of its first state and one of a step. `reached_holds`: where both are met, each
+  condition on a state is true of every state that the machine comes to, after any number of
+  steps. `step_holds`: and each condition on a step of every input that it accepts there. Which
+  values a name outside the condition has does not matter (`RunWith.agree`, `Contract/Scoped.lean`).
+  `FormalCert/Gen/Machine.lean` replays an upload with a budget, and four changes of it that no
+  certificate can prove. `FormalCert/Machine.lean` reads the result as laws of numbers (`budget`,
+  `stays_done`). The reading of a machine from its source is trusted.
+- **A program that follows a machine** (`Formal/Simulation.lean`,
+  `Formal/Simulation/Upload.lean`,
+  [`adapter-simulation.md`](../docs/formal/adapter-simulation.md)): steps that others see and
+  steps that nobody sees. `Simulates.always`: what holds in every state of a machine holds of a
+  program that follows it. `Simulates.leads_to` takes a promise over too, where each hidden step
+  makes a number smaller and the program is as fair as the promise asks; `silent_simulates` is a
+  program that follows every machine and shows nothing. `Upload.follows` is the uploader of
+  `examples/traced-upload`, with any number of bytes and renames. `Upload/Faults.lean` has six
+  that no relation makes follow (`no_relation`), and a retry that hides for ever. Both sides were
+  written by hand from Flick code, and nothing here is about what a compiler makes of it.
+- **Two revisions of a program** (`Formal/Revision/`,
+  [`revision-comparison.md` §8](../docs/formal/revision-comparison.md#8-trust-boundary)): what a
+  comparison may conclude, over the terms and programs of `Formal/Contract/`. `Run.alike`
+  (`Same.lean`): programs whose definitions match pair by pair, up to the names they bind,
+  compute the same, recursion included. `unchanged_sound` (`Decide.lean`) with
+  `Unchanged.returns`, `Unchanged.allows` and `Unchanged.promises` (`Unchanged.lean`): a function
+  that the search finds unchanged with all it reaches gives the same values under the same
+  contract. `preserved` and `still_promised` (`Obligations.lean`): what the obligations of a
+  pair give together, and what is left without equal bodies. `Run.kept` (`Context.lean`): a
+  term that calls each changed function inside its old contract keeps its value. `Run.unfolded`
+  and `Own.unfolded` (`Unfolded.lean`): a callee may be unfolded for the one obligation and known
+  by its contract for the other. `Den.unique` (`Symbolic.lean`): the same symbolic result is the
+  same value. `Examples.lean` has pairs that fail one obligation alone, found by evaluation, and
+  `Bools.lean` compares two bodies at every `Bool`. The arithmetic of a clause is a parameter of
+  these statements, so none depends on how a clause is read.
+  `compared` (`Compared.lean`) starts from certificates and leaves no obligation to assume. The
+  checker of `Formal/Contract/` accepts the contract of the function in each revision and three
+  statements: that the new clauses allow what the old ones did, that they promise what the old
+  ones did of any result, and that both bodies give the same value. Then at all arguments the old
+  contract allows, the new one allows them, both bodies have one value, and it has what both
+  contracts promise. Clauses are read over the integers, as in `flick prove`. The parts are
+  `domain_of_statement` (`Contracts.lean`), `guarantee_of_statement` (`Guarantee.lean`) and
+  `sameBody_of_statement` (`Body.lean`), with `domain_of_same` (`SameContract.lean`) for clauses
+  that did not change. The model makes the statements as the compiler does: definitions put in
+  place, types that are not shared named apart, each type parameter taken as `Int`, and the
+  parameters and data types of the revision that the compiler takes them from (`Close.lean`,
+  `Claim.lean`, `Statement.lean`). `RunWith.carry` (`Carry.lean`) shows that this keeps a run and
+  `Image.same` (`Apart.lean`) that `Int`s are enough. A clause means the same with its definitions
+  in place only where the checker admits it: `session_admitted` (`Formal/Contract/Strict.lean`)
+  for a contract alone, `Admitted.decided` (`Premise.lean`) for a clause under those of the other
+  revision. `BodyExamples.lean` and `ContractExamples.lean` have accepted and refused pairs, and
+  two that show why the clauses have to be admitted. That the functions have one type, that names
+  do not clash and that types not shared get names of their own are hypotheses (`Comparable`,
+  `Separate`), which the compiler checks or brings about itself. `Pair.compared` (`Replayed.lean`)
+  has no such hypothesis: it is about a pair as the compiler has it, for which `Pair.check`
+  decides them (`Replay.lean`) and `Pair.accepts` runs the checker on the certificates that the
+  compiler found. `Pair.asks_sound`: the seven questions of the model are then those that the
+  compiler asked, up to the names that a term binds itself.
+  `FormalCert/Gen/Revision.lean`, which `just formal-proofs` writes from five pairs that the
+  compiler lowers and compares, has this of each, and refuses a statement with the sides swapped,
+  one without a clause, and a certificate of another obligation; a test of `flick-core` fails when
+  it is stale. Whether the old contract allows any arguments is asked apart, for of one that allows
+  none `compared` says nothing (`says_nothing`, `Inhabited.lean`): `Inhabited.of_allowed` shows
+  that it does from arguments that meet the clauses, as `FormalCert/Revision.lean` has them for the
+  five pairs, and `not_inhabited_of_never` and `not_inhabited_of_vacuous` that it does not, from an
+  accepted certificate. Nothing is said of the other witnesses. A term does not carry the types of
+  its parts, which the compiler compares too. There is one body for each name: the clauses of
+  `@native`, and which of them a target takes, are outside the model, and in the standard
+  library the compiler compares them all, so more than the model and never less. Host files,
+  modules with parameters, the shared standard library, that `canonical_body` forgets only
+  names, places and what changes no value, as `@inline`, and the match of the Rust code with the
+  model are trusted.
 - **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
   `typ_returnResult` types the two-arm core match after a pure error method
   has been selected, or with equal error types. `returnResult_ok` and
@@ -709,6 +890,26 @@ signature and golden certificates.
   equivalent in the core. The checker binds the parameter only to the dictionaries of closed
   derivations, and eta holds of each of them. Nor is a primitive dictionary whose global is no
   record covered.
+- **A function and its copy for known instances** (`Formal/Equiv/StepMatch.lean`,
+  `Formal/Equiv/Steps.lean`, `Formal/Equiv/Specialize.lean`, `Formal/Axioms/Specialize.lean`): a
+  compiler that specializes calls a copy of a function whose body has the dictionaries of known
+  instances in the places of its dictionary parameters. A `Rewrite` is one pure step of a closed
+  term anywhere in a program, under binders as well and in any number of places at once: a global
+  unfolds, a dictionary parameter gets its record, a method is projected (`DStep`). It keeps a typed
+  program typed (`Typ.fill`) and the literals it ends with (`Rewrite.prog`), so two closed terms
+  that rewrite to one term are contextually equivalent (`Equiv.ctxEquiv_of_rewrites`).
+  `Equiv.specialize` proves `f d₁ … dₖ` and the global `c` of the copy contextually equivalent when
+  every typed root gives `f` a function `λ δ₁ … λ δₖ. b` with a value `b`, the dictionaries step to
+  records `v₁ … vₖ`, and the body of `c` is a value that rewrites to a term `b[v₁ … vₖ]` rewrites to:
+  with methods projected, dictionaries made and other copies called. `Equiv.specialize_method` is
+  the case of a method of an instance and a global with its body. Types are erased in the core, so a
+  copy for types alone has the body of the function. Typing of the terms between the two needs that a
+  value matches the same typed patterns whatever stands in its holes (`PatTy.match_ctx`,
+  `Typ.arm_match_ctx`): a pattern reads no dictionary record. Not covered: a constant with
+  constraints whose body is no value (`b` runs when the dictionaries are passed); structural
+  `eq`, `compare`, `hash` and `show` as code over fields, whose dictionaries are globals the core
+  does not define; and the choice of copies by the compiler, which tests compare with the reference
+  VM.
 - **Module initialization** (`Formal/Equiv/Init.lean`, `Formal/Equiv/EtaInit.lean`,
   `Formal/Equiv/Gives.lean`): `docs/formal/core.md` makes top-level declarations nested lets,
   initialized once in dependency order at the pure stage, as both runtimes do, while the core
@@ -828,6 +1029,9 @@ only `propext` and `Quot.sound` (no `Classical.choice`). `Formal/Axioms.lean` pi
 `Elab.Witness.lzSig`, `Equiv.o1a`, `Equiv.o1b`, `Equiv.o1c`, `Equiv.o1a_all`, `Equiv.o1c_all`,
 `Equiv.o2a_all`, `Equiv.EverySim.has`, `Equiv.o4`, `Equiv.o4_open`, `Equiv.eta`, `Equiv.eta_glob`, `Equiv.eta_glob_app`, `Equiv.eta_meth`, `Equiv.eta_meth_inst`, `Equiv.eta_meth_dict`, `Equiv.eta_meth_super`, `Equiv.Ends.init`, `Equiv.eta_glob_init`, `Equiv.eta_meth_init`, `Equiv.PSteps.det` and `Typ.pure_eval` with
 `#guard_msgs`, so `lake build` fails on a `sorry` or a new axiom.
+
+`Formal/Axioms/Specialize.lean` (imported by `Formal/Axioms.lean`) pins `Equiv.ctxEquiv_of_rewrites`,
+`Equiv.specialize` and `Equiv.specialize_method`.
 
 `Formal/Axioms/Leases.lean` (imported by `Formal/Axioms.lean`) pins `canonical_lease`,
 `useLease_preservation`, `lease_no_use_after_close`, `lease_result_free` and `lease_not_result`.

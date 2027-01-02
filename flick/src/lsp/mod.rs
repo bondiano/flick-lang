@@ -9,14 +9,18 @@ mod diagnostics;
 mod features;
 mod fln;
 mod hover;
+mod location;
 mod logging;
+mod machines;
 mod members;
 mod proof_search;
 pub mod protocol;
 mod registration;
 mod requests;
+pub(crate) mod session;
 pub(crate) mod snapshot;
 mod stdio;
+mod watched;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
@@ -38,9 +42,10 @@ use diagnostics::{lsp_diagnostic, publish};
 use fln::apply_changes;
 use hover::HoverQueue;
 use proof_search::Search;
-use snapshot::{BUILTIN_DIR, builtin_index, canonical, overlay};
+pub(crate) use snapshot::canonical;
+use snapshot::{BUILTIN_DIR, builtin_index, overlay};
 pub use snapshot::{Caches, Context, Snapshot, analyze};
-pub use stdio::serve;
+pub use stdio::{serve, start};
 use worker::{Wake, Worker};
 
 /// Changes in other contexts can still touch an input of an in-flight analysis.
@@ -65,6 +70,8 @@ pub struct Server {
     /// Each context clears only the diagnostics it previously published.
     published: HashMap<Context, HashSet<PathBuf>>,
     out: Box<dyn Write>,
+    /// Whether a definition in a built-in module writes a copy to open.
+    writes: bool,
     /// The extensions of loaded files registered with the client; none when
     /// the client registers nothing later.
     registered: Option<HashSet<String>>,
@@ -82,6 +89,8 @@ pub struct Server {
     deferred: Vec<Deferred>,
     hover: HoverQueue,
     search: Search,
+    /// The requests for machines that the worker has not answered.
+    machines: Vec<Value>,
 }
 
 impl Server {
@@ -100,6 +109,7 @@ impl Server {
             caches: Caches::new(),
             published: HashMap::new(),
             out,
+            writes: true,
             registered: None,
             requests: 0,
             worker: Worker::with_wake(wake.clone()),
@@ -109,6 +119,7 @@ impl Server {
             deferred: Vec::new(),
             hover: HoverQueue::default(),
             search: Search::default(),
+            machines: Vec::new(),
         }
     }
 
@@ -118,15 +129,19 @@ impl Server {
     fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> Option<T> {
         let out = panic::catch_unwind(AssertUnwindSafe(|| f(self))).ok();
         if out.is_none() {
-            self.snapshots.clear();
-            self.latest = None;
-            self.caches.clear();
-            self.worker.clear(None);
-            self.cancel_hover(None);
-            self.cancel_proof_search(None);
-            self.generation += 1;
+            self.reset();
         }
         out
+    }
+
+    fn reset(&mut self) {
+        self.snapshots.clear();
+        self.latest = None;
+        self.caches.clear();
+        self.worker.clear(None);
+        self.cancel_hover(None);
+        self.cancel_proof_search(None);
+        self.generation += 1;
     }
 
     fn send(&mut self, message: &Value) {
@@ -314,6 +329,7 @@ impl Server {
             context,
             docs: self.docs.clone(),
             generation,
+            stop: Arc::default(),
         });
         self.proof_state_changed();
     }
@@ -444,12 +460,14 @@ impl Server {
                     error!("analysis thread stopped; starting a new one");
                     self.worker = Worker::with_wake(self.wake.clone());
                     self.pending.clear();
+                    self.fail_machines();
                     break;
                 }
             }
         }
         self.resume();
         self.poll_hover();
+        self.poll_machines();
         self.poll_proof_search();
     }
 
@@ -459,42 +477,6 @@ impl Server {
             match self.worker.recv_timeout(Duration::from_secs(30)) {
                 Ok(done) => self.publish(done),
                 Err(_) => break,
-            }
-        }
-    }
-
-    /// Files on disk outside the editor changed: the analyses that read them
-    /// are stale, so their caches go and the open documents are analyzed anew.
-    fn watched_files(&mut self, params: &Value) {
-        let mut contexts = HashSet::new();
-        let mut manifest = false;
-        for change in params["changes"].as_array().into_iter().flatten() {
-            let Some(path) = change["uri"].as_str().and_then(protocol::path_of) else {
-                continue;
-            };
-            self.input_changed(&path);
-            manifest |= path.file_name() == Some(OsStr::new(project::CONFIG_FILE));
-            contexts.insert(Context::of(&self.docs, &path));
-        }
-        if manifest {
-            self.worker.clear(None);
-            self.caches.clear();
-            self.snapshots.clear();
-            self.latest = None;
-            self.pending.clear();
-        } else {
-            for context in &contexts {
-                self.worker.clear(Some(context.clone()));
-                self.caches.remove(context);
-                self.snapshots.remove(context);
-            }
-            self.pending
-                .retain(|context, _| !contexts.contains(context));
-        }
-        let open: Vec<PathBuf> = self.docs.keys().cloned().collect();
-        for path in open {
-            if manifest || contexts.contains(&Context::of(&self.docs, &path)) {
-                self.refresh(&path);
             }
         }
     }

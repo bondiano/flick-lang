@@ -1,6 +1,4 @@
-//! The Engine: the register bytecode VM for Flick's ownership IR (`flick-ir/src/memory/`).
-//!
-//! Strictly `#![forbid(unsafe_code)]`.
+//! Engine register bytecode VM (`flick-ir/src/memory/`). `#![forbid(unsafe_code)]`.
 
 #![forbid(unsafe_code)]
 
@@ -35,6 +33,7 @@ mod entry_sandbox;
 mod flat_cold_boundary;
 mod flat_hamt;
 mod flat_hamt_hash;
+mod flat_hamt_nodes;
 mod flat_hamt_tree;
 mod flat_list;
 mod flat_persist_sync;
@@ -43,6 +42,11 @@ mod flat_queue_take;
 mod flat_scalar;
 mod flat_string;
 pub mod flat_tables;
+mod flat_transient_hamt;
+mod flat_transient_ring;
+mod flat_transient_trie;
+mod flat_transient_trie_ops;
+pub mod functions;
 mod kernel_bridge;
 mod lean_cert;
 mod lean_cert_instr;
@@ -55,6 +59,7 @@ mod lean_cert_tests;
 mod machine;
 mod machine_attention;
 mod machine_call;
+mod machine_callbacks;
 mod machine_cli;
 mod machine_closure_spec;
 mod machine_concurrency;
@@ -68,12 +73,16 @@ mod machine_frame;
 mod machine_list_cb;
 mod machine_list_sort;
 mod machine_native;
+mod machine_native_arms;
+mod machine_native_left;
 #[cfg(feature = "wasm-region-emit")]
 mod machine_native_region;
 mod machine_ops;
 mod machine_ops_cold;
 mod machine_ops_data;
 mod machine_record_fields;
+#[cfg(feature = "wasm-region-emit")]
+mod machine_region_backoff;
 mod machine_regs;
 pub use flick_vm_kernel::scalar_handlers as machine_scalar_handlers;
 mod machine_state;
@@ -99,11 +108,14 @@ mod opt_adt_fuse;
 mod opt_adt_fuse_clean;
 mod opt_adt_fuse_filter;
 mod opt_adt_fuse_splice;
+mod opt_auto_arena;
+mod opt_auto_arena_scan;
 mod opt_closed_dict;
 mod opt_closure_body;
 mod opt_closure_hoist;
 mod opt_closure_spec;
 mod opt_const_eval;
+mod opt_defunc;
 mod opt_dict_spec;
 mod opt_dict_spec_body;
 mod opt_direct_binary;
@@ -131,6 +143,7 @@ mod opt_seq_next;
 mod opt_short_apply;
 mod opt_short_body;
 mod opt_slots;
+mod opt_suspension;
 mod opt_switch_tag;
 mod opt_synth;
 mod opt_tagged_return;
@@ -145,6 +158,8 @@ mod prepare_ops_async;
 mod prepare_ops_data;
 mod prepare_ops_handlers;
 pub mod profile;
+pub mod profile_record;
+pub mod restore;
 mod run_stats;
 pub mod session;
 mod session_exec;
@@ -155,6 +170,7 @@ mod stepper_debug;
 mod stepper_loop;
 mod stepper_pins;
 mod stepper_state;
+mod storage_bytes;
 mod test_runner;
 pub mod verify_bytecode;
 mod verify_bytecode_ctrl;
@@ -202,15 +218,15 @@ pub use worker_support::{
     HttpWorkerHook, WorkerSession, default_http_worker_hook, register_http_worker_hook,
 };
 
-use flick_vm_core::{Error, Executed, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{
+    Error, Executed, ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id,
+};
 use flick_vm_stdlib::{ConsoleSink, HostMode};
 
-/// Prepares `program` for `entry` and executes it with caller-supplied
-/// `arguments` on `heap`, returning the full [`ExecutionReport`].
+/// Prepares and executes `program` at `entry` with `arguments`, returning [`ExecutionReport`].
 ///
 /// # Errors
-/// Returns [`PrepareError`] if `program` is invalid, `entry` is unknown, or
-/// any reachable operation is unsupported on the Engine.
+/// Returns [`PrepareError`] if `program` is invalid or unsupported on the Engine.
 pub fn execute_program_outcome(
     heap: &mut Heap,
     program: &Program,
@@ -490,8 +506,7 @@ pub fn execute_prepared_main_outcome_measured(
     (report, metrics)
 }
 
-/// Runs a prepared image with all runtime fast-path guards forced to miss,
-/// returning the execution report and the Engine counters (including `guard_fallbacks`).
+/// Runs a prepared image with runtime fast-path guards forced to miss.
 pub fn execute_prepared_outcome_with_guard_fail(
     heap: &mut Heap,
     image: &Prepared,
@@ -499,18 +514,18 @@ pub fn execute_prepared_outcome_with_guard_fail(
     fuel: u64,
     host_mode: HostMode,
 ) -> (ExecutionReport, EngineMetrics) {
-    let mut metrics = EngineMetrics::default();
-    let report = execute_verified_ex(
+    let mut m = EngineMetrics::default();
+    let r = execute_verified_ex(
         heap,
         image,
         arguments,
         fuel,
         host_mode,
         false,
-        Some(&mut metrics),
+        Some(&mut m),
         true,
     );
-    (report, metrics)
+    (r, m)
 }
 
 fn execute_verified(
@@ -545,14 +560,6 @@ fn execute_verified_ex(
     metrics: Option<&mut EngineMetrics>,
     force_guard_fail: bool,
 ) -> ExecutionReport {
-    if let Err(err) = verify_bytecode(image) {
-        let _ = heap.drop_values(arguments);
-        return ExecutionReport {
-            outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
-            stdout: String::new(),
-            stderr: String::new(),
-        };
-    }
     execute_prepared_inner(
         heap,
         image,
@@ -603,9 +610,17 @@ fn execute_prepared_inner(
     program_args: Vec<String>,
     main_protocol: bool,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
-    metrics: Option<&mut EngineMetrics>,
+    mut metrics: Option<&mut EngineMetrics>,
     force_guard_fail: bool,
 ) -> ExecutionReport {
+    if let Err(err) = verify_bytecode(image) {
+        let _ = heap.drop_values(arguments);
+        return ExecutionReport {
+            outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+    }
     if let Err(error) = heap.ensure_owned(&arguments) {
         return ExecutionReport {
             outcome: ProgramOutcome::Fault(error),
@@ -637,6 +652,7 @@ fn execute_prepared_inner(
         let mut machine = machine::Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             flat_args,
             fuel,
             host_mode,
@@ -648,26 +664,27 @@ fn execute_prepared_inner(
             machine.guard_mode = machine::GuardMode::ForceFail;
         }
         let result = machine.start_entry().and_then(|()| {
-            if let Some(metrics) = metrics {
+            if let Some(m) = metrics.as_deref_mut() {
                 let mut inst = profile::Instrumentation::new(None);
                 inst.metrics.frames = machine.frames.len() as u64;
                 machine.instrumentation = Some(Box::new(inst));
                 let result = machine.run_instrumented();
                 let inst = machine.instrumentation.take().expect("instrumented run");
-                *metrics = inst.metrics;
-                machine.record_reads.snapshot(metrics);
+                *m = inst.metrics;
+                machine.record_reads.snapshot(m);
                 result
             } else {
                 machine.run()
             }
         });
         let outcome = machine.finish(result);
+        if let Some(m) = metrics {
+            profile::snapshot_heap_metrics(machine.heap, m);
+        }
         (outcome, machine.stdout, machine.stderr)
     };
     let outcome = flat_cold_boundary::export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
     ExecutionReport {
         outcome,
         stdout,

@@ -27,12 +27,18 @@ pub struct LangTypes {
     pub bigint: (String, String),
     pub string: (String, String),
     pub unit: (String, String),
+    /// The numbers of another width than `Int` and `Float`.
+    pub widths: [(String, String); 8],
     pub eq_class: (String, String),
     pub ord_class: (String, String),
     pub numeric_class: (String, String),
 }
 
 impl LangTypes {
+    pub(super) fn is_unit(&self, module: &str, name: &str) -> bool {
+        (module, name) == (&*self.unit.0, &*self.unit.1)
+    }
+
     /// The primitive an IR type names; any type other than a named
     /// constructor is `Other`.
     pub fn classify_ty(&self, ty: &flick_ir::IrType) -> PrimHint {
@@ -105,12 +111,22 @@ impl Term {
     /// `FileId` spans from leaking into another module's diagnostics.
     #[must_use]
     pub fn remap_span(&self, span: Span) -> Self {
-        let map = |t: &Term| Rc::new(t.remap_span(span));
-        let kind = match &self.kind {
-            TermKind::Var(v) => TermKind::Var(v.clone()),
-            TermKind::IntLit(n) => TermKind::IntLit(*n),
-            TermKind::BoolLit(b) => TermKind::BoolLit(*b),
-            TermKind::UnitLit => TermKind::UnitLit,
+        Term::new(self.kind.map(&mut |t| t.remap_span(span)), span)
+    }
+}
+
+impl TermKind {
+    /// The same kind of term with `f` of each term directly in it.
+    #[must_use]
+    pub(super) fn map(&self, f: &mut dyn FnMut(&Term) -> Term) -> Self {
+        let mut map = |t: &Term| Rc::new(f(t));
+        match self {
+            TermKind::Var(_)
+            | TermKind::IntLit(_)
+            | TermKind::BoolLit(_)
+            | TermKind::UnitLit
+            | TermKind::Con(_)
+            | TermKind::Def(_) => self.clone(),
             TermKind::IntBin(op, a, b) => TermKind::IntBin(*op, map(a), map(b)),
             TermKind::IntNeg(x) => TermKind::IntNeg(map(x)),
             TermKind::IntCmp(op, a, b) => TermKind::IntCmp(*op, map(a), map(b)),
@@ -127,7 +143,7 @@ impl Term {
             TermKind::And(a, b) => TermKind::And(map(a), map(b)),
             TermKind::Or(a, b) => TermKind::Or(map(a), map(b)),
             TermKind::Not(x) => TermKind::Not(map(x)),
-            TermKind::If(c, t, f) => TermKind::If(map(c), map(t), map(f)),
+            TermKind::If(c, t, e) => TermKind::If(map(c), map(t), map(e)),
             TermKind::Lam(p, b) => TermKind::Lam(p.clone(), map(b)),
             TermKind::App {
                 func,
@@ -138,20 +154,16 @@ impl Term {
                 arg: map(arg),
                 arg_first: *arg_first,
             },
-            TermKind::Con(c) => TermKind::Con(c.clone()),
-            TermKind::Match(s, arms) => TermKind::Match(
-                map(s),
-                arms.iter()
-                    .map(|a| Arm {
-                        pat: a.pat.clone(),
-                        body: a.body.remap_span(span),
-                    })
-                    .collect(),
-            ),
+            TermKind::Match(s, arms) => {
+                let s = map(s);
+                let arms = arms.iter().map(|a| Arm {
+                    pat: a.pat.clone(),
+                    body: f(&a.body),
+                });
+                TermKind::Match(s, arms.collect())
+            }
             TermKind::Let(x, v, b) => TermKind::Let(x.clone(), map(v), map(b)),
-            TermKind::Def(d) => TermKind::Def(d.clone()),
-        };
-        Term::new(kind, span)
+        }
     }
 }
 

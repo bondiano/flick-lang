@@ -27,6 +27,8 @@ const CORE_ATTRS_AFTER_BACKEND: &[&str] = &[
     "when",
     "export",
     "inline",
+    "specialize",
+    "optimize",
     "no_alloc",
 ];
 
@@ -105,7 +107,7 @@ impl Checker<'_> {
         {
             self.check_ts_forms(decls);
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if self
             .options
             .foreign_backend
@@ -142,7 +144,7 @@ impl Checker<'_> {
         };
         let name = parts.name;
         if !parts.namespaced && is_core_attribute(name) {
-            if matches!(name, "inline" | "no_alloc") {
+            if matches!(name, "inline" | "optimize" | "no_alloc") {
                 self.function_attribute_on_part(parent_kind, node);
             }
             return;
@@ -170,8 +172,8 @@ impl Checker<'_> {
                     }
                     _ => {}
                 }
-            } else if cfg!(not(target_arch = "wasm32")) && name == "c" {
-                #[cfg(not(target_arch = "wasm32"))]
+            } else if cfg!(not(slim)) && name == "c" {
+                #[cfg(not(slim))]
                 self.check_c_attribute(node, parts.name_end, next);
             } else {
                 let tokens: Vec<(K, &str)> = node

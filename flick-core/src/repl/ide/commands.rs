@@ -15,6 +15,7 @@ use crate::iface::{Export, Namespace};
 use crate::repl::Session;
 use crate::repl::let_bang::is_internal_binding;
 use crate::repl::render::Space;
+use crate::sort::filled;
 use crate::types::{Form, TypeDef, builtin_sources, builtins, sees_module, show_signature};
 
 const VIEW_COMMANDS: &[&str] = &[":js", ":go", ":ir", ":bc", ":bytecode"];
@@ -237,11 +238,11 @@ impl Session {
         }
         for (iface, _) in &self.extra_interfaces {
             if !iface.private {
-                names.insert(iface.module.clone());
+                names.insert(self.import_path(&iface.module).into_owned());
             }
         }
         for (module, alias) in &self.scope.modules {
-            names.insert(module.clone());
+            names.insert(self.import_path(module).into_owned());
             if let Some(alias) = alias {
                 names.insert(alias.clone());
             }
@@ -377,7 +378,7 @@ impl Session {
             format!("{namespace}.")
         };
         let mut items = self.complete_symbol_names(arg, rel_cursor, dotted);
-        let mut seen: BTreeSet<_> = items.iter().map(|item| item.label.clone()).collect();
+        let mut seen: BTreeSet<_> = filled(items.iter().map(|item| item.label.clone()));
         for path in self.list_module_paths() {
             if let Some(label) = path.strip_prefix(&qualified)
                 && label.starts_with(member_prefix)

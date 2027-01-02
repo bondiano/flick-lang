@@ -1,14 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-#[cfg(feature = "native-project")]
-use std::sync::atomic::AtomicUsize;
 
 use super::super::checking::omitting;
 use super::super::{Compiled, Mode, ModuleCache, analyze, run};
 use super::{Memory, library};
 #[cfg(feature = "native-project")]
-use super::{Saved, memory_store, stored_count};
+use super::super::checking::Saved;
 use crate::source::{SourceMap, Span};
 use crate::{ir, types};
 
@@ -423,7 +420,7 @@ fn a_reused_parent_keeps_what_its_first_run_moved() {
     let mut cache = ModuleCache::default();
     let first = built(Some(&mut cache), 0);
     let again = built(Some(&mut cache), 0);
-    let reused = |name: &str| Arc::ptr_eq(&first[name].declarations, &again[name].declarations);
+    let reused = |name: &str| first[name].declarations.ptr_eq(&again[name].declarations);
     assert!(reused("App.Parent"), "the second run reuses the parent");
     assert_eq!(broken(&again["App.Parent"]), []);
     used(&again);
@@ -434,15 +431,11 @@ fn a_reused_parent_keeps_what_its_first_run_moved() {
 #[cfg(feature = "native-project")]
 #[test]
 fn a_parent_moves_its_child_again_beside_an_importer_from_a_store() {
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     for (shift, restored) in [(0, 0), (2, 1)] {
-        let mut store = ModuleCache::stored(memory_store("one", &saved, &taken));
+        let mut store = ModuleCache::of_process("one", &saved);
         let modules = built(Some(&mut store), shift);
-        assert_eq!(
-            stored_count(&taken),
-            restored,
-            "the importer alone is stored"
-        );
+        assert_eq!(store.taken(), restored, "the importer alone is stored");
         assert_eq!(broken(&modules["App.Parent"]), []);
         used(&modules);
     }
@@ -458,18 +451,14 @@ fn an_importer_names_the_child_instances_where_the_build_declares_them() {
     let builds = [fresh];
     #[cfg(feature = "native-project")]
     let builds = {
-        let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
-        let stored = |shift| {
-            let mut store = ModuleCache::stored(memory_store("one", &saved, &taken));
-            built(Some(&mut store), shift)
+        let saved = Saved::default();
+        let stored = |shift, restored| {
+            let mut store = ModuleCache::of_process("one", &saved);
+            let modules = built(Some(&mut store), shift);
+            assert_eq!(store.taken(), restored, "the last build restores the importer");
+            modules
         };
-        let builds = [fresh, stored(0), stored(2)];
-        assert_eq!(
-            stored_count(&taken),
-            1,
-            "the last build restores the importer"
-        );
-        builds
+        [fresh, stored(0, 0), stored(2, 1)]
     };
     for modules in &builds {
         for method in ["describe", "show"] {

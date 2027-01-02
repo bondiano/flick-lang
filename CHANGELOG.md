@@ -6,301 +6,254 @@ break programs.
 
 ## Unreleased
 
+What changes in the VM, in its native code and for Rust hosts that embed it is
+in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md), and what is new in state machines
+and `flick spec` is in [CHANGELOG-0.6-machine.md](CHANGELOG-0.6-machine.md); add
+such entries there.
+
+What changes in how fast the tools check, build and start, and in the caches
+they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md), and what
+changes in memory, buffers and the storage that a host gets is in
+[CHANGELOG-0.6-memory.md](CHANGELOG-0.6-memory.md); add such entries there.
+
+- A [proof](docs/src/content/docs/reference/proofs.md) that uses a lemma gives it
+  values of the types of its parameters; any other argument is refused with
+  `FLICK-T003`. Before, the types were not checked, and a lemma about a type of
+  one value, used at `true` and at `false`, proved `equal true false`. Check
+  your proofs again: one that is refused now proved nothing. `.iface` is
+  version 62. A split of a tuple, `match p with | (x, y) -> …`, no longer stops
+  the compiler.
+- A [proof](docs/src/content/docs/reference/proofs.md#lists-and-induction) can be
+  about every list: after `match xs with | [] -> … | [x, ...rest] -> …` it may use
+  itself at `rest`, and it unfolds functions that call themselves there, such
+  as your own `map` or `append`.
+- A callback that gets a handle of another function's private storage, as in
+  `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
+  the handle that it returns or stores is refused with `FLICK-T007` or
+  `FLICK-G001`. Before, such a closure read the storage after its block had
+  ended.
+- `:break machine Shop.Upload` in the REPL
+  [stops at each step of a machine](docs/src/content/docs/reference/repl.md#steps-of-a-machine):
+  before a rule decides it, with the state and the event, and at the decision.
+  With `refused` it stops only at refusals.
+- `flick repl --attach` takes the debugger commands:
+  [breakpoints and steps](docs/src/content/docs/reference/repl.md#stopping-a-running-program)
+  stop the attached program, all of it, and `:pause` stops it where it is. It
+  runs on by itself when the REPL leaves or is silent for five minutes. A Rust
+  host refuses that with `AttachConfig::with_control(false)`.
+- In a REPL focused on a module `:break` takes the name of its function, and a
+  breakpoint on a function replaced with `:redef` stops in the new code.
+- A function with a parameter marked `~` takes a task also where another module
+  passes it on: a call through that module no longer ends in `FLICK-E003`.
+- [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
+  proves that a function accepts, promises and returns what it did in a Git
+  revision, or names an input that differs.
+- `flick prove`, also with `--against`, answers that it ran out of its budget for
+  a function with a chain of a thousand operators or more. Before, it overflowed
+  its stack.
+- `flick prove` proves a contract whose function calls a helper that builds or
+  takes apart a data type of its own. Before, it knew only the types that the
+  function or its clauses name, and refused the rest with `FLICK-T082`.
+- [`flick agent context`](docs/src/content/docs/reference/agents.md) prints
+  the signatures, types, effects and direct dependencies of a module or of one
+  declaration, without the bodies. It answers in a project with errors too and
+  marks what they leave unknown. `flick agent --json` prints one JSON value
+  with a [published schema](docs/public/schemas/agent-v1.json) for every
+  outcome, errors included.
+- [`flick agent init`](docs/src/content/docs/reference/agents.md#the-section-in-agentsmd)
+  creates or refreshes one Flick section in the `AGENTS.md` of an existing
+  project: its scripts, its lint policy and a module of checked examples. The
+  rest of the file stays as it is, and `--dry-run` prints the diff.
+- [`flick mcp --stdio`](docs/src/content/docs/reference/agents.md#mcp-server)
+  is a Model Context Protocol server: a coding agent asks the language server
+  for types, definitions, references, diagnostics and fixes, also over the
+  unsaved text of a file. It also
+  [traces effects](docs/src/content/docs/reference/agents.md#following-an-effect):
+  which calls bring a service or an error into a function, which signature
+  forbids it, where it is handled and which callers a change affects. It changes
+  no files without `--allow-fix`.
+- [`flick agent fix`](docs/src/content/docs/reference/agents.md#safe-fixes-after-an-edit)
+  makes the safe fixes of one file and checks it again: all of them, or none
+  when they bring a new error, and never in a signature. The tool `flick_fix` of
+  `flick mcp --stdio --allow-fix` does the same, and `flick agent init --claude`
+  adds a hook to a project that runs it after each edit of Claude Code.
+- [`@specialize pure` and `@specialize sync`](docs/src/content/docs/reference/syntax.md#effect-specialization)
+  need no signature of their own: Flick derives it from the general one. A
+  `foreign` binding names its variant for a pure callback on one more line,
+  `@specialize pure "symbol"`, and `@native pure "…" when js` replaces only the
+  pure implementation of a function. See
+  [foreign functions](docs/src/content/docs/reference/ffi.md#specializing-foreign-functions).
+- A project's module and an official one may have the same path. They are
+  [two modules](docs/src/content/docs/reference/modules.md#imports):
+  `import Duration` names the project's and `import std.Duration` the one of
+  `std`. Before, the project's `Duration` stood for the one `std` uses, so a
+  value of the wrong type passed the check. The name of a package may have
+  hyphens: `import my-lib.Duration`.
+- `refined type Knot = Knot where …`, and an `unboxed type` over itself, are
+  [`FLICK-R007`](docs/src/content/docs/reference/errors/flick-r007.md): such
+  a type has no values. `T.value`, `T.parse` and `T.check` of a refined type
+  can be used above its declaration and in its own check.
+- Flick rejects a direct call in the same module when constant arguments
+  violate a [precondition](docs/src/content/docs/reference/proofs.md)
+  (`FLICK-T148`). The caller needs no contract. Calls with unknown arguments
+  still type-check, and `flick prove` checks them when proving the caller.
+- The TypeScript of `[(1, "a")] ++ rest`, a list of tuples written before `++`,
+  type-checks. It was `TS2322`.
+- On JS a codec may be built over `Json.json`, as in `Codec.list Json.json`.
+  Before, such a codec stopped the program.
+- `Ui` draws `text` in an SVG picture.
+- On a page of `Ui` a `select` shows the option that the view marks `selected`,
+  also after the reader has picked another.
+- A fetched package with plugin blocks is checked once, as any other is.
+- `flick diff` reads the revision with the `std` and the other packages that
+  its own `flick.toml` and lock name, not with the working tree's, and shows
+  its errors as `v1.2.0:src/App.fl`. It runs no checkout hook, adds no git
+  worktree and leaves nothing behind when it is stopped. A revision that takes
+  a library by a path outside the repository is
+  [`FLICK-P025`](docs/src/content/docs/reference/errors/flick-p025.md).
+- [`Buffer.Range`](docs/src/content/docs/reference/buffers.md) reads and writes
+  a part of a buffer without copying it. `LocalBuffer.lend`, `Arena.lend` and
+  `BufferPool.lend` lend elements to read, and `BufferPool.lend_writer` lends
+  elements of a leased slot to write. `Buffer.RangeError` has a new case,
+  `RangesOverlap`, so a `match` over all its cases needs one more branch.
+- A function whose type computes a number or a symbol, as in
+  `less : Q s -> Q (s - 1)`, can be called from another module. The build
+  refused such a call for JavaScript and Go. The new example
+  [`quantities`](examples/quantities/README.md) keeps units and temperatures
+  apart this way.
+- `deriving Schema`, `Url` or `Form` for a type that names a cyclic alias, as
+  `type alias Row = { size : Row }`, is reported as an error. It crashed the
+  compiler; 0.5.0 crashes too.
+- `flick prove` reports an import of a package that `flick.toml` does not
+  declare (`FLICK-R021`). In a module with a contract it crashed.
+- Checking a function between type-level lists whose rest is a type variable,
+  as in `Tag (Onto 150 rest)`, takes time in proportion to their length. 60
+  such functions took 74 seconds and now take half a second.
+- The playground loads 180 KB less: the VM in the browser is 1.3 MB smaller, a
+  sixth of its size.
+- [`Stream.Keyed`](docs/src/content/docs/reference/ui.md) keeps the rows a
+  query selects, their count and their totals up to date from changes of
+  single rows, without reading the others again. `Atom.keyed` shows such a
+  view on a page.
+- Release builds compute a list that two of `List.sum`, `List.length`,
+  `List.count_by` and `List.fold_left` read in
+  [one loop](docs/src/content/docs/reference/codegen.md), without building it.
+- Set a release optimization goal per function with
+  [`@optimize(speed)`, `@optimize(size)` or `@optimize(none)`](docs/src/content/docs/reference/syntax.md#optimization-goals).
+- The playground answers its first check about 10 times sooner: its worker
+  loads the checked interfaces of the built-in modules beside the compiler
+  instead of checking those modules on every visit.
+- [`flick store gc`](docs/src/content/docs/reference/vm.md#collecting-a-store)
+  removes from a store what none of its pinned programs needs, and
+  `--unpin <root>` gives a program up. It removes nothing while a build or a
+  run uses the store.
+- The browser REPL takes the first phrase at once and prepares the standard
+  library behind it, in about half the time.
+- Direct WebAssembly reads a byte without an allocation when a `match` takes
+  the result of `Bytes.get` apart at once, so such a scan also satisfies
+  [`@no_alloc`](docs/src/content/docs/reference/syntax.md#functions-that-do-not-allocate).
+- A type-level call over the index of a GADT reduces in each arm of a
+  `match`, so `append : Vec n a -> Vec m a -> Vec (Add n m) a` checks as
+  written.
+- A function of a `mut` block that writes the block's state and fails now says
+  so: its caller has to handle the error, or it is `FLICK-E002`. The same holds
+  for an error that a `try`, `catch`, `scope` or `provide` in the function
+  leaves. Before, the error was lost, and a pure function could fail while the
+  program ran.
+- A function with `mut s` in its type may now `provide` a service by a record,
+  as in `provide Count impl { … }`, whose operations write that state.
+- In a runtime function, a `mut` block inside another may pass the state of
+  either block to a callback. Before, a callback that wrote the state of the
+  inner block was `FLICK-T008`.
+- `FLICK-T097` no longer asks for a section around an assignment, as in
+  `fun n -> total = total + n`: no section can hold one.
+- Some programs that were accepted wrongly are now rejected. When a record
+  spread, an index or `await` stood in an arm of a `match` on a GADT, what
+  that arm learned also decided constraints from outside it. This needs
+  `Show a =>` now (`FLICK-C001`), as it did without the spread:
+
+  ```flick
+  type Ty a =
+    | TInt : Ty Int
+    | TStr : Ty String
+
+  describe : forall a. Ty a -> a -> (String, { q : Int })
+  let describe t x =
+    let r = { q = 1 }
+    let s = show x
+    match t with
+    | TInt -> (s, { ...r })
+    | TStr -> (s, r)
+  ```
+- A type-level computation over its budget
+  ([`FLICK-T100`](docs/src/content/docs/reference/errors/flick-t100.md)) names
+  the limit that ran out, and its notes point at the calls that spent it.
+- Two type-level calls that wait for a type are equal when their arguments
+  reduce to the same, so a value of type `Vec (Add (Succ k) m) a` is one of
+  `Vec (Add k (Succ m)) a` when that is what `Add` computes. The checker refused
+  it with [`FLICK-T101`](docs/src/content/docs/reference/errors/flick-t101.md),
+  or the build with `FLICK-P013`.
+- A program where nothing determines the type of what a loan or a local helper
+  returns, as in `lend buffer 0 1 (fun _ -> [])`, builds for JavaScript, Go and
+  the Rust runtime. They refused it with
+  [`FLICK-P013`](docs/src/content/docs/reference/errors/flick-p013.md).
+- `flick check` no longer hangs on a type whose argument doubles on each level,
+  as in `type Nest a = Leaf a | More (Nest (a, a))`.
+- `:redef` and `:reload` no longer replace a definition by one that takes other
+  class evidence: callers that were compiled before called it with the wrong
+  arguments. A `:redef` without a signature keeps the old one where it fits.
+- `flick repl` ends when its terminal is gone. Under `nohup` it kept a CPU core
+  busy for ever.
+- In the browser REPL, Stop works for a phrase sent right after another one was
+  stopped. The button could stay off, and the phrase could end by itself.
+- The Wasm target builds programs that compare values by a derived `Eq` of
+  their own types, or a record or tuple whose field type has its own `Eq`.
+  They were [`FLICK-P012`](docs/src/content/docs/reference/errors/flick-p012.md).
+  A derived `Default` builds too, and a derived `Show` without records and
+  tuples in the fields.
+- A generic function can be passed by name as the callback of a loan:
+  `LocalBuffer.lend buffer 0 1 first` and `BufferPool.borrow lease all` were
+  [`FLICK-T007`](docs/src/content/docs/reference/errors/flick-t007.md) and
+  [`FLICK-T134`](docs/src/content/docs/reference/errors/flick-t134.md), while
+  `fun range -> first range` passed.
+- `Pool.use` takes a function that computes with a lent copy, as in
+  `Pool.use (fun text -> String.length text + 1) pool`. It was `FLICK-G001`.
+- **Breaking:** `Buffer.slice`, `Buffer.Local.fill` and `Buffer.Local.copy`
+  say why they refuse a range: they return a `Result` with a
+  [`Buffer.RangeError`](docs/src/content/docs/reference/buffers.md) instead of
+  an `Option` or a `Bool`. Match on `Ok` and `Err`, or drop the reason with
+  `Result.to_option` and `Result.is_ok`.
+- A Go executable names Flick sources by their path in the project, in the
+  stack of a defect and in `flick run --resources`. It had the absolute path,
+  and Go's build cache gave a second copy of a project the paths of the first.
+- **Breaking:** a function passed by name to `ScopedRef.use`, `Resource.use` or
+  `Pool.use` could give back what it was lent, as `keep : Ref Int -> Ref Int`
+  did, and the program used it after its release. The parameter must now admit
+  [the lease](docs/src/content/docs/reference/regions.md), as in
+  `read : (Ref Int)^c ->{IO} Int`; else it is `FLICK-G001`, as it already was
+  for `fun cell -> read cell`.
+- A `scope` waits for a foreign call that starts while the last one settles. It
+  ran the finalizers under such a call, on JS and Go.
+- On JS a `FiberSet`, `FiberMap` or `FiberHandle` made in a finalizer is closed
+  at once, as on the other targets: a task given to it does not run. It ran on,
+  and nobody stopped it. `Events.listen` in a finalizer fails on JS with Effect
+  too, as the closing scope admits no handler.
+- `Events.attach` is not interrupted between `add` and `remove`: an interrupted
+  fiber could leave its listener registered for good.
+- The runtime trace (`FLICK_TRACE`) has a line for each closing hook that is
+  added (`hook`) and that starts (`hooked`).
+- `flick prove` refuses a `require` or `ensure` that calls a class method with
+  arithmetic in it, as it did for a plain function. It read that arithmetic
+  over the integers, where the program wraps, and could prove a false promise.
+- A record or a constructor whose value nobody reads, as in `ignore { kept = 1 }` or a
+  call that a release build expands there, is valid JavaScript. Before, the file had a
+  block in its place and did not load.
+- An unknown name in a type is one error: the captures of its values, which
+  nothing can know then, are no second one (`FLICK-G001`).
+
 ## 0.5.0 — 2026-12-25
 
-To upgrade a 0.4 project, set the official packages and the runtime
-dependencies to `0.5.0`, then run `flick update`,
-`flick migrate unified-effects --write`, `flick check --fix` and `flick fmt`.
-Read the [breaking changes](#breaking) and the
-[upgrade guide](docs/src/content/docs/handbook/upgrading.md#changes-in-05)
-first.
-
-### Language and libraries
-
-- **Checked SQL.** `where_some` and `join_some` omit inactive filters and
-  their parameters. Inline `exists` can read outer columns in conditions
-  and results. `in_list` binds a PostgreSQL array or expands a captured
-  list into SQLite parameters, applying the column codec to each element.
-
-- **Storage only its owner may use.** A function or `task` that captures a
-  value whose type is not `Send` (a `Ref`, a `Local`, a mutable record, a
-  value of a type variable) holds storage that only its owner may use. Only
-  the written qualifier `^{}` rules it out; a bare function type and every
-  other written qualifier admit it. So a closure that keeps a cell no longer
-  fits `(Unit -> Int)^{}` (`FLICK-G001`), code under `^{}` is `Send` and
-  `Share` when what it captures is, and code typed `^{s}` or `^c` is never
-  `Send`. No function is `DeepImmutable`. Interfaces move to version 57.
-- **Devices.** The new source package `device` has services for a serial
-  line, a timer, pins, a sensor and the memory of a board. A program names no
-  board, and every operation that did not happen says why with one
-  `Problem`. A Rust host lists its services and memory regions in a
-  `Manifest`; a program that needs another service is refused before it runs.
-  `Device.Sensor.fill` lets a sensor write into a block of the board without
-  a copy; the block stays taken until the sensor has stopped.
-- **Generic values that may be cells.** Code that captures a value of
-  `a^{}`, `a^{s}` or `(List a)^{}` holds storage that only its owner may use
-  unless the signature asks for `Send a`: such a qualifier is on regions, and
-  a `Ref` passed as `a` could reach another fiber (`FLICK-T120`,
-  `FLICK-G001`). A value of a bare `a` no longer fits `b^{}`: a wrapper of
-  `Resource.own` could close a value another scope still owned. Write `a^{}`
-  in its signature.
-- **`Owned` fields are `Send`.** An `Owned` record refuses a function or
-  `task` field without `^{}` and an opaque handle whose module publishes no
-  `Send`, such as `ScopedRef` (`FLICK-T117`). Write `(A -> B)^{}` for code
-  an owner keeps.
-- **`MutableArray`.** A fixed-length array that outlives a `mut` block, with
-  the bounds of `Local.Array`. Its bindings share each write, and it cannot
-  cross to another fiber.
-- **Reads without an `Option`.** `List.get_proven i xs`, and the same of
-  `Bytes`, `Chunk` and `Buffer`, return the element where the conditions
-  around the call prove `i >= 0` and `i < List.length xs`.
-  `HashMap.get_proven key m` needs `HashMap.has key m`, for a map with the
-  canonical witness. A read that is not proven is `FLICK-T142`, which names
-  what is missing. `List.map`, `List.reverse` and `List.sort` keep a proven
-  length. A release build checks the bounds once where the guard of a `List`
-  read is those two conditions alone.
-- **Functions that do not allocate.** `@no_alloc` before a top-level
-  function demands that it allocates no memory from entry to return, also
-  when it fails. The build for a target confirms it or stops with
-  `FLICK-T145` at the call that leads to an allocation. Direct Wasm and the
-  Engine of the VM confirm it in debug and release builds; JavaScript, Go and
-  the Reference tier of the VM refuse.
-  `@no_alloc when wasm` limits the demand to the targets the condition holds
-  for. `FLICK-S033` and `FLICK-T144` report a misplaced or repeated
-  attribute.
-- **Steady loops on the VM.** The Engine reuses its working buffers, so a
-  call, a read of a byte or a write into a buffer asks the system for no
-  memory of its own.
-- **Where a program uses memory.** `flick build --memory-report` breaks the
-  built file into parts and says for every figure whether it is exact, a
-  limit, measured or unknown; `json` prints it for other programs. A project
-  may describe the memory of its target in `[target.<name>.memory]` and
-  `[target.<name>.limits]`, with a board file, a firmware manifest or a link
-  map. A profile that cannot be is `FLICK-P072`, a program that does not fit
-  is `FLICK-P073`.
-- **Writes without an error value.** `Local.Array.try_set` answers whether
-  the index is inside the array. `Buffer.Local.set` uses it and allocates
-  nothing on direct Wasm, and `Bytes.get_proven` reads the byte alone there.
-- **One sort.** A release build drops `List.sort` of `Int`s that an earlier
-  `List.sort` left in order, through `List.filter` and `List.take`.
-- **Standard library.** `EqHash.with`, the `Schema` builders `unsafe_case`,
-  `suspend`, `recursive`, `unsafe_literals` and `unsafe_refined`, and the
-  `Route` builders `path`, `words` and `nested` take their functions under
-  `^{}`. `EqHash` is `Share`; `HashMap`, `HashSet`, `TxHashMap`, `TxHashSet`,
-  `PureCodec`, `Codec` and `FieldCodec` are `Share` when their parameters
-  are (`HashMap` and `HashSet` also `Send`, the codecs only under `^{}`);
-  `Schema`, `Url` and `Form` are `Share`; `EqHash.Canonical`,
-  `Sql.Pg` and `Sql.Sqlite` are `DeepImmutable`. `Cache` claims nothing yet
-  (#2363).
-- **Budgeted arenas.** `Arena.make_in` reserves a byte budget from an
-  explicit `Arena.allocator` of a location (`Arena.managed_memory`,
-  `Arena.linear_memory`, `Arena.internal_ram` or `Arena.external_ram`).
-  `Arena.place` keeps a value in a slot and `Arena.buffer_in` builds a
-  mutable buffer of fixed-width scalars with `Arena.read`, `Arena.write` and
-  `Arena.copy_out`. Each request costs its padding, its payload and a
-  16-byte slot record on every target; a request that does not fit fails
-  with `Exhausted` and changes nothing. Requests, reads and writes need
-  `State`, as `Ref.set` does. The VM, JavaScript and Go allocate in
-  managed memory. A build for JavaScript or Go refuses another location
-  with `FLICK-T133` at its witness, the VM refuses it at run time with
-  `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`.
-- **Buffer pools.** `BufferPool.make_in` reserves a fixed number of equal
-  fixed-width buffers in a budgeted arena in one request. `BufferPool.acquire`
-  leases a free slot to the acquiring scope without waiting, or fails at once
-  with `Exhausted`; `BufferPool.release` returns it. A `Lease` is linear, and
-  the scope that acquired it returns it once when it closes without a
-  release. `BufferPool.borrow` lends the slot's elements to a callback, as
-  `borrow_owned` does; `FLICK-T134` reports a slot that outlives the
-  callback and `FLICK-T135` a use of the lease while it is lent. Slots are
-  filled once, and a reacquired slot keeps what its previous holder wrote.
-  Leasing allocates nothing. The VM, JavaScript and Go run pools; direct Wasm
-  refuses them with `FLICK-P012`.
-- **Static reservations.** `Static.area` reserves writable storage and
-  `Static.table` read-only data before the program runs, once per instance
-  of the program: a Go process, a JavaScript runtime or a VM session fills
-  each one before `main`. Either may only be the whole body of a top-level
-  `let`, with a known location, a constant layout and constant elements
-  (`FLICK-T138`). `Static.claim` leases an area to the claiming scope
-  without waiting, or fails at once with `Claimed`. The lease is a
-  `BufferPool.Lease`: `BufferPool.borrow` and `release` work on it, and the
-  scope returns it when it closes without a release. `Static.get` and
-  `Static.length` read a table without effects. `Arena.read_only_flash`
-  names read-only flash, which only a table accepts and every current
-  target refuses with `FLICK-T133`. The VM, JavaScript and Go run
-  reservations; direct Wasm refuses an area with `FLICK-P012`, and `.fvm`
-  save refuses one.
-- **Slots without leftovers.** `BufferPool.acquire_zeroed` and
-  `Static.claim_zeroed` clear the slot before the lease and again on its
-  return, also when the scope closes or is cancelled.
-- **Collections from untrusted input.** `HashMap.from_list_bounded` and
-  `HashSet.from_list_bounded` refuse more than a given number of distinct
-  keys with one hash. Later insertions have no such limit.
-- **HTTP contracts.** `deriving HttpApi { headers = Credentials }` sets the
-  header type of a whole group, and methods can share a path named by one
-  `Symbol` alias.
-- **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
-  default) reports a `provide` block whose body is only another `provide`
-  block. Its safe fix writes the providers as one list,
-  `provide a, b { body }`, which runs the same; `flick fmt` and
-  `flick check --fix` make it. Set the key to `"warn"` or `"off"` to keep
-  nested blocks.
-- **A child reaches its first wait.** A child of `Fiber.spawn` or
-  `Fiber.spawn_once` runs up to its first `Async` operation even when it is
-  interrupted, or its owner closes, before that; the interruption takes
-  effect there. Before, a child interrupted before it ran did nothing, and
-  an owner moved into it was dropped without its cleanup. So a child spawned
-  just before its scope ends may now do work it did not do before.
-- **Foreign calls lend linear values.** An argument that a foreign function
-  borrows by `retention call` stays the caller's. A direct call cannot use the
-  value again before it returns (`FLICK-T119`), and the caller has to consume
-  a `linear` one afterwards; before, the call counted as its consumption, so
-  the value was lost, and using it again was `FLICK-T106`. A temporary, a
-  partial application and the function as a value cannot lend a `linear`
-  argument (`FLICK-T107`), and a `@native` override cannot borrow one
-  (`FLICK-F002`). A host that consumes, keeps or returns the value takes it
-  with `owned i`. Interfaces move to version 59.
-- **Unread lengths in Go.** `let _n = List.length xs` no longer breaks the Go
-  build.
-- **Evaluation order in JS and Go.** Operands run in the order they are
-  written, as the language specifies, also where a build reads them in
-  another order: in release JS, the `String` functions that act on their
-  last argument (`slice`, `join`, `replace_all`, `contains`,
-  `starts_with`, `ends_with`, `split`), `Option.with_default` over
-  `List.get`, piped `Int.max` and `Int.min`, and unpiped `List.contains`;
-  in Go, `xs ++ [x]` and, in release builds, `List.fold_left f init xs`.
-  Before, an effect or defect written first could happen second.
-- **Record updates in release JS and Go.** `{ ...r; x = v }` no longer
-  changes `r` where something still refers to it or reads it. A release build
-  writes into a record nothing else refers to instead of copying it, and it
-  missed a reference stored in a mutable field, assigned to a `let mut`,
-  taken from a branch, kept or given back by a function, or named by another
-  operand of the same expression, as in `f r { ...r; x = v }`. Swapping
-  fields, `{ ...r; x = r.y; y = r.x }`, also gave both the same value. The VM
-  and debug builds were right.
-- **`==` on cells in the VM.** `==` and `!=` on a `Ref`, alone or inside
-  data, compare the cell itself, as `Ref.same`, JavaScript and Go do. The VM
-  compares other mutable cells and arrays the same way. Before, it stopped
-  with "cell equality requires Ref.same".
-- **Recursive local functions and `Send`.** A signed local `let rec` that
-  captures no storage of its owner may be captured by a child fiber. Before,
-  calling itself was enough for `FLICK-T120`. So may a value whose type
-  nothing infers, such as the `None` of `let (n, x) = (0, None)`.
-- **Closures inside data in callbacks.** A callback may return a closure over
-  its parameter inside a list, a tuple, a record or a constructor, as in
-  `map (fun x -> [fun () -> x]) fa`. Before, only the closure alone was
-  accepted, and the others were `FLICK-T007`.
-- **Erased equality witnesses compose.** Several `erased (Eq a b)` parameters
-  of one function hold together, and `Eq (List a) (List b)` also equates `a`
-  and `b`. The type checker accepted such functions, but the JS and Go
-  backends failed to build them with `FLICK-P013`.
-
-### Tooling
-
-- **Secrets in log messages.** A value that `Redacted.reveal` let out and
-  that reaches the message of a `Log` call is the warning `FLICK-T143`. It
-  follows `let`, `++` and string holes inside one function and shows the way
-  from the reveal, never the value.
-- **Contracts nobody can meet.** `flick prove` warns with `FLICK-T146` when
-  no input satisfies the `require` clauses together.
-- **Server code stays on the server.** The Vite plugin removes unused server
-  implementations from the modules it sends to a browser in development.
-- **Safer `flick fmt`.** It refuses to replace a symbolic link. On Unix it
-  also refuses a file with several hard links and keeps owner and mode.
-- **Storage capabilities of the code a program runs.** A built-in function
-  demands a storage capability only when code the program runs uses it;
-  before, every function of a built-in module the program reached counted.
-  A program that reached `Codec` without calling `Codec.transform_sync` no
-  longer needs `storage.local`, so a backend without it builds it again
-  instead of failing with `FLICK-P013`. A built-in module's other top-level
-  values and its instances still count once the program uses the module.
-- **Plugin protocol `0.7.0`.** `flick:plugin` moves from `0.6.0` to `0.7.0`,
-  adding `Decl::{Service, Error, Class}`, effectful `Ty::Function`, open
-  `Ty::Row` tails, `Ty::Captured`, `Expr::{Provide, RecordSpread}`, and
-  `project-facts` → `BuildRequest.projections` (`InputKind::TargetFacts`).
-  Rebuild external WASM plugins against `0.7.0` (`FLICK-P035` rejects older).
-- **VM plugins of packages.** `flick test --target vm`, `flick build --target
-  vm`, `flick repl` and `--attach` link the VM plugin of each dependency that
-  ships one, as `flick run` does, and take the capability options. A `.fvm`
-  image carries each plugin with its pin and runs without the project.
-  `flick.lock` records the component of a path dependency under
-  `[[vm-plugin]]`, so `flick install --locked` fails until `flick install`
-  writes it, and reports a rebuilt one.
-- **Damaged caches.** Saved modules, their input records, the files of the
-  built-in modules, plugin results, backend descriptors, answers about
-  packages and digests of tools now carry a checksum over their kind, key
-  and bytes, as build cache entries do. An entry with a changed byte, one cut
-  short or one saved under another key is made again instead of used; before,
-  such an entry could change what a build emitted. `--timings` lists each
-  rejected entry under `Rejected as damaged:`. Existing cache files are made
-  again once.
-- **Quarantined store objects.** A `run --target vm --store … --program`
-  that finds an object damaged moves it to `cas/v1/quarantine`, where it is
-  kept for a week, and fails with `FLICK-P012`, which now says to build again
-  with `--store`.
-- **Pinned code by hash.** `flick build --target vm --store` also pins each
-  value an entry's module exports that has closed code and prints its
-  `<group>:<member>` reference. `flick run --target vm --store <dir> --code
-  <ref> -- <args>` loads that code into a fresh VM from the store alone and
-  calls it with Flick literals, after its whole closure resolves and the image
-  keeps the contract its program pins; an old reference keeps its old code.
-- **Remote content store.** `FLICK_STORE_REMOTE_POLICY` names an operator's
-  JSON file with an HTTPS `endpoint`, a `namespace`, the object kinds to
-  `upload` (none by default) and an optional `token_env`. Pinned VM programs
-  then fetch the objects their store lacks, check each against its address
-  before keeping it, and send only the listed kinds. A damaged answer is a
-  miss, a server that does not answer within five seconds is not asked again
-  in that run, and without the policy, or with `--offline`, nothing is sent.
-- **Browser source pane and watches.** **Source** in the browser REPL opens
-  a pane holding one module, `Scratch`: a save that checks becomes the next
-  accepted revision, phrases use it after `import Scratch`, and a save that
-  does not check leaves the accepted revision as it was. A re-save that
-  breaks committed phrases is refused with the terminal's hot-reload report
-  until **Save anyway** reloads the session, replaying its declarations and
-  losing `let!` bindings. `:watch`, `:watches` and `:unwatch` pin
-  expressions over it, computed in a fresh VM after every accepted save,
-  with the terminal's line format and purity rules.
-- **Watches in a shared browser session.** The host of a shared REPL
-  session calculates its watches once and sends guests the whole list after
-  every change, as the terminal's `watch/changed` does; a guest that joins
-  late or reconnects gets it on joining. A guest's **Source** shows the
-  host's watches read-only, its `:watch` and `:unwatch` run on the host, and
-  leaving restores the guest's own pane and watches.
-- **Faster start of VM images.** `flick-vm run` starts a program on the
-  interpreter while its native code compiles on another thread. Runs with
-  resource limits or `--stats-json` still compile first.
-- **Devices without a board.** `just embedded-test` runs programs of the
-  package `device` on a board made of software: a scenario in JSON moves its
-  clock and its devices and names the trace the run has to leave.
-- **Static areas in a session.** The second evaluation of a REPL session and
-  the second call of an embedded VM that used a `Static.area` failed with
-  `arena closed`. The area now lives as long as the session.
-- **REPL server.** `flick repl --listen` on a socket answers `shutdown`
-  before it exits.
-- **Recursive opaque aliases.** `show` of an alias that names itself is
-  reported as `FLICK-C009`. The check used to overflow its stack.
-- **Embedding.** The cleanup of a call that the host gives up
-  (`EmbeddedVm::abandon_call`, `shutdown`) reaches the host functions. It
-  used to stop at the first one.
-
-### Breaking
-
-- **Effects of cells and the host.** `->{}` means the same as `->`. Making a
-  `Ref` needs `Alloc`, using one needs `State` and a `foreign` without
-  `pure` needs a named effect, such as `IO` (`FLICK-E002`, `FLICK-F001`).
-  `flick migrate unified-effects --write` edits signatures. One function
-  takes pure and effectful callbacks; the `*_effect` names are aliases.
-- **`ui` syntax comes from its package.** Write
-  `import Ui exposing (Ui, plugin ui, plugin component)`. Its diagnostics
-  are named `ui/U0…`. The
-  [upgrade guide](docs/src/content/docs/handbook/upgrading.md#changes-in-05)
-  covers these and the format versions: IR 0.35.0 and `.iface` 59. A
-  backend component built for an earlier IR is refused.
-- **Browser share links and autosave.** A share link and the autosaved
-  session now carry the source pane's text and watches; neither has a
-  version. Links made before this change no longer open, and a session
-  autosaved before it is not restored. A link or reload brings the pane back
-  unsaved: nothing in it runs until **Save**, and phrases from the first one
-  that uses `Scratch` wait for **Run**.
+The fifth release: [CHANGELOG-0.5.md](CHANGELOG-0.5.md).
 
 ## 0.4.0 — 2026-12-19
 

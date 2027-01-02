@@ -3,76 +3,22 @@ title: "Portable UI and rendering contract"
 description: "Design for per-component MVU, stores as services, compiled templates, the host interface, and native metadata."
 ---
 
-**Proposed architecture.** The [UI guide](../../reference/ui/) describes the shipped API. This design replaces the decisions recorded for [#473](https://github.com/bondiano/flick-lang/issues/473): atoms as the state model, a renderer that receives whole trees, and a React DOM adapter. It specifies the interfaces and behavior for the work tracked in [epic #385](https://github.com/bondiano/flick-lang/issues/385) and the native metadata for [#496](https://github.com/bondiano/flick-lang/issues/496).
-
-The [flick-ui repository](https://github.com/bondiano/flick-ui) owns the [DOM host, server rendering and hydration](https://github.com/bondiano/flick-ui/issues/17), [Go HTML](https://github.com/bondiano/flick-ui/issues/18) and the [terminal host](https://github.com/bondiano/flick-ui/issues/19). Flick supplies the generic plugin facilities. The contract below describes the target behavior. Each host tracks its implementation and tests in flick-ui.
-
-## Problem
-
-A Flick UI today is a typed layer over React 19 that runs only on the JS target. State lives in atoms. A view becomes a memoized React component that subscribes to the atoms its render read, and a handler is a supervised task that writes atoms under an event policy. The node tree carries DOM tags and React props, `Ui.mount_with` takes a React renderer factory, and the runtime exists twice: once on the plain runtime and once on the Effect adapter. Go refuses UI. [JS tree](https://github.com/bondiano/flick-lang/blob/main/runtime/src/ui/react/nodes.ts) · [Views on rt](https://github.com/bondiano/flick-lang/blob/main/runtime/src/rt/ui/views.ts) · [Adapter copy](https://github.com/bondiano/flick-lang/tree/main/packages/effect-ts/src/ui) · [UI package](https://github.com/bondiano/flick-lang/blob/main/packages/ui/flick.toml)
-
-Three goals need a different core:
-
-- A typed message log: replay, time travel, tests without a browser, and devtools that agents can query.
-- Native SwiftUI and Compose applications, whose bridge should carry data, not live subscriptions.
-- One small core in Flick that runs on JS, Go and the VM. Only host operations stay platform code.
+**The portable MVU core and web hosts are implemented.** The [UI guide](../../reference/ui/) documents the public API. [flick-ui](https://github.com/bondiano/flick-ui) contains the reference implementation and cross-backend tests. This contract also describes future optimizations and native targets.
 
 ## Components and messages
 
-Each component instance runs its own loop. It has a Model, a message type, a pure `update`, a `view` and its `subscriptions`. A message reaches only the `update` of the instance it was sent to. A parent never stores a child's Model and never sends a child a message: it passes props down and receives the child's emitted messages through a mapping it supplies. Each instance gets its own child scope. Its commands, subscriptions and provided services run in that scope, and closing the scope ends them. Every child is a failure boundary: a failed child shows its fallback until its key changes.
+A `Ui.Core.Program model msg view cmd` has a name, an initial model, an `update` and a `view`. Each instance owns its model. Children receive props and send outputs through a mapping supplied by the parent. The instance scope owns its commands, subscriptions and services.
 
-The sketch below is plugin syntax, so the [core syntax freeze](https://github.com/bondiano/flick-lang/issues/944) does not cover it. Model and Msg are ordinary types.
-
-```text
-type Model = { count : Int, pending : Bool }
-type Msg = Increment | ResetLater | ResetDone
-
-command reset_after (delay : Duration) : {Clock} Unit   // policy: exhaust
-
-component counter (start : Int) =
-  init = { count = start, pending = false }
-  update model msg = match msg
-    | Increment  -> { ...model; count = model.count + 1 }
-    | ResetLater -> ({ ...model; pending = true }, [reset_after 1s |> done ResetDone])
-    | ResetDone  -> { count = 0, pending = false }
-  view model = ui {
-    stack { gap = Space.s }
-      text (show model.count)
-      button { on_click = Increment } (text "+1")
-      button { on_click = ResetLater; disabled = model.pending } (text "Reset")
-  }
-```
-
-- **update.** Its type is `Model -> Msg -> Next Model Msg r`, where `Next` is either a Model alone or a Model with commands. It runs no effect. The plugin checks that the `match` is exhaustive.
-- **Handlers.** A handler in a view is pure: a message (`on_click = Increment`) or a function from the event's snapshot to a message (`on_input = fun e -> Typed e.value`). It starts no task, so the view's row stays free of `Async`.
-- **Commands.** A command is a named top-level declaration with an argument list, a result type, an effect row and a policy: `exhaust`, `latest`, `queue n` or `concurrent n`. Its name comes from the binding, and its result is mapped to a message. Policy state belongs to the instance and the command. `exhaust` ignores a new start while a run is busy. `latest` interrupts and joins the previous run, then starts the newest. `queue` and `concurrent` keep their bounds, and overflow is reported to the instance's supervisor. Removing the instance interrupts and joins its runs.
-- **Subscriptions.** `subscriptions model` returns a keyed list of sources such as timers, sockets, the URL or storage. The runtime compares the keys after each update. It starts new keys, stops removed keys, and keeps a source whose key stays. Each item a source yields is a message, so the log records it.
+- **Update.** The pure function `model -> msg -> Ui.Core.Next model cmd` returns `stay`, `with_cmd` or `with_cmds`. The host starts effects after committing the view.
+- **Events.** `Ui.Node.on_click` takes a message. `Ui.Node.on_input` maps an input snapshot to a message. Building the tree leaves the model unchanged.
+- **Commands.** Policies apply per instance and command name. `Exhaust` ignores a start while busy, `Latest` cancels the previous run, `Queue n` bounds the queue and `Concurrent n` bounds active runs.
+- **Subscriptions.** The host stops removed keys, starts new keys and keeps sources whose keys remain. Values from these sources enter the log as messages.
 
 ## Stores and services
 
-Flick has one state mechanism: a Model changed by messages. Shared state is a **store**: a service with a Model, messages and an `update`, but no view. A component reads a store in its view through the store's read effect, and it sends a store messages from commands. A provider component is a component that provides a store to its children.
+A `Ui.Store.Definition model msg` has a name, an initial model and a pure `model -> msg -> model` reducer. The host calls `Ui.Store.create` for the lifetime of a root, child, route or request. `with_provider` supplies the `Read` and `Write` services. After `close`, reads yield `None`, dispatch returns `false` and the release callback has run exactly once.
 
-```text
-store Cart =
-  init = { items = [] }
-  update model msg = match msg
-    | Added item -> { ...model; items = item :: model.items }
-
-Cart.count : () ->{Cart.Read} Int      // read in a view; holes track it
-Cart.send  : Cart.Msg ->{Cart.Write} Unit   // used inside commands
-
-component shop () =
-  view _ = ui {
-    provide Cart.layer
-      header ()      // reads Cart.count
-      catalog ()     // a command sends Cart.Added
-  }
-```
-
-- **Typed injection.** A component's type carries the effect row that its view reads, commands and subscriptions need. A parent satisfies part of that row with `provide` on its subtree, or the requirement passes into the parent's own row. `mount` and the server renderer receive what remains, so a missing service is a type error at the mount, not a failure at run time.
-- **Lifetime.** A store lives as long as the scope that provides it: an instance, a route, a root or a server request. It closes when that subtree unmounts. The nearest provider wins. Code reaches a store only through its effect, so no handle can outlive the scope.
-- **External sources.** The route, storage, search parameters and server streams arrive as subscriptions. The query cache is a store service. It keeps one entry per query and argument key, removes an entry an idle time after its last reader leaves, and accepts invalidation from commands. A failed fetch is a value; the cache never retries on its own.
-- **Routing and forms.** A typed router is a store fed by a URL subscription, with a link element. `deriving Form` generates the Model, messages and `update` of a form's fields and their validation. Both belong to the UI package, so a client application needs no server framework.
+The [router](../../reference/route/) receives addresses from a subscription and emits browser history commands. For [forms](../../reference/form/), `deriving Schema, Form` generates field descriptors and typed record validation. `Ui.Form` uses that specification for the model, messages, updates and submission. Both modules work without a server framework.
 
 ## Views
 
@@ -80,13 +26,13 @@ A view returns a tree of portable elements. The core vocabulary is what every ho
 
 Layout and style are typed props: direction, gap, padding, alignment, and color and size tokens. Each host maps them: the DOM to CSS variables and classes, the terminal to box properties, SwiftUI to modifiers, and Compose to `Modifier`. A `class` string or a stylesheet is a `Web` feature. A constraint solver can later supply layout through the same props. [Constraint systems #386](https://github.com/bondiano/flick-lang/issues/386)
 
-**Templates with holes.** The UI plugin compiles each `ui {}` block into a static template and a list of holes. A hole is a text, an attribute or prop, an event binding, a child or a keyed list. Each hole records the paths it reads in the Model, the props and the stores. A field access such as `model.count` gives a static path. Any other expression is traced when the hole is evaluated. After an update, the runtime compares the old and new values along the recorded paths, which costs a reference check per field because models are immutable. It then evaluates only the holes whose paths changed. A keyed list compares its rows by key and updates only the changed rows. Static structure is never compared.
+**Current renderer.** The markup plugin expands `ui {}` into Flick expressions. The DOM host projects a complete view after each batch, reuses keyed nodes and updates the changed text, attributes and children. Event bindings become active when the patch commits.
 
-**Consistency rule.** For every Model, store and props value, applying the changed holes to a mounted template gives the same tree as rendering the view again from scratch. Path tracking is an optimization that must never change what the user sees.
+**Future optimization.** Static templates with dynamic holes could skip expressions whose input paths have not changed. For every model, store and props value, the result must match a fresh render of the complete view.
 
 ## Host interface
 
-A host implements node operations. The runtime drives them from templates and holes.
+The following operations describe the host contract. Each renderer maps them to its platform.
 
 ```text
 Host<Node>
@@ -121,11 +67,11 @@ The imperative hosts are the DOM, the server HTML writer, the in-memory test hos
 
 ## Server rendering and hydration
 
-The server renders templates directly to markup. Static parts are serialized ahead of time, and holes are written as they are evaluated. A server render evaluates `init`, the updates triggered by server-side loads, and views. Client handlers, subscriptions and mount commands start only on the client. The request owns its store scope and any stream work.
+The server renders the view of the root model to escaped HTML. A request owns its data loads and stream. Event handlers, browser subscriptions and mount commands start on the client.
 
-The **snapshot** for an identified root contains the Model of every server-rendered instance by path, the Models of the stores provided in that root, and the query cache entries that the render read. The codecs come from the types, so the author writes none. A Model or store field that cannot be serialized, such as a function or a handle, is a compile error at the component's use under a server render. A component marked `client_only` renders a placeholder on the server and starts with `init` on the client. A streamed result delivers state before the markup that uses it. Ending or cancelling the stream releases its subscriptions.
+The **snapshot** contains a version, root identifier, application name and the state encoded by the application’s model schema. Include any store data or query results needed for hydration in that model. A streamed response sends the snapshot before the markup that uses it. Automatic collection of per-instance models, stores and query caches is a future extension.
 
-The client validates the root's snapshot before applying any entry. It applies the snapshot once, before the first render, and it uses the same props and keys as the server. Hydration walks the existing nodes with `adopt` and checks their structure against the templates.
+The client validates the snapshot before its first render. Hydration walks the server nodes with `adopt` and compares them with the projected tree. A host that opts into markup-only hydration uses its supplied initial model.
 
 | Result | Root behavior |
 | - | - |
@@ -159,6 +105,12 @@ Collect these facts after expansion and type checking, while marks, types and so
 | Style props and tokens, capability tags, model version, source ranges | Modifiers; profile check | `Modifier`; profile check |
 
 The bridge carries **messages in and snapshots out**. The native view sends a message value across the ABI. The Flick core applies `update`, runs commands, and publishes a versioned snapshot of the changed paths. SwiftUI calls the core through a Swift ABI on the main actor. Compose calls it through JNI. Neither side keeps an independently mutable copy of the Model. A web capability or an HTML tag is rejected by these profiles at its source location. The versioned checker projection in `BuildRequest` is a candidate transport. [Native metadata #496](https://github.com/bondiano/flick-lang/issues/496) · [Apple bridge #498](https://github.com/bondiano/flick-lang/issues/498)
+
+### Mobile VM embedding profile
+
+The first implementation uses a native static library built with `dist-mobile`. The [C interface](https://github.com/bondiano/flick-lang/blob/main/vm/c/include/flick_ui.h) is version 1. Its module exports three pure functions. `init` constructs the model, `dispatch` applies a UTF-8 message and `snapshot` serializes the result to JSON. A failed update or serialization leaves the previous snapshot readable. Copy the borrowed bytes before the next mutation. Keep the handle on its creating thread, close it on teardown and free it once. A host schedules a cancellable provider only after the core publishes a request and sends completion back as a message with the same token.
+
+Run `just vm-embed` to test the C contract, including invalid versions, failed renders and handle counts. The [mobile examples](https://github.com/bondiano/flick-ui/tree/main/targets) use the same schema with SwiftUI and Compose. Their initial profile covers a counter, keyed editable rows, conditional navigation and latest-request cancellation. This profile executes a mobile VM image. LLVM AOT, device signing, arbitrary HTML, custom stores and style adapters are outside its scope.
 
 ## Hosts and backends
 
@@ -200,39 +152,3 @@ The reference model executes the UI runtime: per-instance message delivery, comm
 - The consistency rule holds: hole updates give the same tree as a full view render.
 
 A model proof is not a proof of the compiler or the runtimes. Differential tests compare each runtime with the model.
-
-## Migration
-
-The new core, hosts and plugin are built beside the shipped API under internal names. One switch change then migrates every consumer: the site widgets, playground, landing, tour, course, the Conduit client, the fixtures and the SSR load test. The same change deletes atoms, React and the old plugin rules. There is no compatibility layer.
-
-| Shipped API | Replacement |
-| - | - |
-| `Atom.make`, `Atom.local`, setup in `Ui.stateful` | A Model field and `init` |
-| `Atom.derived` | An expression in the view, tracked by hole paths |
-| `Action.*`, `Ui.Event.*` | A command policy and a pure handler that returns a message |
-| `Atom.query`, `loader`, `mutation`, `query_stream` | The query store, commands and subscriptions |
-| `Atom.route`, `Ui.route_link` | The router store and its link |
-| `Atom.stored`, `search_param`, `on_server`, `client_only` | Host subscriptions and commands; `client_only` on a component |
-| `Atom.serializable*` | Codecs derived for Models and stores |
-| `Form` | `deriving Form` that generates Model, Msg and `update` |
-| `Ui.Document` (focus, scroll, measure) | Host commands |
-| `Ui.Dom.mount`, `Ui.Server.*` | Mount on a host and the server renderer |
-| `Ui.component`, `Ui.Renderer`, `Ui.mount_with`, `[target.js] ui` | Removed. React interop is not planned |
-
-The UI language items leave the compiler. A view's read effect and the setup region become ordinary services and effects. The plugin moves out of the standard plugin into the UI package. Diagnostics U001 to U007 are retired or replaced explicitly, and their codes are not reused for a different meaning. [Package extraction #474](https://github.com/bondiano/flick-lang/issues/474)
-
-## Alternatives considered
-
-**Atoms with read sets (the previous design).** Fine-grained and already shipped. Writes happen inside effectful tasks, so there is no complete message log, no replay without running effects, and a native bridge would have to carry dynamic subscriptions.
-
-**Depend on an existing TypeScript MVU library.** Effect UI implements per-component MVU, a public host interface, story tests and devtools with an MCP server, and it is the closest prior art for this design. As a dependency it would tie every UI program to one JS runtime, and it provides no checked facts for native or Go targets.
-
-**A virtual DOM per component.** Simple and proven: the view runs again and the result is compared, stopping at children with unchanged props. Templates with holes keep the same component boundary and skip both the rerun of static structure and the comparison.
-
-**Runtime signals derived from the Model.** Every field becomes a cell, with no compiler work. Tracking would be dynamic only, and the runtime heavier on every backend.
-
-**A single root Model.** The classic Elm layout is the easiest to formalize. Every message runs the view from the root, parents forward their children's messages, and parts of an application cannot load separately.
-
-**Keep a React adapter.** Foreign React components would keep working. React would remain in the core's bundles, and hydration and events would have two semantics.
-
-Prior art: Elm and its guide's advice against stateful components, Swift's Composable Architecture, Android's unidirectional data flow with Compose, and renderers that compile static templates with dynamic holes.

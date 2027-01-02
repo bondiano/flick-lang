@@ -19,7 +19,7 @@ import Platform
 type Formula = Input | Number Int | Add Formula Formula | Times Formula Formula
 
 eval : Formula -> Int -> Int
-let rec eval formula x =
+let eval formula x =
   match formula with
   | Input -> x
   | Number n -> n
@@ -48,7 +48,7 @@ let runtime_eval tag x = eval (build_formula tag) x
 
 parse_arg : Int -> Int -> List String -> Int
 let parse_arg idx fallback args =
-  match List.get idx args with
+  match List.at idx args with
   | Some text -> Option.with_default fallback (Int.parse text)
   | None -> fallback
 
@@ -188,7 +188,7 @@ apply_pair : (Int -> Int) -> Int -> Int -> Int
 let apply_pair f a b = f a + f b
 
 sum_with : (Int -> Int) -> Int -> Int -> Int
-let rec sum_with f n acc =
+let sum_with f n acc =
   if n <= 0 then acc else sum_with f (n - 1) (acc + f n)
 
 // Case 1: completely closed higher-order pipeline.
@@ -219,7 +219,7 @@ let declined_case = sum_with (+ 1) 120 0
 
 parse_arg : Int -> Int -> List String -> Int
 let parse_arg idx fallback args =
-  match List.get idx args with
+  match List.at idx args with
   | Some text -> Option.with_default fallback (Int.parse text)
   | None -> fallback
 
@@ -350,7 +350,7 @@ let closed_pair =
 
 main : Unit ->{Host.Console, Host.Arguments; AppError} Unit
 let main () =
-  let x = match List.get 0 (Platform.args ()) with
+  let x = match List.at 0 (Platform.args ()) with
     | Some s -> Option.with_default 6 (Int.parse s)
     | None -> 6
   let f = make_affine 3 4

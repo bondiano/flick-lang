@@ -101,7 +101,7 @@ pub(super) fn compiled_module(
     #[cfg(feature = "native-project")]
     out.push(Artifact {
         path: format!("{}.iface", module.name.replace('.', "/")),
-        contents: iface::write(built)?,
+        contents: iface::write_compact(built)?,
     });
     Ok((imports, optimized))
 }
@@ -118,7 +118,12 @@ fn write_js_output(
     #[cfg(feature = "native-project")]
     {
         let base = file.rsplit('/').next().unwrap_or(file);
-        let source_path = |source: FileId| source_path(ctx.settings, file, source);
+        let output_file = normalize(&ctx.settings.out_dir.join(file));
+        let map_dir = output_file.parent().unwrap_or(ctx.settings.out_dir);
+        let source_path = |file: FileId| match source(ctx.settings, file) {
+            Ok(path) => specifier(map_dir, &path),
+            Err(name) => name,
+        };
         let map = sourcemap::source_map(base, &output, ctx.sources, &source_path);
         out.push(Artifact {
             path: file.to_owned(),
@@ -272,29 +277,22 @@ pub fn shared_files(
     (out, diagnostics)
 }
 
-/// Preserve native source-map path rules as frontend data for a component.
+/// The path of `file` from the output directory, or the name of one without
+/// a path as the error.
 #[cfg(feature = "native-project")]
-pub fn source_path(settings: &Settings<'_>, output: &str, file: FileId) -> String {
-    source_path_in(settings, &map_dir(settings, output), file)
+pub fn source_from_output(settings: &Settings<'_>, file: FileId) -> Result<String, String> {
+    let path = specifier(&normalize(settings.out_dir), &source(settings, file)?);
+    Ok(path.strip_prefix("./").unwrap_or(&path).to_owned())
 }
 
-/// The directory the source map of `output` is written to: the source paths
-/// of every output in it are the same.
+/// The path of a source file, normalized, or the name of one without a path.
 #[cfg(feature = "native-project")]
-pub fn map_dir(settings: &Settings<'_>, output: &str) -> PathBuf {
-    let map_dir = normalize(&settings.out_dir.join(output));
-    map_dir
-        .parent()
-        .map_or_else(|| settings.out_dir.to_path_buf(), Path::to_path_buf)
-}
-
-/// The source path of `file` in a source map written to `map_dir`.
-#[cfg(feature = "native-project")]
-pub fn source_path_in(settings: &Settings<'_>, map_dir: &Path, file: FileId) -> String {
+fn source(settings: &Settings<'_>, file: FileId) -> Result<PathBuf, String> {
     let source = (settings.source_path)(file);
-    if Path::new(&source).is_absolute() {
-        specifier(map_dir, &normalize(Path::new(&source)))
+    let path = Path::new(&source);
+    if path.is_absolute() {
+        Ok(normalize(path))
     } else {
-        source
+        Err(source)
     }
 }

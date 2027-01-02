@@ -106,7 +106,7 @@ const tmp = mkdtempSync(path.join(tmpdir(), "flick-type-red-bench-"));
 const writeProject = (name, files) => {
   const dir = path.join(tmp, name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "flick.toml"), 'schema-version = 1\n[project]\nkind = "lib"\n');
+  writeFileSync(path.join(dir, "flick.toml"), 'schema-version = 1\n[project]\nkind = "lib"\n[dependencies]\nstd = "0.5.0"\n');
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(dir, rel);
     mkdirSync(path.dirname(full), { recursive: true });

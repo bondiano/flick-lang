@@ -76,7 +76,7 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory: Vec<flick_ir::MemoryEvidence>,
     /// Checked move, loan, and exclusivity summary of this value (`#1678`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ownership: Option<flick_ir::OwnershipSummary>,
     pub name: String,
@@ -91,6 +91,9 @@ pub struct Summary {
     /// interface alone has no body to expand and keeps the call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inline: Option<InlineHint>,
+    /// The release optimization goal of the exported function.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optimize: Option<flick_ir::OptimizeMode>,
 }
 
 /// Whether a count is left out of the interface file.

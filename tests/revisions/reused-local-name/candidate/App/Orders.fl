@@ -1,0 +1,14 @@
+module App.Orders exposing (settle)
+
+import App.Stock as Stock
+
+step : Int -> Int
+let step n = if n == 1 then 0 else n - 1
+
+settle : Int -> Int
+let settle n
+where
+  require (0 <= n && n <= 1000)
+  ensure (fun left -> left == n)
+=
+  step (Stock.receive n)

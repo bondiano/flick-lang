@@ -24,7 +24,7 @@ mod bindings;
 mod braced_branch;
 mod builtin_sources;
 mod builtins;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod c_forms;
 #[cfg(test)]
 mod cache_test_support;
@@ -35,6 +35,7 @@ pub(crate) mod children;
 mod class_members;
 mod classes;
 mod comprehension;
+mod const_eval;
 mod convert;
 mod debug;
 mod decls;
@@ -66,16 +67,17 @@ mod infer;
 mod inline_hints;
 mod instances;
 mod interpolation;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod ir_type_decl_helpers;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod ir_type_decls;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod ir_types;
 mod irrefutable;
 mod kind_query;
 mod kinds;
 mod no_alloc;
+mod own;
 mod pure_impls;
 pub use kind_query::{
     TypeQueryOptions, TypeQueryReport, TypeQueryStatus, evaluate_type_query, format_kind_scheme,
@@ -92,6 +94,7 @@ mod local_storage;
 mod module_contract;
 mod module_signature;
 mod mutation;
+pub(crate) mod named;
 mod open_blocks;
 mod optional_paths;
 mod options;
@@ -100,6 +103,7 @@ mod passes;
 #[cfg(test)]
 mod use_tests;
 pub(crate) use module_signature::normalize_module_interface;
+mod stack_buffers;
 mod static_modules;
 mod static_reservations;
 pub(crate) use module_contract::{
@@ -114,12 +118,15 @@ mod pipes;
 mod proof_bundles;
 mod proof_data;
 mod proof_decls;
+mod proof_lemmas;
 mod proofs;
 mod qualified;
 pub(crate) use qualified::unknown_module_named;
 mod implicit;
 mod question;
 mod ranges;
+#[cfg(feature = "ide")]
+mod rec_edits;
 mod record_spread;
 mod records;
 mod recursion;
@@ -152,21 +159,28 @@ mod variance;
 mod watched;
 pub mod wire;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use crate::logic::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
 use crate::plugin::expansion::Expansion;
 pub use crate::syntax::structure::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds};
 pub use applicative_do::{and_keys, group_key, pure_argument};
 pub use bindings::{LetParts, let_parts, signature_name};
+#[cfg(not(slim))]
+pub(crate) use builtins::Before;
 use builtins::builtin_env;
 #[cfg(test)]
 pub(crate) use builtins::check_sources;
-#[cfg(not(target_arch = "wasm32"))]
-pub use builtins::{Checked, check_after};
+#[cfg(not(slim))]
+pub(crate) use builtins::problem_of;
+#[cfg(not(slim))]
+pub use builtins::{
+    BuiltinRead, Checked, builtin_reads, check_after, check_builtins_at, install_builtins_read,
+    take_builtins,
+};
 pub use builtins::{
     STD_PRELUDE, builtin_sources, builtins, builtins_of, check_each, check_one_for_lowering,
     implicit_go_bindings, implicit_package_abi, implicit_package_of, implicit_target_dependencies,
-    install_builtins, official_modules_named, sees_module, std_prelude, try_builtins,
+    install_builtins, install_builtins_of_both, official_modules_named, sees_module, std_prelude,
 };
 pub use class_members::class_defaults;
 use classes::capability::unreviewed_claims;
@@ -196,8 +210,8 @@ pub(crate) use handlers::catch_to_try_text;
 pub use holes::{app_hole, has_hole};
 pub use implicit::{
     ImplicitPackage, absent_package_of, enter_packages, has_implicit_packages, is_built_in_package,
-    is_untrusted_package, official_package_of, roles_mismatch, set_implicit_packages, with_uses,
-    world_digest,
+    is_untrusted_package, official_package_of, packages_outline, roles_mismatch,
+    set_implicit_packages, with_uses, world_digest,
 };
 #[cfg(feature = "native-project")]
 pub use implicit::{flick_version_mismatch, read_package};
@@ -210,9 +224,13 @@ pub(crate) use lints::canonical::{
 };
 #[cfg(feature = "ide")]
 pub(crate) use local_storage::{field_payload, stored_record};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
+pub use own::{
+    apart, official_module, official_qualifier, own_id, own_path, owner_of, packaged, reference,
+    written,
+};
 pub use ownership::Lends;
 pub use patterns::is_pattern;
 pub use pipes::{
@@ -226,6 +244,7 @@ pub use proof_decls::{
 pub use question::Question;
 pub use ranges::range_list;
 pub use records::accessor_keys;
+pub(crate) use recursion::groups::FunctionGroups;
 pub use schemas::companion_name;
 pub use sections::{section_arity, section_holes};
 pub(crate) use services::impl_def;
@@ -239,13 +258,13 @@ pub use ty::{
     ScopeId, Stage, Type, fun_stage, stage_of,
 };
 pub(crate) use type_let::termination::admits as admits_recursion;
-pub use type_let::{BudgetKind, EvalBudget, EvalStats};
+pub use type_let::{BudgetKind, CallCost, CostPlace, CostReport, EvalBudget, EvalStats, MAX_CALLS};
 pub use typing::{
     AdtCtorLift, Constructor, DataLift, DefaultShape, ForeignInfo, ForeignOwnerNode,
     ForeignOwnerPolicy, GenericInfo, Identity, IndexWorker, InstanceInfo, Lift, Owner,
     OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr, OwnerTypeKind,
-    OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo, Typing, default_method,
-    passes_dictionary,
+    OwnerTypeTemplates, Range, Ref, StackBufferCallKind, StackBufferSite, StageKey,
+    StorageSpreadInfo, Typing, default_method, passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,

@@ -3,6 +3,7 @@ impl Checking<'_> {
     fn check(
         &self,
         loaded: &Loaded,
+        look: &dyn Look,
         lookup: &dyn Fn(&str) -> Option<Interface>,
         contracts: &dyn Fn(&str) -> Option<Interface>,
     ) -> Output {
@@ -13,13 +14,13 @@ impl Checking<'_> {
         if let Some((index, inline)) = tree.nodes().enumerate().find(|(_, n)| {
             n.kind == K::InlineModuleDecl && !n.nodes().any(|n| n.kind == K::ModuleParamGroup)
         }) {
-            return self.check_inline(loaded, tree, index, inline, lookup, contracts);
+            return self.check_inline(loaded, tree, index, inline, look, lookup, contracts);
         }
         let (mut projections, mut local_dictionaries, contract_errors) =
             Self::virtual_contracts(loaded, lookup, contracts);
         let mut projected_syntax = (*loaded.syntax).clone();
         let (lexical, mut lexical_dictionaries) =
-            self.lexical_environment(loaded, lookup, &mut projected_syntax);
+            self.lexical_environment(loaded, look, lookup, &mut projected_syntax);
         projections.extend(lexical);
         lexical_dictionaries.append(&mut local_dictionaries);
         let local_dictionaries = lexical_dictionaries;
@@ -69,14 +70,11 @@ impl Checking<'_> {
                 })
         });
         // a library's modules are another package's: they own their own instances
-        let local = |name: &str| match self.by_name.get(name) {
-            _ if name == loaded.name => true,
-            Some(&i) => self.modules[i].definition_package() == loaded.definition_package(),
-            // a saved module of the same package is as local as its source
-            None => self
-                .precompiled
-                .package_of(name)
-                .is_some_and(|p| loaded.definition_package() == Some(p)),
+        // a saved module of the same package is as local as its source
+        let local = |name: &str| {
+            name == loaded.name
+                || (look.owner(name))
+                    .is_some_and(|owner| owner.package.as_deref() == loaded.definition_package())
         };
         let read = (self.project).map_or_else(Checked::default, |p| p.config.checked());
         let foreign_backend = self.foreign_backend_for(loaded);
@@ -92,6 +90,7 @@ impl Checking<'_> {
             native_overrides: Some(self.env_ctx.native_overrides()),
             plugin_attributes: self.plugin_attributes,
         };
+        let builtins = self.builtins_for(loaded);
         let mut diagnostics = loaded.parse.diagnostics.clone();
         let resolved_cleanly = !resolved.iter().any(|d| d.severity == Severity::Error);
         diagnostics.extend(resolved);
@@ -110,29 +109,33 @@ impl Checking<'_> {
             })
             .filter_map(|argument| Self::argument_interface(argument, lookup, contracts))
             .collect();
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        #[cfg_attr(slim, allow(unused_mut))]
         let ((mut checked, mut typing), check_elapsed) = timed(|| {
             types::check_typed_with_static_context(
                 &module,
                 &projected_lookup,
-                types::builtins_of(self.stages_by_class),
+                &builtins,
                 options,
                 &mut interface,
                 types::StaticContext {
                     max_params_by_function: read.max_params_by_function,
                     dictionaries: &local_dictionaries,
                     witnesses: &witnesses,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     ir_lookup: Some(lookup),
-                    #[cfg(not(target_arch = "wasm32"))]
-                    module_file: Some(&|name| self.by_name.get(name).map(|&i| self.modules[i].file)),
+                    #[cfg(not(slim))]
+                    module_file: Some(&|name| look.source(name).map(|i| self.modules[i].file)),
                     expansion: loaded.expansion.as_deref(),
-                    skip_ir_types: !self.lower
+                    skip_ir_types: !self.lowering()
                         || (self.cache.is_some() && self.cached_ir != CachedIr::Kept),
+                    logic_types: self.keeps_verdicts,
                 },
             )
         });
         debug!(micros = micros(check_elapsed), "frontend check");
+        // types it cannot compile, which only a run that lowers looks for: why
+        // the module is not lowered, and nothing a check says
+        let mut refused: Vec<_> = (checked.extract_if(.., |d| d.code == codes::P012)).collect();
         if let Some(mut expected) = result_signature {
             if let Some(context) = &loaded.virtual_of {
                 // Publish equalities using the caller-visible transparent
@@ -200,36 +203,34 @@ impl Checking<'_> {
             });
         }
         diagnostics.extend(checked);
-        // a module that checked is the only one whose proofs or contracts are about something
+        // a module that loaded and checked is the only one whose proofs or contracts are
+        // about something
+        let whole = clean && !self.known.unloaded.contains(&loaded.file);
         let mut proofs = Vec::new();
-        let mut verified_contracts = Vec::new();
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        let mut checked_contracts = Vec::new();
+        #[cfg(all(feature = "ide", not(slim)))]
         let mut proof_evidence = Vec::new();
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ide", not(slim)))]
         let mut evidence = self.observe_proofs.then_some(&mut proof_evidence);
-        #[cfg(all(not(feature = "ide"), not(target_arch = "wasm32")))]
+        #[cfg(all(not(feature = "ide"), not(slim)))]
         let mut evidence = None;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let recovering_proofs = evidence.is_some() && !typing.proofs.is_empty();
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let recovering_proofs = false;
-        let proof_reads = self.proof_recorder(loaded);
-        if clean || recovering_proofs {
+        if whole || recovering_proofs {
             use crate::project::builtins::builtin_laws;
             let stages = self.stages_by_class;
-            let lowered = |name: &str| self.lowered.get(*self.by_name.get(name)?)?.as_ref();
             let run = ir::Run {
                 builtins: &|| builtin_modules_of(stages),
                 builtin_laws: &|| builtin_laws(stages),
-                project: &|name| {
-                    lowered(name)
-                        .map(|(ir, _, _, _)| &**ir)
-                        .or_else(|| self.precompiled.ir(name))
-                },
+                project: &|name| self.lowered(name),
                 proven: &|name| {
-                    let proofs = lowered(name).map(|(_, _, p, _)| p.as_slice());
-                    if let Some(recorder) = &proof_reads {
-                        recorder.borrow_mut().lemmas(name, proofs);
+                    look.proof_module(name);
+                    let proofs = self.proofs_of(name);
+                    // what a proof takes of a certificate no answer stands for
+                    if proofs.is_some_and(|proofs| !proofs.is_empty()) {
+                        look.untracked();
                     }
                     proofs
                 },
@@ -237,71 +238,71 @@ impl Checking<'_> {
                 contracts: &|name| {
                     self.by_name
                         .get(name)
-                        .and_then(|&idx| self.verified_contracts.get(idx))
-                        .map_or(&[], Vec::as_slice)
+                        .and_then(|&i| self.known.outputs[i].get())
+                        .map_or(&[], |output| output.contracts.as_slice())
                 },
             };
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             let search = self
                 .cache
                 .and_then(|cache| cache.proof_search(&loaded.path));
-            if clean {
+            if whole {
                 let record = |kind, module: &str, name: &str, item: Option<&ir::Item>| {
-                    if let Some(recorder) = &proof_reads {
-                        recorder.borrow_mut().record(kind, module, name, item);
-                    }
+                    let _ = item;
+                    look.proof_item(kind, module, name);
                 };
                 let (found, proven) = ir::check_proofs_with_reads(
                     &module,
                     &typing,
                     &run,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     evidence.take(),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     self.project.is_some_and(|p| p.config.unused_proof_premises),
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     search,
-                    proof_reads.as_ref().map(|_| &record as &_),
+                    self.can_reuse_proof(loaded).then_some(&record as &_),
                 );
                 diagnostics.extend(found);
                 proofs = proven;
-                let certified = self.certificate_uses(loaded, &typing, lookup, contracts);
+                let certified = self.certificate_uses(loaded, &typing, look, lookup, contracts);
                 diagnostics.extend(ir::replay_certificates(&certified, &run));
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            if !clean && let Some(evidence) = evidence {
+            #[cfg(not(slim))]
+            if !whole && let Some(evidence) = evidence {
                 ir::observe_proofs(&module, &typing, &run, &diagnostics, evidence, search);
             }
-            if clean && self.proves_contracts(loaded) {
-                let (contract_diags, summaries) = ir::check_contracts(&module, &typing, &run);
-                diagnostics.extend(contract_diags);
-                verified_contracts = summaries;
+            let verify = self.proves_contracts(loaded);
+            if whole && (verify || self.keeps_verdicts) {
+                checked_contracts = ir::check_contracts(&module, &typing, &run, verify);
+                if !self.keeps_verdicts {
+                    let found = checked_contracts.iter();
+                    diagnostics.extend(found.filter_map(ir::CheckedContract::diagnostic));
+                }
             }
         }
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        #[cfg(all(feature = "ide", not(slim)))]
         {
             typing.proof_evidence = proof_evidence;
         }
         interface.proofs = typing.proofs.iter().map(|p| p.name.clone()).collect();
+        interface.lemmas = (typing.proofs.iter())
+            .filter_map(|p| Some((p.name.clone(), p.lemma()?)))
+            .collect();
         interface.certificates = certificates(&typing.proofs);
         let mut declarations = typing.declarations.clone();
         let mut ir = self.lower_if_clean(
             loaded,
             &module,
             &typing,
-            clean && interface.parameterized.is_none(),
+            whole && interface.parameterized.is_none() && refused.is_empty(),
             &mut declarations,
-            &mut diagnostics,
+            &mut refused,
         );
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         typing.clear_ir_types();
         if let Some(ir) = &mut ir {
-            for scope in self
-                .modules
-                .iter()
-                .filter_map(|m| m.scope_of.as_ref())
-                .filter(|s| s.module == loaded.name)
-            {
+            for scope in self.scopes_of(loaded) {
                 if let Some(prefix) = lookup(&scope.key()) {
                     let mut bindings: Vec<_> = prefix
                         .exports
@@ -333,7 +334,11 @@ impl Checking<'_> {
         }
         if let Some(expansion) = &loaded.expansion {
             expansion.restore(&mut diagnostics, ir.as_mut());
+            expansion.restore(&mut refused, None);
             expansion.place_interface(&mut interface);
+            for contract in &mut checked_contracts {
+                contract.each_span_mut(&mut |span| *span = expansion.place(*span));
+            }
         }
         #[cfg(feature = "ide")]
         let typing = match &loaded.expansion {
@@ -343,18 +348,25 @@ impl Checking<'_> {
             }
             None => typing,
         };
+        if !(diagnostics.is_empty() && refused.is_empty()) && loaded.has_proofs() {
+            look.untracked();
+        }
+        let interface = Arc::new(interface);
         Output {
-            proof_reads: proof_reads
-                .filter(|_| clean && diagnostics.is_empty())
-                .and_then(|recorder| recorder.into_inner().finish()),
             diagnostics,
+            refused,
+            lowering: false,
             #[cfg(feature = "ide")]
             typing: Arc::new(typing),
             #[cfg(feature = "ide")]
             inline_ide: Vec::new(),
-            exported: Interface {
-                incomplete: broken,
-                ..exported(&interface, clean)
+            exported: if clean {
+                Arc::clone(&interface)
+            } else {
+                Arc::new(Interface {
+                    incomplete: broken,
+                    ..exported(&interface)
+                })
             },
             interface,
             ir: ir
@@ -362,23 +374,31 @@ impl Checking<'_> {
                     self.cache.is_none() || self.cached_ir != CachedIr::Dropped || self.proving
                 })
                 .map(Arc::new),
+            kept: Arc::default(),
             declarations,
             proofs,
-            contracts: verified_contracts,
+            contracts: checked_contracts,
             projections,
         }
     }
-}
 
-/// Takes where `imported` declares the names `interface` re-exports.
-fn redeclare(interface: &mut Interface, imported: &Interface) {
-    for export in &mut interface.exports {
-        if export.entity.module == interface.module {
-            continue;
-        }
-        if let Some(found) = imported.exports.iter().find(|e| e.entity == export.entity) {
-            export.at = found.at;
-        }
+    /// Whether a proof's reads tell a later run that it still holds: only
+    /// in memory, where the IR it unfolds is at hand.
+    fn can_reuse_proof(&self, loaded: &Loaded) -> bool {
+        self.proving
+            && self.cache.is_some_and(ModuleCache::asks_as_others)
+            && !self.stores()
+            && self.cached_ir == CachedIr::Kept
+            && self.lowers(loaded)
+            && loaded.has_proofs()
+            && loaded.expansion.is_none()
+            && loaded.scope_of.is_none()
+            && loaded.virtual_of.is_none()
+            && !loaded
+                .parse
+                .tree
+                .nodes()
+                .any(|n| n.kind == K::InlineModuleDecl)
     }
 }
 

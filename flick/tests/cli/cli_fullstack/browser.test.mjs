@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, globSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 
 import { allocateEphemeralPort } from "../../../../examples/conduit/compat/runtime-env.mjs";
-import { voidFixture } from "../../../../examples/void/fixture.mjs";
+import { taggedPackage } from "./fixture.mjs";
 import { buildSeed } from "../../../../tools/release/seed.mjs";
 
 const repo = resolve(import.meta.dirname, "../../../..");
@@ -20,14 +20,22 @@ const { chromium } = createRequire(join(repo, "examples/conduit/client/package.j
 const binary = resolve(process.env.FLICK_BIN ?? join(repo, "target/e2e/flick"));
 const read = (file) => readFileSync(file, "utf8");
 
-function install(root, dir, env, fixture) {
+function install(root, dir, env, externalStore) {
   buildSeed({ packagesDir: join(repo, "packages"), outDir: env.FLICK_SEED_DIR });
   execFileSync(binary, ["new", "todos", "--template", "fullstack"], { cwd: root, env });
-  if (fixture) {
+  // Exercise an installed server-only module and its shared data type
+  // without changing their imports or the generated entry points.
+  let fixture;
+  if (externalStore) {
+    const sources = {};
+    for (const name of ["App/Todo.fl", "App/Store.fl"]) {
+      const file = join(dir, "src", name);
+      sources[name] = read(file);
+      rmSync(file);
+    }
+    fixture = taggedPackage(root, env, sources);
     const manifest = join(dir, "flick.toml");
-    const dep = `void-app = { git = "${fixture.source}", tag = "v0.1.0" }`;
-    writeFileSync(manifest, read(manifest).replace("[dependencies]", `[dependencies]\n${dep}`));
-    copyFileSync(join(repo, "examples/void/todos/Server.fl"), join(dir, "src/App/Server.fl"));
+    writeFileSync(manifest, read(manifest).replace("[dependencies]", `[dependencies]\n${fixture.dependency}`));
   }
   const app = JSON.parse(read(join(dir, "package.json")));
   const overrides = {};
@@ -59,7 +67,7 @@ function install(root, dir, env, fixture) {
   assert.match(read(join(dir, "dist/App/Store.js")), /App\.Store\.Store/);
   const server = read(join(dir, "dist/App/Server.js"));
   assert.match(server, /session=/);
-  if (fixture) assert.match(server, /Void\/Node\.js/);
+  assert.match(server, /Store/);
   for (const name of Object.keys(overrides)) {
     assert.ok(realpathSync(join(dir, "node_modules", name)).startsWith(dir + "/"), name);
   }
@@ -104,7 +112,7 @@ function start(dir, env) {
 
 function checkClient(js) {
   assert.ok(js.includes("App.Api.add"), "browser loads the add RPC stub");
-  const leaked = js.match(/App\.Store\.Store|Void\/Node\.js|cannot listen on port|session=|node:http|add\$(?:impl|server)/);
+  const leaked = js.match(/App\.Store\.Store|cannot listen on port|session=|node:http|add\$(?:impl|server)/);
   assert.equal(leaked?.[0], undefined, "server implementation in browser JavaScript");
 }
 
@@ -168,7 +176,7 @@ async function checkPage(url, dir) {
   }
 }
 
-async function exercise(withVoid) {
+async function exercise(externalStore) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "flick-fullstack-")));
   const dir = join(root, "todos");
   const env = {
@@ -185,7 +193,7 @@ async function exercise(withVoid) {
   delete env.FLICK_STD_PATH;
   delete env.NODE_PATH;
   try {
-    install(root, dir, env, withVoid ? voidFixture(root, env) : null);
+    install(root, dir, env, externalStore);
     const dev = start(dir, env);
     try {
       await checkPage(await dev.address(), dir);
@@ -205,4 +213,4 @@ async function exercise(withVoid) {
 }
 
 test("installed fullstack starter serves typed calls through Vite", () => exercise(false));
-test("installed fullstack starter serves the same calls through Void.Node", () => exercise(true));
+test("installed fullstack starter uses the same store from a tagged package", () => exercise(true));

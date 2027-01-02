@@ -1,0 +1,12 @@
+# Modules of machine, in dependency order; imports name their source dependencies.
+Machine.Sealed
+Machine
+Machine.System
+Machine.Service
+Machine.Channel
+Machine.Clock
+Machine.Journal
+Machine.Spec
+Machine.Trace
+Machine.Inspect
+Machine.Live

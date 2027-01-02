@@ -1,4 +1,6 @@
 use std::collections::BTreeSet;
+#[cfg(feature = "native-project")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -7,11 +9,46 @@ use crate::diagnostics::{Diagnostic, codes};
 use crate::ir::tests::check_text;
 use crate::project::config::BackendEnvironment;
 use crate::project::{Compilation, Compiled, ResolvedEnvironment};
+#[cfg(feature = "native-project")]
+use crate::project::{Host, ModuleCache, TargetOverride, check_for, discover};
 use crate::source::SourceMap;
 
 #[cfg(feature = "native-project")]
 #[path = "target_preflight_env_tests.rs"]
 mod env_tests;
+
+/// What a check of the project in `/app` finds. One that asks of each module
+/// alone if it is clear finds the same, the first time and again.
+#[cfg(feature = "native-project")]
+fn checked(
+    host: &dyn Host,
+    roots: &[PathBuf],
+    target: Option<&TargetOverride>,
+) -> (Vec<Diagnostic>, SourceMap) {
+    let run = |cache: Option<&mut ModuleCache>| {
+        let mut sources = SourceMap::default();
+        let project = discover(host, &mut sources, Path::new("/app"), None)
+            .expect("manifest parses")
+            .expect("project found");
+        let (said, _) = check_for(
+            host,
+            &mut sources,
+            Some(&project),
+            roots,
+            None,
+            target,
+            cache,
+        );
+        (said, sources)
+    };
+    assert!(!host.checks_programs("any"));
+    let whole = run(None);
+    let mut cache = ModuleCache::default();
+    for time in ["the first time", "again"] {
+        assert_eq!(run(Some(&mut cache)).0, whole.0, "{time}");
+    }
+    whole
+}
 
 const DB_PROVIDED: &str = r#"module App.Main exposing (main)
 
@@ -62,9 +99,9 @@ fn diagnostics(text: &str, pair: &str, app: bool) -> Vec<Diagnostic> {
             test: false,
             package: None,
             imports: vec![],
-            ir: Arc::new(ir),
-            declarations: Arc::new(interface.clone()),
-            interface,
+            ir: ir.into(),
+            declarations: Arc::new(interface.clone()).into(),
+            interface: interface.into(),
             expansion: None,
             projections: vec![],
             parse: None,
@@ -85,7 +122,6 @@ fn diagnostics(text: &str, pair: &str, app: bool) -> Vec<Diagnostic> {
         host_package: None,
         tags,
         explicit_environment: true,
-        ui: None,
     };
     let mut found = Vec::new();
     target_preflight::check(

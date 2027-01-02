@@ -1,0 +1,19 @@
+// Independent `#2528` cross-engine direct and mutual tail-call oracle (50,000 steps).
+module CrossEngine.TailCalls exposing (count_down, is_even, is_odd, main)
+
+import Host
+import Int
+
+count_down : Int -> Int -> Int
+let count_down n acc = if n == 0 then acc else count_down (n - 1) (acc + 1)
+
+is_even : Int -> Bool
+let is_even n = if n == 0 then true else is_odd (n - 1)
+
+is_odd : Int -> Bool
+let is_odd n = if n == 0 then false else is_even (n - 1)
+
+main : Unit ->{IO} Unit
+let main () =
+  let _ = Host.raw_stdout_line (Int.to_string (count_down 50000 0))
+  Host.raw_stdout_line (Int.to_string (if is_even 50000 then 1 else 0))

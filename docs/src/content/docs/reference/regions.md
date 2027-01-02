@@ -238,10 +238,21 @@ let summed () = mut {
   (`FLICK-T003`).
 - The function of `initialize` is pure, so it cannot allocate local state;
   `make` the array, then `set` its elements.
-- JS keeps the elements in a JavaScript array and Go in a `[]Value`, so
-  `get`, `set` and `length` take constant time. Both VM tiers, Reference and
-  the Engine, keep them in a list in a cell for now: there `set` copies the
-  elements and takes time proportional to the length.
+- JS keeps the elements in a JavaScript array and Go in a slice, so `get`,
+  `set` and `length` take constant time. Go packs numbers of a fixed width
+  and `Bool` into a slice of their own type: a `UInt8` or a `Bool` takes one
+  byte, a `UInt16` two, an `Int` or a `Float32` four and a `Float` eight. Any
+  other element, `String`, `BigInt`, a record or an option among them, takes
+  the 16 bytes of a Go interface and what it points to. The type of the
+  elements decides, not the function that makes the array, and a fixed length
+  does not promise the stack. A release build for JS keeps 40 or more numbers
+  of up to four bytes, so all but `Float`, `Int64` and `UInt64`, in a typed
+  array such as `Uint8Array`, with the same widths. It does so where the code
+  that makes the array knows the type or is called with it known; a shorter
+  array, any other element and a debug build have the ordinary array of 8
+  bytes a slot. `to_list` always gives an ordinary list. Both VM tiers, Reference and the Engine, keep
+  the elements in a list in a cell for now: there `set` copies them and takes
+  time proportional to the length.
 
 ## Scoped arenas
 
@@ -436,12 +447,43 @@ Which locations exist depends on the target:
 | - | - | - |
 | VM (Reference and Engine) | allocates | `Unsupported` with a reason at run time; the embedder decides |
 | JavaScript, Go | allocates | refused at build time with `FLICK-T133` at the witness |
-| Direct Wasm | no arenas: `FLICK-P012` at build time | no arenas |
+| `flick/native` on a host | allocates | refused at build time with `FLICK-T133` at the witness |
+| `flick/native`, `native/wasm32*` | allocates | linear memory allocates; RAM is refused with `FLICK-T133` |
+| Direct Wasm (`flick/wasm`) | no arenas: `FLICK-P012` at build time | no arenas |
 
 `FLICK-T133` is raised by the build driver before the backend runs, not by
 the checker: `flick check` accepts the program, since whether a location
 exists depends on the target. Elements are little-endian, and a block starts
 on an 8-byte boundary on every target.
+
+#### Storage of a `native/wasm32` module
+
+Each instance has a linear memory of its own, and every block lies there. So
+`Arena.managed_memory` and `Arena.linear_memory` draw from the same place, and
+the second one says so in the type. `Arena.make_in` returns `Err` for a budget
+the memory cannot grow to, and nothing changes. A block that goes back is used
+again before the memory grows.
+
+A module has exports and no `main` that runs first, so it reserves a static
+area when the program first uses it. An area that does not fit stops the
+instance.
+
+A core module built with `wasm-cabi = true` exports counters that tell apart
+what the memory holds. Each one takes no arguments and returns an `i32`:
+
+| Export | Counts |
+| - | - |
+| `flick_memory_grown_pages` | pages added since the instance started |
+| `flick_storage_payload_bytes`, `flick_storage_payload_peak_bytes` | the blocks of arenas, pools and static areas, now and at most |
+| `flick_storage_record_bytes`, `flick_storage_record_peak_bytes` | what the runtime notes about them: slots, holders and what a scope closes |
+| `flick_heap_live_bytes`, `flick_heap_peak_live_bytes` | the other values of the program |
+| `flick_heap_allocations` | objects made since the start |
+
+The stack has a range of its own below the data. A recursion too deep for it
+stops the instance and does not write into a block.
+
+`Scope.defer` learns here whether the scope succeeded or ended with an error.
+A defect stops the instance, so no finalizer runs after one.
 
 ### Buffer pools
 
@@ -463,6 +505,8 @@ asynchronous resources instead and keeps its own behavior.
   lends the slot's elements to a callback, as `borrow_owned` lends a cell.
   `BufferPool.read`, `write`, `fill` and `copy_out` work on the `Slot`
   inside it, and `BufferPool.capacity` is pure.
+  `BufferPool.lend` and `lend_writer` lend a part of the slot
+  [in place](../buffers/#ranges-in-place).
 - `BufferPool.slots` is pure. `BufferPool.free` counts the free slots and
   needs `State`.
 
@@ -471,9 +515,10 @@ A `Lease` is a `linear type`, released exactly once: dropping one is
 reaches a slot leaves its callback (`FLICK-T134`), and the lease is frozen
 while it is lent (`FLICK-T135`). A lease belongs to the scope that acquired
 it. When that scope closes without releasing it, cancelled or failed, the
-close returns the slot once, before the scope's own arenas close. Because a
-lease is linear, the scope that holds one cannot raise an error or abort
-while it is live: return the lease in the result instead.
+close returns the slot once: after every finalizer of the scope, which still
+finds the slot taken, and before the scope's own arenas close. So release the
+lease before you raise an error, or return it in the result: an error that
+leaves a live lease behind keeps its slot taken until that close.
 
 The pool fills every slot when it is made. Ordinary leases keep the elements
 their previous holder left. For sensitive data, use `BufferPool.acquire_zeroed`.
@@ -485,6 +530,16 @@ acquisition leaves held slots untouched.
 Clearing takes time proportional to the slot size. It covers only the slot.
 Copies made with `copy_out` and other copies remain the caller's responsibility.
 Acquiring, releasing and lending leave the arena budget unchanged.
+
+A pool that is running reserves nothing more and copies no slot: every turn
+uses the block it was made with. What a turn still takes is a small object
+around the lease, such as the `Ok` of `acquire`, so
+[`@no_alloc`](../syntax/#functions-that-do-not-allocate) counts it. Refusing
+with `Exhausted` takes no slot memory either. A copy is made by `copy_out`, by
+every lease a program hands to a function of its embedding host, and by a host
+that writes back with `complete_lease`. On Go, code that knows the element type
+reads and writes a slot or an arena buffer in Go's own type: a loop over a slot
+that is lent allocates nothing.
 
 ```flick
 # import Arena
@@ -513,8 +568,17 @@ let reuse () = scope {
 }
 ```
 
-Pools run on the VM, JavaScript and Go. Direct Wasm refuses them with
-`FLICK-P012` at build time, as it refuses arenas.
+A Rust host that embeds the VM may work with a leased slot by itself, as a
+device does. The slot then stays taken until the host says that it stopped,
+also when the lease went back before, by `release`, by cancellation or with
+its scope. Until then `free` does not count the slot and `acquire` does not
+lend it. See [embedding the VM](../vm/#embedding-the-vm).
+On the other targets an external function has the lease only for the time of
+its call.
+
+Pools run on the VM, JavaScript, Go and `flick/native`, also as
+`native/wasm32`. Direct Wasm refuses them with `FLICK-P012` at build time, as
+it refuses arenas.
 
 ### Static areas and tables
 
@@ -586,8 +650,9 @@ let stamp () = scope {
 }
 ```
 
-Areas and tables run on the VM, JavaScript and Go. Direct Wasm refuses an
-area with `FLICK-P012` at build time, as it refuses pools.
+Areas and tables run on the VM, JavaScript, Go and `flick/native`, also as
+`native/wasm32`. Direct Wasm refuses an area with `FLICK-P012` at build time,
+as it refuses pools.
 
 ## Mutable cells, cycles, and in-place reuse
 
@@ -599,25 +664,21 @@ reference counting (see [Phase M: memory without GC](../../spec/05-errors-and-co
 - **Immutable values are acyclic.** ADTs, records, tuples, lists, closures,
   tasks, and dictionaries form an acyclic ownership graph reclaimed promptly
   when their last reference is dropped.
-- **`Ref` cycles are supported via root-arena detach-all teardown.** Direct
-  self-cycles, mutual `Ref` cycles, and `Ref`-through-closure/ADT cycles are
-  accepted with no compile-time error: `Ref` handles are nonowning capabilities
-  that do not add reference-count edges, while cell slots strongly own their
-  current payload. At execution teardown (after work and finalizers finish),
-  all cell slots are detached before values and cells are dropped.
-- **Unreachable `Ref` cycles are not tracing-collected mid-execution.** Cells
-  retain their payload until overwritten or until execution teardown. Overwriting
-  a cyclic cell (`Ref.set cell None`) immediately releases the old cyclic
-  payload; for scoped reclamation, use `Arena s`, `ScopedRef`, or frame-scoped
-  `let mut`. Foreign/host strong cycles across FFI require an explicit release
-  contract and are not reclaimed automatically.
-- **Keep request-local state local.** In a long-running VM loop, a fresh
-  `Ref.make payload` on every request keeps one payload per request, even
-  after the handler returns. Use `let mut` for independent requests. If the
-  loop only needs the latest value and access is serialized, allocate one
-  cell before the loop and overwrite it with `Ref.set`. A VM `heap-bytes`
-  limit stops the execution with `heap_memory` if the counted heap exceeds
-  the budget. It does not collect cells between requests.
+- **A reachable cycle keeps its values and identity.** A cell strongly owns
+  its contents. It can point to itself, to another cell that points back, or
+  to a closure that captures the cell. Even if that closure is the only way
+  to reach the cycle, calling it still accesses the same cell.
+- **The VM periodically reclaims unreachable cells.** When allocating
+  `Ref` cells, Reference and the Engine can release earlier cells that the
+  program can no longer reach, including whole cycles. A fresh
+  `Ref.make payload` per request need not keep every response in memory.
+  Keeping all the cells in a list still grows the live heap and can exhaust
+  the `heap-bytes` budget with `heap_memory`.
+- **Choose a lifetime that fits the request.** Use `let mut` for frame-local
+  state or `Ref.set` to replace the contents of a shared cell. Collection
+  need not happen when the handler returns. Use `Arena s` or `ScopedRef`
+  for scoped lifetimes. Strong cycles through foreign code require an
+  explicit release contract.
 - **Functional in-place (FBIP) reuse is invisible to aliases.** When a dead
   ADT constructor, tuple, or record is uniquely owned (`references == 1`) with
   a compatible layout (matching field count and abstract cell layout), counted
@@ -730,12 +791,7 @@ out of messages, interfaces and emitted code.
   region and does not keep it live is `FLICK-G002`. `Live s` gives no
   `Scope s`: a function that acquires into a region names `Scope s`
   (`FLICK-G004`).
-- **A service a region indexes keeps it live.** `Setup s` of a component's
-  setup keeps the instance's region live, as `Scope s` does, so a setup may
-  run `Ui.on_mount`, `Ui.watch` and `Atom.value` of its instance. The runtime
-  provides `Setup s` only while the instance's region is open, and a handler
-  a program installs for such a service needs its region live where it is
-  installed (`FLICK-G002`).
+- **A service indexed by a region keeps it live.** Installing a handler for a service indexed by `s` requires `s` to be live (`FLICK-G002`). This applies to `Scope s` as well.
 
 ## Qualifiers
 
@@ -1049,6 +1105,11 @@ shows no region. Only a value that holds nothing may leave: a `String`, an
 `ScopedRef.use r identity` gives back the string a `ScopedRef s String`
 holds.
 
+A function passed by name follows the same rules as a call of it. Its
+parameter must admit the lease, as `read : (Ref Int)^c ->{IO} Int` does:
+`ScopedRef.use r read` is accepted, and with `read : Ref Int ->{IO} Int` it
+is `FLICK-G001`.
+
 Generic code keeps a region bound written on a type variable in the same
 way: a value of type `a^{s}` fits `a^{s}`, not `a` (`FLICK-G001`). Three
 kinds of bound do not stop a value from passing as its type alone:
@@ -1172,8 +1233,7 @@ A child acquires into its owner's region: a task that acquires names
 `FLICK-T008`. Work kept until an owner closes requires `Fiber.Outlives` the
 same way: a finalizer (`Scope.add_finalizer`), the release of
 `Resource.acquire_release`, an event handler (`Events.listen`), the source
-of a background `Stream` or `Channel`, and the work a component starts with
-`Ui.on_mount` and `Ui.watch`, which runs until its instance unmounts.
+of a background `Stream` or `Channel`.
 
 ## Compared with Rust
 

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::select::RegionPlan;
-use crate::opcode::{Instr, Prepared as EnginePrepared};
+use crate::opcode::{CompiledFunction, Instr, Prepared as EnginePrepared};
 use crate::opcode_meta::ControlFlow;
 
 pub(super) fn collect_escaping_closures(
@@ -13,7 +13,7 @@ pub(super) fn collect_escaping_closures(
     plan: &RegionPlan,
 ) -> BTreeSet<usize> {
     let mut escaping = BTreeSet::new();
-    for &code in &plan.pure_funcs {
+    for &code in &plan.functions {
         let func = &bytecode.functions[code];
         let mut closure_slots: BTreeMap<usize, usize> = BTreeMap::new();
         for instr in &func.instructions {
@@ -44,7 +44,18 @@ pub(super) fn collect_escaping_closures(
                 }
                 | Instr::VarMake { src: value, .. }
                 | Instr::VarSet { value, .. }
+                | Instr::Yield { value, .. }
+                | Instr::RefMake { src: value, .. }
+                | Instr::RefSet { value, .. }
+                | Instr::RefModify { func: value, .. }
+                | Instr::ListSortBy { cmp: value, .. }
+                | Instr::PerformScalar { arg: value, .. }
+                | Instr::PerformUnitMemo { unit: value, .. }
                 | Instr::WriteCell { value, .. }
+                | Instr::Recovery {
+                    selected: Some(value),
+                    ..
+                }
                 | Instr::LoopExit {
                     value: Some(value), ..
                 } => mark_slot(*value, &mut escaping),
@@ -63,6 +74,9 @@ pub(super) fn collect_escaping_closures(
                         mark_slot(s, &mut escaping);
                     }
                 }
+                Instr::Handle { .. } | Instr::Try { .. } => {
+                    instr.for_each_read_slot(|slot| mark_slot(slot, &mut escaping));
+                }
                 Instr::Closure { captures, .. } => {
                     for &s in captures {
                         mark_slot(s, &mut escaping);
@@ -76,7 +90,9 @@ pub(super) fn collect_escaping_closures(
                 Instr::Call { args, .. }
                 | Instr::TailCall { args, .. }
                 | Instr::Loop { args, .. }
+                | Instr::GenerateStrict { args, .. }
                 | Instr::ListCb { args, .. }
+                | Instr::Perform { args, .. }
                 | Instr::Primitive { args, .. } => {
                     for &s in args {
                         mark_slot(s, &mut escaping);
@@ -87,6 +103,30 @@ pub(super) fn collect_escaping_closures(
         }
     }
     escaping
+}
+
+/// The functions of the closures that `function` makes.
+pub(super) fn closures_made(function: &CompiledFunction) -> BTreeSet<usize> {
+    let mut made = BTreeSet::new();
+    for instr in &function.instructions {
+        if matches!(instr, Instr::Closure { .. } | Instr::ClosureSpec(_)) {
+            instr.for_each_code_ref(|code| {
+                made.insert(code);
+            });
+        }
+    }
+    made
+}
+
+/// The functions that get a specialized copy for some of their closures.
+pub(super) fn specialized(bytecode: &EnginePrepared) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    for instr in (bytecode.functions.iter()).flat_map(|function| &function.instructions) {
+        if let Instr::ClosureSpec(op) = instr {
+            found.insert(op.base_code);
+        }
+    }
+    found
 }
 
 pub(super) fn build_cfg_blocks(

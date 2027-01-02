@@ -1,33 +1,38 @@
-// Sync stages: functions of `Atom.Read` alone pass where runtime ones are
+// Sync stages: functions of `Read` alone pass where runtime ones are
 // expected and back, lifted.
 module App.Sync exposing (..)
 
-import Atom
+@sync reader
+service Read =
+  get : Unit -> Float
 
-count : Atom.Writable Float
-let count = Atom.make 0
+service Write =
+  put : Float -> Unit
 
-doubled : Unit ->{Atom.Read} Float
-let doubled () = Atom.value count * 2
+derived : (Unit ->{Read} a) -> Unit ->{Read} a
+let derived f () = f ()
+
+doubled : Unit ->{Read} Float
+let doubled () = Read.get () * 2
 
 twice : (Unit ->{r; e} Float) -> Unit ->{r; e} Float
 let twice f () = f () + f ()
 
 // a Sync function as a runtime argument, and the runtime result run at once
-quadrupled : Unit ->{Atom.Read} Float
+quadrupled : Unit ->{Read} Float
 let quadrupled () = twice doubled ()
 
-counted : Unit ->{Atom.Read | r; e} Float
-let counted () = Atom.value count
+counted : Unit ->{Read | r; e} Float
+let counted () = Read.get ()
 
 // a runtime function where a Sync one is expected
-halves : Atom.Atom Float
-let halves = Atom.derived counted
+halves : Unit ->{Read} Float
+let halves = derived counted
 
 // and a pure one
-constant : Atom.Atom Float
-let constant = Atom.derived (fun () -> 1)
+constant : Unit ->{Read} Float
+let constant = derived (fun () -> 1)
 
 // a runtime stage calls a Sync function
-logged : Unit ->{Atom.Read, Atom.Write} Unit
-let logged () = Atom.set count (doubled ())
+logged : Unit ->{Read, Write} Unit
+let logged () = Write.put (doubled ())

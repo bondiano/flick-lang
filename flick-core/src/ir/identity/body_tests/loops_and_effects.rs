@@ -302,7 +302,7 @@ type Choice =
 alpha_entry : Choice -> Int
 let alpha_entry item =
   step : Int -> Int
-  let rec step count =
+  let step count =
     if count <= 0 then 0 else count + step (count - 1)
   match item with
   | First x | Second x -> step x
@@ -310,7 +310,7 @@ let alpha_entry item =
 beta_entry : Choice -> Int
 let beta_entry value =
   loop_sum : Int -> Int
-  let rec loop_sum remaining =
+  let loop_sum remaining =
     if remaining <= 0 then 0 else remaining + loop_sum (remaining - 1)
   match value with
   | First n | Second n -> loop_sum n

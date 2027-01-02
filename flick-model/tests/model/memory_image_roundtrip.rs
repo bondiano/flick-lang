@@ -307,7 +307,7 @@ fn generated_programs_save_and_load_match_uninterrupted_tier0_with_zero_leaks() 
         u32::try_from(rng_state >> 32).expect("shifted u64 fits u32")
     };
     let fuel = 100_000;
-    let entry_path = ModelPath::new("Fixture", "program");
+    let entry_path = ModelPath::new("Fixtures", "program");
 
     for seed in 0..350 {
         let len = (next_u32() as usize % 36) + 6;
@@ -324,7 +324,10 @@ fn generated_programs_save_and_load_match_uninterrupted_tier0_with_zero_leaks() 
         let Ok(modules) = run::compile_source(&source) else {
             continue;
         };
-        let interfaces: Vec<Interface> = modules.iter().map(|m| m.interface.clone()).collect();
+        let interfaces: Vec<Interface> = modules
+            .iter()
+            .map(|m| m.interface.as_ref().clone())
+            .collect();
         for release in [false, true] {
             let Ok(counted) = run::counted_main(&modules, &entry_path, release) else {
                 continue;
@@ -391,7 +394,10 @@ fn lower_source_files(files: &[(&str, &str)], entries: &[Name]) -> (Vec<Interfac
         errors.join("\n")
     );
     let modules = compilation.modules;
-    let interfaces: Vec<Interface> = modules.iter().map(|m| m.interface.clone()).collect();
+    let interfaces: Vec<Interface> = modules
+        .iter()
+        .map(|m| m.interface.as_ref().clone())
+        .collect();
     let mut explicit_ir = Vec::new();
     let mut decls = Vec::new();
     for m in &modules {

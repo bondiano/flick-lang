@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&open(inside, \"\"))"
+---
+refused `history`: history is not supported: a state that holds others is entered at its `initial` one

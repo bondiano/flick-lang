@@ -106,7 +106,7 @@ let copied lease =
   let block = Bytes.to_list (Sensor.read_block 64)
   let kept =
     BufferPool.borrow lease (fun slot ->
-      let rec store i left =
+      let store i left =
         match left with
         | [] -> ()
         | [reading, ...rest] ->

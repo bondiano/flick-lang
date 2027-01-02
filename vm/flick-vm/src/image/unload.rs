@@ -166,11 +166,12 @@ fn drop_module_runtime_roots(session: &mut VmSession, module: &str) -> Result<()
 fn retire_module_cells_and_lazies(session: &mut VmSession, module: &str) {
     let old_cells = mem::take(&mut session.persistent.cells);
     for cell in old_cells {
-        let owned_by_module = cell
-            .object_id()
-            .and_then(|id| session.heap.object_owner_module(id))
-            == Some(module);
-        if owned_by_module {
+        // A paused task may be the last owner of a whole Ref graph. Keep
+        // tracked cells in the shared list until the collector sees no
+        // support, so a resuming task can still match its cold identities.
+        if cell.object_id().is_some_and(|id| {
+            session.heap.object_owner_module(id) == Some(module) && !session.heap.is_tracked_ref(id)
+        }) {
             session.retired_cells.push((module.to_owned(), cell));
         } else {
             session.persistent.cells.push(cell);
@@ -193,6 +194,13 @@ fn retire_module_cells_and_lazies(session: &mut VmSession, module: &str) {
 /// Reclaims retired root-arena cells/lazies and retired `CodeId`s belonging to
 /// previously unloaded modules once no live session root or closure references them.
 pub fn reclaim_unloaded(session: &mut VmSession) -> Result<(), ImageError> {
+    // Explicit reclamation also applies below the allocation threshold.
+    let dead = session.heap.unreachable_refs(&session.persistent.cells);
+    session
+        .heap
+        .release_refs(&mut session.persistent.cells, &dead)
+        .map_err(|err| ImageError::Vm(err.to_string()))?;
+
     if !session.retired_cells.is_empty() || !session.retired_lazies.is_empty() {
         let active_roots = session
             .persistent

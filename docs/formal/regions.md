@@ -563,6 +563,7 @@ G1–G3 of `core.md` hold, and the following are added:
   - A function without `retention` counts as `call`. `FLICK-F002` requires the annotation only on parameters with variables of kinds `Region` and `CRow` (`ffi.rs` `foreign_info`). A parameter that is a variable of kind `Type` (`∀a. a →R Unit`) needs no annotation even though it can receive a capability: such a binding is covered only by this hypothesis.
   - A foreign function one of whose parameters reaches an atom of kind `Region` that its result does not carry uses that region when called, so it has a runtime stage, and elision needs the region live where it is called (§1.4). A pure foreign arrow there would let a closure that only holds the capability leave its `scope` (by use, §2) and read the closed resource with nothing live, and is `FLICK-F009` (`ffi.rs` `foreign_info`). A row of kind `CRow` is no use of its own: a pure callback uses nothing (`Stage.use .pure = .pure`), and an effectful one makes the call run a stage. A result that carries the region (`File s -> File s`) is no use either: its type shows the region, and its users are checked.
   - Pure operations on a capability that return what was fixed when it was acquired do not depend on whether the region is live, and keep a pure stage as reviewed exemptions of the item above (`ffi.rs` `PURE_OVER_CAPABILITY`): `ChildProcess.pid`, `HttpApi.port`, `Rpc.port`, `Http.Server.address`. A function that returns a value using the region later carries the region in its result instead: `ErrorReporter.layer` and `LayerRef.get` return `(Layer …)^{s}`, so the layer cannot leave the `scope` of `s`.
+  - A foreign function outside the runtime that takes a `Range u a` or a `Writer u a` borrows the elements in place, where other Flick data crosses as a copy. It is a constant whose arrow has the row `{mut u}` alone, as a storage primitive of the runtime is, so its call uses `u` like theirs and types only where `u` is live, in the callback of the loan. `ffi/loan.rs` admits it (`FLICK-F001`) only with `retention call` and `reviewed`, with every range of region `u`, with no region in the result or in another parameter, and with no callback that has a row: no value of the program gives the loan back by another way, and a wider row cannot be narrowed to the row of the loan. What the host does is trusted, not proved: it reads only the elements of its ranges, writes only those of its writers, and holds none of them after the call returns. The reference model and Lean run no function of the host, so for them this is one more assumption about a constant; their rules do not change.
 - **G5 (leases).** `ScopedRef`, `Resource`, `ScopedCache` hand out their value only in `use`, with lease region `t`, and release the previous value when no lease holds it (`packages/effect-ts/src/effect/lease.ts`); acquisition goes into a region of its own, of higher rank. `RcRef`, `RcMap`, `Pool` likewise quantify a fresh acquisition region, independently of the container's owner. They lend the value to the calling scope (`a^{t}`) and do not revoke it before that scope closes (Effect 4.1.2).
 - **G6 (lexical owner).** A step that needs `Scope ϱ` receives the owner of region `ϱ`, not the nearest `scope` at run time (`$rt.within`). A constant does not run its `Eff` argument under an owner other than the one named in that argument's row: an argument that a combinator runs names the combinator's region, of higher rank for sub-owners ([leases](#leases-instead-of-early-close)) and the owner's `Scope s` for children ([children acquire in the region of their owner](#children-acquire-in-the-region-of-their-owner)).
 
@@ -741,7 +742,7 @@ let early () =
   - `use : ScopedRef s a -> (forall t. a^{t} ->{r; e} b)^c ->{r; e} b`, likewise `Resource.use`, `ScopedCache.use`, `use_option`, `use_success`; `get`, `get_option`, `get_success`, `ScopedCache.values` and `entries` are removed, and `ScopedCache.refresh` returns `Unit`;
   - acquisition is of higher rank in the region: `from_acquire : (forall t. Eff {Scope t | r} e a^{t})^c ->{Scope s | r; e} ScopedRef s a`, likewise `set`, `Resource.manual`, `Effect.resource_auto`, and `lookup` of `ScopedCache`; a task against such a type acquires into `t` (`lexical_owner`, `declared_scope`);
   - runtime: `packages/effect-ts/src/effect/lease.ts` keeps a lease count, and replacement, refresh or eviction release the previous value after the last lease ends; `ScopedRef` and `Resource` are Flick's own, not Effect's;
-  - the name of a top-level function passed at a higher-rank type holds nothing (`infer.rs` `names_top_level`): `Resource.use res ping` passes just like `fun c -> ping c`.
+  - the name of a top-level function passed at a higher-rank type holds nothing itself (`infer.rs` `names_top_level`): `Resource.use res ping` passes just like `fun c -> ping c` ([a named callback is its eta expansion](#a-named-callback-is-its-eta-expansion)).
 
   A value of a type that names its region (`File t`) cannot be stored this way: `t` would escape the `forall`. Nor can a value whose type shows no region, unless it holds nothing ([a region bound holds its region in generic code](#a-region-bound-holds-its-region-in-generic-code)). Fixtures: `tests/check/fail/regions/leases.fl`, `tests/check/pass/regions/leases.fl`, e2e `tests/run/runtime/leases.fl`.
 
@@ -923,9 +924,32 @@ let leak r = ScopedRef.use r Some
 - Resolution, document, model and checker:
   - §2.1: `α ∈ X` discharges a bound only in three cases: a capture row, the bound a non-lease region bound on data or a function derives for a variable inside it, and an outer bound over a variable already bounded. A region bound directly on a type variable holds its region. A lease holds its region whatever its type unless the type holds nothing, and a position not known yet takes it with its bound.
   - Model: `regions/mod.rs` `reach_into` holds a region bound on a variable and a lease (`regions/leases.rs` `names_region`, `names_lease`); `note_leases`, called by `check_qualified_forall`, records the region of a parameter's `∀` that bounds its parameter; and `subtyping.rs` `subsume_unfolded` lets a position not known yet under a bound, as `Some`'s field is, take a lease with its bound (`lent`), so `Option a` keeps the lease and a part matched out of lent data does not leave in `Some`.
-  - Checker: `regions/bounds.rs` `subsume_bound_at` holds a region bound on a variable and a lease, and a position not known yet takes a lease with its bound; `note_leases` (from `check_forall`) records the leases; `result_bound` keeps only leases on a bounded function's result of a rigid type variable, as the model bounds the variables inside a function; `regions/captures.rs` `collect_unfolded` keeps a lease on data that holds nothing else.
+  - Checker: `regions/bounds.rs` `subsume_bound_at` holds a region bound on a variable and a lease, and a position not known yet takes a lease with its bound; `note_leases` (from `check_forall`) records the leases; `result_bound` keeps only leases on a bounded function's result of a rigid type variable, as the model bounds the variables inside a function; `regions/captures.rs` `collect_unfolded` keeps a lease on data that reaches storage only its owner may use, and drops it on a copy, also where the type is learned after the hold was made (`Pool.use f pool` checks `f` before `pool`).
   - Lean: the lease as a type of the core and its theorems are #2376's remaining part; until then the core reads a bound on a type that is not a variable as simplification 15 does.
 - Fixtures: `tests/check/fail/regions/lease_escape.fl`, `tests/check/pass/regions/lease_copies.fl`, e2e `tests/run/runtime/lease_cells.fl`, the model's `tests/model/lease_escape.rs` and `check/tests_leases.rs`.
+
+### A named callback is its eta expansion
+
+Divergence: a function passed by name where a parameter has a `∀` over a region got another verdict than its eta expansion, in both directions.
+
+```flick
+first : Range u a ->{mut u} Option a
+
+from_local : LocalBuffer.Mutable s m n a ->{mut s} Result RangeError (Option a)
+let from_local b = LocalBuffer.lend b 0 1 first
+
+keep : Ref Int -> Ref Int
+
+leak : ScopedRef s (Ref Int) ->{IO} Ref Int
+let leak r = ScopedRef.use r keep
+```
+
+- Symptom: `from_local` was `FLICK-T007`, `BufferPool.borrow l all` was `FLICK-T134`, and a name where a function of the program takes `Once (∀u. …)` was `FLICK-T003`, while `fun r -> first r` passed. `leak` was accepted, while `fun c -> keep c` is `FLICK-G001`: the cell left its lease.
+- Causes, in the checker: `regions/data.rs` `bounded_callable` bounded the result of a runtime step by what its parameter reaches, so `Option a` came back as `(Option a)^{≤u}`, a bound the application of the same function does not add; a name was checked against `Once F` only by subsumption, which does not open a `∀` in `F`; and `check_forall` dropped every hold made while it checked a top-level name, also the hold of the lent argument. A type that names the region (`Range u a`) shows the escape without that hold, but a lease of `Ref Int` shows only there.
+- Resolution, checker: a runtime step's result is bounded by its type alone, in `bounded_callable` as in an application; a name whose type is no `Once` is checked against the `∀` inside `Once`; and for a `∀` that lends a lease `check_forall` drops only the holds of the name itself. The parameter of the named function must therefore admit the lease, `(Ref Int)^c -> …`, as it must for a call.
+- Resolution, model: `check/expr.rs` `check_once` checks a name against the `∀` inside `Once`. The model refused `leak` before.
+- Lean is unaffected: it has no rule for names apart from (Var) with (Sub), whose result is not bounded, and the lease is no type of its core yet ([a region bound holds its region in generic code](#a-region-bound-holds-its-region-in-generic-code)).
+- Fixtures: `named_callbacks.fl` and the end of `lease_escape.fl` and `lease_copies.fl` in `tests/check/{pass,fail}/regions/`, e2e `tests/run/runtime/named_callbacks.fl`, the model's `tests/model/named_callbacks.rs`.
 
 ### Value bounds in the core
 
@@ -1120,7 +1144,7 @@ scope s1 {
 started : Int ->{} Unit
 let started n =
   count : Int -> Unit
-  let rec count k = if k < 1 then () else count (k - 1)
+  let count k = if k < 1 then () else count (k - 1)
   scope s {
     ignore (Fiber.spawn s report (task { count n }))
   }
@@ -1312,9 +1336,9 @@ let shared () =
 
 - Symptom: accepted, so a cell crossed to a child fiber without `Send`; also with `a^{s}`, `(List a)^{}`, `(f a)^{}` and a part matched out of one. `Send (a^{})` itself was never derived without `Send a`. The model refused `start s cell` at the call, by (Inst) with `o` in `⌈Ref Int⌉`, and accepted the generic code for `a^{s}`, `(List a)^{}` and `(f a)^{}`.
 - Cause: `regions/owner.rs` `holds_owner_through` left out every qualified part of a captured value's type, as if a qualifier around data or a variable said what a function's does.
-- Resolution, document, checker and model: the qualifier of a function or a task says what its code captures, `o` included. A qualifier around data or a variable is on regions: the type shows `o`, so (Inst) does not ask it, and a value of a type variable may be such storage whatever qualifier is around it. Code that captures one holds `o` unless `Send` of the variable is given. Refusing the cell at (Inst) instead would refuse `Resource.own` of a raw handle, which is what it is for. Checker: `holds_owner_through` leaves out qualified code only. Model: `capabilities.rs` `without_bounded_code`, and `solve.rs` `excess_under` drops `o` for (Inst).
+- Resolution, document, checker and model: the qualifier of a function or a task says what its code captures, `o` included. A qualifier around data or a variable is on regions: the type shows `o`, so (Inst) does not ask it, and a value of a type variable may be such storage whatever qualifier is around it. Code that captures one holds `o` unless `Send` of the variable is given. Refusing the cell at (Inst) instead would refuse `Resource.own` of a raw handle, which is what it is for. Checker: `holds_owner_through` leaves out qualified code only. Model: `capabilities.rs` `without_bounded_code`, `solve.rs` `excess_under` drops `o` for (Inst), and `subtyping.rs` `subsume` admits `o` in the bound of data with hidden storage, which it had refused for a value without a signature.
 - Lean keeps `o` in the premise of (Inst), which is stricter: it proves nothing of a call that gives a cell to a bounded variable. The premise on `lam`, `fix` and `task` that `formal/README.md` leaves to a follow-up must count such a variable.
-- Fixtures: `tests/check/fail/types/generic_owner_fail.fl`, `tests/check/pass/types/generic_owner.fl`, `tests/check/pass/regions/value_bound.fl` (`cell`), the model's `tests/model/owner_storage.rs`.
+- Fixtures: `tests/check/fail/types/generic_owner_fail.fl`, `tests/check/pass/types/generic_owner.fl`, `tests/check/pass/regions/value_bound.fl` (`cell`, `count_phase`), the model's `tests/model/owner_storage.rs`.
 
 ### A bound around code from a cell was read as its qualifier
 
@@ -1438,6 +1462,11 @@ value passes the export test exactly when it has no path to a handle in
 the closing region. The same condition applies to a value written into
 storage that outlives that region. The proof assumes that closure
 environments and polymorphic payloads expose their captures to the check.
+So a closure shows the region of every handle it names, also of one that a
+parameter gave it, and also when it only reads a field that nothing writes.
+A read of a slot may bring back whatever was stored, so its value shows the
+block's region where its type can hide one. A slot whose type is bounded by
+`^{}` is the exception: each store was held to that bound.
 
 The reference interpreter allocates a fresh heap cell for each private
 record. A load projects the named slot. Assignment evaluates its receiver

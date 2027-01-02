@@ -1,6 +1,7 @@
 //! Native JavaScript build orchestration (`emit` and shared per-build context).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::iter;
 
 use super::super::Backend;
 #[cfg(feature = "native-project")]
@@ -8,7 +9,7 @@ use super::super::runner_file;
 #[cfg(not(target_arch = "wasm32"))]
 use super::super::target_preflight;
 use super::super::{
-    Artifact, Settings, bindings, bridge_select, builtin_modules_of, effects,
+    Artifact, Settings, bridge_select, builtin_modules_of, effects,
     optimized_builtin_with_primitives, published_interfaces,
 };
 use super::module::{compiled_module, declarations, dts_path};
@@ -49,7 +50,15 @@ pub fn emit(
     let compilation = &pruned;
     let modules = &compilation.modules;
     let builtin_names: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
-    let path = |m: &str| codegen::module_path(&builtin_names, settings.typescript, m);
+    let path = super::module_paths(compilation, settings.typescript);
+    let paths: BTreeMap<String, String> = (modules.iter())
+        .flat_map(|m| {
+            let prefixes = m.ir.initialization.prefixes.iter();
+            let parts = prefixes.map(|p| codegen::prefix_key(&m.name, p.before));
+            iter::once(m.name.clone()).chain(parts)
+        })
+        .map(|m| (m.clone(), path(&m)))
+        .collect();
     let packages = module_packages(modules, settings.package);
     let package = |m: &str| packages.get(m).cloned();
     let published_interfaces =
@@ -69,7 +78,7 @@ pub fn emit(
                 .cloned()
         })
     };
-    let resolved = resolved(compilation, settings, by_class, &foreign);
+    let resolved = resolved(compilation, by_class, &foreign);
     let effect_bridge =
         bridge_select::select(compilation, settings.effect_bridge, settings.runners);
     let (workers, direct) = exports(
@@ -118,7 +127,7 @@ pub fn emit(
             types.insert((m.name.as_str(), decl.name.as_str()), decl);
         }
     }
-    let sync_foreigns = codegen::collect_sync_foreigns(
+    let sync_calls = codegen::collect_sync_calls(
         &all_modules,
         &resolved,
         settings.backend == Backend::Rt,
@@ -126,7 +135,7 @@ pub fn emit(
     );
     let options = Options {
         builtins: &builtin_names,
-        paths: None,
+        paths: Some(&paths),
         packages: &packages,
         resolved: &resolved,
         #[cfg(not(target_arch = "wasm32"))]
@@ -142,7 +151,7 @@ pub fn emit(
         lang: &known,
         adapter_stubs: Some(&adapter_stubs),
         types: Some(&types),
-        sync_foreigns: Some(&sync_foreigns),
+        sync_calls: Some(&sync_calls),
     };
     let primitives = settings
         .release
@@ -235,11 +244,9 @@ fn prune_for_settings(
 
 /// The specifiers of the foreign modules of `compilation` and the built-in
 /// modules that the build resolves, by module and specifier: one named
-/// relative to its module, shipped beside it, or the renderer `[build] ui`
-/// stands for. The JS backend resolves the others, a package's, itself.
+/// relative to its module or shipped beside it. The JS backend resolves the others, a package's, itself.
 fn resolved(
     compilation: &Compilation,
-    settings: &Settings,
     by_class: bool,
     foreign: &dyn Fn(&str, &str) -> String,
 ) -> Vec<Resolved> {
@@ -253,10 +260,9 @@ fn resolved(
             let Some(spec) = f.binding.from() else {
                 continue;
             };
-            let ui = settings.ui.is_some() && bindings::UI_RENDERER.contains(&spec);
             let relative = spec.starts_with("./") || spec.starts_with("../");
             let known = |r: &Resolved| r.module == module.name && r.spec == spec;
-            if (ui || relative || compilation.shipped_foreign(&module.name, spec).is_some())
+            if (relative || compilation.shipped_foreign(&module.name, spec).is_some())
                 && !out.iter().any(known)
             {
                 out.push(Resolved {
@@ -348,6 +354,10 @@ fn exports(
     if !release {
         return out;
     }
+    let program: Vec<_> = (modules.iter().map(|c| &*c.ir))
+        .chain(builtin_modules_of(by_class))
+        .collect();
+    let layouts = codegen::program_layouts(&program);
     let own = modules.iter().map(|c| (&c.name, &c.ir.items));
     let builtin = builtin_modules_of(by_class)
         .iter()
@@ -356,6 +366,7 @@ fn exports(
         let Some(interface) = any_interface(module) else {
             continue;
         };
+        let layout = |name: &str| (layouts.get(&(module.clone(), name.to_owned()))).copied();
         let foreign_spec = |spec: &str| {
             resolved
                 .iter()
@@ -366,9 +377,9 @@ fn exports(
                 )
         };
         for (name, worker) in items.iter().filter_map(|item| {
-            codegen::exported_worker_for(item, by_class, effect_bridge, &foreign_spec)
+            codegen::exported_worker_for(item, &layout, by_class, effect_bridge, &foreign_spec)
         }) {
-            if interface.exports_value(name) {
+            if interface.exports_runtime_value(name) {
                 out.0.insert((module.clone(), name.to_owned()), worker);
             }
         }
@@ -443,7 +454,7 @@ fn builtins(
         let extra = reached.as_ref().map(|r| &r.external_refs);
         let optimized = builtin_primitives.map(|prims| {
             let exported_val = |n: &str| {
-                iface.as_ref().is_some_and(|i| i.exports_value(n))
+                iface.as_ref().is_some_and(|i| i.exports_runtime_value(n))
                     || extra.is_some_and(|refs| {
                         refs.iter().any(|(m, item)| m == &module.name && item == n)
                     })

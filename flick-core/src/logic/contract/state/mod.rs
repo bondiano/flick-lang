@@ -6,16 +6,24 @@
 //! [`super::eval`] and [`super::verify`].
 
 mod admit;
+mod declared;
 mod pat;
 
-pub use admit::{admit_contract, lookup_data};
-pub use pat::{PatMatch, SplitTarget, collect_conjuncts, contains_unsat_contracted, match_pat};
+pub use admit::{admit_contract, admit_term_ctors, lookup_data};
+pub use declared::declaration;
+#[cfg(not(slim))]
+pub use declared::{declare_v1, declared_type};
+pub use pat::{
+    PatMatch, SplitTarget, collect_conjuncts, contains_unsat_contracted, int_parts, match_pat,
+};
 
 use std::rc::Rc;
 
+use flick_ir::Dict;
+
 use crate::logic::omega::Linear;
 use crate::logic::term::tuple;
-use crate::logic::{Ctor, Data, Refused, TUPLES, Ty, omega};
+use crate::logic::{Ctor, Data, Def, Refused, TUPLES, Ty, omega};
 use crate::source::Span;
 
 use super::defs::AdmittedV2;
@@ -38,6 +46,10 @@ pub const INT_MAX: i128 = i32::MAX as i128;
 pub const MAX_STEPS: u64 = 200_000;
 /// Deterministic recursion depth limit (also bounds native and WASM stacks).
 pub const MAX_DEPTH: u32 = 200;
+/// How deeply an expression may nest. Every walk over its term recurses, with
+/// up to 14 KB of an 8 MiB stack a level in a debug build, and one this deep is
+/// out of [`MAX_DEPTH`] wherever it is reached.
+pub const MAX_NESTING: u32 = 256;
 /// Deterministic maximum number of explored symbolic paths per contract.
 pub const MAX_PATHS: u32 = 1_024;
 /// Deterministic shared Omega derivation budget across all queries of one
@@ -163,14 +175,28 @@ impl BoolFormula {
 
 /// Whether evaluation enforces 32-bit `Int` range obligations (`Body`), uses
 /// mathematical integer semantics in Z (`Spec`, for inline `require`/`ensure`),
-/// or evaluates an uncontracted runtime helper inside a specification
-/// (`SpecHelper`, where `+`/`-`/unary `-` are refused so wrapping runtime
-/// helpers cannot silently diverge from Z).
+/// or evaluates an uncontracted runtime helper, or a method that is no operator
+/// of `Int`, inside a specification (`SpecHelper`, where `+`/`-`/unary `-` are
+/// refused so wrapping runtime helpers cannot silently diverge from Z).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EvalMode {
     Body,
     Spec,
     SpecHelper,
+}
+
+impl EvalMode {
+    /// How the body of `def` is evaluated where a term evaluated so names it.
+    pub fn of_def(self, def: &Def, lang: &LangTypes) -> Self {
+        let operator = matches!(def, Def::Method { dict: Dict::Instance { module, name, .. }, .. }
+            if lang.is_numeric_int_instance(module, name));
+        // `+` in a clause is a method too, and the clause's own arithmetic
+        if self == Self::Body || operator {
+            self
+        } else {
+            Self::SpecHelper
+        }
+    }
 }
 
 /// Snapshot of stack lengths in [`PathState`] for cheap backtracking across

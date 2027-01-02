@@ -1,15 +1,18 @@
 //! Worklist-driven deterministic specialization engine, layout integration,
 //! and instantiation/output-size budget enforcement.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ptr;
 
+use flick_ir::vm_profile::ValidatedVmProfile;
 use flick_ir::{Dict, ExprKind, Foreign, IrType, LangItem, Module, Program, TypeInterner, TypeRef};
 
+use crate::fast_hash::FastMap;
 use crate::layout::{LayoutEngine, PrimitiveTable, TypeLayout};
 
 use super::classify::{Classification, ItemEntry, ProgramIndex, classify_program};
 use super::ir::{ExprCounts, SpecExpr, count_expr};
+use super::priority::{ProfilePriority, WorkQueue};
 use super::templates::Templates;
 use super::type_util::is_concrete_layout_type;
 use super::types::{
@@ -33,11 +36,12 @@ pub(crate) struct Specializer<'p> {
     pub config: SpecializeConfig,
     pub templates: Option<&'p Templates>,
 
-    seen_keys: BTreeMap<InstanceKey, SymbolId>,
-    seen_runtime_instances: BTreeMap<DefKey, SymbolId>,
-    seen_foreigns: BTreeMap<(DefKey, bool), SymbolId>,
-    concrete_cache: BTreeMap<usize, (TypeRef, bool)>,
-    pending: VecDeque<WorkItem>,
+    seen_keys: FastMap<InstanceKey, SymbolId>,
+    seen_runtime_instances: FastMap<DefKey, SymbolId>,
+    seen_foreigns: FastMap<(DefKey, bool), SymbolId>,
+    concrete_cache: FastMap<usize, (TypeRef, bool)>,
+    pending: WorkQueue,
+    profile_priority: Option<ProfilePriority<'p>>,
 
     pub definitions: BTreeMap<SymbolId, SpecializedDef>,
     pub constructors: BTreeMap<CtorKey, SpecializedCtor>,
@@ -64,6 +68,7 @@ pub(crate) fn run(
     primitives: &PrimitiveTable,
     config: &SpecializeConfig,
     templates: Option<&Templates>,
+    vm_profile: Option<&ValidatedVmProfile>,
 ) -> Result<SpecializedProgram, SpecializeError> {
     let index = ProgramIndex::build(program, roots);
     let layout_engine = if config.compute_layouts {
@@ -71,7 +76,15 @@ pub(crate) fn run(
     } else {
         None
     };
-    run_with(index, layout_engine, roots, config, None, templates)
+    run_with(
+        index,
+        layout_engine,
+        roots,
+        config,
+        None,
+        templates,
+        vm_profile,
+    )
 }
 
 /// Entry point invoked by [`super::specialize_modules`].
@@ -88,7 +101,7 @@ pub(crate) fn run_modules<'p>(
     } else {
         None
     };
-    run_with(index, layout_engine, roots, config, None, None)
+    run_with(index, layout_engine, roots, config, None, None, None)
 }
 
 /// Streaming entry point invoked by [`super::specialize_modules_streaming`].
@@ -107,7 +120,15 @@ pub(crate) fn run_modules_streaming<'p>(
     } else {
         None
     };
-    let out = run_with(index, layout_engine, roots, config, Some(sink), templates)?;
+    let out = run_with(
+        index,
+        layout_engine,
+        roots,
+        config,
+        Some(sink),
+        templates,
+        None,
+    )?;
     Ok(out.stats)
 }
 
@@ -118,8 +139,11 @@ fn run_with<'p>(
     config: &SpecializeConfig,
     mut sink: Option<&mut DefStreamSink<'_>>,
     templates: Option<&'p Templates>,
+    vm_profile: Option<&'p ValidatedVmProfile>,
 ) -> Result<SpecializedProgram, SpecializeError> {
     let classification = classify_program(&index);
+    let profile_priority =
+        vm_profile.and_then(|profile| ProfilePriority::new(profile, &index, &classification));
 
     let mut spec = Specializer {
         index,
@@ -128,11 +152,12 @@ fn run_with<'p>(
         interner: TypeInterner::new(),
         config: config.clone(),
         templates,
-        seen_keys: BTreeMap::new(),
-        seen_runtime_instances: BTreeMap::new(),
-        seen_foreigns: BTreeMap::new(),
-        concrete_cache: BTreeMap::new(),
-        pending: VecDeque::new(),
+        seen_keys: FastMap::default(),
+        seen_runtime_instances: FastMap::default(),
+        seen_foreigns: FastMap::default(),
+        concrete_cache: FastMap::default(),
+        pending: WorkQueue::default(),
+        profile_priority,
         definitions: BTreeMap::new(),
         constructors: BTreeMap::new(),
         instances: BTreeMap::new(),
@@ -189,7 +214,7 @@ fn run_with<'p>(
         root_map.insert(root.clone(), sym);
     }
 
-    while let Some(item) = spec.pending.pop_front() {
+    while let Some(item) = spec.pending.pop() {
         if let Some(def) = spec.process(item)? {
             if let Some(cb) = sink.as_deref_mut() {
                 match def.mode {
@@ -217,7 +242,6 @@ fn run_with<'p>(
 }
 
 impl Specializer<'_> {
-    /// Cached concreteness check keyed by `TypeRef` allocation address.
     pub(crate) fn is_concrete(&mut self, ty: &TypeRef) -> bool {
         let key = ptr::from_ref::<IrType>(&**ty) as usize;
         if let Some(&(_, ok)) = self.concrete_cache.get(&key) {
@@ -228,8 +252,6 @@ impl Specializer<'_> {
         ok
     }
 
-    /// Enqueues a monomorphized top-level value definition, enforcing
-    /// [`SpecializeConfig::max_instances`].
     pub(crate) fn enqueue_specialized_value(
         &mut self,
         def: &DefKey,
@@ -244,23 +266,64 @@ impl Specializer<'_> {
         if let Some(existing) = self.seen_keys.get(&key) {
             return Ok(existing.clone());
         }
-        self.check_instance_budget(def)?;
+        let is_mono_root = type_args.is_empty() && dict_specs.is_empty();
+        if !(self.config.fallback_on_budget && is_mono_root) {
+            self.check_instance_budget(def)?;
+        }
         let symbol = mangle_key(&key);
         self.seen_keys.insert(key, symbol.clone());
         self.stream_index.insert_specialized(&symbol, &def.0);
-        self.total_specialized += 1;
+        if !(self.config.fallback_on_budget && is_mono_root) {
+            self.total_specialized += 1;
+        }
         *self.instances_per_def.entry(def.clone()).or_insert(0) += 1;
-        self.pending.push_back(WorkItem::SpecializedValue {
-            symbol: symbol.clone(),
-            def: def.clone(),
-            type_args,
-            dict_specs,
-        });
+        let priority = if let Some(pp) = self.profile_priority.as_mut() {
+            pp.mark_admitted(def);
+            pp.score(def)
+        } else {
+            0
+        };
+        self.pending.push(
+            priority,
+            WorkItem::SpecializedValue {
+                symbol: symbol.clone(),
+                def: def.clone(),
+                type_args,
+                dict_specs,
+            },
+        );
         Ok(symbol)
     }
 
-    /// Enqueues a uniform boxed-cell fallback definition (compiled at most once
-    /// per `def`).
+    pub(crate) fn try_enqueue_specialized_value(
+        &mut self,
+        def: &DefKey,
+        type_args: Vec<TypeRef>,
+        dict_specs: Vec<DictSpec>,
+    ) -> Result<Option<SymbolId>, SpecializeError> {
+        let key = InstanceKey::Value {
+            def: def.clone(),
+            type_args: type_args.clone(),
+            dict_specs: dict_specs.clone(),
+        };
+        if let Some(existing) = self.seen_keys.get(&key) {
+            return Ok(Some(existing.clone()));
+        }
+        if self.config.fallback_on_budget
+            && (!type_args.is_empty() || !dict_specs.is_empty())
+            && self.total_specialized >= self.config.max_instances
+        {
+            return Ok(None);
+        }
+        if let Some(pp) = self.profile_priority.as_ref()
+            && pp.should_defer_to_fallback(def, self.total_specialized, self.config.max_instances)
+        {
+            return Ok(None);
+        }
+        self.enqueue_specialized_value(def, type_args, dict_specs)
+            .map(Some)
+    }
+
     pub(crate) fn enqueue_fallback(&mut self, def: &DefKey, reason: FallbackReason) -> SymbolId {
         let key = InstanceKey::Fallback { def: def.clone() };
         if let Some(existing) = self.seen_keys.get(&key) {
@@ -279,15 +342,17 @@ impl Specializer<'_> {
                 ),
             });
         }
-        self.pending.push_back(WorkItem::FallbackValue {
-            symbol: symbol.clone(),
-            def: def.clone(),
-            reason,
-        });
+        self.pending.push(
+            0,
+            WorkItem::FallbackValue {
+                symbol: symbol.clone(),
+                def: def.clone(),
+                reason,
+            },
+        );
         symbol
     }
 
-    /// Enqueues a devirtualized direct call to a known class instance method.
     pub(crate) fn enqueue_direct_method(
         &mut self,
         req: DirectMethodReq,
@@ -308,6 +373,18 @@ impl Specializer<'_> {
         };
         if let Some(existing) = self.seen_keys.get(&key) {
             return Ok(Some(existing.clone()));
+        }
+        if self.config.fallback_on_budget && self.total_specialized >= self.config.max_instances {
+            return Ok(None);
+        }
+        if let Some(pp) = self.profile_priority.as_ref()
+            && pp.should_defer_to_fallback(
+                &req.instance,
+                self.total_specialized,
+                self.config.max_instances,
+            )
+        {
+            return Ok(None);
         }
         self.check_instance_budget(&req.instance)?;
         let symbol = mangle_key(&key);
@@ -342,14 +419,22 @@ impl Specializer<'_> {
             .instances_per_def
             .entry(req.instance.clone())
             .or_insert(0) += 1;
-        self.pending.push_back(WorkItem::DirectMethod {
-            symbol: symbol.clone(),
-            req,
-        });
+        let priority = if let Some(pp) = self.profile_priority.as_mut() {
+            pp.mark_admitted(&req.instance);
+            pp.score(&req.instance)
+        } else {
+            0
+        };
+        self.pending.push(
+            priority,
+            WorkItem::DirectMethod {
+                symbol: symbol.clone(),
+                req,
+            },
+        );
         Ok(Some(symbol))
     }
 
-    /// Enqueues a runtime class instance table (for dynamic dictionaries).
     pub(crate) fn enqueue_runtime_instance(&mut self, module: &str, name: &str) -> SymbolId {
         let def = (module.to_owned(), name.to_owned());
         if let Some(existing) = self.seen_runtime_instances.get(&def) {
@@ -361,14 +446,16 @@ impl Specializer<'_> {
         self.stream_index
             .instances
             .insert(symbol.clone(), def.clone());
-        self.pending.push_back(WorkItem::RuntimeInstance {
-            symbol: symbol.clone(),
-            def,
-        });
+        self.pending.push(
+            0,
+            WorkItem::RuntimeInstance {
+                symbol: symbol.clone(),
+                def,
+            },
+        );
         symbol
     }
 
-    /// Registers a reachable `foreign` binding.
     pub(crate) fn enqueue_foreign(
         &mut self,
         def: &DefKey,

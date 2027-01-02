@@ -28,16 +28,6 @@ fn diagnostics(text: &str, bridge: EffectBridge, release: bool) -> Vec<Diagnosti
 }
 
 fn diagnostics_for(text: &str, bridge: EffectBridge, release: bool, app: bool) -> Vec<Diagnostic> {
-    diagnostics_with_ui(text, bridge, release, app, None)
-}
-
-fn diagnostics_with_ui(
-    text: &str,
-    bridge: EffectBridge,
-    release: bool,
-    app: bool,
-    ui: Option<&str>,
-) -> Vec<Diagnostic> {
     let (ir, interface) = check_text("App.Main", text).expect("the source checks");
     let mut sources = SourceMap::default();
     let file = sources.add("App/Main.fl", text);
@@ -49,9 +39,9 @@ fn diagnostics_with_ui(
             test: false,
             package: None,
             imports: vec![],
-            ir: Arc::new(ir),
-            declarations: Arc::new(interface.clone()),
-            interface,
+            ir: ir.into(),
+            declarations: Arc::new(interface.clone()).into(),
+            interface: interface.into(),
             expansion: None,
             projections: vec![],
             #[cfg(not(target_arch = "wasm32"))]
@@ -74,7 +64,6 @@ fn diagnostics_with_ui(
         root: None,
         backend: Backend::Rt,
         effect_bridge: bridge,
-        ui,
         runners: &[],
         environment: None,
     };
@@ -166,26 +155,8 @@ fn adapter_policy_overrides_are_not_missing_native_implementations() {
 }
 
 #[test]
-fn a_custom_ui_provider_can_supply_an_export_missing_from_the_native_renderer() {
-    // no export of `flick:ui/react` is missing on RT any more, so the binding names one RT lacks
-    let source = "module App.Main exposing (gap)\nimport Ui exposing (Ui)\ngap : String -> Ui\nforeign pure gap from \"flick:ui/react\" \"uiNotOnTheRuntime\"\n";
-    assert_eq!(
-        diagnostics_for(source, EffectBridge::Absent, false, false).len(),
-        1
-    );
-    let found = diagnostics_with_ui(
-        source,
-        EffectBridge::Absent,
-        false,
-        false,
-        Some("./renderer.mjs"),
-    );
-    assert!(found.is_empty(), "{found:?}");
-}
-
-#[test]
-fn a_route_link_needs_neither_the_adapter_nor_a_custom_renderer() {
-    let source = "module App.Main exposing (link)\n\nimport Ui exposing (Ui)\nlink : Ui.RouteLinkProps a -> List (Ui^c) -> Ui^c\nlet link = Ui.route_link\n";
+fn portable_markup_needs_no_adapter() {
+    let source = "module App.Main exposing (render)\nimport Ui.Html\nimport Ui.Node\nrender : String -> Result String String\nlet render value = Ui.Html.render (Ui.Node.text value)\n";
     let native = diagnostics_for(source, EffectBridge::Absent, false, false);
     assert!(native.is_empty(), "{native:?}");
 }

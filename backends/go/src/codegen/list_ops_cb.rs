@@ -388,7 +388,7 @@ impl<'a> Gen<'a> {
         elem: &GoType,
         acc_ty: Option<GoType>,
     ) -> Option<Typed<'a>> {
-        if !self.specialized || self.generator {
+        if !self.expand_loops() || self.generator {
             return None;
         }
         if piped.is_none()

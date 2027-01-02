@@ -69,11 +69,23 @@
           "named": true
         },
         {
+          "type": "optimize_mode",
+          "named": true
+        },
+        {
           "type": "parens",
           "named": true
         },
         {
+          "type": "projection",
+          "named": true
+        },
+        {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -144,11 +156,23 @@
           "named": true
         },
         {
+          "type": "optimize_mode",
+          "named": true
+        },
+        {
           "type": "parens",
           "named": true
         },
         {
+          "type": "projection",
+          "named": true
+        },
+        {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -224,11 +248,23 @@
           "named": true
         },
         {
+          "type": "optimize_mode",
+          "named": true
+        },
+        {
           "type": "parens",
           "named": true
         },
         {
+          "type": "projection",
+          "named": true
+        },
+        {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -245,6 +281,11 @@
   },
   {
     "type": "operator",
+    "named": true,
+    "fields": {}
+  },
+  {
+    "type": "optimize_mode",
     "named": true,
     "fields": {}
   },
@@ -309,11 +350,23 @@
           "named": true
         },
         {
+          "type": "optimize_mode",
+          "named": true
+        },
+        {
           "type": "parens",
           "named": true
         },
         {
+          "type": "projection",
+          "named": true
+        },
+        {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -322,6 +375,30 @@
         }
       ]
     }
+  },
+  {
+    "type": "projection",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "operator",
+          "named": true
+        },
+        {
+          "type": "projection_field",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "projection_field",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "source_file",
@@ -385,11 +462,23 @@
           "named": true
         },
         {
+          "type": "optimize_mode",
+          "named": true
+        },
+        {
           "type": "parens",
           "named": true
         },
         {
+          "type": "projection",
+          "named": true
+        },
+        {
           "type": "raw_string",
+          "named": true
+        },
+        {
+          "type": "specialize_mode",
           "named": true
         },
         {
@@ -398,6 +487,11 @@
         }
       ]
     }
+  },
+  {
+    "type": "specialize_mode",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "string",
@@ -721,10 +815,6 @@
     "named": false
   },
   {
-    "type": "fun",
-    "named": false
-  },
-  {
     "type": "if",
     "named": false
   },
@@ -822,6 +912,10 @@
     "named": false
   },
   {
+    "type": "pure",
+    "named": false
+  },
+  {
     "type": "raw_string",
     "named": true
   },
@@ -850,7 +944,19 @@
     "named": false
   },
   {
+    "type": "size",
+    "named": false
+  },
+  {
+    "type": "speed",
+    "named": false
+  },
+  {
     "type": "suite",
+    "named": false
+  },
+  {
+    "type": "sync",
     "named": false
   },
   {

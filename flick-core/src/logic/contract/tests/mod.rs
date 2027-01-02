@@ -8,7 +8,12 @@ mod adt;
 mod arith;
 mod branch;
 mod calls;
+mod clause_calls;
+mod domain;
+mod equality;
 mod extract;
+mod implication;
+mod replay;
 mod soundness;
 
 use std::collections::HashMap;
@@ -16,13 +21,15 @@ use std::rc::Rc;
 
 use flick_ir::{
     Adapter, BinOp, Binding, Expr, ExprKind, Foreign, ForeignMode, InstanceInfo, IrType, Item,
-    ItemKind, Lit, TypeRef,
+    ItemKind, Lit, Module, TypeDecl, TypeRef,
 };
 
-use super::{ContractSpec, Counterexample, IntBinOp, IntCmpOp, LangTypes, Term, TermKind};
+use super::{
+    ContractSpec, Counterexample, IntBinOp, IntCmpOp, LangTypes, Term, TermKind, Value, declaration,
+};
 use crate::diagnostics::Severity;
 use crate::ir;
-use crate::logic::{Def, Program, Ty};
+use crate::logic::{Ctor, Def, Program, Ty};
 use crate::resolve::{self, NO_GENERATED, module_syntax};
 use crate::source::{SourceMap, Span};
 use crate::syntax;
@@ -40,7 +47,7 @@ fn span_at(start: u32, end: u32) -> Span {
     Span::new(SourceMap::default().add("t.fl", "0123456789"), start, end)
 }
 
-fn lang() -> LangTypes {
+pub(in crate::logic) fn lang() -> LangTypes {
     LangTypes {
         int: ("Prelude".into(), "Int".into()),
         bool_: ("Prelude".into(), "Bool".into()),
@@ -48,6 +55,10 @@ fn lang() -> LangTypes {
         bigint: ("Prelude".into(), "BigInt".into()),
         string: ("Prelude".into(), "String".into()),
         unit: ("Prelude".into(), "Unit".into()),
+        widths: [
+            "Int8", "Int16", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float32",
+        ]
+        .map(|name| ("Prelude".into(), name.into())),
         eq_class: ("Prelude".into(), "Eq".into()),
         ord_class: ("Prelude".into(), "Ord".into()),
         numeric_class: ("Numeric".into(), "Numeric".into()),
@@ -100,6 +111,8 @@ fn bin(op: BinOp, l: Expr, r: Expr) -> Expr {
 struct FakeProgram {
     items: HashMap<(String, String), Item>,
     instances: HashMap<(String, String), InstanceEntry>,
+    /// The module that declares the data types.
+    declaring: Option<Module>,
 }
 
 impl FakeProgram {
@@ -114,6 +127,7 @@ impl FakeProgram {
                     dict_constraints: Vec::new(),
                     ty: None,
                     inline: None,
+                    optimize: None,
                     body,
                 },
                 span: span(),
@@ -132,6 +146,7 @@ impl FakeProgram {
                     dict_constraints: Vec::new(),
                     ty: None,
                     inline: None,
+                    optimize: None,
                     body,
                 },
                 span: span(),
@@ -198,9 +213,13 @@ impl Program for FakeProgram {
             .get(&(module.into(), name.into()))
             .map(|(info, methods)| (info, methods.as_slice()))
     }
+
+    fn data(&self, _: &str, name: &str) -> Result<&TypeDecl, String> {
+        declaration(self.declaring.as_ref(), name)
+    }
 }
 
-fn check_and_lower(path: &str, source: &str) -> (Typing, flick_ir::Module) {
+fn check_and_lower(path: &str, source: &str) -> (Typing, Module) {
     let mut sources = SourceMap::default();
     let file = sources.add(path, source);
     let parsed = syntax::parse(source, file);
@@ -252,6 +271,16 @@ fn t(kind: TermKind) -> Term {
 
 fn tvar(name: &str) -> Term {
     t(TermKind::Var(name.into()))
+}
+
+/// The constructor `name` of `App.Light`, without fields.
+fn tlight(name: &str) -> Term {
+    t(TermKind::Con(Rc::new(Ctor {
+        module: "App".into(),
+        ty: "Light".into(),
+        name: name.into(),
+        arity: 0,
+    })))
 }
 
 fn tint(n: i128) -> Term {
@@ -364,11 +393,9 @@ fn consume_spec(req_span: Span, ens_span: Span, decl_span: Span) -> ContractSpec
 }
 
 fn ce_int(ce: &Counterexample, name: &str) -> i128 {
-    ce.bindings
-        .iter()
-        .find(|(k, _)| k == name)
-        .unwrap_or_else(|| panic!("missing `{name}` in counterexample: {ce:?}"))
-        .1
-        .parse::<i128>()
-        .expect("integer counterexample binding")
+    let binding = ce.bindings.iter().find(|(k, _)| k == name);
+    let Some((_, Value::Int(n))) = binding else {
+        panic!("no integer `{name}` in counterexample: {ce:?}");
+    };
+    *n
 }

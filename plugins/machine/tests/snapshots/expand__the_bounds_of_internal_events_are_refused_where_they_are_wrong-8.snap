@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&started.replace(from, to))"
+---
+refused `Open`: the start of the machine may never end: `Notify` may be refused in `Open.Dirty`

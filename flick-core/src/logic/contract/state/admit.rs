@@ -9,6 +9,7 @@ use crate::source::Span;
 use super::super::defs::admit_v2_for_module;
 use super::super::term::{LangTypes, Pat, Term, TermKind};
 use super::super::{ContractFailure, ContractSpec, VerifiedContracts};
+use super::declared::declare;
 use super::{AdmittedContract, refuse};
 
 /// Statically admits every type, constructor, and non-contracted definition
@@ -52,8 +53,7 @@ pub fn admit_contract(
         &all_contracted,
         lang,
         spec.decl_span,
-    )
-    .map_err(ContractFailure::Refused)?;
+    )?;
 
     loop {
         let mut new_roots: Vec<&Term> = Vec::new();
@@ -95,8 +95,7 @@ pub fn admit_contract(
             &all_contracted,
             lang,
             spec.decl_span,
-        )
-        .map_err(ContractFailure::Refused)?;
+        )?;
     }
 
     let mut visiting = Vec::new();
@@ -119,16 +118,16 @@ pub fn admit_contract(
         other => other,
     };
     for root in &roots[..own_root_count] {
-        admit_term_ctors(root, &merged_data, lang, &mut visiting)?;
+        admit_term_ctors(root, &mut merged_data, program, lang)?;
     }
     for root in &roots[own_root_count..] {
-        admit_term_ctors(root, &merged_data, lang, &mut visiting).map_err(clamp_err)?;
+        admit_term_ctors(root, &mut merged_data, program, lang).map_err(clamp_err)?;
     }
     for (def, def_body) in defs.defs() {
         if defs.is_local(def) {
-            admit_term_ctors(def_body, &merged_data, lang, &mut visiting)?;
+            admit_term_ctors(def_body, &mut merged_data, program, lang)?;
         } else {
-            admit_term_ctors(def_body, &merged_data, lang, &mut visiting).map_err(clamp_err)?;
+            admit_term_ctors(def_body, &mut merged_data, program, lang).map_err(clamp_err)?;
         }
     }
 
@@ -200,11 +199,13 @@ fn admit_ty(
     }
 }
 
-fn admit_term_ctors(
+/// Admits the constructors that `term` names. The types of those that `data`
+/// has not are added to it, as `program` declares them.
+pub fn admit_term_ctors(
     term: &Term,
-    data: &Data,
+    data: &mut Data,
+    program: &dyn Program,
     lang: &LangTypes,
-    visiting: &mut Vec<(String, String)>,
 ) -> Result<(), ContractFailure> {
     match &term.kind {
         TermKind::Var(_)
@@ -212,9 +213,9 @@ fn admit_term_ctors(
         | TermKind::BoolLit(_)
         | TermKind::UnitLit
         | TermKind::Def(_) => Ok(()),
-        TermKind::Con(ctor) => admit_ctor(ctor, data, lang, term.span, visiting),
+        TermKind::Con(ctor) => admit_ctor(ctor, data, program, lang, term.span),
         TermKind::IntNeg(x) | TermKind::Not(x) | TermKind::Lam(_, x) => {
-            admit_term_ctors(x, data, lang, visiting)
+            admit_term_ctors(x, data, program, lang)
         }
         TermKind::IntBin(_, a, b)
         | TermKind::IntCmp(_, a, b)
@@ -226,19 +227,19 @@ fn admit_term_ctors(
             func: a, arg: b, ..
         }
         | TermKind::Let(_, a, b) => {
-            admit_term_ctors(a, data, lang, visiting)?;
-            admit_term_ctors(b, data, lang, visiting)
+            admit_term_ctors(a, data, program, lang)?;
+            admit_term_ctors(b, data, program, lang)
         }
         TermKind::If(c, t, f) => {
-            admit_term_ctors(c, data, lang, visiting)?;
-            admit_term_ctors(t, data, lang, visiting)?;
-            admit_term_ctors(f, data, lang, visiting)
+            admit_term_ctors(c, data, program, lang)?;
+            admit_term_ctors(t, data, program, lang)?;
+            admit_term_ctors(f, data, program, lang)
         }
         TermKind::Match(s, arms) => {
-            admit_term_ctors(s, data, lang, visiting)?;
+            admit_term_ctors(s, data, program, lang)?;
             for arm in arms.iter() {
-                admit_pat_ctors(&arm.pat, data, lang, arm.body.span, visiting)?;
-                admit_term_ctors(&arm.body, data, lang, visiting)?;
+                admit_pat_ctors(&arm.pat, data, program, lang, arm.body.span)?;
+                admit_term_ctors(&arm.body, data, program, lang)?;
             }
             Ok(())
         }
@@ -247,16 +248,16 @@ fn admit_term_ctors(
 
 fn admit_pat_ctors(
     pat: &Pat,
-    data: &Data,
+    data: &mut Data,
+    program: &dyn Program,
     lang: &LangTypes,
     span: Span,
-    visiting: &mut Vec<(String, String)>,
 ) -> Result<(), ContractFailure> {
     match pat {
         Pat::Con(ctor, fields) => {
-            admit_ctor(ctor, data, lang, span, visiting)?;
+            admit_ctor(ctor, data, program, lang, span)?;
             for field in fields {
-                admit_pat_ctors(field, data, lang, span, visiting)?;
+                admit_pat_ctors(field, data, program, lang, span)?;
             }
             Ok(())
         }
@@ -266,32 +267,24 @@ fn admit_pat_ctors(
 
 fn admit_ctor(
     ctor: &Ctor,
-    data: &Data,
+    data: &mut Data,
+    program: &dyn Program,
     lang: &LangTypes,
     span: Span,
-    visiting: &mut Vec<(String, String)>,
 ) -> Result<(), ContractFailure> {
     if ctor.module == TUPLES || (ctor.module == lang.unit.0 && ctor.ty == lang.unit.1) {
         return Ok(());
     }
-    let decl = lookup_data(data, &ctor.module, &ctor.ty, span)?;
-    let key = (ctor.module.clone(), ctor.ty.clone());
-    if visiting.contains(&key) {
-        return refuse(
-            span,
-            format!(
-                "`{}` is recursive; recursion is outside the domain",
-                ctor.ty
-            ),
-        );
+    if let Err(why) = declare(&ctor.module, &ctor.ty, data, program, lang) {
+        return refuse(span, why);
     }
-    visiting.push(key);
+    let decl = lookup_data(data, &ctor.module, &ctor.ty, span)?;
+    let mut visiting = vec![(ctor.module.clone(), ctor.ty.clone())];
     for (_, fields) in &decl.constructors {
         for field_ty in fields {
-            admit_ty(field_ty, data, lang, span, visiting)?;
+            admit_ty(field_ty, data, lang, span, &mut visiting)?;
         }
     }
-    visiting.pop();
     Ok(())
 }
 

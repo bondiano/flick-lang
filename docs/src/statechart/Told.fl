@@ -1,0 +1,96 @@
+/// What came of an input, in words and as a table.
+module Told exposing (code, coded, head, held, line, short, told)
+
+import Run exposing (Answer, Moment)
+import Ui exposing (Ui(..))
+import Words exposing (tr)
+
+/// Stands for a backtick of a value: no program prints this character.
+backtick : String
+let backtick = "\u{F0060}"
+
+/// A value of the program in a text for `coded`.
+code : String -> String
+let code text = "`\{String.replace_all "`" backtick text}`"
+
+/// The text with what stands between backticks as code.
+coded : String -> List Ui
+let coded text = List.map_indexed part (String.split "`" text)
+
+part : Int -> String -> Ui
+let part i one =
+  let one = String.replace_all backtick "`" one
+  if i % 2 == 1 then Ui.tag "code" [] [Ui.text one] else Ui.text one
+
+line : String -> Ui
+let line text = Ui.paragraph (coded text)
+
+head : String -> Ui
+let head text = Ui.heading_at Ui.H3 [Ui.text text]
+
+/// What became of an input, in words.
+told : Bool -> Answer -> String -> String
+let told ru answer phase =
+  let why = Option.with_default "" answer.why
+  let number value = Option.map Int.to_string value |> Option.with_default "?"
+  let same = tr ru "The state stays \{phase}." "Состояние остаётся \{phase}."
+  let fault english russian = "\{tr ru "Fault" "Сбой"}: \{tr ru english russian} \{same}"
+  match answer.is with
+  | "accepted" -> tr ru "Accepted: \{phase}." "Принято: \{phase}."
+  | "rejected" -> "\{tr ru "Refused by the machine" "Автомат отказал"}: \{why}. \{same}"
+  | "late" ->
+    tr
+      ru
+      "It never reached the machine: \{why}. \{same}"
+      "До автомата не дошло: команда уже получила исход или запрошена снова. \{same}"
+  | "queue-full" ->
+    let limit = number answer.queue
+    fault
+      "more than \{limit} internal events wait."
+      "в очереди больше внутренних событий, чем разрешено (\{limit})."
+  | "event-refused" ->
+    let event = Option.with_default "?" answer.event
+    fault
+      "the machine refuses its own event \{event} (\{why})."
+      "автомат отклонил собственное событие \{event} (\{why})."
+  | "steps-exceeded" ->
+    let limit = number answer.microsteps
+    fault "an event still waits after \{limit} rules." "после \{limit} правил ещё ждёт событие."
+  | _ ->
+    let again = number answer.again
+    fault
+      "the rules from number \{again} on run again and again."
+      "правила начиная с номера \{again} повторяются без конца."
+
+/// The same in a word or two, with the reason of a refusal.
+short : Bool -> Answer -> String
+let short ru answer =
+  match (answer.is, answer.why) with
+  | ("accepted", _) -> tr ru "accepted" "принято"
+  | ("rejected", None) | ("rejected", Some "") -> tr ru "refused" "отказ"
+  | ("rejected", Some why) -> "\{tr ru "refused" "отказ"}: \{why}"
+  | ("late", _) -> tr ru "late" "опоздал"
+  | _ -> tr ru "fault" "сбой"
+
+/// What a field was before.
+earlier : Option Moment -> String -> Option String
+let earlier before label =
+  before |> Option.bind (List.find (_.label == label) _.fields) |> Option.map .value
+
+/// A field, with what it was before where that is something else.
+row : String -> Option String -> String -> Ui
+let row label was value =
+  let text =
+    match was with
+    | Some was when was != value -> "\{was} → \{value}"
+    | _ -> value
+  Ui.tag "tr" [] [
+    Ui.tag "th" [("scope", "row")] [Ui.text label],
+    Ui.tag "td" (if text == value then [] else [("class", "is-changed")]) [Ui.text text],
+  ]
+
+held : Bool -> Moment -> Option Moment -> Ui
+let held ru now before =
+  let fields = List.map (fun one -> row one.label (earlier before one.label) one.value) now.fields
+  let phase = row (tr ru "state" "состояние") (Option.map .phase before) now.phase
+  Ui.tag "table" [("class", "fc-held")] [Ui.tag "tbody" [] (List.append [phase] fields)]

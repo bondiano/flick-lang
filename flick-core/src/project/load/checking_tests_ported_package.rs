@@ -1,6 +1,6 @@
 #[test]
 fn ported_review_cached_alias_templates_preserve_canonical_materialized_targets() {
-    use crate::project::{CachedModule, PackageCache, compile_with};
+    use crate::project::{Fresh, PackageCache, compile_with};
     use crate::source::Span;
 
     let mut host = Memory(BTreeMap::from([
@@ -20,7 +20,7 @@ fn ported_review_cached_alias_templates_preserve_canonical_materialized_targets(
         source: Source::Path("../lib".into()),
         span: Span::new(project.config_file, 0, 0),
     });
-    let identity = |_: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
     let empty = PackageCache {
         salt: "hom",
         identity: &identity,
@@ -37,16 +37,7 @@ fn ported_review_cached_alias_templates_preserve_canonical_materialized_targets(
         None,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let saved: BTreeMap<_, Vec<CachedModule>> = fresh
-        .into_iter()
-        .map(|package| {
-            let json = serde_json::to_vec(&package.modules).expect("package serializes");
-            (
-                package.key,
-                serde_json::from_slice(&json).expect("package round trips"),
-            )
-        })
-        .collect();
+    let saved = Fresh::kept(fresh);
     let modules: Vec<_> = saved.values().flatten().map(|m| m.name.as_str()).collect();
     assert!(
         modules.contains(&"Lib.Make") && modules.contains(&"Lib.Return"),

@@ -1,40 +1,14 @@
-//! The release optimizer: typed IR passes that keep every observable
-//! contract of the debug lowering. Rules: `docs/src/content/docs/reference/codegen.md`.
+//! Release optimizer over typed IR preserving debug-lowering contracts
+//! (`docs/src/content/docs/reference/codegen.md`).
 //!
-//! - [`devirt`]: a default an instance takes as its own method, the code of
-//!   methods of known instances, and a `match` of a known constructor;
-//! - [`specialize`]: a copy of a function of the module for the numeric
-//!   instances it is called with, whose methods become operators;
-//! - [`cost`]: unified call-site release inlining (small functions, single-use
-//!   private callees, projections, shape-driven combinators, and target
-//!   [`InlineCost`] boundary savings) with separate work and size budgets;
-//! - [`beta`]: beta reduction and block hoisting out of call positions;
-//! - [`project`]: a known projection, a path of field reads, applied or
-//!   mapped over a list by `List.map`, is its reads;
-//! - [`known`]: a function that chooses what it gives is inlined where that
-//!   spares an object, and a `match` goes to where its data is known, so a
-//!   value built only to be taken apart is not built;
-//! - [`fold`]: literal expressions with exact JS semantics, constant branches;
-//! - [`bounds`]: a guard that is the bounds check of a proven read is one
-//!   checked read;
-//! - [`shape`]: `List.length`, `List.get` and field reads of literals;
-//! - alias and constant propagation, and moving a pure value that cannot
-//!   throw to its one use;
-//! - [`fuse`]: `Seq` and `List` combinators of a `for` run in its loop;
-//! - [`lazy`]: lazy cells a program need not make: one nothing reads, one of
-//!   a value, made done, and one forced where it is made; a force of a cell an
-//!   earlier force left done; a pure, loop-invariant lazy hoisted out of a
-//!   loop; and no state for a `let lazy` read once;
-//! - [`sroa`]: temporary records and tuples split into their parts;
-//! - dead code: unused pure bindings and private top-level values.
-//!
-//! Code generation adds the rest in release: worker functions for known
-//! full applications (`add$2`) and direct methods of canonical instances.
-//! Nothing here reassociates arithmetic, folds `x * 0`, runs or memoizes a
-//! task, merges layers, moves a service lookup across `provide` or drops a
-//! runtime call: only pure code is rewritten, and the lazy cells of [`lazy`],
-//! each a contextual equivalence of the core.
+//! Passes: [`devirt`], [`specialize`], [`cost`] (unified call-site inlining),
+//! [`beta`], [`project`], [`known`], [`fold`], [`bounds`], [`shape`], alias/const
+//! propagation, [`fuse`], [`lazy`], [`sroa`], and dead-code elimination.
+//! Only pure code and [`lazy`] cells are rewritten — no arithmetic reassociation,
+//! task memoization, layer merging, or effect reordering.
 
+#[cfg(feature = "typed-ir")]
+mod annotated;
 mod beta;
 mod bounds;
 mod constants;
@@ -53,8 +27,10 @@ mod lazy;
 mod legacy_bare;
 mod project;
 mod resort;
+mod round;
 mod shape;
 mod simplify;
+mod spans;
 mod specialize;
 mod sroa;
 pub mod transient;
@@ -63,10 +39,14 @@ mod types;
 #[cfg(feature = "typed-ir")]
 mod variant_sroa;
 mod walk;
+mod worklist;
+#[cfg(feature = "typed-ir")]
+pub use annotated::optimize_annotated;
 pub use bounds::BoundsRewrite;
 pub use cost::{
-    CostScope, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding, ModuleInlineStats,
-    NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
+    CostScope, DEFAULT_MIN_HOT_CALLS, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding,
+    ModuleInlineStats, NoInlineCost, OptimizeContext, OptimizeReport, ProfileInlineCost,
+    ResultContext, module_ir_nodes,
 };
 pub use eval::{
     BodyKey, BodyStats, EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry,
@@ -74,17 +54,24 @@ pub use eval::{
     OptimizeTelemetry, OptimizeTelemetryReport, count_expr_ir_shape, count_module_ir_shape,
     stop_reason_str,
 };
+pub use fuse_list::{
+    FusedLoopKind, FusionDecision, FusionOutcome, FusionReport, FusionSkipReason,
+    PipelineProducerKind,
+};
+pub use inline::exits;
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
+use round::{RoundState, run_round};
 pub use transient::{TransientCaps, TransientPlan, TransientStats};
-pub use walk::{Arity, arity, rename};
+pub use walk::{Arity, arity, droppable, each_use, rename, size};
+pub use worklist::WorklistStats;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
-use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
+use crate::dict_norm::NoInstanceLookup;
 use crate::ir::{Expr, Item, ItemKind, Module};
 pub use crate::js_fmt::{js_log, js_number, json_string};
 use crate::ownership::{reconcile_module_ownership, scalarize_private_scratch_slots};
@@ -92,10 +79,20 @@ pub use simplify::simplify;
 use simplify::{atom, place_expr as place, simplify_with};
 #[cfg(test)]
 use simplify::{flatten, pass, propagate_block as propagate};
+pub use spans::{Phase, Spans};
 pub use specialize::{Generic, names_only};
 
 /// Rounds of inlining: a body inlined in the first may inline again.
 const ROUNDS: usize = 2;
+
+/// Library functions a rewrite can call although the program does not, besides
+/// the lang items. What leaves unused functions out before the rewrites keeps them.
+pub const CALLED_BY_REWRITES: [(&str, &str); 4] = [
+    ("List.Core", "reverse"),
+    ("OwnedArray.Core", "raw_as_slice"),
+    ("OwnedArray.Core", "raw_slice_get"),
+    ("OwnedArray.Core", "raw_slice_length"),
+];
 
 /// How many functions in a row are inlined into each other where that
 /// spares an object, as a chain of combinators is.
@@ -107,7 +104,26 @@ const NO_ARITY: usize = usize::MAX;
 /// The values of the other modules of the build, by module and name: their
 /// type and dictionary parameters and body, when the body names only what
 /// its module exports.
-pub type Generics<'a> = &'a dyn Fn(&str, &str) -> Option<Generic>;
+pub type Generics<'a> = &'a dyn Bodies;
+
+/// The functions, values, methods and superclass dictionaries of the modules
+/// of a build, as [`names_only`] names them.
+pub trait Bodies {
+    fn body(&self, module: &str, name: &str) -> Option<Generic>;
+
+    /// The same where its code may be left out: for what the rest of it
+    /// decides alone. Who keeps the answers of a build learns from it that a
+    /// module does not depend on the code.
+    fn head(&self, module: &str, name: &str) -> Option<Generic> {
+        self.body(module, name)
+    }
+}
+
+impl<F: Fn(&str, &str) -> Option<Generic>> Bodies for F {
+    fn body(&self, module: &str, name: &str) -> Option<Generic> {
+        self(module, name)
+    }
+}
 
 /// Optimizes `module` in place; `exported` tells the values importers see,
 /// `generics` what [`specialize`] may copy, [`inline`] may inline and the
@@ -162,6 +178,7 @@ pub fn optimize_legacy_bare(
         primitives,
         inline_cost: &NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     optimize_inner(module, &ctx, false, None).eval
 }
@@ -193,6 +210,7 @@ pub fn optimize_with_eval(
         primitives,
         inline_cost: &NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     optimize_inner(module, &ctx, true, None).eval
 }
@@ -243,6 +261,7 @@ fn optimize_inner(
     preserve_types: bool,
     mut telemetry: Option<(&mut OptimizeTelemetry, &mut u64)>,
 ) -> OptimizeReport {
+    let prepare = ctx.span(Phase::Prepare);
     let ir_nodes_before = module_ir_nodes(module);
     tuple_match::fold_tuple_matches(module);
     let preserve_types = cfg!(feature = "typed-ir") && preserve_types;
@@ -271,14 +290,21 @@ fn optimize_inner(
             resort::drop_repeated(body, ctx.lang);
             let rewrites = telemetry.as_mut().map(|(t, _)| (&*name, &mut t.bounds));
             bounds::fuse_guards(body, &mut fresh, ctx.lang, rewrites);
-            fuse_list::fuse_with(
+            let mut pre_report = telemetry.as_ref().map(|_| FusionReport::default());
+            fuse_list::fuse_with_report(
                 body,
                 &mut fresh,
                 ctx.lang,
                 fuse_list::FuseMode::DeferKnownLists,
+                pre_report.as_mut(),
             );
+            if let (Some(rep), Some((t, _))) = (pre_report, telemetry.as_mut()) {
+                t.fusion.merge_fused(rep);
+            }
         }
     }
+    drop(prepare);
+    let specialize = ctx.span(Phase::Specialize);
     specialize::specialize_with_types(
         module,
         ctx.generics,
@@ -288,6 +314,7 @@ fn optimize_inner(
         ctx.inline_cost.specialize_prim_classes(),
     );
     specialize::pure_effects::specialize_pure_effects(module, ctx.definitions, preserve_types);
+    drop(specialize);
     let budget = ctx.inline_cost.budget();
     let mut state = RoundState {
         fresh,
@@ -300,12 +327,26 @@ fn optimize_inner(
             ..ModuleInlineStats::default()
         },
         inline_work: cost::InlineWorkState::default(),
+        worklist: WorklistStats::default(),
         telemetry,
         preserve_types,
     };
+    let mut dirty_seed: Option<Vec<bool>> = None;
     for _ in 0..ROUNDS {
-        run_round(module, ctx, &instances, &elsewhere, &mut state);
+        let changed = run_round(
+            module,
+            ctx,
+            &instances,
+            &elsewhere,
+            dirty_seed.as_deref(),
+            &mut state,
+        );
+        dirty_seed = Some(changed);
     }
+    let unsettled = dirty_seed.is_some_and(|changed| changed.contains(&true));
+    state.worklist.modules_unsettled = usize::from(unsettled);
+    state.counters.steps = (ctx.eval_config.max_module_steps - state.module_steps).into();
+    let _span = ctx.span(Phase::Finalize);
     finalize_module(module, ctx, &elsewhere, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);
     let transient =
@@ -314,6 +355,7 @@ fn optimize_inner(
         eval: state.counters,
         inline: state.inline_stats,
         transient,
+        worklist: state.worklist,
     }
 }
 
@@ -366,157 +408,21 @@ fn finalize_module(
     }
 }
 
-struct RoundState<'t> {
-    fresh: usize,
-    module_steps: u32,
-    retries: eval::RetryTracker,
-    counters: eval::EvalCounters,
-    inline_stats: ModuleInlineStats,
-    inline_work: cost::InlineWorkState,
-    telemetry: Option<(&'t mut OptimizeTelemetry, &'t mut u64)>,
-    preserve_types: bool,
-}
-
-fn run_round(
-    module: &mut Module,
-    ctx: &OptimizeContext<'_>,
-    instances: &dyn InstanceLookup,
-    elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
-    st: &mut RoundState<'_>,
-) {
-    eta::module(module, elsewhere);
-    constants::constants(module, ctx.lang, st.preserve_types);
-    let lookup = devirt::Lookup::with_instances(module, ctx.generics, ctx.lang, instances);
-    let own: HashMap<String, usize> = module
-        .items
-        .iter()
-        .filter_map(walk::arity)
-        .map(|(n, a)| (n.to_owned(), a))
-        .collect();
-    let mod_name = module.name.clone();
-    let cost_round = cost::CostRound::new(&mod_name, &module.items, ctx, st.preserve_types);
-    let arities = |m: &str, n: &str| {
-        if m == mod_name {
-            own.get(n).copied()
-        } else {
-            elsewhere(m, n)
-        }
-    };
-    for item in &mut module.items {
-        let (mode, enclosing) = cost::CostRound::mode_of(item);
-        for body in bodies(item) {
-            devirt::methods(body, &lookup, &mut st.fresh, 0);
-            cost_round.run_fast_paths(
-                body,
-                mode,
-                enclosing.as_deref(),
-                ctx,
-                instances,
-                &arities,
-                st.preserve_types,
-                &mut st.fresh,
-                &mut st.inline_stats,
-                &mut st.inline_work,
-                st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
-            );
-            project::projections(
-                body,
-                &|m, n| cost_round.projection_path(m, n),
-                ctx.lang,
-                &mut st.fresh,
-            );
-            fuse::fuse(body, &mut st.fresh, ctx.lang);
-            lazy::hoist(body, &mut st.fresh, ctx.lang);
-            simplify_with(body, &arities, ctx.lang, st.preserve_types);
-            for _ in 0..STEPS {
-                let inlined = cost_round.run_body(
-                    body,
-                    mode,
-                    enclosing.as_deref(),
-                    ctx,
-                    instances,
-                    &arities,
-                    st.preserve_types,
-                    &mut st.fresh,
-                    &mut st.inline_stats,
-                    &mut st.inline_work,
-                    st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
-                );
-                if !(inlined
-                    | known::branches(body, &mut st.fresh)
-                    | devirt::named_scrutinees(body, &mut st.fresh, ctx.lang, st.preserve_types)
-                    | shape::shapes(body, &mut st.fresh, ctx.primitives, st.preserve_types))
-                {
-                    break;
-                }
-                simplify_with(body, &arities, ctx.lang, st.preserve_types);
-            }
-            if lazy::hoist(body, &mut st.fresh, ctx.lang) {
-                simplify_with(body, &arities, ctx.lang, st.preserve_types);
-            }
-        }
-    }
-    run_eval_pass(module, ctx, instances, &cost_round, &arities, st);
-    for item in &mut module.items {
-        for body in bodies(item) {
-            if fuse_list::fuse(body, &mut st.fresh, ctx.lang) {
-                fuse::fuse_for(body, &mut st.fresh, ctx.lang);
-                simplify_with(body, &arities, ctx.lang, st.preserve_types);
-            }
-        }
-    }
-}
-
-fn run_eval_pass(
-    module: &mut Module,
-    ctx: &OptimizeContext<'_>,
-    instances: &dyn InstanceLookup,
-    inliner: &cost::CostRound<'_>,
-    arities: &dyn Fn(&str, &str) -> Option<usize>,
-    st: &mut RoundState<'_>,
-) {
-    #[cfg(not(target_arch = "wasm32"))]
-    let eval_start = st.telemetry.as_ref().map(|_| Instant::now());
-    let eval_lookup = devirt::Lookup::with_instances(module, ctx.definitions, ctx.lang, instances);
-    let changed = eval::run_module_pass_with_opt(
-        module,
-        ctx.exported,
-        &eval_lookup,
-        ctx.definitions,
-        ctx.generics,
-        inliner,
-        arities,
-        ctx.lang,
-        ctx.primitives,
-        ctx.eval_config,
-        &mut st.module_steps,
-        &mut st.retries,
-        &mut st.counters,
-        st.telemetry.as_mut().map(|(t, _)| &mut t.eval),
-        &mut st.fresh,
-        st.preserve_types,
-    );
-    #[cfg(not(target_arch = "wasm32"))]
-    if let (Some(start), Some((_, nanos))) = (eval_start, st.telemetry.as_mut()) {
-        let elapsed = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-        **nanos = nanos.saturating_add(elapsed);
-    }
-    if changed {
-        for item in &mut module.items {
-            for body in bodies(item) {
-                simplify_with(body, arities, ctx.lang, st.preserve_types);
-            }
-        }
-    }
-}
-
+/// Only optional rewrite passes use this view. In particular, keep walking
+/// every reference in a skipped body when computing reachability.
 fn bodies(item: &mut Item) -> Vec<&mut Expr> {
+    if !item.allows_optimization() {
+        return Vec::new();
+    }
     match &mut item.kind {
         ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => vec![body],
         ItemKind::Instance { methods, .. } => methods.iter_mut().map(|(_, m)| m).collect(),
         ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => Vec::new(),
     }
 }
+
+// Here, since a line above would move the places that the components name.
+mod limits;
 
 #[cfg(test)]
 mod context_tests;
@@ -532,3 +438,5 @@ mod specialize_hint_tests;
 mod specialize_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod variant_sroa_tests;
+#[cfg(test)]
+mod worklist_tests;

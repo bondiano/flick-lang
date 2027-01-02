@@ -1,70 +1,23 @@
 //! Preparing fused `List` combinator segments and re-wrapping unfused steps.
 
-use super::recognize::{is_named_lang, some_ctor};
+use super::driver_seq::{
+    emit_seq_from_driver, emit_seq_range_inclusive_driver, emit_seq_unfold_driver,
+    emit_single_driver, none_expr,
+};
+use super::driver_views::{emit_bytes_driver, emit_owned_array_driver};
+use super::producers::wrap_ext_step_expr;
+use super::recognize::{is_named_lang, option_inner_ty, some_ctor};
+pub(super) use super::rewrite_driver::{ChainTypes, hoist_non_atom};
 use super::rewrite_driver::{
-    DriverCtx, emit_gen_driver, emit_other_driver, emit_range_driver, init_done_var,
+    DriverCtx, emit_gen_driver, emit_list_init_driver, emit_other_driver, emit_range_driver,
+    init_done_var, wrap_generate_or_scalar,
 };
 use super::zip::{StepFn1, StepFn2, has_pair_lambda1, rewrap_zip, rewrap_zip_with};
 use super::zip_emit::{emit_zip_driver, emit_zip_with_driver};
 use super::{Producer, Step, StepKind};
 use crate::Known;
-use crate::ir::{Constructor, Expr, ExprKind, IrType, Lang, Lit, Pat, Span, Stage, Stmt, TypeRef};
+use crate::ir::{Constructor, Expr, ExprKind, IrType, Lang, Stage, Stmt, TypeRef};
 use crate::opt::fuse::{fresh_name, yields};
-
-pub(super) struct ChainTypes {
-    pub(super) int: Option<TypeRef>,
-    pub(super) bool_ty: Option<TypeRef>,
-    pub(super) unit: Option<TypeRef>,
-}
-
-impl ChainTypes {
-    pub(super) fn from_lang(lang: &Known<'_>, typed: bool) -> Self {
-        if !typed {
-            return Self {
-                int: None,
-                bool_ty: None,
-                unit: None,
-            };
-        }
-        let named = |role: Lang| -> Option<TypeRef> {
-            lang.get(role).map(|(m, n)| {
-                TypeRef::new(IrType::Named {
-                    module: m.to_owned(),
-                    name: n.to_owned(),
-                    args: Vec::new(),
-                })
-            })
-        };
-        Self {
-            int: named(Lang::Int),
-            bool_ty: named(Lang::Bool),
-            unit: named(Lang::Unit),
-        }
-    }
-
-    pub(super) fn unit_expr(&self, span: Span) -> Expr {
-        Expr::with_ty(ExprKind::Lit(Lit::Unit), span, self.unit.clone())
-    }
-
-    pub(super) fn bool_expr(&self, b: bool, span: Span) -> Expr {
-        Expr::with_ty(ExprKind::Lit(Lit::Bool(b)), span, self.bool_ty.clone())
-    }
-
-    pub(super) fn int_expr(&self, n: i32, span: Span) -> Expr {
-        Expr::with_ty(ExprKind::Lit(Lit::Int(n)), span, self.int.clone())
-    }
-
-    pub(super) fn assign_block(&self, name: &str, value: Expr, span: Span) -> Expr {
-        Expr::with_ty(
-            ExprKind::Block(
-                vec![Stmt::Assign(name.to_owned(), value)],
-                Box::new(self.unit_expr(span)),
-            ),
-            span,
-            self.unit.clone(),
-        )
-    }
-}
 
 pub(super) enum PreparedStep {
     Map(StepFn1),
@@ -76,6 +29,9 @@ pub(super) enum PreparedStep {
     },
     Take {
         rem_var: String,
+    },
+    TakeWhile {
+        pred: StepFn1,
     },
     FoldLeft {
         func: StepFn2,
@@ -102,6 +58,31 @@ pub(super) enum PreparedStep {
         pred: StepFn1,
         count_var: String,
     },
+    Find {
+        pred: StepFn1,
+        acc_var: String,
+        some_con: Constructor,
+        opt_ty: Option<TypeRef>,
+    },
+    First {
+        acc_var: String,
+        some_con: Constructor,
+        opt_ty: Option<TypeRef>,
+    },
+}
+
+impl PreparedStep {
+    /// Whether the step ends the elements in an accumulator.
+    pub(super) fn is_fold(&self) -> bool {
+        !matches!(
+            self,
+            Self::Map(_)
+                | Self::Filter(_)
+                | Self::FilterMap { .. }
+                | Self::Take { .. }
+                | Self::TakeWhile { .. }
+        )
+    }
 }
 
 pub(super) fn wrap_unfused_step(prod: Producer, step: &Step, lang: &Known<'_>) -> Producer {
@@ -135,15 +116,26 @@ pub(super) fn wrap_unfused_step(prod: Producer, step: &Step, lang: &Known<'_>) -
                 step.span,
             )
         }
+        Producer::ListInit(im) => im.orig,
         Producer::Zip(z) => rewrap_zip(*z, lang),
         Producer::ZipWith(zw) => rewrap_zip_with(*zw, lang),
-        Producer::Gen(g) | Producer::Other(g) => g,
+        Producer::Bytes(bm) => bm.orig,
+        Producer::OwnedArray(oa) => oa.orig,
+        Producer::SeqRangeInclusive(rm) => rm.orig,
+        Producer::SeqFrom(fm) => fm.orig,
+        Producer::SeqUnfold(um) => um.orig,
+        Producer::Single(sm) => sm.orig,
+        Producer::Empty(orig)
+        | Producer::OpaqueSeq(orig)
+        | Producer::Gen(orig)
+        | Producer::Other(orig) => orig,
     };
     let s = Step {
         kind: step.kind,
         args: step.args.clone(),
         sum_dict: step.sum_dict.clone(),
         arg_first: step.arg_first,
+        is_seq: step.is_seq,
         span: step.span,
         out_ty: step.out_ty.clone(),
         elem_out_ty: step.elem_out_ty.clone(),
@@ -152,6 +144,14 @@ pub(super) fn wrap_unfused_step(prod: Producer, step: &Step, lang: &Known<'_>) -
 }
 
 pub(super) fn wrap_step_expr(inner: Expr, step: Step, lang: &Known<'_>) -> Expr {
+    if step.is_seq
+        || matches!(
+            step.kind,
+            StepKind::TakeWhile | StepKind::Find | StepKind::First | StepKind::SeqToList
+        )
+    {
+        return wrap_ext_step_expr(inner, step, lang);
+    }
     let role = match step.kind {
         StepKind::Map => Lang::ListMap,
         StepKind::Filter => Lang::ListFilter,
@@ -163,6 +163,9 @@ pub(super) fn wrap_step_expr(inner: Expr, step: Step, lang: &Known<'_>) -> Expr 
         StepKind::All => Lang::ListAll,
         StepKind::Any => Lang::ListAny,
         StepKind::CountBy => Lang::ListCountBy,
+        StepKind::TakeWhile | StepKind::Find | StepKind::First | StepKind::SeqToList => {
+            unreachable!("handled above")
+        }
     };
     let (m, n) = lang.get(role).expect("matched step lang role");
     let global = Expr::new(
@@ -201,24 +204,12 @@ pub(super) fn wrap_step_expr(inner: Expr, step: Step, lang: &Known<'_>) -> Expr 
     )
 }
 
-pub(super) fn hoist_non_atom(expr: Expr, fresh: &mut usize, hoisted: &mut Vec<Stmt>) -> Expr {
-    if matches!(expr.kind, ExprKind::Lit(_) | ExprKind::Local(_)) {
-        return expr;
-    }
-    let name = fresh_name(fresh);
-    let span = expr.span;
-    let ty = expr.ty.clone();
-    let bt = ty.clone().map_or_default(|t| vec![(name.clone(), t)]);
-    hoisted.push(Stmt::let_typed(Pat::Bind(name.clone()), bt, expr));
-    Expr::with_ty(ExprKind::Local(name), span, ty)
-}
-
 struct PrepState {
     pre_stmts: Vec<Stmt>,
     state_vars: Vec<Stmt>,
     rem_vars: Vec<String>,
     has_short_circuit: bool,
-    result_var: Option<(String, Option<TypeRef>)>,
+    results: Accumulators,
 }
 
 fn prepare_sum_step(
@@ -293,7 +284,7 @@ fn prepare_sum_step(
         ty: sum_ty.clone(),
         value: init_val,
     });
-    st.result_var = Some((acc_var.clone(), sum_ty.clone()));
+    st.results.push((acc_var.clone(), sum_ty.clone()));
     PreparedStep::Sum {
         acc_var,
         sum_ty,
@@ -315,7 +306,7 @@ fn push_state_var(
         value,
     });
     if is_result {
-        st.result_var = Some((var.clone(), ty));
+        st.results.push((var.clone(), ty));
     }
     var
 }
@@ -328,9 +319,9 @@ fn prepare_step(
     lang: &Known<'_>,
     tys: &ChainTypes,
     st: &mut PrepState,
-) -> PreparedStep {
+) -> Option<PreparedStep> {
     let mut fn1 = |arg| StepFn1::of(arg, inline_ok, allow_pair, fresh, &mut st.pre_stmts);
-    match step.kind {
+    Some(match step.kind {
         StepKind::Map => PreparedStep::Map(fn1(step.args.remove(0))),
         StepKind::Filter => PreparedStep::Filter(fn1(step.args.remove(0))),
         StepKind::FilterMap => PreparedStep::FilterMap {
@@ -344,6 +335,12 @@ fn prepare_step(
             let rem_var = push_state_var(st, fresh, tys.int.clone(), n_expr, false);
             st.rem_vars.push(rem_var.clone());
             PreparedStep::Take { rem_var }
+        }
+        StepKind::TakeWhile => {
+            st.has_short_circuit = true;
+            PreparedStep::TakeWhile {
+                pred: fn1(step.args.remove(0)),
+            }
         }
         StepKind::FoldLeft => {
             let f = step.args.remove(0);
@@ -392,7 +389,32 @@ fn prepare_step(
                 push_state_var(st, fresh, tys.int.clone(), tys.int_expr(0, step.span), true);
             PreparedStep::CountBy { pred, count_var }
         }
-    }
+        StepKind::Find => {
+            st.has_short_circuit = true;
+            let pred = fn1(step.args.remove(0));
+            let elem_ty = option_inner_ty(step.out_ty.as_ref(), lang);
+            let init = none_expr(lang, elem_ty.as_ref(), step.out_ty.as_ref(), step.span);
+            let acc_var = push_state_var(st, fresh, step.out_ty.clone(), init, true);
+            PreparedStep::Find {
+                pred,
+                acc_var,
+                some_con: some_ctor(lang, elem_ty.as_ref()).expect("checked some"),
+                opt_ty: step.out_ty,
+            }
+        }
+        StepKind::First => {
+            st.has_short_circuit = true;
+            let elem_ty = option_inner_ty(step.out_ty.as_ref(), lang);
+            let init = none_expr(lang, elem_ty.as_ref(), step.out_ty.as_ref(), step.span);
+            let acc_var = push_state_var(st, fresh, step.out_ty.clone(), init, true);
+            PreparedStep::First {
+                acc_var,
+                some_con: some_ctor(lang, elem_ty.as_ref()).expect("checked some"),
+                opt_ty: step.out_ty,
+            }
+        }
+        StepKind::SeqToList => return None,
+    })
 }
 
 fn pair_step_flags(is_zip: bool, steps: &[Step]) -> Vec<bool> {
@@ -420,6 +442,50 @@ pub(super) fn emit_fused_segment(
     let last_step = steps.last().expect("non-empty fused steps");
     let out_ty = last_step.out_ty.clone();
     let span = last_step.span;
+    let (mut stmts, driver, results) = emit_segment(producer, steps, fresh, lang);
+    match results.into_iter().next() {
+        Some((rv, rty)) => {
+            stmts.push(Stmt::Expr(driver));
+            let tail = Expr::with_ty(ExprKind::Var(rv), span, rty.or_else(|| out_ty.clone()));
+            Expr::with_ty(ExprKind::Block(stmts, Box::new(tail)), span, out_ty)
+        }
+        None if stmts.is_empty() => driver,
+        None => Expr::with_ty(ExprKind::Block(stmts, Box::new(driver)), span, out_ty),
+    }
+}
+
+/// One loop for a list and the two folds that end `steps`: the statements
+/// that run it, and the results of the folds in their order.
+pub(super) fn emit_shared_segment(
+    producer: Producer,
+    steps: Vec<Step>,
+    fresh: &mut usize,
+    lang: &Known<'_>,
+) -> (Vec<Stmt>, Vec<Expr>) {
+    let span = steps.last().expect("two folds").span;
+    let (mut stmts, driver, accumulators) = emit_segment(producer, steps, fresh, lang);
+    stmts.push(Stmt::Expr(driver));
+    let mut results = Vec::with_capacity(accumulators.len());
+    for (accumulator, ty) in accumulators.into_iter().rev() {
+        let read = Expr::with_ty(ExprKind::Var(accumulator), span, ty.clone());
+        results.push(hoist_non_atom(read, fresh, &mut stmts));
+    }
+    (stmts, results)
+}
+
+type Accumulators = Vec<(String, Option<TypeRef>)>;
+
+/// The statements that prepare a loop, the loop, and the accumulators of its
+/// folds from the last to the first.
+fn emit_segment(
+    producer: Producer,
+    steps: Vec<Step>,
+    fresh: &mut usize,
+    lang: &Known<'_>,
+) -> (Vec<Stmt>, Expr, Accumulators) {
+    let last_step = steps.last().expect("non-empty fused steps");
+    let out_ty = last_step.out_ty.clone();
+    let span = last_step.span;
     let tys = ChainTypes::from_lang(lang, out_ty.is_some());
     let inline_ok = match &producer {
         Producer::Gen(g) => {
@@ -434,13 +500,13 @@ pub(super) fn emit_fused_segment(
         state_vars: Vec::new(),
         rem_vars: Vec::new(),
         has_short_circuit: false,
-        result_var: None,
+        results: Vec::new(),
     };
     let mut prepared: Vec<PreparedStep> = steps
         .into_iter()
         .zip(pair_flags)
         .rev()
-        .map(|(step, allow_pair)| {
+        .filter_map(|(step, allow_pair)| {
             prepare_step(step, inline_ok, allow_pair, fresh, lang, &tys, &mut st)
         })
         .collect();
@@ -453,7 +519,7 @@ pub(super) fn emit_fused_segment(
         prepared: &prepared,
         done_var: done_var.as_deref(),
         has_take: !st.rem_vars.is_empty(),
-        is_scalar: st.result_var.is_some(),
+        is_scalar: !st.results.is_empty(),
         out_ty: &out_ty,
         span,
         tys: &tys,
@@ -463,21 +529,29 @@ pub(super) fn emit_fused_segment(
         Producer::Range { start, until } => {
             emit_range_driver(*start, *until, &ctx, fresh, &mut st.pre_stmts)
         }
+        Producer::ListInit(im) => emit_list_init_driver(*im, &ctx, fresh, &mut st.pre_stmts),
         Producer::Zip(z) => emit_zip_driver(*z, &ctx, fresh, &mut st.pre_stmts),
         Producer::ZipWith(zw) => emit_zip_with_driver(*zw, &ctx, fresh, &mut st.pre_stmts),
+        Producer::Bytes(bm) => emit_bytes_driver(*bm, &ctx, fresh, &mut st.pre_stmts),
+        Producer::OwnedArray(oa) => emit_owned_array_driver(*oa, &ctx, fresh, &mut st.pre_stmts),
+        Producer::SeqRangeInclusive(rm) => {
+            emit_seq_range_inclusive_driver(*rm, &ctx, fresh, &mut st.pre_stmts)
+        }
+        Producer::SeqFrom(fm) => emit_seq_from_driver(*fm, &ctx, fresh, &mut st.pre_stmts),
+        Producer::SeqUnfold(um) => emit_seq_unfold_driver(*um, &ctx, fresh, &mut st.pre_stmts),
+        Producer::Single(sm) => emit_single_driver(*sm, &ctx, fresh, &mut st.pre_stmts),
+        Producer::Empty(_) => wrap_generate_or_scalar(
+            tys.unit_expr(span),
+            ctx.is_scalar,
+            ctx.out_ty.as_ref(),
+            span,
+        ),
         Producer::Other(src) => emit_other_driver(src, &ctx, fresh, &mut st.pre_stmts),
         Producer::Gen(gen_expr) => emit_gen_driver(gen_expr, &ctx, fresh),
+        Producer::OpaqueSeq(_) => unreachable!("opaque Seq producer is declined before emit"),
     };
 
-    let mut all_stmts = st.pre_stmts;
-    all_stmts.extend(st.state_vars);
-    match st.result_var {
-        Some((rv, rty)) => {
-            all_stmts.push(Stmt::Expr(driver));
-            let tail = Expr::with_ty(ExprKind::Var(rv), span, rty.or_else(|| out_ty.clone()));
-            Expr::with_ty(ExprKind::Block(all_stmts, Box::new(tail)), span, out_ty)
-        }
-        None if all_stmts.is_empty() => driver,
-        None => Expr::with_ty(ExprKind::Block(all_stmts, Box::new(driver)), span, out_ty),
-    }
+    let mut stmts = st.pre_stmts;
+    stmts.extend(st.state_vars);
+    (stmts, driver, st.results)
 }

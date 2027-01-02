@@ -2,8 +2,9 @@
 
 The public backend ABI is the separate
 [`flick:backend` WIT world](../../flick-backend/wit/backend.wit). It exports
-`describe`, `check-target` and `generate`. Its only import is `inputs.read`,
-which accepts an opaque id from the request's content-addressed manifest.
+`describe`, `check-target` and `generate`. It imports `inputs.read`, which
+accepts an opaque id from the request's content-addressed manifest, and, if it
+wants to, [`spans`](#optional-spans), which gives nothing back.
 `flick:plugin` hooks have a different purpose and ABI.
 
 The native `flick_backend::Backend` trait uses records generated from this
@@ -61,8 +62,9 @@ words (`arity`, `catch`, `retention`, `nullable`, `optional`, `reviewed`,
 `catch-lang-item`, `entries` of `value-abi-entry` with `conversion`
 (`none`/`copy`/`view`) and `direction` (`in`/`out`/`both`), `unsupported` of
 `value-abi-refusal`, `fallback-reason`, and `admits-copied-data`) lets each
-backend publish its versioned value-ABI table keyed by lang item and structural
-type constructor (`tuple`, `function`). The handshake (`validate_value_abi`)
+backend publish its versioned value-ABI table keyed by lang item, structural
+type constructor (`tuple`, `function`) and elements a host reaches in place
+(`range`, `writer`, `lease`). The handshake (`validate_value_abi`)
 rejects malformed semver versions, duplicate or unknown keys, and `"record"` /
 `"adt"` entries (records and ADTs have no stable layout across backends). The
 type checker validates every direct `foreign` declaration and selected `@native`
@@ -190,9 +192,12 @@ The compiler records access rights on the checked local array primitives.
 A producer can attach a location, power-of-two alignment, fixed-width wire
 layout and stride, a particular device and direction, or allocation freedom.
 `required` contributes to the backend handshake. `preferred` can be ignored.
-The original operation supplies ordinary read or write access. None of the
-standard backends advertises physical placement or allocation freedom.
-Mandatory requests for those properties fail at the introducing source span.
+The original operation supplies ordinary read or write access. `native/wasm32`
+advertises `memory.linear`, the other native targets `memory.alignment` and the
+stack of the host, and the targets that confirm `memory.no-alloc` are named above.
+None of the standard backends advertises memory
+that only a device has, such as `memory.internal-ram`. A mandatory request for what
+the backend does not advertise fails at the introducing source span.
 A backend adding support must validate the exact values, profile and operation
 in both `check-target` and `generate`. No implicit copy or allocation is permitted.
 
@@ -268,12 +273,11 @@ The CLI also supplies `flick.javascript@0.2.0`, CBOR of
 own modules replacing builtin names), independently of role or output path,
 exported value names, entry names with
 the defining module and pure/effect classification, and every physical file's
-output path with the index of its source-map paths. Those paths come once, in
-the shared input `javascript/source-paths` (CBOR of `javascript-source-paths`):
-one table for each directory a source map is written to, indexed by
-`Program.files`, since a path depends only on that directory. A request of
-`n` files with outputs in `d` directories carries `n × d` paths, not one list
-per output file. Entry validation
+output path. The paths that source maps name come once, in the shared input
+`javascript/source-paths` (CBOR of `javascript-source-paths`), indexed by
+`Program.files`: each is the path of a source from the output directory, which
+the component turns into one from the directory of the source map, or a name
+that all source maps use as it is. Entry validation
 and P026 spans use the same frontend function as the native development
 adapter. Source byte offsets and line starts remain in the source manifest;
 the component calculates UTF-16 columns from declared source bytes. These
@@ -284,7 +288,7 @@ component is built without WASI by `just js-component`. Native/WASM parity
 covers JS/TS and both profiles; explicit package selection exercises the
 common CLI, and the browser playground runs the same pinned `component.wasm`
 through an isolated Web Worker (`docs/src/playground/backend.worker.ts`) with
-WebCrypto SHA-256 verification and `inputs.read`-only imports. The component
+WebCrypto SHA-256 verification and no imports but `inputs` and `spans`. The component
 calculates release ABI and invokes the same portable optimizer with
 `Program.lang`. See [measurements.md](measurements.md) for per-stage native
 component cache-hit and cache-miss attribution.
@@ -309,7 +313,7 @@ before acceptance and again before process launch. The site playground executes
 the same pinned `flick/js` component (`backends/js/package/component.wasm`) inside
 an isolated browser Web Worker (`docs/src/playground/backend.worker.ts`) via
 `docs/src/playground/backend-component.ts`, verifying the component SHA-256 via
-WebCrypto and enforcing the `inputs.read`-only import allowlist before
+WebCrypto and refusing every import but `inputs` and `spans` before
 instantiation, while `flick-wasm` stays decoupled from `flick-backend-js` on
 `wasm32` and validates `BuildResult` through `flick_backend::validate_result`.
 Real-project cache-hit and cache-miss stage attribution measurements are tracked
@@ -593,7 +597,8 @@ imports are rejected from the compiled component's actual import types.
 Compiled code is retained by digest and engine, with Wasmtime's disk cache
 available for later processes, and linked once per compiled component
 (`BackendPre`). Every operation creates a fresh store and instance from it;
-mutable guest state is never cached between operations.
+mutable guest state is never cached between operations, except among the
+[units](#optional-emission-in-units) of one build.
 
 The CLI reads and loads a component only when a build calls it. Its
 descriptor comes from the descriptor cache by the pinned digest, and its
@@ -609,8 +614,8 @@ says of their files (canonical path, size, modification time and inode) and
 computed again when one of these differs; a file changed in the last two
 seconds is not kept. Steps and launches still hash a tool before they run it.
 
-The host grants only declared, digest-checked `inputs.read` data. Other
-imports, including WASI filesystem, clock, random and process operations,
+The host grants only declared, digest-checked `inputs.read` data. Imports
+other than it and [`spans`](#optional-spans), including WASI filesystem, clock, random and process operations,
 trap when called. During driver-managed generation, the driver verifies every
 declared input and bounds the complete serialized request once per generation,
 and each component call (`check-target`, `generate`, and the determinism
@@ -626,7 +631,7 @@ so aliased guest buffers cannot first allocate an unbounded Rust reply.
 Wasmtime engine/JIT and other embedder allocations are separate from the
 store's memory budget and still require process-level measurement.
 
-Each `generate` call gets 10 billion Wasmtime fuel units by default. The
+Each `generate` call gets 50 billion Wasmtime fuel units by default. The
 positive integer `[build] backend-fuel` sets the project budget and
 `--backend-fuel` overrides it for one invocation. The host grants the full
 budget independently to the first call and its determinism replay. The
@@ -661,8 +666,8 @@ exports dynamically (`WasmBackend`); components that implement only
 `world backend` report `SessionCapability::None`, are rejected cleanly by
 `:backend <name>` in `flick repl`, and continue building unchanged.
 
-The `session` interface defines three pure guest operations (with `inputs.read`
-remaining the only host import):
+The `session` interface defines three pure guest operations, with the host
+imports of the other calls:
 
 - `capability() -> session-capability` (`live`, `replay`, or `none`).
 - `open(config: session-config) -> result<session-plan, list<diagnostic>>`:
@@ -718,6 +723,129 @@ drives any subset of `vm` and available `live`/`replay` backends over this same
 session contract, passing plain-data `let!` values as literals, refusing
 non-data `let!` dependencies, highlighting numeric-policy differences, and
 exiting non-zero in `--eval` mode when backends disagree.
+
+## Optional emission in units
+
+A backend that can emit a program module by module may additionally export
+`flick:backend/units@0.1.0` via `world unit-emission`. It names each profile it
+does so for with the capability `flick.units.debug` or `flick.units.release` at
+version `0.1.0`. The host then keeps every answer from one build to the next, and an
+edit runs again only the calls whose input it changed. A backend without the
+interface keeps getting the whole program.
+
+The interface has four operations, with the host imports of the other calls:
+
+- `summarize(request) -> module-outline` checks one module. Its `summary` is
+  what a plan needs to know of the module, and its `offers` are named facts that
+  the emission of other modules may read. The request is `per-module` with that module as its
+  `module-root`, built-in modules included. It holds the module's IR, sources,
+  foreign bindings, projections and exports alone, with the files numbered
+  anew, so a change in another module leaves it as it was. Its
+  `required-capabilities` are those of the module's own items. An input that no
+  module names, such as a binding table or a lockfile, belongs to the whole
+  program: the request of every call has it.
+- `plan(request, summaries) -> emission-plan` gets the request without any
+  module's code, and the summaries of all its modules. It answers with the
+  `facts` each module's emission may know of the others, the `roots` that are
+  emitted in any case, and a remainder: the files, steps and launches that hold
+  no module's code, or the facts `conclude` makes them from.
+- `emit(request, facts) -> emitted-unit` emits the module `summarize`
+  accepted. `inputs.read("offer:<module>:<name>")` gives it what a module
+  offers, and `unavailable` for what no module does. A module the emitted code `needs` is emitted too when the plan
+  has it. Its `report` tells `conclude` what it needs to know of the code.
+- `conclude(request, facts, reports) -> conclusion` closes a plan that asked for
+  it, from the request of `plan` and the reports of the emitted units. It either
+  has `finished` the remainder, or plans `more`: the units of the new plan take
+  the place of those emitted of the same modules, and the new plan is closed in
+  turn. It runs again only when a report or its facts change.
+
+The host keeps an answer under a digest of everything the call was given and the
+component's own digest. The plan is keyed by the digests of the summaries, so an
+edit that leaves a module's summary as it was makes no new plan, and a module
+whose facts stay the same is not emitted again, unless an offer it read is
+another one or is there only now. The host notes each offer an emission asks
+for, also one that no module has. A call must therefore depend on
+its arguments alone, also when its instance has served other units of the build.
+Each call that runs is made twice, in separate instances, and a different second
+answer fails the build as in `generate`.
+
+The host puts the units in the order of the program's modules, then the other
+files. The result is validated like any other, and it is the one `generate`
+gives for the whole program, byte for byte. A backend refuses a
+call when the program is wrong or when an option needs all of it at once; the
+host then drops the units and calls `check-target` and `generate`, whose
+diagnostics are the ones reported.
+
+| The descriptor has | The host sends | Of an edit |
+| - | - | - |
+| no `flick.units.*` for the profile | the whole program, `check-target` and `generate` | everything runs |
+| `flick.units.debug` or `flick.units.release` at `0.1.0`, and the component exports the interface | the modules, `summarize`, `plan`, `emit` and `conclude` | the calls whose input changed run |
+| the same, but the component does not export the interface | nothing: the component is refused when it is loaded | |
+| the same at another version, or a capability the host does not know | the whole program | everything runs |
+| not a capability that the program requires | the whole program; the diagnostic names the capability (`FLICK-P012` from `flick check`) | |
+
+The CLI keeps the answers in its content store, in a few packs for each project
+and target. `--timings` counts the modules summarized and the units emitted. The
+official `flick/js` component emits applications in units, and `flick/go` their
+debug builds; TypeScript, declarations, libraries, `--schema-aot` and release
+builds on Go use the whole program.
+
+In a release build of `flick/js`, a module offers each of these by name, and the
+emission of another is kept until one it read changes:
+
+| Offer | What it says | Read for |
+| - | - | - |
+| `about` | the output paths, the package, whether it is built in | every module the code names |
+| `shape <name>` | the parameters, the type and the foreign binding of a function, and who may name it | a call of the function or of its worker |
+| `head <name>` | a function without its code: dictionaries, hints, whether others may copy it | whether a copy is of use |
+| `body <name>` | the code of a function, of a method (`<instance>#<method>`) or of a superclass (`<instance>^<class>`) | a copy of it, or its evaluation at compile time |
+| `instance <name>` | the context and the methods of an instance, without their code | a dictionary that is known |
+| `type <name>` | the declaration of a type | equality of a closed type |
+
+The program's own modules come first. The library is planned from what their
+optimized code uses, in as many rounds as the optimizer finds new functions.
+
+Code of the host reaches the calls that read it. No provider tells which
+bindings of a file or a table a module uses, so an edit of one that nobody binds
+counts like any other:
+
+| Where a binding comes from | What depends on it | Of an edit |
+| - | - | - |
+| Go code beside the module | the module that binds it | that module is summarized and emitted |
+| a JavaScript file beside the module | the record of the build; the output imports the file where it is | no module is emitted |
+| an npm package | the record of the build, by the package's content | no module is emitted |
+| a binding table of a package (`src/go/*.txt`) | every module | all modules are summarized and emitted |
+| code in the module itself | the module | as of any edit of the module |
+
+Every request lists the program's language items, so the first use of a library
+module that declares one emits all modules once.
+
+## Optional spans
+
+A component may import
+[`flick:backend/spans@0.1.0`](../../flick-backend/wit/spans.wit) to say what it
+works on, and `flick build --timings` then shows where its time and memory went:
+
+1. `begin` names the phases and the counters of this call, at most 64 of each
+   with names of at most 64 bytes. It answers whether anybody listens. When
+   nobody does, the component reports nothing else.
+2. `enter` begins a phase inside the one that is open, and `leave` ends the
+   innermost one. `count` adds to a counter.
+
+The host reads the clock, and the component cannot. All time between two of these
+calls belongs to the innermost phase, so the phases and the time outside them add
+up to the call, and no time is counted twice. Growth of the memory is counted the
+same way.
+
+A build with `--timings` listens to the first call of each operation, `check-target`
+and `generate` or those of [units](#optional-emission-in-units), and adds up the
+phases that have the same name. The replay of a call has no listener, so a
+component whose files depend on `begin` fails the comparison of the two. A
+component that breaks the rules above, such as one that leaves a phase it did not
+enter, is refused while somebody listens.
+
+In Rust, `inputs.spans()` gives a `Spans`: `flick_backend::spans::Caller` in the
+guest's `Inputs`, and one that ignores everything in native code.
 
 ## Contract checks
 

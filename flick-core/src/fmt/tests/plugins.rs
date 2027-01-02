@@ -175,7 +175,7 @@ fn a_line_under_a_call_means_its_argument_in_parentheses() {
     // in a component's body too, which is the tokens of its block
     let component = |body: &str| {
         meaning(&format!(
-            "import Ui exposing (plugin component, plugin ui)\n\ncomponent counter () = ui {{\n{body}}}\n"
+            "import Ui exposing (plugin ui)\n\nlet counter () = ui {{\n{body}}}\n"
         ))
     };
     assert_eq!(
@@ -301,8 +301,8 @@ fn an_unloaded_external_plugin_block_inside_nested_calls_formats_idempotently() 
 }
 
 #[test]
-fn a_commented_component_with_nested_ui_block_keeps_its_body_indent() {
-    let source = "module App.Main exposing (shell)\n\nimport Ui exposing (plugin component, plugin ui)\n\ncomponent shell () =\n  // comment before body\n  let x = 1\n  ui {\n    text (show x)\n  }\n";
+fn a_commented_function_with_nested_ui_block_keeps_its_body_indent() {
+    let source = "module App.Main exposing (shell)\n\nimport Ui exposing (plugin ui)\n\nlet shell () =\n  // comment before body\n  let x = 1\n  ui {\n    text (show x)\n    text (show (x + 1))\n  }\n";
     let mut map = SourceMap::default();
     let file = map.add("App/Main.fl", source);
     let (out, kept) = format_reporting(source, file, &test_ui::plugin_of).expect("formats");
@@ -314,18 +314,18 @@ fn a_commented_component_with_nested_ui_block_keeps_its_body_indent() {
 /// block's tokens mean the same with a line break there.
 #[test]
 fn breaks_a_record_in_a_plugin_block_by_lines() {
-    let src = "import Ui exposing (plugin component, plugin ui)\n\ncomponent counter () = ui {\n  button\n    {\n      disabled = false;\n      on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) });\n    }\n    (text \"+1\")\n}\n";
+    let src = "import Ui exposing (plugin ui)\n\nlet counter () = ui {\n  button\n    {\n      disabled = false;\n      on_click = Ui.Event.exhaust (fun _ -> task { save count (fun n -> n + 1) });\n    }\n    (text \"+1\")\n}\n";
     let mut map = SourceMap::default();
     let file = map.add("t.fl", src);
     let formatted = format_with(src, file, &test_ui::plugin_of).expect("formatted");
     insta::assert_snapshot!(formatted, @r#"
-    import Ui exposing (plugin component, plugin ui)
+    import Ui exposing (plugin ui)
 
-    component counter () = ui {
+    let counter () = ui {
       button
         {
           disabled = false
-          on_click = Ui.Event.exhaust (fun _ -> task { Atom.update count (fun n -> n + 1) })
+          on_click = Ui.Event.exhaust (fun _ -> task { save count (fun n -> n + 1) })
         }
         text "+1"
     }

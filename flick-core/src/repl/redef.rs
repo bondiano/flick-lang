@@ -12,12 +12,13 @@ use super::reload::DependentPhrase;
 use super::render::{Layout, Space, starts_declaration};
 use super::{PhraseOwn, Session};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::iface::{Interface, Namespace};
+use crate::iface::{Export, Interface, Namespace};
 use crate::project::Compilation;
-use crate::resolve::declarations;
+use crate::resolve::{Declared, declarations};
+use crate::sort::sort_unstable_dyn;
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
-use crate::types::hot_swap::check_scheme_subsumes;
+use crate::types::hot_swap::check_replacement;
 use crate::types::{Type, builtins_of, show_signature};
 
 /// One value binding accepted for live hot-swap via `:redef`.
@@ -27,6 +28,19 @@ pub struct ValueRedefTarget {
     pub name: String,
     pub old_scheme: Type,
     pub new_scheme: Type,
+}
+
+impl ValueRedefTarget {
+    fn update_exports(&self, exports: &mut [Export]) {
+        for export in exports {
+            if export.entity.namespace == Namespace::Value
+                && export.entity.module == self.target_module
+                && export.entity.name == self.name
+            {
+                export.scheme = Some(self.new_scheme.clone());
+            }
+        }
+    }
 }
 
 /// One live state cell selected for atomic migration during `:redef type ... with <fn>`.
@@ -265,13 +279,12 @@ impl Session {
         let path = self.repl_module_path(&check_module);
         let PhraseOwn { imports, own, .. } =
             self.phrase_own(&parsed.tree, decl_src, decl_file, false);
-        let again: Vec<String> = imports.iter().map(|i| i.module.clone()).collect();
         let head = format!(
             "module {check_module} exposing (..)\n{}",
-            self.scope_imports(&own, &again)
+            self.scope_imports(&own, &imports)
         );
         let initial_layout = Layout::declarations(&head, decl_src);
-        let (layout, diagnostics, compilation) = self.check_and_sign(&path, initial_layout);
+        let (layout, diagnostics, mut compilation) = self.check_and_sign(&path, initial_layout);
         let placed = self.place(diagnostics, &path, &layout, decl_file);
         self.files.remove(&path);
         if placed.iter().any(|d| d.severity == Severity::Error) {
@@ -282,6 +295,29 @@ impl Session {
         let builtin_ifaces = builtins_of(stages_by_class);
         let all_interfaces = self.all_session_interfaces();
 
+        // A definition without a signature may be inferred a type that its
+        // callers cannot use. The one that they were compiled for may fit too.
+        let replaces = |compilation: &Compilation| {
+            existing.iter().all(|(_, name, old_scheme)| {
+                Self::binding_scheme(compilation, &check_module, name).is_some_and(|new_scheme| {
+                    check_replacement(&new_scheme, old_scheme, &all_interfaces, builtin_ifaces)
+                        .is_ok()
+                })
+            })
+        };
+        let mut new_decl_source = decl_src.to_owned();
+        if !replaces(&compilation)
+            && let Some(signed) = with_signatures(decl_src, &decls, &existing)
+        {
+            let layout = Layout::declarations(&head, &signed);
+            let (layout, diagnostics, again) = self.check_and_sign(&path, layout);
+            let placed = self.place(diagnostics, &path, &layout, decl_file);
+            self.files.remove(&path);
+            if placed.iter().all(|d| d.severity != Severity::Error) && replaces(&again) {
+                (compilation, new_decl_source) = (again, signed);
+            }
+        }
+
         let mut targets = Vec::with_capacity(existing.len());
         for (target_module, name, old_scheme) in existing {
             let Some(new_scheme) = Self::binding_scheme(&compilation, &check_module, &name) else {
@@ -291,7 +327,7 @@ impl Session {
                 )]);
             };
             if let Err(compat) =
-                check_scheme_subsumes(&new_scheme, &old_scheme, &all_interfaces, builtin_ifaces)
+                check_replacement(&new_scheme, &old_scheme, &all_interfaces, builtin_ifaces)
             {
                 let (dependents, project_dependents) =
                     self.find_dependents_of(&target_module, &name);
@@ -325,10 +361,12 @@ impl Session {
             }
             all_proj_deps.extend(proj_deps);
         }
-        all_deps.sort_by_key(|d| d.phrase_number);
+        sort_unstable_dyn(&mut all_deps, &mut |a, b| {
+            a.phrase_number.cmp(&b.phrase_number)
+        });
 
         Ok(RedefPlan::ValueSwap {
-            new_decl_source: decl_src.to_owned(),
+            new_decl_source,
             compilation,
             check_module,
             targets,
@@ -341,39 +379,22 @@ impl Session {
     pub fn commit_redef_value(&mut self, targets: &[ValueRedefTarget], new_decl_source: &str) {
         let mut touched_loaded = false;
         for t in targets {
+            if t.new_scheme != t.old_scheme {
+                Arc::make_mut(&mut self.live_schemes)
+                    .entry(t.target_module.clone())
+                    .or_default()
+                    .insert(t.name.clone(), t.new_scheme.clone());
+            }
             for phrase in &mut self.phrases {
-                if phrase.module != t.target_module {
-                    continue;
-                }
-                for exp in &mut phrase.names {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
-                for exp in &mut phrase.interface.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
+                // An explicit import also keeps a copy of the exported name.
+                t.update_exports(&mut phrase.names);
+                t.update_exports(&mut phrase.interface.exports);
             }
             if let Some(state) = self.loaded_modules.get_mut(&t.target_module) {
                 touched_loaded = true;
-                for exp in &mut state.interface.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
-                for exp in &mut state.private_view.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
-                let decls = Arc::make_mut(&mut state.declarations);
-                for exp in &mut decls.exports {
-                    if exp.entity.name == t.name && exp.entity.namespace == Namespace::Value {
-                        exp.scheme = Some(t.new_scheme.clone());
-                    }
-                }
+                t.update_exports(&mut state.interface.exports);
+                t.update_exports(&mut state.private_view.exports);
+                t.update_exports(&mut Arc::make_mut(&mut state.declarations).exports);
             }
         }
         if touched_loaded {
@@ -386,6 +407,13 @@ impl Session {
             new_decl_source.to_owned(),
             Vec::new(),
         );
+    }
+
+    /// An unloaded or reloaded module may reuse the same name for new code.
+    pub(super) fn forget_redefinitions(&mut self, module: &str) {
+        if self.live_schemes.contains_key(module) {
+            Arc::make_mut(&mut self.live_schemes).remove(module);
+        }
     }
 
     pub(super) fn lookup_existing_value(&self, name: &str) -> Option<(String, Type)> {
@@ -425,7 +453,11 @@ impl Session {
     }
 
     pub(super) fn all_session_interfaces(&self) -> Vec<Interface> {
-        let mut out: Vec<Interface> = self.phrases.iter().map(|p| p.interface.clone()).collect();
+        let mut out: Vec<Interface> = Vec::new();
+        for p in &self.phrases {
+            out.push(p.interface.clone());
+            out.extend(p.sub_modules.iter().cloned());
+        }
         for state in self.loaded_modules.values() {
             out.push(build_private_view(&state.interface, &state.declarations));
         }
@@ -536,4 +568,26 @@ fn strip_capture(ty: &Type) -> &Type {
         cur = inner;
     }
     cur
+}
+
+/// `source` with the scheme of `existing` above each definition that has no
+/// signature, or nothing when all of them have one.
+fn with_signatures(
+    source: &str,
+    decls: &[Declared],
+    existing: &[(String, String, Type)],
+) -> Option<String> {
+    let values = || decls.iter().filter(|d| d.namespace == Namespace::Value);
+    let mut signed = source.to_owned();
+    for decl in values().rev() {
+        if values().any(|other| other.signature && other.name == decl.name) {
+            continue;
+        }
+        let (_, name, scheme) = existing.iter().find(|(_, name, _)| *name == decl.name)?;
+        let line = source[..decl.span.start as usize]
+            .rfind('\n')
+            .map_or(0, |end| end + 1);
+        signed.insert_str(line, &format!("{name} : {}\n", show_signature(scheme)));
+    }
+    (signed != source).then_some(signed)
 }

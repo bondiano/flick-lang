@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&editor(from, to))"
+---
+refused `Refresh`: the machine has no internal event `Refresh`

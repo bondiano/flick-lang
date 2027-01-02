@@ -84,13 +84,16 @@ impl Checker<'_> {
                 .rposition(|l| l.name == name && l.generated == (span.start >= self.generated))
         {
             self.record_name(span, Ref::Local);
-            if let Some(at) = self.cx.locals[i].at
-                && span.start < self.generated
-            {
-                let end = at + u32::try_from(name.len()).expect("source fits in u32");
-                self.typing
-                    .binders
-                    .insert((span.start, span.end), (at, end));
+            if let Some(at) = self.cx.locals[i].at {
+                if span.start < self.generated {
+                    let end = at + u32::try_from(name.len()).expect("source fits in u32");
+                    self.typing
+                        .binders
+                        .insert((span.start, span.end), (at, end));
+                }
+                if self.cx.locals[i].binding == super::mutation::Binding::Mut {
+                    self.proof_note_mut_read(node.range(), at);
+                }
             }
             self.gadt.declared = self.declared_local(i);
             return self.use_local(i, span);
@@ -353,8 +356,8 @@ impl Checker<'_> {
         ty
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn apply_written_first(&mut self, head: &Node, args: &[&Node]) -> Option<Type> {
         (!args.is_empty() && applied_where_written(head)).then(|| {
             let argument = self.infer(args[0]);
@@ -363,8 +366,8 @@ impl Checker<'_> {
         })
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn apply_meta(
         &mut self,
         head: &Node,
@@ -390,8 +393,8 @@ impl Checker<'_> {
         Ok(result)
     }
 
-    #[cfg_attr(target_arch = "wasm32", inline)]
-    #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
+    #[cfg_attr(slim, inline)]
+    #[cfg_attr(not(slim), inline(never))]
     fn finish_apply(
         &mut self,
         head: &Node,

@@ -584,13 +584,13 @@ def List.is_empty (list bool : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.app (.con list) (.var 0)) (.con bool) .cnil, .cnil, []⟩
 
-/-- `List.get : forall a. Int -> List a -> Option a` -/
-def List.get (int list option : Nat) : Scheme :=
+/-- `List.at : forall a. Int -> List a -> Option a` -/
+def List.«at» (int list option : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.con int) (.arr .P (.app (.con list) (.var 0)) (.app (.con option) (.var 0)) .cnil) .cnil, .cnil, []⟩
 
-/-- `List.get_proven : forall a. Int -> List a -> a` -/
-def List.get_proven (int list : Nat) : Scheme :=
+/-- `List.get : forall a. Int -> List a -> a` -/
+def List.get (int list : Nat) : Scheme :=
   ⟨1, [],
     .arr .P (.con int) (.arr .P (.app (.con list) (.var 0)) (.var 0) .cnil) .cnil, .cnil, []⟩
 
@@ -883,6 +883,11 @@ def List.group_with (bool list nonempty : Nat) : Scheme :=
 def List.group (eq list nonempty : Nat) : Scheme :=
   ⟨1, [⟨eq, [.var 0]⟩],
     .arr .P (.app (.con list) (.var 0)) (.app (.con list) (.app (.con nonempty) (.var 0))) .cnil, .cnil, []⟩
+
+/-- `List.group_on : forall k a c. Eq k => (a -> k)^c -> List a -> List (NonEmpty a)` -/
+def List.group_on (eq list nonempty : Nat) : Scheme :=
+  ⟨3, [⟨eq, [.var 0]⟩],
+    .arr .P (.arr .P (.var 1) (.var 0) (.var 2)) (.arr .P (.app (.con list) (.var 1)) (.app (.con list) (.app (.con nonempty) (.var 1))) .cnil) .cnil, .cnil, []⟩
 
 /-- `List.group_by : forall a c. (a -> String)^c -> List a -> ReadonlyRecord (NonEmpty a)` -/
 def List.group_by (string list readonlyrecord nonempty : Nat) : Scheme :=

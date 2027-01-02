@@ -1,0 +1,8 @@
+---
+source: flick-core/tests/compiler/specs.rs
+expression: "results(counter, rules)"
+---
+a greater one: the condition does not hold in `Counting { count = -2147483648 }`
+  at `expect state.count >= 0`
+  Up: Counting { count = 2147483646 } -> Counting { count = 2147483647 }
+  Up: Counting { count = 2147483647 } -> Counting { count = -2147483648 }

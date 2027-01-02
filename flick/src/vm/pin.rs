@@ -11,8 +11,9 @@ use std::path::Path;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::identity::{
-    ActionError, ActionKey, ArtifactHash, ContentId, DecodeLimits, SemanticRef, VerifiedObject,
-    code_text, parse_root, publish_program, resolve_program, root_text,
+    ActionError, ActionKey, ArtifactHash, ContentId, DecodeLimits, DirectoryHost, PROGRAM_OUTPUT,
+    SemanticRef, VerifiedObject, code_text, parse_root, publish_program, resolve_program,
+    root_text,
 };
 use flick_core::project::cache::Key;
 use flick_core::project::lock::LOCK_FILE;
@@ -31,8 +32,6 @@ use crate::toolchain;
 const PROVIDER: &str = "flick:vm-image:v1";
 /// The image's name among the action's outputs.
 pub(super) const IMAGE: &str = "image.fvm";
-/// Among the outputs of a code group's image, the program it was built in.
-pub(super) const PROGRAM: &str = "program";
 
 /// The key of the VM image built by this VM under the profile `release`
 /// names for the `program` root or the `code` group at `address`.
@@ -45,7 +44,7 @@ pub(super) fn image_key(subject: &str, address: &str, release: bool) -> ActionKe
     key.action_key(PROVIDER)
 }
 
-fn failed(message: String) -> Diagnostic {
+pub(super) fn failed(message: String) -> Diagnostic {
     Diagnostic::new(codes::P012, Severity::Error, message)
 }
 
@@ -78,6 +77,9 @@ pub(super) fn pin(
     let (program, sidecar) = compilation
         .materialize_program_with_sidecar(&compiler, sources, &origins, &options)
         .map_err(|error| failed(format!("cannot pin the program: {error}")))?;
+    // no collector runs from the first object to the last record
+    (DirectoryHost::new(dir).create())
+        .map_err(|error| failed(format!("cannot pin into `{}`: {error}", dir.display())))?;
     let store = remote::store(dir);
     // the staging files that interrupted builds left
     store.host().local().sweep();
@@ -109,12 +111,14 @@ pub(super) fn pin(
         let object = VerifiedObject::from_payload(id, &image.contents)
             .map_err(|error| failed(format!("cannot pin `{name}`: {error}")))?;
         let image_failed = |error| failed(format!("cannot pin the image of `{name}`: {error}"));
-        let outputs = BTreeMap::from([(IMAGE.to_owned(), object)]);
+        let manifest = build.manifest.object().map_err(cannot)?;
+        let outputs = BTreeMap::from([
+            (IMAGE.to_owned(), object),
+            // the program the image is of, so it goes when the program does
+            (PROGRAM_OUTPUT.to_owned(), manifest),
+        ]);
         (store.publish_action(image_key("program", &root, release), &outputs))
             .map_err(image_failed)?;
-        let manifest = build.manifest.object().map_err(cannot)?;
-        let outputs = outputs.into_iter().chain([(PROGRAM.to_owned(), manifest)]);
-        let outputs = outputs.collect();
         pinned.push((name.clone(), root));
         for entry in &build.manifest.entrypoints {
             let Some(code) = entry.code else { continue };
@@ -157,6 +161,6 @@ pub(super) fn restore(dir: &Path, root: &str, release: bool) -> Result<VmImage, 
     let bytes = (hit.outputs.get(IMAGE))
         .and_then(VerifiedObject::payload)
         .ok_or_else(|| failed(format!("program {root} has no VM image among its outputs")))?;
-    VmImage::decode(&bytes)
+    VmImage::decode(bytes)
         .map_err(|error| failed(format!("program {root}: invalid VM image: {error}")))
 }

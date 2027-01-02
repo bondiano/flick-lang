@@ -34,6 +34,7 @@ codegen/abi
 codegen/func_ref
 codegen/accessor_fields
 codegen/accessors
+codegen/discarded_values
 codegen/accessor_projections
 codegen/accessor_shapes
 codegen/optional_paths
@@ -46,6 +47,7 @@ codegen/call_site
 codegen/category_classes
 codegen/classes
 codegen/closures
+codegen/shared_folds
 codegen/use_callbacks
 codegen/counted_failures
 codegen/counted_patterns
@@ -80,9 +82,11 @@ codegen/gadt_rows
 codegen/type_literals
 codegen/symbol_strings
 codegen/waiting_fields
+codegen/waiting_calls
 codegen/computed_patch
 codegen/gadt_derive
 codegen/gadt_dicts
+codegen/gadt_index_calls
 codegen/generic
 codegen/given_shadow
 codegen/handler_arms
@@ -101,6 +105,7 @@ codegen/known_contexts
 codegen/known_defaults
 codegen/known_failure
 codegen/known_instances
+codegen/unboxed_scalar
 codegen/unpack_dictionary
 codegen/let_assert
 codegen/let_else
@@ -113,6 +118,8 @@ codegen/local_generic
 codegen/bounded_buffer
 codegen/implicit_regions
 codegen/local_array
+codegen/local_array_long
+codegen/local_array_packed
 codegen/local_helper_region
 codegen/local_helpers
 codegen/local_row_spread
@@ -120,7 +127,10 @@ codegen/local_state_counter
 codegen/local_state_errors
 codegen/local_state_passes
 codegen/local_state_recursion
+codegen/nested_local_state
 codegen/local_storage_order
+codegen/local_access
+codegen/local_loops
 codegen/memory_layout
 codegen/storage_modes_and_writes
 codegen/owned_loans
@@ -188,7 +198,9 @@ runtime/defer_lifecycle
 runtime/cleanup_control
 runtime/error_map
 runtime/exits
+runtime/close_in_order
 runtime/group_in_closing
+runtime/group_in_finalizer
 runtime/handoff
 runtime/hung_io
 runtime/interrupt_after_close
@@ -218,6 +230,10 @@ runtime/arena_budget
 runtime/arena_budget_release
 runtime/arena_budget_cancel
 runtime/buffer_pool
+runtime/buffer_pool_close_order
+runtime/buffer_ranges
+runtime/named_callbacks
+runtime/buffer_ranges_failure
 runtime/buffer_pool_reclaim
 runtime/static_area
 runtime/static_area_reclaim
@@ -243,6 +259,9 @@ schema/prove_imported
 schema/route
 schema/route_nested
 sql/queries
+sql/scopes
+sql/on_conflict
+sql/analytics
 stdlib/cli/cli
 stdlib/cli/cli_exit
 stdlib/cli/file_parse
@@ -290,6 +309,7 @@ stdlib/effect/effect_errors
 stdlib/effect/effect_errors_more
 stdlib/effect/exit_cause
 stdlib/effect/fibers
+stdlib/effect/late_groups
 stdlib/effect/filesystem
 stdlib/effect/filesystem_node
 stdlib/effect/function
@@ -381,10 +401,15 @@ stdlib/http/types
 stdlib/http/values
 stdlib/http/websocket
 stdlib/http/websocket_errors
+stdlib/late_listener
 stdlib/lists
 stdlib/markdown
 stdlib/mutable_array
+stdlib/buffer_conversions
+stdlib/frozen_array
 stdlib/index_proven
+stdlib/adaptive_index
+stdlib/binary_search_proven
 stdlib/map_proven
 stdlib/sort_once
 stdlib/index_proven_chunks
@@ -398,7 +423,7 @@ stdlib/observability/tracer
 stdlib/option_ap_strictness
 stdlib/process/child_process
 stdlib/process/wait_large_output
-stdlib/reactivity/atom
+stdlib/reactivity/store
 stdlib/rpc/auth
 stdlib/rpc/local
 stdlib/rpc/middleware
@@ -418,7 +443,6 @@ stdlib/server/server_fn
 stdlib/server/streamed
 stdlib/server/trace
 ui/async
-ui/atoms
 ui/awaiting
 ui/component
 ui/counter
@@ -430,6 +454,7 @@ ui/form
 ui/host
 ui/host_field
 ui/hydrate
+ui/keyed
 ui/navigate
 ui/parity
 ui/query
@@ -438,6 +463,7 @@ ui/route
 ui/serializable
 ui/server
 ui/siblings
+ui/store
 ui/stream
 ui/sync
 ui/sync_data
@@ -465,6 +491,7 @@ codegen/contract_runs_nowhere
 
 effect/row_without
 effect/holes_order
+effect/branch_arms
 effect/postfix_catch
 ../rt/owner_foreign_policy
 
@@ -483,6 +510,8 @@ runtime/lazy_opt
 runtime/lazy_local
 runtime/lazy_local_concurrent
 effect/result_blocks
+effect/handled_pure
+effect/handled_state
 runtime/result_block_causes
 ../rt/result_control_unwind
 codegen/bounded_eval
@@ -499,4 +528,19 @@ codegen/optional_fields_default
 codegen/record_punning
 codegen/record_spread
 codegen/transient_sessions
+codegen/library_loops
 runtime/resource_report
+machine/channel
+machine/clock
+machine/editor
+machine/fused_chart
+machine/inspect
+machine/inspect_fault
+machine/inspect_flat
+machine/journal
+machine/live
+machine/mapped
+machine/nested_upload
+machine/order
+machine/service
+machine/upload

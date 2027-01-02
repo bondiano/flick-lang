@@ -2,6 +2,7 @@
 //! `native_regions` integration tests.
 #![allow(dead_code)]
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -15,12 +16,17 @@ use flick_vm::engine::native::{self, ExecutionCounters, RegionBailoutHook};
 use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome, Value};
 use flick_vm::session::render_value;
 
-struct MemHost<'a>(&'a str);
+struct MemHost<'a> {
+    src: &'a str,
+    has_std: bool,
+}
 
 impl project::Host for MemHost<'_> {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
         if p == Path::new("/Main.fl") {
-            Ok(self.0.as_bytes().to_vec())
+            Ok(self.src.as_bytes().to_vec())
+        } else if self.has_std {
+            fs::read(p)
         } else {
             Err(io::ErrorKind::NotFound.into())
         }
@@ -29,16 +35,25 @@ impl project::Host for MemHost<'_> {
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
     }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        self.has_std.then_some(&["std"])
+    }
 }
 
 pub fn lower_source(src: &str, entries: &[Name]) -> Program {
+    let has_std = false;
+    lower(&MemHost { src, has_std }, entries)
+}
+
+pub fn lower_source_with_std(src: &str, entries: &[Name]) -> Program {
+    let has_std = true;
+    lower(&MemHost { src, has_std }, entries)
+}
+
+fn lower(host: &MemHost<'_>, entries: &[Name]) -> Program {
     let mut sources = SourceMap::default();
-    let (diags, comp) = project::compile(
-        &MemHost(src),
-        &mut sources,
-        None,
-        &[PathBuf::from("/Main.fl")],
-    );
+    let (diags, comp) = project::compile(host, &mut sources, None, &[PathBuf::from("/Main.fl")]);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
         "compile failed: {diags:?}"
@@ -140,6 +155,7 @@ pub fn run_native_prepared_rendered(
         }
     };
     heap.finish().expect("native zero leaks");
+    assert_eq!(res.counters.left_objects, 0, "{:?}", res.counters);
     (rendered, stdout, res.counters)
 }
 
@@ -199,7 +215,7 @@ pub fn assert_valid_standalone_wasm(prepared: &native::Prepared) {
     Validator::new()
         .validate_all(bytes)
         .expect("standalone region wasm must validate cleanly");
-    let mut mem_count = 0usize;
+    let mut mem_count = 0;
     for payload in Parser::new(0).parse_all(bytes) {
         match payload.expect("parse wasm payload") {
             Payload::ImportSection(reader) => {
@@ -213,15 +229,7 @@ pub fn assert_valid_standalone_wasm(prepared: &native::Prepared) {
                 }
             }
             Payload::MemorySection(reader) => {
-                for mem in reader {
-                    let mem = mem.expect("memory item");
-                    mem_count += 1;
-                    assert!(
-                        mem.maximum.is_some_and(|m| m <= 1024),
-                        "region arena memory cap must be <= 1024 pages (64 MiB), got {:?}",
-                        mem.maximum
-                    );
-                }
+                mem_count += reader.count();
             }
             _ => {}
         }

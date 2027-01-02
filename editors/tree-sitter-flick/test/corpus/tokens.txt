@@ -58,6 +58,22 @@ let rec go = HashSet.with 0x1Fn 1.5e-3 true
   (boolean))
 
 ==================
+Record projection and grouped import
+==================
+
+import Prefix.{A, B}
+let pick = .{ id; email }
+. { id }
+
+---
+
+(source_file
+  (keyword) (constructor) (operator) (braces (constructor) (operator) (constructor))
+  (keyword) (identifier) (operator)
+  (projection (operator) (projection_field) (operator) (projection_field))
+  (operator) (braces (identifier)))
+
+==================
 Rest pattern
 ==================
 
@@ -315,13 +331,13 @@ let fixture = shared parallel
   (identifier))
 
 ==================
-Components
+UI views
 ==================
 
-component counter (p : P) =
+let counter (p : P) =
   let n = render p
   ui { text n }
-let render = Ui.render
+let render = Ui.to_node
 
 ---
 
@@ -518,6 +534,37 @@ server fn ping n = n
   (keyword)
   (keyword)
   (identifier)
+  (identifier)
+  (operator)
+  (identifier))
+
+==================
+A package before an imported module
+==================
+
+import type-utils.Json
+import lib-2.Trie
+import std.Duration
+let n = a-b
+
+---
+
+(source_file
+  (keyword)
+  (identifier)
+  (operator)
+  (constructor)
+  (keyword)
+  (identifier)
+  (operator)
+  (constructor)
+  (keyword)
+  (identifier)
+  (operator)
+  (constructor)
+  (keyword)
+  (identifier)
+  (operator)
   (identifier)
   (operator)
   (identifier))

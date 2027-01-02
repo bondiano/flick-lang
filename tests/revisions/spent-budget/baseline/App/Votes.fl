@@ -1,0 +1,8 @@
+module App.Votes exposing (count)
+
+one : Bool -> Int
+let one vote = if vote then 1 else 0
+
+count : Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Bool -> Int
+let count a b c d e f g h i j k where ensure (fun votes -> 0 <= votes) =
+  one a + one b + one c + one d + one e + one f + one g + one h + one i + one j + one k

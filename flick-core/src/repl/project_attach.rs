@@ -27,6 +27,22 @@ pub struct AttachedModuleSpec {
 }
 
 impl Session {
+    /// Creates a session configured to typecheck phrases against `target`
+    /// (for example `"vm"` for `vm/native`).
+    pub fn with_target(target: impl Into<String>) -> Self {
+        let target_name = target.into();
+        let mut session = Self::new();
+        let rt = (target_name != "vm").then_some(true).or(Some(false));
+        session.target = Some(TargetOverride {
+            target: Some(target_name),
+            target_overridden: true,
+            rt,
+            skip_backend_check_target: true,
+            ..TargetOverride::default()
+        });
+        session
+    }
+
     /// Seeds module interfaces reported by an attached VM process so phrases,
     /// `:t`, `:k`, `:i`, `:browse`, `:search`, and `:redef` resolve against the
     /// remote process without reading source files from disk.
@@ -56,7 +72,7 @@ impl Session {
             let file = self.sources.add(virtual_path.display().to_string(), "");
             let mut private_view = build_private_view(&spec.interface, &spec.declarations);
             private_view.private = false;
-            let empty_ir = Arc::new(ir::Module {
+            let empty_ir = ir::Module {
                 builtin: false,
                 name: spec.name.clone(),
                 items: Vec::new(),
@@ -67,7 +83,7 @@ impl Session {
                 records: BTreeMap::new(),
                 package: spec.package.clone(),
                 exports: Exports::default(),
-            });
+            };
             self.loaded_modules.insert(
                 spec.name.clone(),
                 LoadedModuleState {
@@ -79,7 +95,7 @@ impl Session {
                     interface: spec.interface.clone(),
                     declarations: Arc::new(spec.declarations.clone()),
                     private_view,
-                    ir: empty_ir,
+                    ir: empty_ir.into(),
                 },
             );
         }
@@ -204,6 +220,21 @@ impl Session {
         }
     }
 
+    pub(super) fn set_repl_imports(&self, cache: &mut ModuleCache, module: String) {
+        for phrase in &self.phrases {
+            if !phrase.imports_at_entry.is_empty() {
+                cache
+                    .repl_imports
+                    .insert(phrase.module.clone(), Arc::clone(&phrase.imports_at_entry));
+            }
+        }
+        if !self.live_schemes.is_empty() {
+            cache
+                .repl_imports
+                .insert(module, Arc::clone(&self.live_schemes));
+        }
+    }
+
     pub(super) fn compile_roots(
         &mut self,
         roots: &[PathBuf],
@@ -286,6 +317,9 @@ impl Session {
                 .any(|r| self.files.contains_key(r))
                 .then_some(&self.project)
         };
+        if let Some(module) = current_repl_mod {
+            self.set_repl_imports(cache, module);
+        }
         let (diagnostics, compilation, _) = compile_for(
             &host,
             &mut self.sources,
@@ -295,6 +329,7 @@ impl Session {
             target.as_ref(),
             Some(cache),
         );
+        cache.repl_imports.clear();
         (diagnostics, compilation)
     }
 }

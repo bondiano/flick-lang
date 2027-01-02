@@ -3,117 +3,20 @@
 //! before the build optimizes it and gives what it compiles instead; `emit`
 //! gets the files `flick build` writes and gives what it writes instead.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
-
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::ir::lang_items_of;
 use flick_core::plugin::Failure;
-use flick_core::project::{self, Compilation, Project};
+use flick_core::project::{self, Project};
 use flick_core::source::SourceMap;
-use flick_core::types;
-use flick_ir::{Module, Program, VERSION, validate};
 
 use super::Emission;
 use crate::artifact::Artifact;
+use crate::plugins;
 use crate::sources::FsHost;
-use crate::{plugins, toolchain};
 
-/// The IR of `compilation` as each plugin whose package says `hooks =
-/// ["ir"]` gives it, after the checks of effects pass it; IR that does not
-/// hold together is `FLICK-P047`, and a rewrite is the note `FLICK-P048`.
-pub(crate) fn ir(
-    project: Option<&Project>,
-    compilation: &mut Compilation,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let Some(project) = project else {
-        return;
-    };
-    let hooked = project::hooked_plugins(&FsHost::new(), &mut SourceMap::default(), project, "ir");
-    if hooked.is_empty() || diagnostics.iter().any(|d| d.severity == Severity::Error) {
-        return;
-    }
-    let mut files = BTreeSet::new();
-    for m in &compilation.modules {
-        (*m.ir).clone().each_span_mut(&mut |s| {
-            files.insert(s.file);
-        });
-    }
-    let builtin = |m: &str| types::builtin_sources().iter().any(|(name, _)| *name == m);
-    let error = |code, message: String| Diagnostic::new(code, Severity::Error, message);
-    for (package, component) in hooked {
-        let plugin = match plugins::plugin(&package, component.as_deref()) {
-            Ok(plugin) => plugin,
-            Err(why) => {
-                let message = format!("the plugin of package `{package}` cannot be loaded: {why}");
-                diagnostics.push(error(codes::P035, message));
-                return;
-            }
-        };
-        let given = Program {
-            ir_version: VERSION.into(),
-            compiler: format!("flick {}", toolchain::COMPILER),
-            files: Vec::new(),
-            modules: compilation
-                .modules
-                .iter()
-                .map(|m| (*m.ir).clone())
-                .collect(),
-            lang: lang_items_of(compilation.modules.iter().map(|m| m.name.as_str())),
-        };
-        let written = match plugin.transform(&given.to_cbor()) {
-            Ok(written) => written,
-            Err(Failure::Refused(found)) => {
-                let said = found
-                    .into_iter()
-                    .map(|d| format!("plugin `{package}`: {}", d.message));
-                diagnostics.extend(said.map(|message| error(codes::P036, message)));
-                return;
-            }
-            Err(Failure::Broken(why)) => {
-                let message = format!("plugin `{package}` failed to transform the IR: {why}");
-                diagnostics.push(error(codes::P036, message));
-                return;
-            }
-        };
-        let mut problems = match Program::from_cbor(&written) {
-            Ok(program) => {
-                let mut problems = validate(&program, &builtin, &files);
-                check_contract(&given, &program, &mut problems);
-                if problems.is_empty() {
-                    let mut by_name: HashMap<String, Module> = (program.modules.into_iter())
-                        .map(|m| (m.name.clone(), m))
-                        .collect();
-                    for m in &mut compilation.modules {
-                        if let Some(rewritten) = by_name.remove(&m.ir.name) {
-                            m.ir = Arc::new(rewritten);
-                        }
-                    }
-                }
-                problems
-            }
-            Err(e) => vec![format!("it does not read: {e}")],
-        };
-        if !problems.is_empty() {
-            let more = problems.len() - 1;
-            let first = problems.swap_remove(0);
-            let also = if more > 0 {
-                format!(", and {more} more")
-            } else {
-                String::new()
-            };
-            let message =
-                format!("plugin `{package}` gave IR that does not hold together: {first}{also}");
-            diagnostics.push(error(codes::P047, message));
-            return;
-        }
-        let message = format!(
-            "plugin `{package}` rewrote the IR of this build: what the program does is its plugin's to answer for, outside the checks of Flick"
-        );
-        diagnostics.push(Diagnostic::new(codes::P048, Severity::Note, message));
-    }
-}
+mod frozen;
+mod ir;
+
+pub(crate) use ir::{freeze, ir};
 
 /// The files of the build as each plugin whose package says `hooks =
 /// ["emit"]` writes them instead; an emitted artifact it changes while the
@@ -198,65 +101,11 @@ fn unmapped(
         .map(|a| a.path.clone())
 }
 
-fn check_contract(given: &Program, program: &Program, problems: &mut Vec<String>) {
-    if !given.same_memory_requests(program) {
-        problems.push("the plugin changed a checked memory request or its operands".into());
-    }
-    // A module's package and exports are its ABI to the others. Built-in
-    // status separately controls which modules the backend can omit.
-    let mut originals: BTreeMap<_, _> = given.modules.iter().map(|m| (&m.name, m)).collect();
-    let mut role_changed = false;
-    let abi_changed = program.modules.iter().any(|module| {
-        let Some(original) = originals.remove(&module.name) else {
-            return true;
-        };
-        role_changed |= module.builtin != original.builtin;
-        module.package != original.package || module.exports != original.exports
-    });
-    if abi_changed || !originals.is_empty() {
-        problems.push("the modules, their packages or exports are not those of the build".into());
-    } else if role_changed {
-        problems.push("the plugin changed the built-in roles of the modules".into());
-    }
-    if program.lang != given.lang {
-        problems.push("the lang items are not those of the build".into());
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use flick_core::build;
     use flick_plugin::Artifact;
 
     use super::unmapped;
-
-    #[test]
-    fn changing_a_package_keeps_the_module_contract_diagnostic() {
-        let module = build::builtin_modules()[0].clone();
-        let given = super::Program::new("test", vec![module], vec![], &|_| "App.fl".into());
-        let mut changed = given.clone();
-        changed.modules[0].package = Some("different-package".into());
-        let mut problems = vec![];
-        super::check_contract(&given, &changed, &mut problems);
-        assert_eq!(
-            problems,
-            ["the modules, their packages or exports are not those of the build"]
-        );
-    }
-
-    #[test]
-    fn a_plugin_cannot_hide_a_module_by_marking_it_builtin() {
-        let mut module = build::builtin_modules()[0].clone();
-        module.builtin = false;
-        let given = super::Program::new("test", vec![module], vec![], &|_| "App.fl".into());
-        let mut changed = given.clone();
-        changed.modules[0].builtin = true;
-        let mut problems = vec![];
-        super::check_contract(&given, &given, &mut problems);
-        assert!(problems.is_empty());
-        super::check_contract(&given, &changed, &mut problems);
-        assert!(matches!(problems.as_slice(), [problem] if problem.contains("built-in roles")));
-    }
 
     fn file(path: &str, contents: &str) -> Artifact {
         Artifact {

@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::project::config::BackendEnvironment;
-use crate::project::{BackendTags, Host, Project, TargetOverride, check, check_for, discover};
+use crate::project::{BackendTags, Host, Project, TargetOverride};
 use crate::source::SourceMap;
+
+use super::checked;
 
 struct MemHost {
     files: BTreeMap<PathBuf, Vec<u8>>,
@@ -46,6 +48,10 @@ impl Host for MemHost {
     fn backend_tags(&self, _project: &Project) -> Vec<BackendTags> {
         self.backends.clone()
     }
+
+    fn checks_programs(&self, _backend: &str) -> bool {
+        false
+    }
 }
 
 fn check_project(
@@ -54,13 +60,8 @@ fn check_project(
     backends: Vec<BackendTags>,
 ) -> (Vec<Diagnostic>, SourceMap) {
     let host = MemHost::new(files, backends);
-    let mut sources = SourceMap::default();
-    let project = discover(&host, &mut sources, Path::new("/app"), None)
-        .expect("manifest parses")
-        .expect("project");
-    let root_paths: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
-    let diags = check(&host, &mut sources, Some(&project), &root_paths);
-    (diags, sources)
+    let roots: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+    checked(&host, &roots, None)
 }
 
 #[test]
@@ -180,21 +181,10 @@ fn target_override_environment_switches_preflight_profile() {
         ],
         vec![],
     );
-    let mut sources = SourceMap::default();
-    let project = discover(&host, &mut sources, Path::new("/app"), None)
-        .expect("manifest")
-        .expect("project");
+    let roots = [PathBuf::from("/app/src/App/Main.fl")];
 
     // Default manifest environment (js/node) passes.
-    let (ok, _) = check_for(
-        &host,
-        &mut sources,
-        Some(&project),
-        &[PathBuf::from("/app/src/App/Main.fl")],
-        None,
-        None,
-        None,
-    );
+    let (ok, _) = checked(&host, &roots, None);
     assert!(!ok.iter().any(|d| d.severity == Severity::Error), "{ok:?}");
 
     // Overriding environment to vm/native rejects reachable `@when "js"` module at use site.
@@ -208,7 +198,7 @@ fn target_override_environment_switches_preflight_profile() {
         backend: None,
         options: BTreeMap::new(),
         rt: Some(false),
-        ui: None,
+
         effect_adapter: None,
         for_tests: false,
         test_paths: Vec::new(),
@@ -218,15 +208,7 @@ fn target_override_environment_switches_preflight_profile() {
         external_interfaces: BTreeMap::new(),
         external_privates: BTreeMap::new(),
     };
-    let (diags, _) = check_for(
-        &host,
-        &mut sources,
-        Some(&project),
-        &[PathBuf::from("/app/src/App/Main.fl")],
-        None,
-        Some(&override_vm),
-        None,
-    );
+    let (diags, sources) = checked(&host, &roots, Some(&override_vm));
     let p064: Vec<_> = diags.iter().filter(|d| d.code == codes::P064).collect();
     assert_eq!(p064.len(), 1, "{diags:?}");
     let span = p064[0].span.expect("use-site span");

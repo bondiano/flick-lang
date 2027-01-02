@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use flick_core::build::Extras;
+use flick_core::project::Project;
+use flick_core::project::config::{Kind, MAIN_ENTRY};
 
+use super::BuildCommand;
 use crate::backends::Selected;
 use crate::backends::options::ResolvedOptions;
 
@@ -43,5 +46,34 @@ pub struct BuildPlan {
     pub release: bool,
     /// Whether the build cache may store the result: only then does the
     /// backend's generation run twice to show that it is deterministic.
+    #[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
     pub cacheable: bool,
+}
+
+impl BuildCommand {
+    /// The entries of the project's build, by name and module: `--entry`,
+    /// else those of an app; a library has none.
+    pub fn entries(&self, project: &Project) -> Vec<(String, String)> {
+        if self.entry.is_some() {
+            return self.entries_given();
+        }
+        match project.config.kind {
+            Kind::App => project
+                .config
+                .entries
+                .iter()
+                .map(|e| (e.name.clone(), e.module.clone()))
+                .collect(),
+            Kind::Lib => Vec::new(),
+        }
+    }
+
+    /// `--entry M` as the entry `main`; an empty one builds no runner.
+    pub(super) fn entries_given(&self) -> Vec<(String, String)> {
+        self.entry
+            .iter()
+            .filter(|e| !e.is_empty())
+            .map(|e| (MAIN_ENTRY.to_owned(), e.clone()))
+            .collect()
+    }
 }

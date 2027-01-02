@@ -14,9 +14,9 @@ use super::kinds::Kind;
 use super::lang::Lang;
 pub use super::proof_bundles::Bundle;
 use super::ty::Type;
-use super::typing::{Range, Ref, range};
+use super::typing::{Range, Ref};
 use crate::diagnostics::codes;
-use crate::logic::{self, LEMMAS, RULES};
+use crate::logic::{self, RULES};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -28,6 +28,8 @@ pub struct ProofInfo {
     pub at: Range,
     /// The type of each parameter, a premise's the type of its goal's sides.
     pub params: Vec<logic::Ty>,
+    /// Which of them are premises.
+    pub premise: Vec<bool>,
     pub goal: GoalType,
     pub data: logic::Data,
     /// For a law, the class whose law it is.
@@ -44,12 +46,12 @@ pub struct ProofEvidence {
     pub status: ProofStatus,
     pub failure: Option<Span>,
     /// Normalization spent by certificate verification for this declaration.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub verification_steps: Option<u64>,
     pub steps: Vec<logic::ProofStep>,
     /// Checked terms at the declaration goal, including when the body is empty.
     pub header_suggestions: Vec<String>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub search: Option<logic::ProofSearchResult>,
     /// Checked lemmas visible before this declaration, using source qualifiers.
     pub lemmas: Vec<String>,
@@ -66,7 +68,7 @@ pub enum ProofStatus {
     BudgetExhausted,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl ProofStatus {
     pub(crate) fn of_failure(failure: &logic::Failure) -> Self {
         match failure.cause() {
@@ -87,7 +89,7 @@ pub struct LawObligation {
     pub status: ProofStatus,
     pub statement: Option<String>,
     pub range: Option<Range>,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub verification_steps: Option<u64>,
     /// Checked lemma names for this law of exactly the selected instance.
     pub suggestions: Vec<String>,
@@ -150,7 +152,7 @@ pub fn goal_syntax<'n>(goal: &'n Node, text: &str) -> GoalSyntax<'n> {
 }
 
 /// `Proof a`: a proof of an equation between values of type `a`.
-fn proof_type(of: Type) -> Type {
+pub(super) fn proof_type(of: Type) -> Type {
     Type::app(Type::con(RULES, "Proof"), of)
 }
 
@@ -267,12 +269,13 @@ impl Checker<'_> {
                 kind: Kind::Type,
             });
         }
-        let mut params = Vec::new();
+        let (mut params, mut premise) = (Vec::new(), Vec::new());
         for param in decl
             .nodes()
             .filter(|n| n.kind == K::Params)
             .flat_map(Node::nodes)
         {
+            premise.push(param.kind == K::Premise);
             if param.kind == K::Premise {
                 let goal = param
                     .nodes()
@@ -296,10 +299,23 @@ impl Checker<'_> {
             Some(g) if lawful.is_none() => self.proof_goal(g),
             _ => (Type::Error, None),
         };
+        let name = decl
+            .nodes()
+            .find(|n| n.kind == K::VarPat)
+            .map_or_default(|n| n.text(self.text).trim().to_owned());
         if lawful.is_none()
             && let Some(body) = body
         {
-            self.check(body, &proof_type(ty.clone()));
+            let proves = proof_type(ty.clone());
+            if same.is_none() {
+                let params = params.iter().zip(&premise).rev();
+                let own = params.fold(proves.clone(), |result, (param, premise)| {
+                    let param = param.clone();
+                    Type::pure_fun(if *premise { proof_type(param) } else { param }, result)
+                });
+                self.cx.own_proof = Some((name.clone(), own));
+            }
+            self.check(body, &proves);
         }
         self.settle_operators();
         self.solve_rows();
@@ -328,14 +344,11 @@ impl Checker<'_> {
             }
         };
         self.constructors_named(decl, &mut data);
-        let name = decl
-            .nodes()
-            .find(|n| n.kind == K::VarPat)
-            .map_or_default(|n| n.text(self.text).trim().to_owned());
         let info = ProofInfo {
             name,
             at: decl.range(),
             params,
+            premise,
             goal,
             data,
             class: law,
@@ -385,65 +398,24 @@ impl Checker<'_> {
         }
     }
 
-    /// `M.name` in a proof, of a proof of the imported module `M`: a function
-    /// of its parameters, which the logic checks once it replays the proof.
-    pub(super) fn imported_lemma(
-        &mut self,
-        qualifier: &str,
-        name: &str,
-        span: Span,
-    ) -> Option<Type> {
-        self.cx.proof?;
-        let (module, Some(interface)) = self.env.qualified_module(qualifier)? else {
-            return None;
-        };
-        if !interface.proofs.iter().any(|p| p == name) {
-            return None;
-        }
-        let lemma = format!("{module}.{name}");
-        self.typing.names.insert(
-            range(span),
-            Ref::Value {
-                module: LEMMAS.into(),
-                name: lemma,
-            },
-        );
-        Some(self.store.fresh())
-    }
-
     /// A rule of the proof being checked, instantiated: `None` for any
     /// other name.
     pub(super) fn proof_rule(&mut self, name: &str, at: Range) -> Option<Type> {
         let (a, b) = (self.store.fresh(), self.store.fresh());
         let p = proof_type;
         let fun = Type::pure_fun;
-        let (module, ty) = match name {
-            "refl" => (RULES, p(a)),
-            "symm" => (RULES, fun(p(a.clone()), p(a))),
-            "trans" => (
-                RULES,
-                fun(a.clone(), fun(p(a.clone()), fun(p(a.clone()), p(a)))),
-            ),
-            "cong" => (RULES, fun(fun(a.clone(), b.clone()), fun(p(a), p(b)))),
-            "funext" => (RULES, fun(fun(a.clone(), p(b.clone())), p(fun(a, b)))),
-            _ => {
-                // a proof before this one: a function of its parameters; the
-                // logic checks what its arguments and its instance are
-                let arity = self
-                    .typing
-                    .proofs
-                    .iter()
-                    .find(|p| p.name == name)?
-                    .params
-                    .len();
-                let ty = (0..arity).fold(p(a), |ty, _| fun(self.store.fresh(), ty));
-                (LEMMAS, ty)
-            }
+        let ty = match name {
+            "refl" => p(a),
+            "symm" => fun(p(a.clone()), p(a)),
+            "trans" => fun(a.clone(), fun(p(a.clone()), fun(p(a.clone()), p(a)))),
+            "cong" => fun(fun(a.clone(), b.clone()), fun(p(a), p(b))),
+            "funext" => fun(fun(a.clone(), p(b.clone())), p(fun(a, b))),
+            _ => return self.lemma(name, at),
         };
         self.typing.names.insert(
             at,
             Ref::Value {
-                module: module.into(),
+                module: RULES.into(),
                 name: name.into(),
             },
         );

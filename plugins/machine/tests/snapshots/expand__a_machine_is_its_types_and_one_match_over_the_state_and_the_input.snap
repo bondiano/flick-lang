@@ -1,0 +1,39 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "code.expect(\"a machine\")"
+---
+/// The states of the machine.
+type Phase = Closed | Open | Broken String
+/// What a caller may ask of the machine.
+type Event = Push | Hit Int
+/// The work an accepted input asks for, as data.
+type alias Command = Never
+/// Why a rule refuses an input.
+type alias Reason = Never
+/// A state with its data. `initial` and an accepted input make one.
+type State = State$Make Phase { opened : Int }
+/// What `observe` gives of a state.
+type alias View = { phase : Phase; opened : Int }
+initial : State
+/// The state a machine starts in.
+let initial = (State$Make Closed { opened = 0 })
+observe : (State -> View)
+/// What others may see of a state.
+let observe (State$Make State$phase State$data) = { phase = State$phase; opened = (State$data).opened }
+step : (State -> (Event -> (Machine.Decision State Command Reason)))
+/// Decides an event. A refused one leaves the state as it was.
+let step State$state State$input = (match State$state with | (State$Make State$phase State$data) -> (match State$data with | data -> (match (State$phase, State$input) with | (Closed, Push) -> (Machine.Accepted (State$Make Open { ...State$data; opened = (data.opened + 1) }) []) | (Open, (Hit force)) -> (if (force > 3) then (Machine.Accepted (State$Make (Broken "hard") { ...State$data; opened = 0 }) []) else (Machine.Rejected Machine.GuardFailed)) | ((Broken _), _) -> (Machine.Rejected Machine.Terminal) | _ -> (Machine.Rejected Machine.Unhandled))))
+model : (Machine.Model State Event Command Reason View)
+/// The machine for code that takes any.
+let model = (Machine.make { initial = initial; step = step; observe = observe })
+State$machine : (Machine.Checked State Event Never Command Reason View)
+let State$machine = (Machine.checked { model = model; publish = false })
+chart : (Machine.Chart State Event Never Never Command Reason View)
+/// The rules one by one, for `Machine.Inspect`.
+let chart = (Machine.chart { name = "Door"; places = [(Machine.Place { name = "Closed"; initial = true; terminal = false; entry = []; exit = [] }), (Machine.Place { name = "Open"; initial = false; terminal = false; entry = []; exit = [] }), (Machine.Place { name = "Broken"; initial = false; terminal = true; entry = []; exit = [] })]; rules = [(Machine.Rule { state = "Closed"; input = "Push"; condition = Machine.Always; target = (Machine.Enters "Open"); asks = [] }), (Machine.Rule { state = "Open"; input = "Hit"; condition = Machine.When; target = (Machine.Enters "Broken"); asks = [] })]; active = (fun (State$Make State$phase _) -> (match State$phase with | Closed -> ["Closed"] | Open -> ["Open"] | (Broken _) -> ["Broken"])); event = (fun State$input -> (match State$input with | Push -> "Push" | (Hit _) -> "Hit")); completion = (fun _ -> ""); internal = (fun _ -> ""); levels = [{ depth = 1; ask = (Machine.single step); report = Machine.no_rule; tell = Machine.no_rule }]; start = (Machine.Moved (Machine.Accepted initial []) []); ask = (Machine.single step); report = Machine.no_rule; inside = Machine.alone; observe = observe })
+/// Requests that lead from one state to another, each by its name.
+type alias Path start finish = (Machine.Path State Event start finish)
+let State$atClosed (State$Make State$phase _) = (match State$phase with | Closed -> true | _ -> false)
+let State$atOpen (State$Make State$phase _) = (match State$phase with | Open -> true | _ -> false)
+/// The request of each rule that accepts an event. `Machine.then_` joins two where the first ends in the state the second starts from.
+let paths = { closed_push = ((Machine.request State$atClosed [Push]) : (Path "Closed" "Open")); open_hit = ((fun State$given0 -> (Machine.request State$atOpen [(Hit State$given0)])) : (Int -> (Path "Open" "Broken"))) }

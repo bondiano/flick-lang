@@ -1,0 +1,546 @@
+/// What a reader sees of a file: the machine they chose, what is picked in
+/// it, and whether the picture is still of the text in the editor.
+module Model exposing (
+  Model,
+  Picked(..),
+  Problem,
+  Status(..),
+  aim,
+  answer,
+  at_cursor,
+  choose,
+  control,
+  debug,
+  drawing,
+  edited,
+  fed,
+  first,
+  fold,
+  follow,
+  goes_on,
+  grown,
+  halted,
+  is_controlled,
+  knows_rules,
+  item_box,
+  key,
+  lead,
+  matching,
+  neighbours,
+  open_live,
+  pick,
+  place_of,
+  problem_at,
+  problems,
+  question,
+  ran,
+  reading,
+  search,
+  simulate,
+  stale,
+  step,
+  step_rule,
+  troubles,
+)
+
+import Chart exposing (Arrow, Card, Chart, Label, Reading, Row)
+import Control exposing (Control)
+import Follow exposing (Follow)
+import Graph exposing (Drawing, Place, Range, Reply, Rule, Target(..))
+import Layout exposing (Box)
+import Review
+import Sim exposing (Sim)
+
+type Picked = Nobody | InState String | AtRule String
+  deriving Eq, Show
+
+type Status = Waiting | Answered | Broken String
+  deriving Eq
+
+/// What the compiler says of a place in the text of the editor.
+type alias Problem = { start : Place; end : Place; message : String }
+
+type alias Model = {
+  ru : Bool
+  /// What tells the file in the editor from another one.
+  file : String
+  /// The text in the editor.
+  current : String
+  /// The text that the machines are of.
+  text : String
+  machines : List Drawing
+  status : Status
+  /// The program in the editor does not check.
+  errors : Bool
+  /// The errors are all in other files than this one.
+  elsewhere : Bool
+  chosen : String
+  picked : Picked
+  query : String
+  folded : List String
+  /// Only what is next to the picked state or rule.
+  near : Bool
+  problems : List Problem
+  /// Where the cursor is in a text that the compiler has not answered about.
+  cursor : Option { text : String; at : Place }
+  chart : Option Chart
+  sim : Sim
+  /// The running program that the reader follows, whatever file they look at.
+  follow : Follow
+  /// The program that the reader stops at the steps of a machine.
+  control : Control
+}
+
+first : Bool -> Model
+let first ru = {
+  ru
+  file = ""
+  current = ""
+  text = ""
+  machines = []
+  status = Waiting
+  errors = false
+  elsewhere = false
+  chosen = ""
+  picked = Nobody
+  query = ""
+  folded = []
+  near = false
+  problems = []
+  cursor = None
+  chart = None
+  sim = Sim.first
+  follow = Follow.first
+  control = Control.first true
+}
+
+key : Drawing -> String
+let key one = "\{one.module_name}.\{one.name}"
+
+drawing : Model -> Option Drawing
+let drawing m = List.find (fun one -> key one == m.chosen) m.machines
+
+reading : Model -> Option Reading
+let reading m =
+  drawing m
+  |> Option.bind (fun drawing ->
+    Option.map (fun graph -> { graph; drawing; text = m.text }) drawing.graph
+  )
+
+/// Whether the picture is of an earlier text than that in the editor.
+stale : Model -> Bool
+let stale m = m.machines != [] && (m.errors || m.text != m.current)
+
+rule_of : Reading -> String -> Option Rule
+let rule_of reading id = List.find (_.id == id) (Chart.rules_of reading.graph)
+
+/// The states that the picked one is next to.
+centre : Model -> Reading -> List String
+let centre m reading =
+  match m.picked with
+  | InState name -> [name]
+  | AtRule id ->
+    match rule_of reading id with
+    | Some { state; target = Enter to } | Some { state; target = Reenter to } -> [state, to]
+    | Some { state } -> [state]
+    | None -> []
+  | Nobody -> []
+
+redraw : Model -> Model
+let redraw m =
+  let draw reading =
+    let near = if m.near then centre m reading else []
+    Chart.chart_of reading { folded = m.folded; near }
+  { ...m; chart = Option.map draw (reading m) }
+
+/// Drops what the machine does not have any more.
+settle : Model -> Model
+let settle m =
+  let known name = reading m |> Option.exists (List.any (_.name == name) _.graph.states)
+  let picked =
+    match m.picked with
+    | InState name when not (known name) -> Nobody
+    | AtRule id when Option.is_none (Option.bind (rule_of _ id) (reading m)) -> Nobody
+    | same -> same
+  redraw { ...m; picked; folded = List.filter known m.folded }
+
+/// The editor has another text. The picture stays until the compiler answers,
+/// unless it is of another file.
+edited : String -> String -> Model -> Model
+let edited file current m =
+  if file == m.file then
+    { ...m; current; sim = Sim.edited m.sim }
+  else
+    {
+      ...first m.ru
+      file
+      current
+      near = m.near
+      sim = Sim.toggle m.sim.on Sim.first
+      follow = m.follow
+      control = m.control
+    }
+
+/// The answer of the compiler about `text`, which the editor may not have any
+/// more: then a later answer comes.
+answer : String -> Result String Reply -> Model -> Model
+let answer text reply m =
+  if text != m.current then
+    m
+  else
+    match reply with
+    | Err why -> { ...m; status = Broken why }
+    | Ok reply ->
+      if reply.errors then
+        { ...m; status = Answered; errors = true; elsewhere = reply.elsewhere }
+      else
+        let known = List.any (fun one -> key one == m.chosen) reply.machines
+        let chosen =
+          if known then
+            m.chosen
+          else
+            List.head reply.machines |> Option.map key |> Option.with_default ""
+        let drawn =
+          settle {
+            ...m
+            text
+            machines = reply.machines
+            status = Answered
+            errors = false
+            elsewhere = false
+            chosen
+            picked = if known then m.picked else Nobody
+            folded = if known then m.folded else []
+            sim = if known then m.sim else Sim.toggle m.sim.on Sim.first
+          }
+        match m.cursor with
+        | Some cursor -> at_cursor cursor.text cursor.at drawn
+        | None -> drawn
+
+choose : String -> Model -> Model
+let choose chosen m =
+  redraw { ...m; chosen; picked = Nobody; folded = []; sim = Sim.toggle m.sim.on Sim.first }
+
+/// Changes the run that the reader leads.
+lead : (Sim -> Sim) -> Model -> Model
+let lead change m = { ...m; sim = change m.sim }
+
+/// Changes the program that the reader controls.
+control : (Control -> Control) -> Model -> Model
+let control change m = { ...m; control = change m.control }
+
+/// Opens or closes the simulator, which has the place of the debugger.
+simulate : Bool -> Model -> Model
+let simulate on m = control (Control.shown (m.control.on && not on)) (lead (Sim.toggle on) m)
+
+/// Opens or closes the debugger, which has the place of the simulator.
+debug : Bool -> Model -> Model
+let debug on m = control (Control.shown on) (lead (Sim.toggle (m.sim.on && not on)) m)
+
+/// Changes what is followed.
+follow : (Follow -> Follow) -> Model -> Model
+let follow change m = { ...m; follow = change m.follow }
+
+/// Takes in what the followed program answers.
+fed : (Follow -> Follow) -> Model -> Model
+let fed change m =
+  let m = follow change m
+  let files = List.map (fun one -> (one.key, one.text)) m.follow.machines
+  lead (Sim.heard files) m
+
+/// What the compiler is asked when the file of the run has grown, unless the
+/// reader waits for another answer. In a text with an error, or after a
+/// failure that the reader sees, the run stays as it is.
+grown : Model -> Option String
+let grown m =
+  let { behind; waiting; refreshing; problem } = m.sim
+  let rests = stale m || waiting || refreshing || Option.is_some problem
+  if behind && not rests then question m else None
+
+/// Whether the reader sees what comes next of the machine of the run.
+goes_on : Model -> Bool
+let goes_on m =
+  not (stale m)
+    && Option.is_none m.sim.problem
+    && Option.exists (Follow.goes_on _ m.follow) (Sim.live m.sim)
+
+/// Opens what a machine of the followed program has told.
+open_live : Follow.Machine -> Model -> Model
+let open_live one m = lead (Sim.follow one.key one.text) m
+
+/// Fills in the event of a picked rule next.
+aim : Picked -> Model -> Model
+let aim picked m =
+  let rule =
+    match picked with
+    | AtRule id -> reading m |> Option.bind (rule_of _ id)
+    | InState _ | Nobody -> None
+  match rule with
+  | Some { channel = "event"; input } when m.sim.on -> lead (Sim.aim None input) m
+  | _ -> m
+
+/// The answer about a run. A file may be about another machine than the one
+/// that the reader has chosen.
+ran : Int -> Result String Review.Reply -> Model -> Model
+let ran number reply m =
+  let next = lead (Sim.answer number reply) m
+  let named = Option.map .machine next.sim.review
+  let other =
+    named
+    |> Option.bind (fun of ->
+      List.find (fun one -> one.module_name == of.module_name && one.name == of.name) m.machines
+    )
+  match other with
+  | Some one when key one != m.chosen ->
+    redraw { ...next; chosen = key one; picked = Nobody; folded = []; sim = Sim.alone next.sim }
+  | _ -> next
+
+/// What the compiler is asked to run, while the reader leads a machine.
+question : Model -> Option String
+let question m =
+  match drawing m with
+  | Some one when m.sim.on && Option.is_some one.graph ->
+    Some (Review.question { module_name = one.module_name; name = one.name } (Sim.asked m.sim))
+  | _ -> None
+
+/// Picks a state or a rule, and opens the states around it.
+pick : Picked -> Model -> Model
+let pick picked m =
+  let state =
+    match picked with
+    | InState name -> Some name
+    | AtRule id -> reading m |> Option.bind (rule_of _ id) |> Option.map .state
+    | Nobody -> None
+  let hidden = Option.map Chart.around state |> Option.with_default []
+  let folded = List.filter (fun one -> not (List.contains one hidden)) m.folded
+  if m.near || folded != m.folded then redraw { ...m; picked; folded } else { ...m; picked }
+
+fold : String -> Model -> Model
+let fold name m =
+  redraw {
+    ...m
+    folded =
+      if List.contains name m.folded then
+        List.filter (!= name) m.folded
+      else
+        List.append m.folded [name]
+  }
+
+neighbours : Bool -> Model -> Model
+let neighbours near m = redraw { ...m; near }
+
+search : String -> Model -> Model
+let search query m = { ...m; query }
+
+/// Whether a name has what the reader looks for, all of them without a query.
+matching : Model -> String -> Bool
+let matching m name = String.contains (String.to_lower (String.trim m.query)) (String.to_lower name)
+
+problems : List Problem -> Model -> Model
+let problems problems m = { ...m; problems }
+
+before : Place -> Place -> Bool
+let before a b = a.line < b.line || a.line == b.line && a.character <= b.character
+
+/// The rule that has a place in it, else the innermost state.
+at : List (String, Range) -> List (String, Range) -> Place -> Picked
+let at rules states place =
+  let has (_, range) = before range.start place && before place range.end
+  match
+    (
+      List.find has rules,
+      List.filter has states |> List.sort_with (fun (name, _) -> -(String.length name)),
+    )
+  with
+  | (Some (id, _), _) -> AtRule id
+  | (None, [(name, _), ..._]) -> InState name
+  | _ -> Nobody
+
+places : Model -> (List (String, Range), List (String, Range))
+let places m =
+  match drawing m |> Option.bind .source with
+  | Some source -> (
+    List.map (fun (id, { start; end }) -> (id, { start; end })) source.rules,
+    source.states,
+  )
+  | None -> ([], [])
+
+/// The cursor of the editor is at `place` of `text`: what is there is picked,
+/// at once or when the picture is of that text.
+at_cursor : String -> Place -> Model -> Model
+let at_cursor text place m =
+  if stale m || text != m.text then
+    { ...m; cursor = Some { text; at = place } }
+  else
+    let (rules, states) = places m
+    let seen = { ...m; cursor = None }
+    match at rules states place with
+    | Nobody -> seen
+    | picked -> if picked == m.picked then seen else pick picked seen
+
+/// Whether the picture is of the machine that the program stops at.
+is_controlled : Model -> Bool
+let is_controlled m = drawing m |> Option.exists (_.module_name == m.control.machine)
+
+/// Whether the rules of the picture are those of the program.
+knows_rules : Model -> Bool
+let knows_rules m =
+  let c = m.control
+  is_controlled m && c.same && not (stale m) && m.text == c.text
+
+/// The rule of the picture that a step is at. The picture of another text than
+/// that of the program has none for it. A rule for several states has an id
+/// for each, and the step is in one of them.
+step_rule : Model -> Control.Step -> Option String
+let step_rule m step =
+  match (step.rule, reading m) with
+  | (Some span, Some seen) when knows_rules m ->
+    let place = Control.place_at m.text span.start
+    let (rules, _) = places m
+    let has (_, range) = before range.start place && before place range.end
+    let there = List.filter has rules |> List.map (fun (id, _) -> id)
+    let phase = Option.map .path step.state |> Option.with_default ""
+    let states = List.append (Chart.around phase) [phase]
+    let own id = rule_of seen id |> Option.exists (List.contains _.state states)
+    Option.or_else (List.head there) (List.find own there)
+  | _ -> None
+
+/// The active states where the controlled program stopped, and the rule that
+/// decided.
+halted : Model -> (List String, List String)
+let halted m =
+  match m.control.step with
+  | Some step when is_controlled m ->
+    let phase = Option.or_else step.state (Option.bind .state step.decision) |> Option.map .path
+    (
+      phase
+        |> Option.map (fun name -> List.append (Chart.around name) [name])
+        |> Option.with_default [],
+      step_rule m step |> Option.map ([_]) |> Option.with_default [],
+    )
+  | _ -> ([], [])
+
+/// Where the picked state or rule is in the text of the editor.
+place_of : Model -> Picked -> Option Range
+let place_of m picked =
+  let (rules, states) = places m
+  let find name all =
+    List.find (fun (one, _) -> one == name) all |> Option.map (fun (_, range) -> range)
+  if stale m then
+    None
+  else
+    match picked with
+    | AtRule id -> find id rules
+    | InState name -> find name states
+    | Nobody -> None
+
+/// The line of the drawn text that a line of the editor was, when an edit has
+/// not touched it, else the first line that it has.
+line_before : List String -> List String -> Int -> Int
+let line_before old new line =
+  let same = List.length (List.take_while (fun (a, b) -> a == b) (List.zip old new))
+  let limit = Int.min (List.length old) (List.length new) - same
+  let tail =
+    List.zip (List.reverse old) (List.reverse new)
+    |> List.take limit
+    |> List.take_while (fun (a, b) -> a == b)
+    |> List.length
+  if line < same then
+    line
+  else if line >= List.length new - tail then
+    line - List.length new + List.length old
+  else
+    Int.min line (List.length old - tail - 1) |> Int.max same
+
+/// What the problems are at in the picture.
+problem_at : Model -> List (Picked, String)
+let problem_at m =
+  let (rules, states) = places m
+  let lines text = String.split "\n" (String.replace_all "\r\n" "\n" text)
+  let old = lines m.text
+  let new = lines m.current
+  List.filter_map
+    (fun one ->
+      let line = line_before old new one.start.line
+      let there =
+        List.at line old
+        |> Option.map String.length
+        |> Option.with_default 0
+      // the end of a line is in the rule that the line has
+      match
+        (
+          at rules states { line; character = one.start.character },
+          at rules states { line; character = there },
+        )
+      with
+      | (Nobody, Nobody) -> None
+      | (Nobody, found) | (found, _) -> Some (found, one.message)
+    )
+    m.problems
+
+/// The messages about one state or rule.
+troubles : Model -> Picked -> List String
+let troubles m picked =
+  List.filter_map (fun (at, message) -> if at == picked then Some message else None) (problem_at m)
+
+/// Where a state or a rule is drawn.
+item_box : Model -> Picked -> Option Box
+let item_box m picked =
+  List.find (fun (one, _) -> one == picked) (items m) |> Option.map (fun (_, box) -> box)
+
+row_box : Card -> Int -> Row -> (Picked, Box)
+let row_box card i one =
+  let line = i + List.length card.notes
+  (
+    AtRule one.rule,
+    { ...card.box; y = card.box.y + 34.0 + 18.0 * Int.to_float line; height = 18.0 },
+  )
+
+card_boxes : Card -> List (Picked, Box)
+let card_boxes one =
+  let title = (InState one.state.name, { ...one.box; height = 34.0 })
+  List.append [title] (List.map_indexed (row_box one) one.rows)
+
+label_box : Arrow -> Int -> Label -> (Picked, Box)
+let label_box arrow i one = (
+  AtRule one.rule,
+  {
+    id = one.rule
+    x = arrow.at.x - arrow.width / 2.0
+    y = arrow.at.y - arrow.height / 2.0 + 18.0 * Int.to_float i
+    width = arrow.width
+    height = 18.0
+  },
+)
+
+/// All that can be picked, with where it is.
+items : Model -> List (Picked, Box)
+let items m =
+  match m.chart with
+  | None -> []
+  | Some chart ->
+    List.append
+      (List.flat_map card_boxes chart.cards)
+      (List.flat_map (fun arrow -> List.map_indexed (label_box arrow) arrow.labels) chart.arrows)
+
+/// What an arrow key goes to from an item: the nearest one that way.
+step : String -> Picked -> Model -> Option Picked
+let step name here m =
+  let all = items m
+  let middle box = { x = box.x + box.width / 2.0; y = box.y + box.height / 2.0 }
+  let far origin box =
+    let to = middle box
+    let (along, aside) =
+      match name with
+      | "ArrowDown" -> (to.y - origin.y, to.x - origin.x)
+      | "ArrowUp" -> (origin.y - to.y, to.x - origin.x)
+      | "ArrowRight" -> (to.x - origin.x, to.y - origin.y)
+      | _ -> (origin.x - to.x, to.y - origin.y)
+    if along > 1.0 then Some (along + 2.0 * Float.abs aside) else None
+  match item_box m here with
+  | None -> List.head all |> Option.map (fun (one, _) -> one)
+  | Some box ->
+    List.filter_map (fun (one, to) -> Option.map (one, _) (far (middle box) to)) all
+    |> List.sort_with (fun (_, way) -> way)
+    |> List.head
+    |> Option.map (fun (one, _) -> one)

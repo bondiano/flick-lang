@@ -49,6 +49,8 @@ errors and time-zone names differently.
 | [`flick-diagnostics`](./flick-diagnostics/) | Source files, spans and diagnostics: codes, explanations, fixes and their renderings |
 | [`flick-syntax`](./flick-syntax/) | The lexer and parser: a lossless concrete tree and its AST view |
 | [`flick-ir`](./flick-ir/) | Portable typed IR (`0.28.0`), ownership/memory IR, binary/JSON codecs and structural validator |
+| [`flick-spec`](./flick-spec/) | State machines read from the typed IR: terms, rules and graph, for tools that draw or check them |
+| [`flick-explore`](./flick-explore/) | Runs a state machine by its description: the scenarios of a `spec` block |
 | [`flick-ffi`](./flick-ffi/) | Bindings generated from `.d.ts` declarations and the check of reviewed bindings |
 | [`flick-pretty`](./flick-pretty/) | Wadler-style layout pretty printer shared by the formatter and code generators |
 | [`flick-plugin`](./flick-plugin/) | Authoring SDK and `flick:plugin@0.7.0` WIT world for compiler and IDE plugins |
@@ -84,7 +86,7 @@ capabilities with `--no-default-features --features <names>`.
 | - | - |
 | `ide` | Editor queries, projections and retained editor metadata. |
 | `native-project` | Project discovery, TOML/FFI-policy parsing, installed packages, disk-cache contracts and pnpm adapters; published `.iface`, `package.json` and publication fingerprints; source maps; documentation comments in the built-in sources. Activates `toml`, `semver` and `sha2`. |
-| `contracts` | Verification of function contracts in `PureTotalV2`: `flick prove` and `project::prove`. Type checking of `require`/`ensure` stays without it. |
+| `contracts` | Verification of function contracts in `PureTotalV2`: `flick prove` and `project::prove`. Type checking of `require`/`ensure` and detection of statically false preconditions (FLICK-T148) remain enabled without this feature. |
 | `embedded-std` | The implicit source packages inside the binary, for a host without packages. |
 
 Shared in-memory project/configuration types, `Host`-backed source loading,

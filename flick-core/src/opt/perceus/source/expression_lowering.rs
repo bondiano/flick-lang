@@ -122,11 +122,7 @@ impl Lower<'_> {
             }
             ExprKind::Binary(op, left, right) => {
                 let (left, right) = match (op, constructor(left), constructor(right)) {
-                    (BinOp::Same | BinOp::NotSame, Some(left), Some(right))
-                        if self.direct.active() =>
-                    {
-                        (left, right)
-                    }
+                    (BinOp::Same | BinOp::NotSame, Some(left), Some(right)) => (left, right),
                     _ => (&**left, &**right),
                 };
                 let left = self.expr(left, env, block)?;
@@ -158,14 +154,14 @@ impl Lower<'_> {
                     "$list"
                 };
                 let rep = if matches!(expr.kind, ExprKind::Tuple(_))
-                    && self.aggregates.is_aggregate_tag("$tuple")
+                    && self.cx.aggregates.is_aggregate_tag("$tuple")
                 {
                     ValueRep::Aggregate
                 } else {
                     ValueRep::Cell
                 };
                 let layout = if rep.is_cell() {
-                    self.aggregates.cell_layout(tag)
+                    self.cx.aggregates.cell_layout(tag)
                 } else {
                     None
                 };
@@ -203,7 +199,9 @@ impl Lower<'_> {
                 self.lower_record_update(expr, object, fields, env, block, span)
             }
             ExprKind::Field(object, field) => {
-                let slot = if self.aggregates.specialize_record_reads {
+                let slot = if !self.optimize_body() {
+                    None
+                } else if self.cx.aggregates.specialize_record_reads {
                     object
                         .ty
                         .as_ref()
@@ -409,8 +407,8 @@ impl Lower<'_> {
     }
 }
 
-/// The constructor without fields whose tag `operand` reads: a marked function
-/// compares the values, as the text of a tag takes memory. Only the comparison
+/// The constructor without fields whose tag `operand` reads. Memory IR compares
+/// the values, as the text of a tag takes memory. Only the comparison
 /// the compiler writes for constructors reads a tag without a type of its own;
 /// a field that a program calls `_tag` has one.
 fn constructor(operand: &Expr) -> Option<&Expr> {

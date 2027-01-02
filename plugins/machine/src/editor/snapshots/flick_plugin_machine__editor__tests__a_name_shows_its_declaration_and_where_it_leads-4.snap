@@ -1,0 +1,9 @@
+---
+source: plugins/machine/src/editor/tests.rs
+expression: "shown(\"^on Closed + Missed _ -> stay\")"
+---
+```flick
+on state + event when condition -> outcome
+```
+
+The one rule for a state and an event. Without it, or when its condition is false, the machine refuses.

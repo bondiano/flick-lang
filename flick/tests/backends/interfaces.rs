@@ -78,19 +78,25 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
         plain_report["builtin_with_interface_count"], 0,
         "{plain_report}"
     );
+    let plain_module_count = plain_report["module_count"]
+        .as_u64()
+        .expect("plain module_count");
     assert!(
-        plain_report["builtin_without_interface_count"]
-            .as_u64()
-            .expect("builtin count")
-            >= 90,
+        plain_module_count >= 10,
+        "core reachable modules must be present: {plain_report}"
+    );
+    assert_eq!(
+        plain_report["builtin_without_interface_count"].as_u64(),
+        Some(plain_module_count - 1),
         "{plain_report}"
     );
     assert!(
-        plain_report["own_modules"]["App"].is_null(),
+        plain_report["own_modules"]["App__own"].is_null(),
         "{plain_report}"
     );
-    let app_iface_plain = fs::read(plain_root.join("dist/App.iface")).expect("App.iface written");
-    iface::read(&app_iface_plain, "App").expect("valid own .iface artifact");
+    let app_iface_plain =
+        fs::read(plain_root.join("dist/App__own.iface")).expect("App.iface written");
+    iface::read(&app_iface_plain, "App__own").expect("valid own .iface artifact");
     let plain_metrics = plain_timings["metrics"].as_array().expect("metrics");
     assert!(
         !plain_metrics
@@ -110,7 +116,10 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
     let module_count = declared_report["module_count"]
         .as_u64()
         .expect("module_count");
-    assert!(module_count >= 90, "{declared_report}");
+    assert_eq!(
+        module_count, plain_module_count,
+        "declared and undeclared backends must see the same reachable module set: {declared_report}"
+    );
     assert_eq!(
         declared_report["modules_with_interface"].as_u64(),
         Some(module_count),
@@ -126,10 +135,10 @@ fn literal_fixture_covers_declared_and_undeclared_interface_inputs() {
         "{declared_report}"
     );
     let app_iface_declared =
-        fs::read(declared_root.join("dist/App.iface")).expect("App.iface written");
+        fs::read(declared_root.join("dist/App__own.iface")).expect("App.iface written");
     assert_eq!(app_iface_plain, app_iface_declared);
     assert_eq!(
-        declared_report["own_modules"]["App"]["sha256"].as_str(),
+        declared_report["own_modules"]["App__own"]["sha256"].as_str(),
         Some(flick_backend::sha256(&app_iface_declared).as_str()),
         "{declared_report}"
     );

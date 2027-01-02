@@ -20,10 +20,13 @@ ide = []
 native-js = ["dep:flick-backend-js"]
 # projects on disk: manifests, installed packages, published artifacts,
 # source maps and the docs of the built-in sources
-native-project = ["native-js", "dep:ciborium", "dep:flick-backend-go", "dep:toml", "dep:semver", "dep:sha2", "flick-backend-js/source-maps", "flick-backend-support/native-project", "flick-ffi/native-project"]
+native-project = ["native-js", "dep:ciborium", "dep:flick-backend-go", "dep:toml", "dep:semver", "machines", "flick-backend-js/source-maps", "flick-backend-support/native-project", "flick-ffi/native-project", "serde_json/unbounded_depth"]
 # verification of function contracts in `PureTotalV2`, which `flick prove`
 # is the only caller of; off in browser builds
 contracts = []
+# state machines read from the IR; with it the IR of a browser build has its
+# types, which are left out there for the size
+machines = ["dep:flick-explore", "dep:flick-spec", "dep:sha2", "flick-backend-support/typed-ir"]
 # std in the binary, for a host with no packages: the playground
 embedded-std = []
 # first-party contributed commands (`std`'s `schema export`); off in browser builds
@@ -37,6 +40,8 @@ fln-literals = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]
+flick-explore = { path = "../flick-explore" }
+flick-plugin-machine = { path = "../plugins/machine" }
 flick-plugin-ui = { path = "../plugins/ui" }
 flick-test-support = { path = "../flick-test-support" }
 flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }
@@ -55,6 +60,7 @@ flick-backend-go = { path = "../backends/go", optional = true }
 flick-backend-js = { path = "../backends/js", optional = true }
 flick-backend-support = { path = "../flick-backend-support", default-features = false, features = ["perceus"] }
 flick-diagnostics = { path = "../flick-diagnostics" }
+flick-explore = { path = "../flick-explore", optional = true }
 flick-ffi = { path = "../flick-ffi", default-features = false }
 flick-ir = { path = "../flick-ir" }
 flick-plugin = { path = "../flick-plugin" }
@@ -64,6 +70,7 @@ flick-plugin-refined = { path = "../plugins/refined" }
 flick-plugin-sql = { path = "../plugins/sql" }
 flick-plugin-test = { path = "../plugins/test" }
 flick-pretty = { path = "../flick-pretty" }
+flick-spec = { path = "../flick-spec", optional = true }
 flick-syntax = { path = "../flick-syntax" }
 fln-literals = { workspace = true }
 semver = { version = "1.0.26", optional = true }

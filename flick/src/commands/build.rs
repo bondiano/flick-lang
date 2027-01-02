@@ -7,7 +7,8 @@ use flick_backend::Verb;
 use flick_core::build::Extras;
 use flick_core::codegen::Labels;
 use flick_core::diagnostics::Severity;
-use flick_core::project::config::{Kind, MAIN_ENTRY};
+use flick_core::parallel::drop_apart;
+use flick_core::project::config::MAIN_ENTRY;
 use flick_core::project::{self, Compilation, Compiled, ModuleCache, Project};
 use flick_core::source::SourceMap;
 
@@ -15,7 +16,6 @@ use super::check::select;
 use super::emit_ir;
 use super::out_dir::overlap;
 use super::summary::{self, Built};
-use crate::apart::drop_apart;
 use crate::args::{BuildArguments, LabelsArgument};
 use crate::artifact::resolve_root;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
@@ -30,6 +30,7 @@ use crate::timings;
 use crate::vm;
 
 mod cached;
+use cached::state_root;
 pub(crate) mod hooks;
 #[cfg(any(test, feature = "native-backends-development"))]
 mod js_artifacts;
@@ -44,6 +45,7 @@ pub(super) use publication::{paths as publication_paths, publish_artifacts, writ
 #[cfg(test)]
 mod publication_tests;
 mod record;
+mod session;
 pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot_tests;
@@ -174,8 +176,13 @@ impl BuildCommand {
                 self.options.target.as_deref(),
             );
         }
+        let profile = settings::resolve_profile(
+            self.options.profile,
+            project.as_ref().map(|p| &p.config.build),
+        );
+        let target_arg = settings::effective_target(self.options.target.as_deref(), profile);
         let (backend, choice, target_overridden) =
-            match Selected::load_target(host, project.as_ref(), self.options.target.as_deref()) {
+            match Selected::load_target(host, project.as_ref(), target_arg) {
                 Ok(loaded) => loaded,
                 Err(diagnostic) => {
                     return Outcome {
@@ -281,7 +288,9 @@ impl BuildCommand {
                 stages_by_class,
             )
         });
-        let initial_key = cache_project.zip(cached_plan.as_ref()).map(|(p, output)| {
+        // `--freeze` runs the plugins, and writes a file that is an input
+        let keyed = cache_project.filter(|_| !self.options.freeze);
+        let initial_key = keyed.zip(cached_plan.as_ref()).map(|(p, output)| {
             timings::timed("build cache key", || self.key(host, p, &roots, output))
         });
         let current = || {
@@ -301,7 +310,9 @@ impl BuildCommand {
             .zip(cached_plan.as_ref())
             .zip(initial_key.as_ref())
             .filter(|_| self.options.emit_ir.is_none() && resolved.get("store").is_none())
-            .and_then(|((p, output), key)| self.cached(p, output, &progress, key, &current));
+            .and_then(|((p, output), key)| {
+                self.cached(&mut sources, p, output, &progress, key, &current)
+            });
         if let Some(diagnostics) = cached {
             if !diagnostics.is_empty()
                 && let Err(error) = current()
@@ -313,15 +324,17 @@ impl BuildCommand {
                 diagnostics,
             };
         }
-        // only a build that compiles reads the built-in modules and loads the
-        // component, which loads meanwhile: a cache hit restored its artifacts above
-        if let Err(outcome) = self.prepare(&progress, plan.stages_by_class) {
-            return outcome;
-        }
+        // load the component and IR index while built-in interfaces
+        // prepare and modules compile
         #[cfg(feature = "wasm-backends")]
         if let Selected::Component(package) = &backend {
             package.prefetch(plan.stages_by_class);
         }
+        if let Err(outcome) = self.prepare(&progress, plan.stages_by_class) {
+            return outcome;
+        }
+        #[cfg(feature = "vm")]
+        vm::prefetch(&backend);
         progress.stage("Compiling Flick modules");
         let mut kept = self.modules.as_ref().map(|modules| modules.borrow_mut());
         let mut target_override = target_override(
@@ -362,7 +375,12 @@ impl BuildCommand {
         }
         let tested: Vec<_> = compilation.modules.extract_if(.., |c| c.test).collect();
         drop_apart(tested);
-        hooks::ir(project.as_ref(), &mut compilation, &mut diagnostics);
+        let hook = if self.options.freeze {
+            hooks::freeze
+        } else {
+            hooks::ir
+        };
+        hook(project.as_ref(), &mut compilation, &mut diagnostics);
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             if let Err(error) = current() {
                 return self.stale(&error);
@@ -383,14 +401,14 @@ impl BuildCommand {
             // Files built alone (or with an external dependency manifest): the one that exports `main`.
             let mains: Vec<&Compiled> = modules
                 .iter()
-                .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
+                .filter(|m| roots.contains(&m.path) && m.interface.outline().exports_value("main"))
                 .collect();
             match mains[..] {
                 [only] => vec![(MAIN_ENTRY.to_owned(), only.name.clone())],
                 _ => Vec::new(),
             }
         };
-        let mut output = self.plan(
+        let output = self.plan(
             host,
             project.as_ref(),
             entries,
@@ -400,8 +418,6 @@ impl BuildCommand {
             &resolved,
             stages_by_class,
         );
-        // only a clean build is stored
-        output.cacheable &= diagnostics.is_empty();
         progress.stage("Emitting backend output");
         let emit_project = if standalone_no_js_manifest && output.target == "js" {
             None
@@ -427,19 +443,18 @@ impl BuildCommand {
             &current,
         );
         drop_apart(compilation);
-        let clean = diagnostics.is_empty() && emitted.diagnostics.is_empty();
         diagnostics.extend(emitted.diagnostics);
-        if !clean && let Err(error) = current() {
+        if !diagnostics.is_empty()
+            && let Err(error) = current()
+        {
             return self.stale(&error);
         }
-        if let Some(p) = cache_project
-            && clean
+        if let Some((p, key)) = cache_project.zip(initial_key.as_ref())
             && self.options.emit_ir.is_none()
+            && let Some(said) = cache::Said::new(&sources, &diagnostics)
         {
             progress.stage("Saving build cache");
-            if let Some(before) = &initial_key {
-                cache::store(&cached::state_root(p), before, &emitted.artifacts);
-            }
+            cache::store(&state_root(p), key, (&emitted.artifacts, &said));
         }
         Outcome {
             sources,
@@ -449,32 +464,6 @@ impl BuildCommand {
 }
 
 impl BuildCommand {
-    /// The entries of the project's build, by name and module: `--entry`,
-    /// else those of an app; a library has none.
-    pub fn entries(&self, project: &Project) -> Vec<(String, String)> {
-        if self.entry.is_some() {
-            return self.entries_given();
-        }
-        match project.config.kind {
-            Kind::App => project
-                .config
-                .entries
-                .iter()
-                .map(|e| (e.name.clone(), e.module.clone()))
-                .collect(),
-            Kind::Lib => Vec::new(),
-        }
-    }
-
-    /// `--entry M` as the entry `main`; an empty one builds no runner.
-    fn entries_given(&self) -> Vec<(String, String)> {
-        self.entry
-            .iter()
-            .filter(|e| !e.is_empty())
-            .map(|e| (MAIN_ENTRY.to_owned(), e.clone()))
-            .collect()
-    }
-
     /// What the build writes where.
     #[allow(clippy::too_many_arguments)]
     fn plan(

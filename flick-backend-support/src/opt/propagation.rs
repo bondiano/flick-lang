@@ -356,9 +356,10 @@ fn dead(stmts: &mut Vec<Stmt>, result: &Expr, arity: Arity) -> bool {
                     } => {
                         let mut bound = Vec::new();
                         p.binders(&mut bound);
-                        p.irrefutable()
-                            && bound.iter().all(|n| !read.contains(n))
+                        bound.iter().all(|n| !read.contains(n))
                             && inert(v, arity)
+                            && (p.irrefutable()
+                                || super::devirt::matches(p, v, &mut Vec::new()) == Some(true))
                     }
                     Stmt::Fun { name, .. } => !read.contains(name.as_str()),
                     Stmt::Var { .. } | Stmt::Assign(..) => false,

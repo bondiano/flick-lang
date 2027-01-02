@@ -6,11 +6,11 @@
 //! Reports a diff per file.
 
 #[cfg(feature = "native-project")]
+#[path = "check/lone_host.rs"]
+mod lone_host;
+#[cfg(feature = "native-project")]
 #[path = "check/projects.rs"]
 mod projects;
-#[cfg(feature = "native-project")]
-#[path = "check/ui_host.rs"]
-mod ui_host;
 
 #[cfg(feature = "native-project")]
 use std::io;
@@ -34,7 +34,7 @@ use flick_core::source::{SourceFile, SourceMap};
 use flick_core::types;
 use flick_test_support::{files as fixture_files, par_map};
 #[cfg(feature = "native-project")]
-use ui_host::lone;
+use lone_host::lone;
 
 /// 1-based `line:col-line:col`, columns in characters, end exclusive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

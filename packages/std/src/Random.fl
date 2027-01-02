@@ -50,12 +50,12 @@ let next_int_between options min max =
 
 /// `elements` with those up to `i` shuffled, from the last down.
 shuffle_down : Int -> List a ->{Host.Random} List a
-let rec shuffle_down i elements =
+let shuffle_down i elements =
   if i < 1 then
     elements
   else
     let index = Int.min i (below (Int.to_float (i + 1)))
-    match (List.get i elements, List.get index elements) with
+    match (List.at i elements, List.at index elements) with
     | (Some at_i, Some at_index) ->
       shuffle_down (i - 1) (List.set index at_i (List.set i at_index elements))
     | _ -> elements
@@ -70,7 +70,7 @@ choice : NonEmpty.NonEmpty a ->{Host.Random} a
 let choice elements =
   let n = NonEmpty.length elements
   let index = Int.min (n - 1) (below (Int.to_float n))
-  Option.with_default (NonEmpty.head elements) (List.get index (NonEmpty.to_list elements))
+  Option.with_default (NonEmpty.head elements) (List.at index (NonEmpty.to_list elements))
 
 /// Runs `task` with a generator seeded by `seed`: the same seed, the same draws.
 with_seed : Float -> (Eff r e a)^c ->{r; e} a

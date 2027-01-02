@@ -6,7 +6,6 @@ use super::{Ide, Source, as_written, kinds::enclosing_rigid_vars, tree};
 use crate::ide::Target;
 use crate::iface::Entity;
 use crate::project::Analyzed;
-use crate::resolve::module_syntax;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -27,7 +26,7 @@ impl Ide<'_> {
     ) -> Option<String> {
         let local_alias = self
             .analysis
-            .module(&entity.module)
+            .by_id(&entity.module)
             .is_some_and(|m| m.typing.aliases.contains_key(&entity.name));
         let public_alias = definition.is_some_and(|d| matches!(&d.form, Form::Alias { .. }));
         if (local_alias || public_alias)
@@ -155,7 +154,7 @@ impl Ide<'_> {
         cancelled: Option<&AtomicBool>,
     ) -> Option<TypeQueryReport> {
         let text = self.text(m.file);
-        let syntax = module_syntax(&m.tree, text, m.file);
+        let syntax = m.syntax(text);
         let local_vars = enclosing_rigid_vars(self, m, path);
         let imported = |imp: &str| self.interface(imp).cloned();
         let opts = TypeQueryOptions {
@@ -163,6 +162,7 @@ impl Ide<'_> {
             local_vars: &local_vars,
             budget,
             cancelled,
+            calls: 0,
         };
         let report = evaluate_type_query(
             expr_src,

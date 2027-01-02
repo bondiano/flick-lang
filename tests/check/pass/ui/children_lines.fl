@@ -30,23 +30,22 @@ let passed children = ui { div { class_name = "passed" } children }
 joined : List Ui -> Ui -> Ui
 let joined before last = ui { paragraph (before ++ [last]) }
 
-view : Ui.View Float
-let view =
-  Ui.view (fun n -> ui {
-    let shown = show n
-    div { class_name = "counter" }
-      // a line for each child
-      heading (text "count \{shown}")
-      paragraph
-        text "it is \{shown}"
-        text "today"
-      div { class_name = "spacer" }
-      if n > 0 then text "positive" else text "none"
-      match n with
-      | 0 -> empty
-      | _ -> text "some \{shown}"
-      title shown
-  })
+view : Float -> Ui
+let view n = ui {
+  let shown = show n
+  div { class_name = "counter" }
+    // a line for each child
+    heading (text "count \{shown}")
+    paragraph
+      text "it is \{shown}"
+      text "today"
+    div { class_name = "spacer" }
+    if n > 0 then text "positive" else text "none"
+    match n with
+    | 0 -> empty
+    | _ -> text "some \{shown}"
+    title shown
+}
 
 // two children on the line of the call
 pair : Ui

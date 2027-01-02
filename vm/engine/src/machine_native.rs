@@ -6,7 +6,9 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 
 #[cfg(feature = "wasm-region-emit")]
-use super::machine_native_region::RegionBackoffTable;
+use super::machine_native_arms::NativeArms;
+#[cfg(feature = "wasm-region-emit")]
+use super::machine_region_backoff::{RegionBackoffTable, counts_for_backoff};
 
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -21,15 +23,10 @@ use crate::native::{
 use flick_vm_core::flat::{FlatId, FlatVal, OBJ_CELL, OBJ_VAR_CELL, word0_kind};
 #[cfg(feature = "wasm-region-emit")]
 use flick_vm_core::sandbox::WallDeadline;
-use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value, next_execution_id};
 use flick_vm_stdlib::ConsoleSink;
 use flick_vm_stdlib::HostMode;
 
-#[cfg(feature = "wasm-region-emit")]
-use super::flat_cold_boundary::{
-    export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
-};
-#[cfg(not(feature = "wasm-region-emit"))]
 use super::flat_cold_boundary::{
     export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
 };
@@ -53,6 +50,8 @@ pub(super) struct NativeRuntime<'p> {
     pub(super) region_hook: RegionBailoutHook,
     #[cfg(feature = "wasm-region-emit")]
     pub(super) region_backoff: RegionBackoffTable,
+    #[cfg(feature = "wasm-region-emit")]
+    pub(super) arms: NativeArms,
     #[cfg(not(feature = "wasm-region-emit"))]
     _marker: PhantomData<(&'p CompiledLoopTable, &'p CompiledRegionModule)>,
     pub(super) counters: ExecutionCounters,
@@ -67,12 +66,16 @@ impl<'p> NativeRuntime<'p> {
     ) -> Self {
         #[cfg(feature = "wasm-region-emit")]
         {
+            if !counts_for_backoff(region_hook) {
+                regions.compile_now();
+            }
             Self {
                 loops,
                 regions,
                 hook,
                 region_hook,
                 region_backoff: RegionBackoffTable::default(),
+                arms: NativeArms::default(),
                 counters: ExecutionCounters::default(),
             }
         }
@@ -163,10 +166,11 @@ pub(super) fn execute_prepared_with_runtime<'p>(
             );
         }
     };
-    let (k_outcome, counters, stdout, stderr) = {
+    let (k_outcome, mut counters, stdout, stderr) = {
         let mut machine = Machine::new(
             &mut flat,
             image,
+            next_execution_id(),
             flat_args,
             fuel,
             host_mode,
@@ -181,9 +185,8 @@ pub(super) fn execute_prepared_with_runtime<'p>(
         (outcome, counters, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
-    if let Ok(stats) = flat.finish() {
-        heap.merge_external_stats(&stats, flat.peak_live_bytes());
-    }
+    heap.merge_flat_heap(&flat);
+    counters.left_objects = flat.stats().live_objects;
     (
         ExecutionReport {
             outcome,
@@ -438,6 +441,9 @@ impl Machine<'_, '_> {
                 NativeLoopOutcome::Completed { iterations } => {
                     if !did_call && let Some(t2) = self.native.as_mut() {
                         t2.counters.native_calls += 1;
+                    }
+                    if let Some(inst) = self.instrumentation.as_deref_mut() {
+                        inst.on_native_bypass(code, "vm-native-loop");
                     }
                     total_iters = total_iters.saturating_add(iterations);
                     yielded_mid_loop = false;

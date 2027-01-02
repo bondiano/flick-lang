@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  limits { queue = 1; microsteps = 1 }\"))"
+---
+refused `queue`: the machine has no `internal` events to limit

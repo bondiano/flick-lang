@@ -5,7 +5,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use clap::{Args, ValueEnum};
+use clap::{Args, Subcommand, ValueEnum};
 
 use super::{DiagnosticsFormat, ProfileArgument};
 use crate::repl::config::parse_timeout;
@@ -303,6 +303,26 @@ pub struct CleanArguments {
     pub cache: bool,
 }
 
+#[derive(Subcommand)]
+pub enum StoreCommand {
+    /// Remove what no pinned program of the store needs, and list the
+    /// programs that stay.
+    Gc(GcArguments),
+}
+
+#[derive(Args)]
+pub struct GcArguments {
+    /// The store `flick build --target vm --store` pinned programs in.
+    #[arg(long, value_name = "DIR")]
+    pub store: PathBuf,
+    /// Give up the program with this root.
+    #[arg(long, value_name = "ROOT")]
+    pub unpin: Vec<String>,
+    /// Fail when the programs that stay take more bytes than this.
+    #[arg(long, value_name = "BYTES")]
+    pub max_size: Option<u64>,
+}
+
 #[derive(Args)]
 pub struct InstallArguments {
     /// Install exactly the lockfile: a missing or out-of-date lockfile is an error.
@@ -422,9 +442,15 @@ pub struct DocArguments {
 
 #[derive(Args)]
 pub struct DiffArguments {
-    /// The git revision to compare with; the latest tag by default.
+    /// The git revision to compare with; the previous package release by default.
     #[arg(value_name = "REF")]
     pub git_ref: Option<String>,
+    /// Fail when the declared version is insufficient or cannot be checked.
+    #[arg(long)]
+    pub check_version: bool,
+    /// Write one JSON comparison report to stdout.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args)]
@@ -449,8 +475,19 @@ pub enum Representation {
     Defects,
     Output,
     Iface,
+    /// The state machine of the module as JSON: its graph, its digest and its
+    /// rules, with the code no checker reads.
+    Machine,
+    /// What the last check of the module read, and what reads it, as JSON.
+    /// Checks nothing.
+    Deps,
+    /// What each `spec` of the module is checked on, as JSON: the first state,
+    /// the inputs that a search gives, the calls of services and what is asked.
+    System,
     Variance,
     Mapping,
+    /// Inspect a recorded CBOR `flick.vm-profile` v1 file as deterministic JSON.
+    VmProfile,
 }
 
 #[derive(Args)]
@@ -507,4 +544,15 @@ pub struct LspArguments {
     /// Talk the protocol over stdin and stdout, the only transport.
     #[arg(long, required = true)]
     pub stdio: bool,
+}
+
+#[derive(Args)]
+pub struct McpArguments {
+    /// Talk the protocol over stdin and stdout, the only transport.
+    #[arg(long, required = true)]
+    pub stdio: bool,
+
+    /// Offer the tool `flick_fix`, the only one that changes a file.
+    #[arg(long)]
+    pub allow_fix: bool,
 }

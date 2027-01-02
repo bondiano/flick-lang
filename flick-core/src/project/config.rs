@@ -36,6 +36,8 @@ mod parse_targets;
 #[cfg(feature = "native-project")]
 mod workspace;
 #[cfg(feature = "native-project")]
+pub use lint::written as written_lint;
+#[cfg(feature = "native-project")]
 pub use parse::{SCHEMA_VERSION, parse, parse_manifest};
 
 /// A whole `flick.toml`: a project, a workspace of member projects, or both,
@@ -172,7 +174,7 @@ pub struct Package {
     /// `hooks = ["emit", "ir"]`: the stages of a build its plugin takes part
     /// in besides blocks.
     pub hooks: Vec<String>,
-    /// `watch = ["Ui.Event.queue", "*.parse"]`: the names whose places of
+    /// `watch = ["Jobs.Pending.queue", "*.parse"]`: the names whose places of
     /// call its plugin checks, each `Module.name` or `*.name` for the name
     /// of any module; a service, `Module.Service`, whose signatures it is
     /// told of; or a tag: `@maker`, for the values it reaches, or `@cell`.
@@ -248,6 +250,21 @@ pub struct Config {
     /// run, by its id or package.
     #[cfg(feature = "native-project")]
     pub tools: BTreeMap<String, Vec<String>>,
+    /// `[test]`: what the tests read beside their code.
+    #[cfg(feature = "native-project")]
+    pub test: TestConfig,
+}
+
+/// `[test]`: with it `flick test` may show the result of a run that passed
+/// instead of running tests that read files or the environment.
+#[cfg(feature = "native-project")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestConfig {
+    /// The files and directories the tests read, from the project's root.
+    pub inputs: Option<Vec<String>>,
+    /// The variables the tests read; a run gets no others of the user's.
+    pub env: Option<Vec<String>>,
 }
 
 /// An entry point of an app: its name and the module whose `main` it runs.
@@ -443,6 +460,8 @@ impl Default for Config {
             plugins: BTreeMap::new(),
             #[cfg(feature = "native-project")]
             tools: BTreeMap::new(),
+            #[cfg(feature = "native-project")]
+            test: TestConfig::default(),
         }
     }
 }
@@ -474,7 +493,30 @@ impl Default for Build {
 #[cfg_attr(feature = "native-project", serde(rename_all = "lowercase"))]
 pub enum Profile {
     Debug,
+    Dev,
+    Fast,
     Release,
+    Max,
+}
+
+impl Profile {
+    /// Canonical CLI/manifest spelling for this build profile.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Dev => "dev",
+            Self::Fast => "fast",
+            Self::Release => "release",
+            Self::Max => "max",
+        }
+    }
+
+    /// Whether the Flick IR optimizer runs for this profile.
+    #[must_use]
+    pub const fn optimizes_flick_ir(self) -> bool {
+        matches!(self, Self::Fast | Self::Release | Self::Max)
+    }
 }
 
 #[cfg(all(test, feature = "native-project"))]

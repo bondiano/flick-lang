@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(\"  data { phase : Int; at : Int }\\n  initial Off\\n  state Off\\n  event Toggle\\n  otherwise reject\")"
+---
+refused `phase`: `phase` is the state in what `observe` gives: name the field another way

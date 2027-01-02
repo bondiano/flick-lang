@@ -1,5 +1,6 @@
-//! Host-owned launch metadata, cached with the binary output. The guest
-//! chooses artifact ids; only the host resolves tools to executable paths.
+//! The host's record of a build, cached with its output: the program, what it
+//! was built for and with, every file by digest, and how to launch it. The
+//! guest chooses artifact ids; only the host resolves tools to executable paths.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -9,21 +10,83 @@ use std::process::Command;
 
 use flick_backend::{
     ArtifactKind, BackendPin, BuildResult, LaunchKind, Limits, OptionValue, RuntimeDependency,
-    Toolchain,
+    TargetRequest, Toolchain, ToolchainStep, sha256,
 };
+use flick_core::parallel::parallel;
+use flick_core::project::Compilation;
+use flick_core::project::cache::Key;
 use serde::{Deserialize, Serialize};
 
 use super::tools::{self, Tool};
 use crate::artifact::Artifact;
-
-pub(super) const FILE: &str = ".flick-backend.cbor";
+pub(super) use crate::artifact::MANIFEST as FILE;
+use crate::builtins;
+use crate::commands::build::BuildPlan;
+use crate::static_areas::StaticAreas;
 
 #[derive(Serialize, Deserialize)]
 struct Manifest {
+    /// What [`program_root`] gave.
+    program: String,
+    /// The environment, profile and options, with the versions of the
+    /// compiler, the IR and the runtime ABIs.
+    target: TargetRequest,
     backend: BackendPin,
+    /// The tools that made files of the build, each with its arguments.
+    steps: Vec<ToolchainStep>,
+    /// Every other file of the build, in the order of their paths.
+    files: Vec<File>,
     runtime_dependencies: Vec<RuntimeDependency>,
     importers: Vec<String>,
     launches: Vec<Launch>,
+    /// What `--memory-report` shows of a cached build too.
+    #[serde(default)]
+    static_areas: StaticAreas,
+}
+
+#[derive(PartialEq, Serialize, Deserialize)]
+struct File {
+    path: String,
+    kind: ArtifactKind,
+    size: usize,
+    sha256: String,
+}
+
+/// All of `files` but the record itself.
+fn inventory(files: &[Artifact]) -> Vec<File> {
+    let others: Vec<usize> = (0..files.len())
+        .filter(|&i| files[i].path != FILE)
+        .collect();
+    let mut all = parallel(&others, |i| File {
+        path: files[i].path.clone(),
+        kind: files[i].kind,
+        size: files[i].contents.len(),
+        sha256: sha256(&files[i].contents),
+    });
+    all.sort_by(|a, b| a.path.cmp(&b.path));
+    all
+}
+
+/// Names the program of `compilation` that `output` builds, whatever it is
+/// built for: its modules in their order, where it starts, the built-in modules
+/// and the version of the IR. An edit that only moves code gives another name,
+/// as the files of a build name places in the source.
+pub(super) fn program_root(compilation: &Compilation, output: &BuildPlan) -> String {
+    let mut key = Key::default();
+    key.add("program of IR", flick_ir::VERSION);
+    key.add("std", builtins::implicit_hash());
+    for (at, module) in compilation.modules.iter().enumerate() {
+        let (name, package) = (module.ir.name(), module.ir.package().unwrap_or_default());
+        key.add(format!("module {at}"), format!("{package}\0{name}"));
+        key.add(format!("code {at}"), *module.ir.id());
+    }
+    for (name, module) in &output.entries {
+        key.add(format!("entry {name}"), module.as_str());
+    }
+    for suite in &output.suites {
+        key.add("suite", suite.as_str());
+    }
+    key.sha256()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -39,10 +102,13 @@ struct Launch {
     environment: Vec<OptionValue>,
 }
 
+/// The record of a build whose files [`seal`] adds once they are final.
 pub(super) fn artifact(
     pin: &BackendPin,
+    (program, target): (&str, &TargetRequest),
     result: &BuildResult,
     private: &BTreeSet<&str>,
+    static_areas: StaticAreas,
 ) -> Result<Artifact, String> {
     let launches = result
         .launches
@@ -67,7 +133,11 @@ pub(super) fn artifact(
         })
         .collect::<Result<Vec<_>, String>>()?;
     let manifest = Manifest {
+        program: program.to_owned(),
+        target: target.clone(),
         backend: pin.clone(),
+        steps: result.steps.clone(),
+        files: vec![],
         runtime_dependencies: result.runtime_dependencies.clone(),
         importers: result
             .artifacts
@@ -76,14 +146,32 @@ pub(super) fn artifact(
             .map(|a| a.path.clone())
             .collect(),
         launches,
+        static_areas,
     };
-    let mut contents = vec![];
-    ciborium::into_writer(&manifest, &mut contents).map_err(|e| e.to_string())?;
     Ok(Artifact {
         path: FILE.into(),
-        contents,
+        contents: encoded(&manifest)?,
         kind: ArtifactKind::Resource,
     })
+}
+
+fn encoded(manifest: &Manifest) -> Result<Vec<u8>, String> {
+    let mut contents = vec![];
+    ciborium::into_writer(manifest, &mut contents).map_err(|e| e.to_string())?;
+    Ok(contents)
+}
+
+/// Writes the digests of `files` into their record, if they have one. Nothing
+/// may change a file after that.
+pub(crate) fn seal(files: &mut [Artifact]) -> Result<(), String> {
+    let Some(at) = files.iter().position(|f| f.path == FILE) else {
+        return Ok(());
+    };
+    let mut manifest: Manifest = ciborium::from_reader(files[at].contents.as_slice())
+        .map_err(|e| format!("invalid launch manifest: {e}"))?;
+    manifest.files = inventory(files);
+    files[at].contents = encoded(&manifest)?;
+    Ok(())
 }
 
 pub(super) fn validate(
@@ -97,6 +185,9 @@ pub(super) fn validate(
         .find(|f| f.path == FILE)
         .ok_or("component build has no launch manifest")?;
     let manifest = read(&file.contents, pin)?;
+    if manifest.files != inventory(files) {
+        return Err("the files of a cached build differ from its record".into());
+    }
     if !manifest
         .runtime_dependencies
         .iter()
@@ -149,18 +240,27 @@ fn read(bytes: &[u8], pin: &BackendPin) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
+fn manifest_of(files: &[Artifact], pin: &BackendPin) -> Option<Manifest> {
+    let file = files.iter().find(|f| f.path == FILE)?;
+    read(&file.contents, pin).ok()
+}
+
+pub(super) fn static_areas(files: &[Artifact], pin: &BackendPin) -> StaticAreas {
+    manifest_of(files, pin).map_or_default(|manifest| manifest.static_areas)
+}
+
+pub(super) fn runtime(files: &[Artifact], pin: &BackendPin) -> Vec<RuntimeDependency> {
+    manifest_of(files, pin).map_or_default(|manifest| manifest.runtime_dependencies)
+}
+
 pub(super) fn run_paths(files: &[Artifact], pin: &BackendPin) -> Vec<(String, String)> {
-    files
-        .iter()
-        .find(|f| f.path == FILE)
-        .and_then(|file| read(&file.contents, pin).ok())
-        .map_or_default(|m| {
-            m.launches
-                .into_iter()
-                .filter(|l| l.kind == LaunchKind::Run)
-                .map(|l| (l.name, l.path))
-                .collect()
-        })
+    manifest_of(files, pin).map_or_default(|m| {
+        m.launches
+            .into_iter()
+            .filter(|l| l.kind == LaunchKind::Run)
+            .map(|l| (l.name, l.path))
+            .collect()
+    })
 }
 
 fn load_manifest(root: &Path, pin: &BackendPin) -> Result<Manifest, String> {
@@ -241,244 +341,4 @@ pub(crate) fn command(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{FILE, artifact, command};
-    use crate::backends::{packages, runtimes};
-    use flick_backend::{
-        BackendId, BackendPin, BuildResult, Launch, LaunchKind, OptionValue, sha256,
-    };
-    use std::collections::BTreeSet;
-    use std::path::Path;
-    use std::{env, fs, process};
-
-    fn installed_rt(root: &Path) -> Vec<flick_backend::RuntimeDependency> {
-        let backend = packages::tests::js();
-        let options = [
-            OptionValue {
-                key: "option.runtime".into(),
-                value: "rt".into(),
-            },
-            OptionValue {
-                key: "root".into(),
-                value: packages::canonical_slashed(root),
-            },
-        ];
-        packages::report(&*backend, root, &[], &options)
-            .expect("runtime pin")
-            .runtime
-    }
-
-    #[test]
-    fn a_launch_rechecks_the_content_pin_of_its_runtime_dependencies() {
-        let root = env::temp_dir().join(format!("flick-launch-runtime-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let kernel = root.join("node_modules/@flick-lang/runtime");
-        fs::create_dir_all(kernel.join("dist")).expect("runtime");
-        fs::write(
-            kernel.join("package.json"),
-            r#"{"name":"@flick-lang/runtime","version":"0.1.0"}"#,
-        )
-        .expect("manifest");
-        fs::write(kernel.join("dist/index.js"), "first").expect("original runtime");
-        let runtimes = installed_rt(&root);
-        let pin = BackendPin {
-            identity: BackendId {
-                id: "test/executable".into(),
-                version: "1.0.0".into(),
-            },
-            sha256: sha256(b"component"),
-        };
-        runtimes::loaded(&pin, &packages::tests::js());
-        let result = BuildResult {
-            artifacts: vec![flick_backend::Artifact {
-                id: "main".into(),
-                path: "entry".into(),
-                kind: flick_backend::ArtifactKind::Executable,
-                bytes: vec![],
-            }],
-            steps: vec![],
-            runtime_dependencies: runtimes,
-            launches: vec![Launch {
-                name: "main".into(),
-                kind: LaunchKind::Run,
-                artifact: "main".into(),
-                runtime: None,
-                runtime_arguments: vec![],
-                arguments: vec![],
-                environment: vec![],
-            }],
-            diagnostics: vec![],
-        };
-        let manifest = artifact(&pin, &result, &BTreeSet::new()).expect("manifest");
-        fs::write(root.join(FILE), manifest.contents).expect("launch metadata");
-        command(&root, &pin, LaunchKind::Run, "main").expect("matching runtime");
-        fs::write(kernel.join("dist/index.js"), "changed")
-            .expect("change runtime without changing version");
-        let error = command(&root, &pin, LaunchKind::Run, "main").expect_err("a stale runtime pin");
-        assert!(error.contains("runtime dependency"), "{error}");
-        fs::remove_dir_all(root).expect("cleanup");
-    }
-
-    #[test]
-    fn a_launch_may_run_the_output_of_a_step() {
-        let pin = BackendPin {
-            identity: BackendId {
-                id: "test/steps".into(),
-                version: "1.0.0".into(),
-            },
-            sha256: sha256(b"component"),
-        };
-        let result = BuildResult {
-            artifacts: vec![],
-            steps: vec![flick_backend::ToolchainStep {
-                id: "link".into(),
-                dependencies: vec![],
-                toolchain: flick_backend::Toolchain {
-                    id: "go".into(),
-                    version: "1.23.0".into(),
-                    sha256: "0".repeat(64),
-                },
-                arguments: vec![],
-                environment: vec![],
-                inputs: vec![],
-                outputs: vec![flick_backend::StepOutput {
-                    id: "exe:main".into(),
-                    path: "flick-main".into(),
-                    kind: flick_backend::ArtifactKind::Executable,
-                }],
-            }],
-            runtime_dependencies: vec![],
-            launches: vec![Launch {
-                name: "main".into(),
-                kind: LaunchKind::Run,
-                artifact: "exe:main".into(),
-                runtime: None,
-                runtime_arguments: vec![],
-                arguments: vec![],
-                environment: vec![],
-            }],
-            diagnostics: vec![],
-        };
-        let manifest =
-            artifact(&pin, &result, &BTreeSet::new()).expect("a launch of a step output");
-        assert_eq!(
-            super::run_paths(&[manifest], &pin),
-            [("main".to_owned(), "flick-main".to_owned())]
-        );
-    }
-
-    #[test]
-    fn runtime_pins_are_checked_from_nested_importers() {
-        let root = env::temp_dir().join(format!("flick-launch-shadow-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let kernel = root.join("node_modules/@flick-lang/runtime");
-        fs::create_dir_all(kernel.join("dist")).expect("kernel");
-        fs::create_dir_all(root.join("Suite")).expect("module directory");
-        fs::write(
-            kernel.join("package.json"),
-            r#"{"name":"@flick-lang/runtime","version":"0.1.0"}"#,
-        )
-        .expect("manifest");
-        fs::write(kernel.join("dist/index.js"), "pinned runtime").expect("runtime");
-        let pin = BackendPin {
-            identity: BackendId {
-                id: "test/shadow".into(),
-                version: "1.0.0".into(),
-            },
-            sha256: sha256(b"component"),
-        };
-        runtimes::loaded(&pin, &packages::tests::js());
-        let result = BuildResult {
-            artifacts: vec![flick_backend::Artifact {
-                id: "entry".into(),
-                path: "Suite/Entry.js".into(),
-                kind: flick_backend::ArtifactKind::Executable,
-                bytes: vec![],
-            }],
-            steps: vec![],
-            runtime_dependencies: installed_rt(&root),
-            launches: vec![Launch {
-                name: "main".into(),
-                kind: LaunchKind::Run,
-                artifact: "entry".into(),
-                runtime: None,
-                runtime_arguments: vec![],
-                arguments: vec![],
-                environment: vec![],
-            }],
-            diagnostics: vec![],
-        };
-        fs::write(
-            root.join(FILE),
-            artifact(&pin, &result, &BTreeSet::new())
-                .expect("manifest")
-                .contents,
-        )
-        .expect("launch metadata");
-        command(&root, &pin, LaunchKind::Run, "main").expect("matching resolution");
-        let shadow = root.join("Suite/node_modules/@flick-lang/runtime");
-        fs::create_dir_all(shadow.join("dist")).expect("shadow runtime");
-        fs::copy(kernel.join("package.json"), shadow.join("package.json")).expect("same version");
-        fs::write(shadow.join("dist/index.js"), "unapproved runtime").expect("shadow bytes");
-        let error = command(&root, &pin, LaunchKind::Run, "main")
-            .expect_err("nested importer resolves a different runtime");
-        assert!(error.contains("runtime dependency"), "{error}");
-        fs::remove_dir_all(root).expect("cleanup");
-    }
-
-    /// `flick run` and `flick test` launch from a directory under `.flick` of
-    /// a project with no `.git` ancestor: its runtime is still found in the
-    /// project's own `node_modules`.
-    #[test]
-    fn a_launch_below_a_standalone_project_finds_its_runtime() {
-        let project = env::temp_dir().join(format!("flick-launch-standalone-{}", process::id()));
-        let _ = fs::remove_dir_all(&project);
-        fs::create_dir_all(&project).expect("project");
-        fs::write(project.join("flick.toml"), "[package]\nname = \"app\"\n").expect("manifest");
-        let kernel = project.join("node_modules/@flick-lang/runtime");
-        fs::create_dir_all(kernel.join("dist")).expect("runtime");
-        fs::write(
-            kernel.join("package.json"),
-            r#"{"name":"@flick-lang/runtime","version":"0.1.0"}"#,
-        )
-        .expect("runtime manifest");
-        fs::write(kernel.join("dist/index.js"), "runtime").expect("runtime");
-        let pin = BackendPin {
-            identity: BackendId {
-                id: "test/standalone".into(),
-                version: "1.0.0".into(),
-            },
-            sha256: sha256(b"component"),
-        };
-        runtimes::loaded(&pin, &packages::tests::js());
-        let result = BuildResult {
-            artifacts: vec![flick_backend::Artifact {
-                id: "main".into(),
-                path: "entry".into(),
-                kind: flick_backend::ArtifactKind::Executable,
-                bytes: vec![],
-            }],
-            steps: vec![],
-            runtime_dependencies: installed_rt(&project),
-            launches: vec![Launch {
-                name: "main".into(),
-                kind: LaunchKind::Run,
-                artifact: "main".into(),
-                runtime: None,
-                runtime_arguments: vec![],
-                arguments: vec![],
-                environment: vec![],
-            }],
-            diagnostics: vec![],
-        };
-        let manifest = artifact(&pin, &result, &BTreeSet::new()).expect("manifest");
-        for generation in [project.join(".flick/run/1-1"), project.join(".flick/test")] {
-            fs::create_dir_all(&generation).expect("generation");
-            fs::write(generation.join(FILE), &manifest.contents).expect("launch metadata");
-            if let Err(error) = command(&generation, &pin, LaunchKind::Run, "main") {
-                panic!("{}: {error}", generation.display());
-            }
-        }
-        fs::remove_dir_all(project).expect("cleanup");
-    }
-}
+mod tests;

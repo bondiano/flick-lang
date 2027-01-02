@@ -17,7 +17,7 @@ default = ["wasm-backends", "wasm-plugins", "vm", "http", "window"]
 native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
 wasm-plugins = ["wasm-backends"]
-wasm-backends = ["flick-backend-support/specialize", "dep:flick-wasmtime-host", "dep:wasmtime", "flick-backend/host"]
+wasm-backends = ["flick-backend-support/specialize", "dep:flick-wasmtime-host", "dep:wasmtime", "dep:wasm-encoder", "dep:wasmparser", "dep:wit-component", "flick-backend/host"]
 # In-process virtual machine target (`--target vm`)
 vm = ["dep:flick-vm", "flick-vm?/vm-plugins", "ffi", "native-regions"]
 # Optional VM capability sub-features forwarded to flick-vm; a `vm` without
@@ -38,33 +38,41 @@ crossterm = "0.29"
 flate2 = "1.1.1"
 flick-core = { path = "../flick-core", features = ["ide", "commands"] }
 flick-backend = { path = "../flick-backend", features = ["session"] }
-flick-backend-support = { path = "../flick-backend-support", default-features = false }
+flick-backend-support = { path = "../flick-backend-support", default-features = false, features = ["suspension"] }
 # the official JS backend of these sources answers the editor in process
 flick-backend-js = { path = "../backends/js", features = ["component"] }
 flick-ir = { path = "../flick-ir", features = ["json", "cbor"] }
 flick-plugin = { path = "../flick-plugin" }
+flick-explore = { path = "../flick-explore" }
+flick-spec = { path = "../flick-spec" }
 flick-trace = { path = "../flick-trace" }
 flick-vm = { path = "../vm/flick-vm", default-features = false, features = ["native-host", "record-shapes"], optional = true }
 flick-wasmtime-host = { path = "../flick-wasmtime-host", features = ["component-model", "cache"], optional = true }
 fln = { workspace = true }
+# wakes `--watch` and `dev`; without it they walk the tree at every tick
+notify = "8.2.2"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 reedline = "=0.53.0"
-# the transitions of the bytecode inspector and the welcome banner
+# micro-animations in the REPL bytecode inspector, debugger, and pager
 tachyonfx = { version = "0.25.2", default-features = false, features = ["std-duration"] }
 wasmtime = { workspace = true, optional = true }
-serde_json = { workspace = true }
+wasm-encoder = { version = "=0.262.0", optional = true }
+wasmparser = { version = "=0.262.0", default-features = false, features = ["std", "component-model"], optional = true }
+wit-component = { version = "=0.262.0", optional = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_bytes = "0.11"
 semver = "1.0.28"
 sha2 = "0.10.9"
 signal-hook = "0.4.6"
 tar = "0.4.44"
+toml = "1.1.8"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["env-filter", "fmt"] }
 ureq = "2.12.1"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1.6", features = ["fs", "process", "termios"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "process", "termios"] }
 
 [dev-dependencies]
 flick-backend-go = { path = "../backends/go", features = ["component"] }

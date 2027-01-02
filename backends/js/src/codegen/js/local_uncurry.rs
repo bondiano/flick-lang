@@ -100,7 +100,7 @@ impl Gen<'_, '_> {
         stmts: &'a [IrStmt],
         result: &'a Expr,
     ) -> Option<(usize, InlinableTailLoop<'a>)> {
-        if !self.options.release
+        if !self.optimize_body()
             || self.options.typescript()
             || self.generator
             || self.sync
@@ -145,7 +145,7 @@ impl Gen<'_, '_> {
         if !has_tail_call(body, &members, calls) {
             return None;
         }
-        let (_, init_args) = self_call(result, &members, Calls::Pure)?;
+        let (_, init_args) = self_call(result, &members, Calls::Sync)?;
         if !init_args.iter().all(|a| no_mentions_expr(a, name))
             || !no_mentions_stmts(prefix, name)
             || !only_tail_self_calls(body, name, &members, calls)
@@ -173,7 +173,7 @@ impl Gen<'_, '_> {
         idx: usize,
         result: &Expr,
     ) -> Option<String> {
-        if !self.options.release || self.options.typescript() {
+        if !self.optimize_body() || self.options.typescript() {
             return None;
         }
         let IrStmt::Fun {

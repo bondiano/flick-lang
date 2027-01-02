@@ -9,7 +9,7 @@ use flick_core::opt::perceus::LowerError;
 use flick_vm_engine::{PrepareError, prepare};
 
 /// Each program, the message and the place in its source.
-const REFUSED: [(&str, &str, &str); 18] = [
+const REFUSED: [(&str, &str, &str); 20] = [
     (
         "@no_alloc\nboth : List Int -> List Int -> Int\nlet both xs ys = List.length (List.append xs ys)\n\nprobe : Int -> Int\nlet probe x = both [x] [x]\n",
         "`both` allocates memory",
@@ -21,7 +21,7 @@ const REFUSED: [(&str, &str, &str); 18] = [
         "half x",
     ),
     (
-        "@no_alloc\ngrow : Int -> List Int -> List Int\nlet rec grow n xs = if n == 0 then xs else grow (n - 1) (List.append [n] xs)\n\nprobe : Int -> Int\nlet probe x = List.length (grow x [])\n",
+        "@no_alloc\ngrow : Int -> List Int -> List Int\nlet grow n xs = if n == 0 then xs else grow (n - 1) (List.append [n] xs)\n\nprobe : Int -> Int\nlet probe x = List.length (grow x [])\n",
         "`grow` allocates memory",
         "[n]",
     ),
@@ -36,9 +36,9 @@ const REFUSED: [(&str, &str, &str); 18] = [
         "need 0 x",
     ),
     (
-        "@no_alloc\nprobe : Int -> Int\nlet probe x = match Bytes.get 0 Bytes.empty with | Some n -> n | None -> x\n",
+        "@no_alloc\nprobe : Int -> Int\nlet probe x = match Bytes.at 0 Bytes.empty with | Some n -> n | None -> x\n",
         "`probe` allocates memory",
-        "Bytes.get 0 Bytes.empty",
+        "Bytes.at 0 Bytes.empty",
     ),
     (
         "add : Int -> Int -> Int\nlet add x y = x * y + 1\n\n@no_alloc\nprobe : Int -> Int\nlet probe x =\n  let more = add x\n  more 1 + more 2\n",
@@ -81,7 +81,7 @@ const REFUSED: [(&str, &str, &str); 18] = [
         "0",
     ),
     (
-        "@no_alloc\nprobe : Int -> Int\nlet rec probe n = if n == 0 then 0 else 1 + probe (n - 1)\n",
+        "@no_alloc\nprobe : Int -> Int\nlet probe n = if n == 0 then 0 else 1 + probe (n - 1)\n",
         "`probe` calls itself before its last step, so its stack has no bound",
         "probe (n - 1)",
     ),
@@ -100,13 +100,25 @@ const REFUSED: [(&str, &str, &str); 18] = [
         "the function is the value of an expression, not one with parameters",
         "double",
     ),
+    // a pool lends the slots it has, but each lease comes in a wrapper
+    (
+        "@no_alloc\nprobe : BufferPool.BufferPool s Buffer.Managed 2 Int ->{State, Scope s} Result BufferPool.Exhausted (BufferPool.Lease s Buffer.Managed 2 Int)\nlet probe pool = BufferPool.acquire pool\n",
+        "`probe` allocates memory",
+        "BufferPool.acquire pool",
+    ),
+    // reading an element may box it, and what an element is stays unknown here
+    (
+        "@no_alloc\nprobe : Buffer.Fin 2 -> BufferPool.Slot u 2 Int ->{mut u} Int\nlet probe i slot = BufferPool.read i slot\n",
+        "`probe` calls `load`, which allocates memory",
+        "BufferPool.read i slot",
+    ),
 ];
 
 /// The message of the refusal and the source it points at; `None` when the
 /// Engine confirms the program.
 fn refusal(declarations: &str, release: bool) -> Option<(String, String)> {
     let text = format!(
-        "module Entry exposing (..)\n\nimport BigInt\nimport Bytes\nimport Clock\nimport Fail\nimport Host\nimport Int64\nimport List\nimport Option\n\n{declarations}"
+        "module Entry exposing (..)\n\nimport Arena\nimport BigInt\nimport Buffer\nimport BufferPool\nimport Bytes\nimport Clock\nimport Fail\nimport Host\nimport Int64\nimport List\nimport Option\n\n{declarations}"
     );
     let entry = Name::new("Entry", "probe");
     let compilation = support::compiled("Entry", &text);
@@ -152,4 +164,15 @@ fn a_field_called_tag_stays_a_field() {
     let same = "@no_alloc\nsame : { _tag : String } -> { _tag : String } -> Bool\nlet same a b = a._tag == b._tag\n\nprobe : Int -> Bool\nlet probe x = same { _tag = Int.to_string x } { _tag = \"1\" }\n";
     let (_, place) = refusal(same, false).expect("a debug build finds the field by its name");
     assert_eq!(place, "a._tag");
+}
+
+/// A release build calls a copy of the function for the tuple.
+#[test]
+fn a_copy_for_known_instances_keeps_the_demand() {
+    let first = "@no_alloc\nfirst : forall a. Ord a => a -> a -> List a\nlet first a b = if compare a b == LT then [a] else [b]\n\nprobe : Int -> Int\nlet probe x = List.length (first (x, 3) (2, x))\n";
+    for release in [false, true] {
+        let (said, place) = refusal(first, release).expect("the function allocates");
+        assert!(said.starts_with("`first` is marked"), "{release}: {said}");
+        assert!(place.starts_with("compare"), "{release}: {place}");
+    }
 }

@@ -9,14 +9,14 @@
 
 use flick_core::ir::memory::MemorySpan;
 use flick_core::types::OpClass;
-#[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::{
     FlatHeap, FlatId, FlatVal, OBJ_AGGREGATE, OBJ_BIGINT, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_BYTES,
-    OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64,
-    OBJ_UTF16, UNKNOWN_TABLE_IDX, word0_flags, word0_kind, word0_slot_count, word1_aux_id,
+    OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAT_LIST, OBJ_I64, OBJ_LIST, OBJ_RECORD, OBJ_STRING,
+    OBJ_TAGGED, OBJ_U64, OBJ_UTF16, UNKNOWN_TABLE_IDX, object_slots, word0_flags, word0_kind,
+    word0_slot_count, word1_aux_id,
 };
 use flick_vm_core::{Data, Error};
 
@@ -24,13 +24,11 @@ use super::machine::{ColdEnd, End, GlobalState, GuardMode, Machine};
 use super::machine_scalar_handlers::{
     FoldedScalarOp, MAX_SCALAR_SLOTS, UnfoldedScalarOp, eval_folded_ops,
 };
-use super::machine_state::PerformLookup;
 
 /// Speculative side-effect-free stack-register template for integer callees
 /// fused under `try`. Returns `Some((int_result, steps))` on pure integer `Ok`
 /// paths and `None` on any `Raise`/`Die`/non-scalar path.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScalarTryTemplate {
     pub(crate) num_captures: usize,
     pub(crate) arg_regs: Vec<u8>,
@@ -182,11 +180,13 @@ pub(crate) fn is_deeply_immutable_value(heap: &FlatHeap, val: FlatVal, depth: us
     let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
     match word0_kind(w0) {
         OBJ_STRING | OBJ_BYTES | OBJ_BIGINT | OBJ_UTF16 | OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 => true,
+        OBJ_LIST | OBJ_FLAT_LIST => (0..object_slots(w0, w1))
+            .all(|i| is_deeply_immutable_value(heap, heap.slot(ptr, i), depth + 1)),
         OBJ_TAGGED | OBJ_AGGREGATE => {
             if !cold_payload {
                 let sc = word0_slot_count(w0) as usize;
                 (0..sc).all(|i| is_deeply_immutable_value(heap, heap.slot(ptr, i), depth + 1))
-            } else if let Some(ColdObject::LargeTagged {
+            } else if let Some(ColdObject::LargeAggregate {
                 ordinary_fields,
                 fields,
                 ..
@@ -294,7 +294,7 @@ impl Machine<'_, '_> {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         }
-        let PerformLookup::Handler(hit) = self.lookup_perform(op_id)? else {
+        let Some(hit) = self.lookup_arm(op_id)? else {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         };

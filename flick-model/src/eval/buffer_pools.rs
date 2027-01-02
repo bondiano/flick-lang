@@ -26,6 +26,14 @@ impl Pool {
         }
         self.holders[i] = next;
     }
+
+    /// Whether slot `i` is held by no lease and no host operation.
+    fn is_free(&self, i: usize, buffers: &Buffers) -> bool {
+        let Term::Cap(_, _, id) = &self.slots[i] else {
+            unreachable!("pool slots are buffer handles")
+        };
+        self.holders[i].is_none() && buffers[id].flight.is_none()
+    }
 }
 
 impl Machine<'_> {
@@ -85,6 +93,7 @@ impl Machine<'_> {
                     requests: 0,
                     buffers: BTreeMap::new(),
                     pools: BTreeMap::new(),
+                    generation: 0,
                 };
                 self.lambda
                     .arenas
@@ -94,11 +103,9 @@ impl Machine<'_> {
                     .ok_or_else(|| stuck("a checked static area did not fit"))?
             }
             (RegionOp::PoolFree, [Term::Cap(_, Some(owner), id)]) => {
-                let (pool, _) = self.pool(*owner, *id)?;
-                lit(
-                    i64::try_from(pool.holders.iter().filter(|h| h.is_none()).count())
-                        .expect("a count"),
-                )
+                let (pool, buffers) = self.pool(*owner, *id)?;
+                let free = (0..pool.slots.len()).filter(|&i| pool.is_free(i, buffers));
+                lit(i64::try_from(free.count()).expect("a count"))
             }
             (
                 RegionOp::PoolAcquire | RegionOp::PoolAcquireZeroed,
@@ -109,7 +116,7 @@ impl Machine<'_> {
                     .ok_or_else(|| stuck(format!("`{p}` outside every region")))?;
                 let holder = self.live(holder)?;
                 let (pool, buffers) = self.pool(*owner, *id)?;
-                let Some(i) = pool.holders.iter().position(Option::is_none) else {
+                let Some(i) = (0..pool.slots.len()).find(|&i| pool.is_free(i, buffers)) else {
                     return Ok(Control::Ret(option(None)));
                 };
                 let zeroed = op == RegionOp::PoolAcquireZeroed;

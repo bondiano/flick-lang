@@ -57,7 +57,7 @@ import String
 type Formula = Input | Number Int | Add Formula Formula | Times Formula Formula
 
 eval : Formula -> Int -> Int
-let rec eval formula x =
+let eval formula x =
   match formula with
   | Input -> x
   | Number n -> n

@@ -11,6 +11,10 @@ mod descriptor;
 #[cfg(feature = "vm")]
 pub(crate) mod extensions;
 #[cfg(feature = "vm")]
+mod file_numbers;
+#[cfg(feature = "vm")]
+mod gc;
+#[cfg(feature = "vm")]
 mod literal;
 #[cfg(feature = "vm")]
 pub(crate) mod lower;
@@ -25,9 +29,9 @@ mod run_attach;
 #[cfg(feature = "vm")]
 mod run_image;
 #[cfg(feature = "vm")]
-mod signals;
+mod run_profile;
 #[cfg(feature = "vm")]
-mod static_areas;
+mod signals;
 #[cfg(feature = "vm")]
 pub(crate) mod test;
 #[cfg(feature = "vm")]
@@ -57,12 +61,15 @@ use flick_vm::runtime::{Distribution, Runtime};
 
 #[cfg(feature = "vm")]
 pub(crate) use binary::{RuntimeBinary, cache_identity, prepare_build};
+#[cfg(feature = "vm")]
+pub(crate) use build::prefetch;
 pub(crate) use descriptor::descriptor;
 #[cfg(feature = "vm")]
 pub(crate) use remote::configure as configure_remote_store;
 
-use crate::args::{GlobalArguments, RunArguments, TestArguments};
+use crate::args::{GcArguments, GlobalArguments, RunArguments, TestArguments};
 use crate::backends::options;
+use crate::command::Outcome;
 use crate::commands::build::{BuildPlan, Emission};
 #[cfg(not(feature = "vm"))]
 use crate::report;
@@ -308,7 +315,7 @@ pub(super) fn target_override(
         backend: None,
         options: BTreeMap::new(),
         rt: Some(false),
-        ui: None,
+
         effect_adapter: None,
         for_tests,
         test_paths,
@@ -364,6 +371,21 @@ pub(crate) fn build_artifacts(
             artifacts: Vec::new(),
             diagnostics: vec![disabled_diagnostic()],
         }
+    }
+}
+
+/// Removes what no pinned program of a store needs.
+pub(crate) fn collect_store(options: &GcArguments) -> Outcome {
+    #[cfg(feature = "vm")]
+    let diagnostics = gc::gc(options).err().into_iter().collect();
+    #[cfg(not(feature = "vm"))]
+    let diagnostics = {
+        let _ = options;
+        vec![disabled_diagnostic()]
+    };
+    Outcome {
+        sources: SourceMap::default(),
+        diagnostics,
     }
 }
 

@@ -1,0 +1,190 @@
+// Local arrays long enough for a target to store their numbers in fewer
+// bytes: the same results as from an array of any other type, whichever
+// function makes the array, reads it or makes a list of it.
+module App.Main exposing (main)
+
+import Buffer
+import Buffer.Local as LocalBuffer
+import Float32
+import Host
+import Platform
+import UInt8
+
+// Makes, writes and reads an array of any type
+@inline never
+through : Show a => a -> List a -> String
+let through x xs = mut {
+  let a = Local.Array.make 40 x
+  let alias = a
+  let before = Local.Array.to_list a
+  let mut i = 30
+  for y <- xs do
+    ignore (Local.Array.try_set alias i y)
+    i = i + 1
+  let refused = [Local.Array.try_set a (-1) x, Local.Array.try_set a 40 x]
+  let after = Local.Array.to_list a
+  ignore (Local.Array.try_set a 30 x)
+  show (List.length before, refused, a[-1], a[29], a[31], a[40])
+    ++ " "
+    ++ show (List.drop 29 before)
+    ++ " "
+    ++ show (List.drop 29 after)
+}
+
+// The same with an array made from a list
+@inline never
+copied : Show a => List a -> String
+let copied xs = mut {
+  let a = Local.Array.from_list xs
+  let first = a[0]
+  match a[Local.Array.length a - 1] with
+  | Some x -> ignore (Local.Array.try_set a 0 x)
+  | None -> ()
+  show (first, a[0], List.take 2 xs, List.take 2 (Local.Array.to_list a))
+}
+
+// Its own call has another element type than the caller's
+@inline never
+retyped : forall a. Int -> (a -> Int) -> a -> Int
+let retyped n f x =
+  if n == 0 then
+    mut {
+      let a = Local.Array.make 40 x
+      match a[39] with
+      | Some y -> f y
+      | None -> -1
+    }
+  else
+    retyped (n - 1) identity 1000
+
+// A local function of any type in a function of another one
+@inline never
+nested : Int -> a -> (a -> Int) -> Int
+let nested n x f = mut {
+  let last y =
+    let a = Local.Array.make n y
+    Option.with_default y a[n - 1]
+  f (last x) + last 1000 + (if last "s" == "s" then 1 else 0)
+}
+
+// The array is made under a handler
+@inline never
+guarded : Show a => Int -> a -> String
+let guarded i x = mut {
+  let a = Local.Array.make 40 x
+  try
+    let b = Local.Array.make 40 x
+    Local.Array.set a 0 (Local.Array.get b i)
+    show (Local.Array.get a 0) ++ " " ++ show (Local.Array.get a (i + 1))
+  with
+  | Local.Array.IndexError e -> show e.index ++ "/" ++ show e.length
+}
+
+bytes : Unit -> String
+let bytes () = mut {
+  let a = Local.Array.make 256 0u8
+  let mut x = 7u8
+  let mut i = -1
+  let mut wrote = 0
+  while i < 258 do
+    if Local.Array.try_set a i x then wrote = wrote + 1
+    x = x + 91u8
+    i = i + 1
+  let mut sum = 0u8
+  let mut total = 0
+  i = 0
+  while i < 256 do
+    match a[i] with
+    | Some b ->
+      sum = sum + b
+      total = total + UInt8.to_int b
+    | None -> ()
+    i = i + 1
+  show (wrote, sum, total)
+}
+
+ints : Unit -> String
+let ints () = mut {
+  let a = Local.Array.make 40 (-2147483648)
+  try
+    a[0] = Local.Array.get a 0 - 1
+    a[39] += 2147483647
+    show (a[0], a[1], a[39]) ++ " " ++ show (Local.Array.get a (-1))
+  with
+  | Local.Array.IndexError e -> show e.index ++ "/" ++ show e.length ++ " " ++ show (a[0], a[39])
+}
+
+// A value reads as it was written: a `Float32` has its precision before it
+// is stored, and zero keeps its sign
+singles : Unit -> String
+let singles () = mut {
+  let a = Local.Array.make 40 0.1f32
+  ignore (Local.Array.try_set a 1 (-0.0f32))
+  ignore (Local.Array.try_set a 2 16777216.0f32)
+  ignore (Local.Array.try_set a 3 (0.0f32 / 0.0f32))
+  ignore (Local.Array.try_set a 4 (1.0f32 / 0.0f32))
+  ignore (Local.Array.try_set a 5 (Float32.from_float 0.3))
+  let kept = [
+    a[0] == Some 0.1f32,
+    a[5] == Some (Float32.from_float 0.3),
+    1.0f32 / Option.with_default 1.0f32 a[1] == -1.0f32 / 0.0f32,
+    Option.with_default 0.0f32 a[2] + 1.0f32 == 16777216.0f32,
+  ]
+  show kept ++ " " ++ show (List.take 7 (Local.Array.to_list a))
+}
+
+// A snapshot is a list like any other
+lists : Unit -> String
+let lists () = mut {
+  let a = Local.Array.make 40 3u16
+  ignore (Local.Array.try_set a 39 65535u16)
+  let xs = Local.Array.to_list a
+  let more = List.append xs [1u16]
+  let b = Local.Array.from_list xs
+  ignore (Local.Array.try_set b 0 0u16)
+  let same = [xs == Local.Array.to_list a, xs == Local.Array.to_list b]
+  show (List.length more, List.last more, List.drop 38 (List.map (+ 2u16) xs), same)
+}
+
+buffer : Unit -> String
+let buffer () =
+  let four = Buffer.double (Buffer.double Buffer.one)
+  let bound = Buffer.double (Buffer.double (Buffer.double (Buffer.double four)))
+  mut {
+    match LocalBuffer.make bound 40 200u8 with
+    | None -> "no buffer"
+    | Some b ->
+      let before = LocalBuffer.to_list b
+      let wrote = [LocalBuffer.set b 0 255u8, LocalBuffer.set b 40 1u8, LocalBuffer.set b 64 1u8]
+      show (wrote, LocalBuffer.get b 0, LocalBuffer.get b 40, LocalBuffer.get b 41)
+        ++ " "
+        ++ show (List.take 2 before, List.drop 39 (LocalBuffer.to_list b))
+  }
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (through 200u8 [0u8, 127u8, 128u8, 255u8])
+  Platform.stdout_line (through 40000u16 [0u16, 32768u16, 65535u16])
+  Platform.stdout_line (through 7u32 [0u32, 2147483648u32, 4294967295u32])
+  Platform.stdout_line (through 7u64 [0u64, 9223372036854775808u64, 18446744073709551615u64])
+  Platform.stdout_line (through (-1i8) [-128i8, 0i8, 127i8])
+  Platform.stdout_line (through (-1i16) [-32768i16, 0i16, 32767i16])
+  Platform.stdout_line (through (-1) [-2147483648, 0, 2147483647])
+  Platform.stdout_line (through (-1i64) [-9223372036854775808i64, 0i64, 9223372036854775807i64])
+  Platform.stdout_line (through 0.3f32 [0.1f32, -0.0f32, 1.5f32])
+  Platform.stdout_line (through 0.3 [0.1, -0.0, 1.5])
+  Platform.stdout_line (through true [false, true])
+  Platform.stdout_line (through "d" ["a", "b"])
+  Platform.stdout_line (copied (List.range 1 60))
+  Platform.stdout_line (copied (List.map UInt8.wrapping_from_int (List.range 230 270)))
+  Platform.stdout_line (copied (List.map show (List.range 1 60)))
+  Platform.stdout_line (show (retyped 1 UInt8.to_int 7u8, retyped 0 UInt8.to_int 7u8))
+  Platform.stdout_line (show (nested 40 7u8 UInt8.to_int))
+  Platform.stdout_line (guarded 0 7u8)
+  Platform.stdout_line (guarded 39 1.5f32)
+  Platform.stdout_line (guarded 1 "s")
+  Platform.stdout_line (bytes ())
+  Platform.stdout_line (ints ())
+  Platform.stdout_line (singles ())
+  Platform.stdout_line (lists ())
+  Platform.stdout_line (buffer ())

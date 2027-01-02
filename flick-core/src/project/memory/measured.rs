@@ -24,12 +24,37 @@ pub struct Measured {
 pub struct Run {
     schema: u32,
     target: String,
-    /// The SHA-256 of the built file.
+    /// The SHA-256 of the built file, or the identity of all its modules when
+    /// an engine loads the program from several.
     artifact: String,
+    /// The engine that ran it, when the build does not decide which.
+    #[serde(default)]
+    pub engine: Option<String>,
     /// The identity of the firmware, when there was one.
     #[serde(default)]
     firmware: Option<String>,
     pub peaks: BTreeMap<Use, u64>,
+    /// The most its arenas had given out of `buffers`.
+    #[serde(default)]
+    pub used: Option<u64>,
+    /// What the runtime made itself, by kind, when nothing counts all objects.
+    #[serde(default)]
+    pub made: BTreeMap<String, u64>,
+    /// How many objects it put on the heap.
+    #[serde(default)]
+    pub allocations: Option<u64>,
+    /// The bytes the heap still held at its end.
+    #[serde(default)]
+    pub retained: Option<u64>,
+    /// The part of `retained` that is storage of buffers and bytes.
+    #[serde(default)]
+    pub backing: Option<u64>,
+    /// The most the whole process had from the allocator of the system.
+    #[serde(default)]
+    pub allocator: Option<u64>,
+    /// What the run took and nothing measured, with the reason.
+    #[serde(default)]
+    pub unmeasured: BTreeMap<String, String>,
 }
 
 impl Measured {

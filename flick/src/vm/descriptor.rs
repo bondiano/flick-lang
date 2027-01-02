@@ -52,6 +52,10 @@ fn opt(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "declares official flick/vm CLI option descriptors in one table"
+)]
 fn vm_options() -> Vec<OptionDescriptor> {
     let mut opts = vec![
         opt(
@@ -71,6 +75,15 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[],
             &[Verb::Build],
             "Pack the VM image onto the prebuilt `flick-vm` runtime as a standalone executable.",
+        ),
+        opt(
+            "prepared",
+            ValueKind::Flag,
+            false,
+            Some("false"),
+            &[],
+            &[Verb::Build],
+            "Also write each entry as `<entry>.fvb`, bytecode that `flick-vm run` starts without preparing it.",
         ),
         // No fixed choices: a tier name from before the rename gets an error
         // that names its replacement, not a list of choices.
@@ -145,6 +158,24 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[],
             &[Verb::Run],
             "Call the code pinned as `<group>:<member>` in `--store` with the arguments, each a Flick literal, and print its result.",
+        ),
+        opt(
+            "record-profile",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Write a deterministic, privacy-safe CBOR VM profile (`flick.vm-profile` v1) to this path for opt-in AOT guidance (`--vm-profile`).",
+        ),
+        opt(
+            "profile-label",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Optional sanitized training workload label stored in the `--record-profile` header (default: `vm-run`).",
         ),
     ];
     opts.extend(vm_limit_options());
@@ -228,7 +259,7 @@ pub(crate) fn descriptor() -> Descriptor {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.35.0", "0.36.0"),
+        ir: range("0.37.0", "0.38.0"),
         language: range("0.5.0", "0.6.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {
@@ -313,11 +344,16 @@ pub(crate) fn descriptor() -> Descriptor {
 
 #[cfg(feature = "vm")]
 pub(super) fn parse_exec_tier(options: &ResolvedOptions) -> Result<VmExecTier, Diagnostic> {
-    Ok(match super::tier_from_options(options, None, None)? {
+    super::tier_from_options(options, None, None).map(exec_tier)
+}
+
+#[cfg(feature = "vm")]
+pub(super) const fn exec_tier(tier: VmTier) -> VmExecTier {
+    match tier {
         VmTier::Reference => VmExecTier::Reference,
         VmTier::Engine => VmExecTier::Engine,
         VmTier::EngineNative => VmExecTier::EngineNative,
-    })
+    }
 }
 
 #[cfg(feature = "vm")]

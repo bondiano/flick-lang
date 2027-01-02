@@ -1,0 +1,24 @@
+// Frozen `#2527` non-tail-resuming suspension + memory-pressure workload (4096 steps -> 32762).
+// Exercises work after `resume` (genuine continuation capture, non-inlineable).
+module Bench.SuspendPressure exposing (main, run)
+
+import Host
+import Int
+
+effect Accum =
+  control step : Int -> Int
+
+run : Int -> Int
+let run n =
+  let mut i = 0
+  let mut total = 0
+  while i < n do
+    let d =
+      try Accum.step (i % 13) with
+      | Accum.step v -> resume (v + 1) + 1
+    total = total + d
+    i = i + 1
+  total
+
+main : Unit ->{IO} Unit
+let main () = Host.raw_stdout_line (Int.to_string (run 4096))

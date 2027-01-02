@@ -264,3 +264,115 @@ fn integers_against_postgres_on_go() {
 fn transactions_and_cancellation_against_postgres_on_go() {
     transactions_and_cancellation("go");
 }
+
+/// `scopes.fl`: shared `Sql.Scope` across rows + total, `Sql.Scope.any`,
+/// `Sql.JoinScope`, polymorphic row scope with `via` codec, dynamic
+/// `Sql.Order`, `where_when`, `where_filter`, and partial `UPDATE`
+/// (`set_some` / `set_patch`), with `EXPLAIN (GENERIC_PLAN)` verification.
+fn scopes(emit: &str) {
+    let (container, url) = prepared();
+    let output = run_program_with_profile("scopes", emit, "debug", &url);
+    let lookup = output
+        .lines()
+        .find(|line| line.starts_with("SELECT ") && line.contains(r#"WHERE ("u"."id" = $1)"#))
+        .expect("scoped lookup SQL");
+    assert!(
+        !lookup.contains(" IN (SELECT "),
+        "scoped lookup must be flat, not a self-table subquery: {lookup}"
+    );
+    let plan = docker(&[
+        "exec",
+        &container.0,
+        "psql",
+        "-U",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "insert into users(name) select i::text from generate_series(1,10000) i",
+        "-c",
+        "analyze users",
+        "-c",
+        &format!("EXPLAIN (GENERIC_PLAN) {lookup}"),
+    ]);
+    assert!(
+        plan.contains("users_pkey") && plan.contains("Index Cond:"),
+        "{plan}"
+    );
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn scopes_against_postgres() {
+    scopes("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn scopes_against_postgres_on_go() {
+    scopes("go");
+}
+
+/// `on_conflict.fl` on a fresh database: `on_conflict` (`do_nothing`,
+/// `do_update` with `excluded`, partial index `where`, `do_update where`,
+/// `returning`), `where_all`, dynamic-only empty-filter `WHERE FALSE` safety,
+/// `Database.{read, query, execute}`, and `Sql.unsafe_execute`.
+fn on_conflict(emit: &str) {
+    let (_container, url) = start();
+    run_program("on_conflict", emit, &url);
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn on_conflict_against_postgres() {
+    on_conflict("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn on_conflict_against_postgres_on_go() {
+    on_conflict("go");
+}
+
+/// `transaction_with.fl` on a fresh database: `Database.transaction_with`
+/// (`RepeatableRead` snapshot isolation across concurrent writes for
+/// rows + total + `in_list`, `read_only = true` write refusal `25006`,
+/// compatible nested savepoints, incompatible nested options `25001`) and
+/// proof-tagged scopes (`Sql.Scope.tag` + `Record.HasField` executor).
+fn transaction_with(emit: &str) {
+    let (_container, url) = start();
+    run_program("transaction_with", emit, &url);
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn transaction_with_against_postgres() {
+    transaction_with("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn transaction_with_against_postgres_on_go() {
+    transaction_with("go");
+}
+
+/// `analytics.fl` on a fresh database: `Sql.Fn`, `Sql.Expr`, CTEs (template
+/// splice, inline, recursive), `case`, scalar subqueries, `distinct` /
+/// `distinct_on`, `like` / `ilike`, aggregate `filter (where ...)`, and
+/// window functions + frames.
+fn analytics(emit: &str) {
+    let (_container, url) = start();
+    run_program("analytics", emit, &url);
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn analytics_against_postgres() {
+    analytics("js");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn analytics_against_postgres_on_go() {
+    analytics("go");
+}

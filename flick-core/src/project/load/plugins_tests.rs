@@ -17,14 +17,26 @@ use flick_test_pairs::Pairs;
 mod block_derive;
 mod calls;
 mod cli;
+#[cfg(feature = "contracts")]
+mod comparison;
+#[cfg(feature = "contracts")]
+mod definitions;
 mod derive;
+#[cfg(feature = "contracts")]
+mod domain;
+#[cfg(feature = "contracts")]
+mod equality;
 mod forms;
+#[cfg(feature = "contracts")]
+mod helper_types;
 mod invariants;
 mod loaded;
 mod metadata;
 mod names;
 mod nested;
 mod opened;
+#[cfg(feature = "contracts")]
+mod own;
 mod projections;
 mod provider_lists;
 mod published;
@@ -32,6 +44,7 @@ mod reach;
 #[cfg(feature = "ide")]
 pub(super) use reach::history_host;
 mod refined;
+mod saved_packages;
 mod short_declarations;
 mod short_function_families;
 mod short_functions;
@@ -47,8 +60,8 @@ use crate::ir;
 use crate::plugin::reach::Outside;
 use crate::plugin::source::BlockSource;
 use crate::plugin::{Expander, Failure, Native};
-use crate::project::config::{Build, Config, Dependency, Kind, Source};
-use crate::project::{Host, Project};
+use crate::project::config::{Build, Config, Dependency, Kind, Source, TestConfig};
+use crate::project::{Foreign, ForeignPackage, Host, PackageSelection, Project};
 use crate::source::{FileId, SourceMap, Span};
 use crate::types::Thresholds;
 
@@ -156,6 +169,20 @@ impl Host for Memory {
         Some(IMPLICIT_PACKAGES)
     }
 
+    #[cfg(feature = "native-project")]
+    fn checks_programs(&self, _: &str) -> bool {
+        false
+    }
+
+    // Virtual UI sources depend on the selected std in place of a package manifest.
+    fn package_selection(&self) -> Option<PackageSelection> {
+        self.files
+            .borrow()
+            .values()
+            .any(|source| test_ui::has_ui_blocks(source))
+            .then_some(PackageSelection::Picker)
+    }
+
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         if let Some(text) = self.files.borrow().get(path) {
             return Ok(text.clone().into_bytes());
@@ -205,7 +232,28 @@ impl Host for Memory {
     fn outside(&self) -> Option<Arc<dyn Outside>> {
         self.outside.clone()
     }
+
+    #[cfg(feature = "native-project")]
+    fn foreign(&self, _: &Project) -> Foreign {
+        let files = self.files.borrow();
+        let has_code = files
+            .keys()
+            .any(|path| path.starts_with(Path::new("/p").join(INSTALLED)));
+        let package = has_code.then(|| ForeignPackage {
+            name: "kit".into(),
+            version: None,
+            source_dir: Some(PathBuf::from(INSTALLED)),
+        });
+        Foreign {
+            declared: package.iter().map(|p| p.name.clone()).collect(),
+            packages: package.into_iter().collect(),
+            ..Foreign::default()
+        }
+    }
 }
+
+/// Where a package of the target's package manager has its Flick code.
+const INSTALLED: &str = "installed/kit";
 
 const HEAD: &str =
     "module App.Main exposing (point)\n\nimport Pairs exposing (plugin pairs, plugin bad)\n\n";
@@ -247,6 +295,7 @@ fn library(sources: &mut SourceMap) -> Project {
             thresholds: Thresholds::default(),
             plugins: BTreeMap::new(),
             tools: BTreeMap::new(),
+            test: TestConfig::default(),
         },
     }
 }

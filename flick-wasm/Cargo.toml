@@ -14,6 +14,14 @@ crate-type = ["cdylib", "rlib"]
 [lints]
 workspace = true
 
+[features]
+default = ["compiler"]
+# the playground's compiler and the REPL
+compiler = []
+# state machines for the statechart view, which loads a build of its own with
+# this feature alone
+machines = ["flick-core/machines"]
+
 [dependencies]
 ciborium = "0.2.2"
 flick-backend = { path = "../flick-backend", default-features = false }
@@ -28,6 +36,12 @@ wasm-bindgen = "0.2.130"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 flick-backend = { path = "../flick-backend" }
 flick-backend-js = { path = "../backends/js", features = ["component"] }
+flick-core = { path = "../flick-core", default-features = false, features = ["machines"] }
 
 [dev-dependencies]
+flick-plugin-machine = { path = "../plugins/machine" }
 flick-plugin-ui = { path = "../plugins/ui" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+flick-backend-native = { path = "../backends/native" }
+wasmtime.workspace = true

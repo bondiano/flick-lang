@@ -39,6 +39,7 @@ struct PurePending {
     copy: String,
     type_params: Vec<String>,
     inline: Option<flick_ir::InlineHint>,
+    optimize: Option<flick_ir::OptimizeMode>,
     body: Expr,
 }
 
@@ -70,9 +71,10 @@ pub(in crate::opt) fn specialize_pure_effects(
                 dicts,
                 dict_constraints,
                 inline,
+                optimize,
                 body,
                 ..
-            } if dicts.is_empty() => Some((
+            } if item.allows_optimization() && dicts.is_empty() => Some((
                 name.clone(),
                 Generic {
                     type_params: type_params.clone(),
@@ -80,7 +82,9 @@ pub(in crate::opt) fn specialize_pure_effects(
                     dict_constraints: dict_constraints.clone(),
                     body: body.clone(),
                     projection: None,
+                    cases: Vec::new(),
                     inline: *inline,
+                    optimize: *optimize,
                 },
             )),
             _ => None,
@@ -102,7 +106,17 @@ pub(in crate::opt) fn specialize_pure_effects(
         }
         found
             .entry((m.to_owned(), name.to_owned()))
-            .or_insert_with(|| definitions(m, name).filter(|g| g.dicts.is_empty()))
+            .or_insert_with(|| {
+                let head = definitions.head(m, name)?;
+                let wanted = head.optimize != Some(flick_ir::OptimizeMode::None)
+                    && head.dicts.is_empty()
+                    && runs_at_runtime(&head.body);
+                if wanted {
+                    definitions.body(m, name)
+                } else {
+                    None
+                }
+            })
             .clone()
     };
     let mut state = PureState {
@@ -132,6 +146,7 @@ pub(in crate::opt) fn specialize_pure_effects(
                 dict_constraints: Vec::new(),
                 ty,
                 inline: next.inline,
+                optimize: next.optimize,
                 body: next.body,
             },
             span,
@@ -220,6 +235,13 @@ fn strip_at_once_expr(e: &mut Expr) {
             *node = inner;
         }
     });
+}
+
+/// Whether `function` takes an argument at a runtime stage, so that it may
+/// have a pure copy.
+fn runs_at_runtime(function: &Expr) -> bool {
+    matches!(&function.kind, ExprKind::Lambda { params, .. }
+        if params.iter().any(|p| p.stage == Stage::Runtime))
 }
 
 fn rewrite_calls(
@@ -414,6 +436,7 @@ fn get_or_build_pure_copy(
         copy: copy.clone(),
         type_params,
         inline: generic.inline,
+        optimize: generic.optimize,
         body: cloned,
     });
     Some(copy)

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(\"  explore bounded {\\n    event_domain Hit = [1]\\n  }\")"
+---
+refused `Hit`: expected a field of an input, as `Append.count`

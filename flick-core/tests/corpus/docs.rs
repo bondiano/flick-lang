@@ -13,7 +13,7 @@ use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 use flick_test_support::par_map;
 
-use super::ui_host::{DocUiHost, uses_ui_package};
+use super::source_packages::{DocHost, uses_source_package};
 use super::{fingerprint, md_files, parse_diagnostics, root};
 
 #[test]
@@ -202,9 +202,9 @@ fn checked(page: &str, block: &Block, counts: &mut Counts, failures: &mut Vec<St
             .iter()
             .any(|code| matches!(short(code), "T087" | "T088" | "T089"));
     let mut sources = SourceMap::default();
-    let (file, diagnostics) = if !prove && uses_ui_package(&block.text) {
+    let (file, diagnostics) = if !prove && uses_source_package(&block.text) {
         let path = PathBuf::from(format!("/{page}:{line}.fl"));
-        let host = DocUiHost {
+        let host = DocHost {
             path: path.clone(),
             text: block.text.clone(),
         };

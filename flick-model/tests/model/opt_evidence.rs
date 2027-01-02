@@ -19,14 +19,14 @@ use flick_model::run::compile_source;
 /// Set where the test replays the report on its standard input.
 const REPLAY: &str = "FLICK_REPLAY_OPT_EVIDENCE";
 
-const SOURCE: &str = "module App exposing (..)\n\nimport List\n\n\
+const SOURCE: &str = "module Main exposing (..)\n\nimport List\n\n\
     read : Int -> List Int -> Int\n\
-    let read i xs = if i >= 0 && i < List.length xs then List.get_proven i xs else -1\n\n\
+    let read i xs = if i >= 0 && i < List.length xs then List.get i xs else -1\n\n\
     turned : Int -> List a -> a -> (a, a)\n\
     let turned i xs other =\n\
     \x20 if List.length xs > i && i >= 0 then\n\
-    \x20   let first = List.get_proven i xs\n\
-    \x20   (first, List.get_proven i xs)\n\
+    \x20   let first = List.get i xs\n\
+    \x20   (first, List.get i xs)\n\
     \x20 else\n\
     \x20   (other, other)\n\n\
     named : Int -> List Int -> Int -> Int\n\
@@ -35,21 +35,21 @@ const SOURCE: &str = "module App exposing (..)\n\nimport List\n\n\
     \x20 if other > 0 && other < n then\n\
     \x20   other\n\
     \x20 else if i >= 0 && i < n then\n\
-    \x20   if n > other then List.get_proven i xs else n\n\
+    \x20   if n > other then List.get i xs else n\n\
     \x20 else\n\
     \x20   other\n\n\
     wider : Int -> List Int -> Int\n\
-    let wider i xs = if i >= 0 && i < List.length xs && i < 9 then List.get_proven i xs else -1\n";
+    let wider i xs = if i >= 0 && i < List.length xs && i < 9 then List.get i xs else -1\n";
 
 fn captured() -> Vec<Rewrite> {
     let compiled = compile_source(SOURCE).expect("compiles");
     let mut module = (*compiled[0].ir).clone();
     let report = optimize_with_telemetry(
         &mut module,
-        &["App"],
+        &["Main"],
         &|_| true,
-        &|_, _| None,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &EvalConfig::default(),
         &NoPrimitives,
@@ -64,7 +64,7 @@ fn captured() -> Vec<Rewrite> {
         .collect()
 }
 
-/// The body of `List.get_proven` in the standard library of this compiler.
+/// The body of `List.get` in the standard library of this compiler.
 fn definition() -> Expr {
     let items = lang_items();
     let entity = (items.iter())
@@ -91,7 +91,7 @@ fn what_the_optimizer_reports_is_verified() {
     // `wider` asks for more than the bounds, so it keeps its own read
     assert_eq!(rewrites.len(), 3, "{rewrites:#?}");
     for rewrite in &rewrites {
-        assert_eq!(rewrite.module, "App");
+        assert_eq!(rewrite.module, "Main");
         assert_eq!(verdict(rewrite), Verdict::Verified, "{rewrite:#?}");
     }
 }
@@ -278,7 +278,7 @@ fn only_the_checked_read_defines_the_proven_one() {
     };
     arms[0].body.kind = ExprKind::Lit(Lit::Int(0));
     let verdict = verify(&rewrite, &lang_items(), &unchecked);
-    assert!(matches!(verdict, Verdict::Rejected(why) if why.contains("List.get_proven")));
+    assert!(matches!(verdict, Verdict::Rejected(why) if why.contains("List.get")));
 }
 
 #[test]

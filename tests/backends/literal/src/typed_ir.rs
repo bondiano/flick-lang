@@ -213,22 +213,20 @@ pub(super) fn report_artifact(
     })
 }
 
+fn constraint_report(con: &flick_ir::Constraint) -> Value {
+    json!({
+        "module": con.module,
+        "class": con.class,
+        "args": con.args.iter().map(ToString::to_string).collect::<Vec<_>>(),
+    })
+}
+
 fn module_report(module: &Module) -> Value {
     let mut types = Map::new();
     for decl in &module.types {
         let mut ctors = Map::new();
         for c in &decl.constructors {
-            let constraints: Vec<Value> = c
-                .constraints
-                .iter()
-                .map(|con| {
-                    json!({
-                        "module": con.module,
-                        "class": con.class,
-                        "args": con.args.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                    })
-                })
-                .collect();
+            let constraints: Vec<Value> = c.constraints.iter().map(constraint_report).collect();
             ctors.insert(
                 c.name.clone(),
                 json!({
@@ -276,6 +274,7 @@ fn module_report(module: &Module) -> Value {
                 dict_constraints,
                 ty,
                 inline,
+                optimize,
                 body,
             } => {
                 let mut info = ValueInfo::default();
@@ -283,13 +282,7 @@ fn module_report(module: &Module) -> Value {
                 let mut value = json!({
                     "type_params": type_params,
                     "dicts": dicts,
-                    "dict_constraints": dict_constraints.iter().map(|c| {
-                        json!({
-                            "module": c.module,
-                            "class": c.class,
-                            "args": c.args.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                        })
-                    }).collect::<Vec<_>>(),
+                    "dict_constraints": dict_constraints.iter().map(constraint_report).collect::<Vec<_>>(),
                     "ty": ty.as_ref().map(ToString::to_string),
                     "body_ty": body.ty.as_ref().map(ToString::to_string),
                     "params": info.params,
@@ -304,6 +297,9 @@ fn module_report(module: &Module) -> Value {
                 // the hint as the request carries it; an unannotated value has none
                 if let Some(hint) = inline {
                     value["inline"] = json!(hint);
+                }
+                if let Some(mode) = optimize {
+                    value["optimize"] = json!(mode);
                 }
                 values.insert(name.clone(), value);
             }

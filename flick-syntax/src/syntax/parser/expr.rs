@@ -163,7 +163,7 @@ fn prefix(p: &mut Parser) -> Option<Done> {
         }
         K::Ident if p.at_word("while") && while_ahead(p) => Some(control_expr(p)),
         K::Label | K::BreakKw | K::ContinueKw => Some(control_expr(p)),
-        K::FunKw => Some(fun_expr(p)),
+        K::FunKw | K::Backslash => Some(fun_expr(p)),
         K::MatchKw => Some(match_expr(p)),
         K::TryKw => Some(try_expr(p)),
         K::IfKw => Some(if_expr(p)),
@@ -202,6 +202,7 @@ pub(super) fn at_operand_start(p: &Parser) -> bool {
                 | K::IgnoreKw
                 | K::EchoKw
                 | K::FunKw
+                | K::Backslash
                 | K::MatchKw
                 | K::TryKw
                 | K::IfKw

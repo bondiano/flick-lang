@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
+import { goHeap } from "./go.mjs";
+import { instances, jsHeap } from "./js.mjs";
 import { marks, owners, reads, vectors, wire, writes } from "./vectors.mjs";
 
 const mode = process.argv[2] ?? "full";
@@ -39,6 +41,9 @@ const steady = [
   ...vectors.filter(([from, , count]) => from === 0 && count >= 0).map(([, length, count]) => ["high", length, count]),
   ...marks.map(row => ["marks", ...row]),
 ];
+// Every prefix `scan` counts, from the formula of the sample.
+const high = end => Array.from({ length: end }, (_, i) => (73 * i + 19) % 256).filter(byte => byte >= 128).length;
+const prefixes = Array.from({ length: 65 }, (_, end) => ["scan", 0, end, high(end)]);
 const answers = rows => rows.map(row => row.at(-1)).join("\n");
 const report = {
   mode, cases, rejections: [], compiler: run(compiler, ["--version"]), node: process.version, go: run("go", ["version"]),
@@ -47,9 +52,9 @@ const report = {
   effect: JSON.parse(readFileSync(join(root, "packages/effect-ts/package.json"))).version,
   fixture: digest(join(import.meta.dirname, "Memory.fl")), owners: digest(join(import.meta.dirname, "Owners.fl")),
   noAlloc: digest(join(import.meta.dirname, "NoAlloc.fl")),
-  components: {}, results: [],
+  components: {}, results: [], goHeap: [], jsHeap: [],
 };
-for (const name of ["js", "go", "wasm"]) {
+for (const name of ["js", "go", "wasm", "native"]) {
   const pkg = join(root, "backends", name, "package");
   const { identity, sha256, ir } = JSON.parse(readFileSync(join(pkg, "backend.json")));
   assert.equal(digest(join(pkg, "component.wasm")), sha256, name);
@@ -93,13 +98,17 @@ let ${name} ${args} = ${module}.${name} ${args}
   return { names, code };
 }
 
+const llvm = `
+[tools]
+"flick/native" = ["opt", "llc", "clang", "wasm-ld"]`;
+
 // The same functions as exports of a core module.
-function coreProject(name, module, rows) {
+function coreProject(name, module, rows, environment = "wasm/node") {
   const { names, code } = bindings(module, rows);
   return project(name, module, `kind = "app"
 entry = "Entry"
 [build]
-environment = "wasm/node"`, `module Entry exposing (main, ${names})
+environment = "${environment}"${llvm}`, `module Entry exposing (main, ${names})
 import ${module}
 ${code}
 main : Unit -> Unit
@@ -111,25 +120,28 @@ const consoleApp = consoleProject("console", "Memory", cases);
 const core = coreProject("core", "Memory", cases);
 const steadyApp = consoleProject("steady-console", "NoAlloc", steady);
 const steadyCore = coreProject("steady-core", "NoAlloc", steady);
+const nativeCore = coreProject("native-core", "Memory", cases, "native/wasm32-node");
+const nativeSteady = coreProject("native-steady", "NoAlloc", steady, "native/wasm32-node");
 const world = bindings("Memory", cases);
-const wit = project("wit", "Memory", `kind = "lib"
+const [wit, nativeWit] = ["wasm/component", "native/wasm32-component"].map(environment => project(
+  environment.replace("/", "-"), "Memory", `kind = "lib"
 [build]
-environment = "wasm/component"
-[target.wasm]
-wit = "world.wit"`, `module Entry exposing (${world.names})
+environment = "${environment}"
+[target.${environment.split("/")[0]}]
+wit = "world.wit"${llvm}`, `module Entry exposing (${world.names})
 import Memory
-${world.code}`);
+${world.code}`));
 const functions = Object.keys(workloads).map(name => `  export ${name}: func(a: s32, b: s32) -> s32;`);
-writeFileSync(join(wit, "world.wit"), `package flick:memory; world probe {
+for (const app of [wit, nativeWit]) writeFileSync(join(app, "world.wit"), `package flick:memory; world probe {
 ${functions.join("\n")}
 }
 `);
 
 // A checked-in module that is the whole program.
-function standalone(name) {
-  const cwd = join(dir, name);
+function standalone(name, folder = name, change = source => source) {
+  const cwd = join(dir, folder);
   mkdirSync(join(cwd, "src"), { recursive: true });
-  copyFileSync(join(import.meta.dirname, `${name}.fl`), join(cwd, `src/${name}.fl`));
+  writeFileSync(join(cwd, `src/${name}.fl`), change(readFileSync(join(import.meta.dirname, `${name}.fl`), "utf8")));
   writeFileSync(join(cwd, "flick.toml"), `schema-version = 1
 [project]
 kind = "app"
@@ -142,6 +154,14 @@ std = "0.5.0"
   return cwd;
 }
 const ownersApp = standalone("Owners");
+const allocationsApp = standalone("Allocations");
+// The same cases without Go: its function is one of Flick here.
+const jsAllocationsApp = standalone("Allocations", "js-allocations", source => {
+  const foreign = 'foreign pure hypot from "math" "Hypot"';
+  assert(source.includes(foreign));
+  return source.replace(foreign, "let hypot x y = Float.sqrt (x * x + y * y)");
+});
+const instancesApp = standalone("Instances");
 
 // What the compiler says about the memory of each file it has built.
 const memoryReports = new Map();
@@ -149,10 +169,10 @@ function build(cwd, profile, name, args, file) {
   const dest = join(cwd, `${name}-${profile}`);
   const printed = run(compiler, ["build", "--offline", "--quiet", "--memory-report=json",
     "--profile", profile, "--out-dir", dest, ...args], { cwd });
-  const { schema, programs: [{ artifact, figures }] } = JSON.parse(printed);
+  const { schema, programs: [{ artifact, figures, allocations }] } = JSON.parse(printed);
   assert.equal(schema, 1);
   const built = join(dest, file);
-  memoryReports.set(built, { artifact, figures });
+  memoryReports.set(built, { artifact, figures, allocations });
   return built;
 }
 
@@ -180,7 +200,8 @@ function hostRun(cmd, args, options) {
 
 // Calls each row on a fresh instance. `answer` sees what one call allocated.
 async function coreRun(profile, app, rows, suite, answer = () => {}) {
-  const file = build(app, profile, "core", [], "program.wasm");
+  const native = app === nativeCore || app === nativeSteady;
+  const file = native ? build(app, profile, "core", ["--wasm-cabi"], "module.wasm") : build(app, profile, "core", [], "program.wasm");
   const { instance: { exports: guest } } = await WebAssembly.instantiate(readFileSync(file));
   const before = guest.memory.buffer.byteLength;
   const live = guest.flick_heap_live_bytes();
@@ -195,7 +216,7 @@ async function coreRun(profile, app, rows, suite, answer = () => {}) {
     assert.equal(guest.flick_heap_live_bytes(), live, "guest retained a payload");
     return value;
   });
-  record(profile, "wasm-core", file, results.join("\n"), {
+  record(profile, native ? "native-wasm32-core" : "wasm-core", file, results.join("\n"), {
     guestCallsWallMs: performance.now() - start,
     allocationRequests: guest.flick_heap_allocations() - allocations,
     backingGrowthBytes: guest.memory.buffer.byteLength - before,
@@ -204,17 +225,19 @@ async function coreRun(profile, app, rows, suite, answer = () => {}) {
   }, suite, answers(rows));
 }
 
-async function wasm(profile) {
-  await coreRun(profile, core, cases);
+async function wasm(profile, target, [memory, marked, component]) {
+  await coreRun(profile, memory, cases);
   // only the setup allocates, and it is the same for every length
   const taken = {};
-  await coreRun(profile, steadyCore, steady, "no-alloc", (name, count) => (taken[name] ??= []).push(count));
+  const note = (name, count) => (taken[name] ??= []).push(count);
+  await coreRun(profile, memory, prefixes, "byte-scan", note);
+  await coreRun(profile, marked, steady, "no-alloc", note);
   for (const [name, counts] of Object.entries(taken)) {
     assert.equal(new Set(counts).size, 1, `${name} allocates by its argument: ${counts}`);
   }
-  const component = build(wit, profile, "wit", [], "component.wasm");
+  const file = build(component, profile, "wit", [], "component.wasm");
   const input = cases.map(([name, a, b]) => `${name} ${a} ${b}\n`).join("");
-  record(profile, "wasm-wit", component, ...hostRun(join(bin, "examples/memory_contract"), [component], { input }));
+  record(profile, `${target}-wit`, file, ...hostRun(join(bin, "examples/memory_contract"), [file], { input }));
 }
 
 function vm(profile, app, ...expected) {
@@ -230,13 +253,20 @@ function vm(profile, app, ...expected) {
     const path = join(dir, `${name}-${profile}.json`);
     const args = ["run", "--vm-tier", tier, "--stats-json", path];
     if (native) args.push("--native", native);
-    const [actual, timing] = hostRun(join(bin, "flick-vm"), [...args, image]);
+    const log = join(dir, `${name}-${profile}-memory.json`);
+    const [actual, timing] = hostRun(join(bin, "flick-vm"), [...args, image], { env: { ...env, FLICK_MEMORY: log } });
     const stats = parseVmStats(name, readFileSync(path, "utf8"));
+    const memory = JSON.parse(readFileSync(log, "utf8"));
+    assert.equal(memory.artifact, digest(image), "the log is about another file");
+    assert.equal(memory.allocations, stats.allocations);
+    assert.equal("registers" in memory.unmeasured, tier === "reference");
+    assert.equal("native code" in memory.unmeasured, native === "on");
     assert.equal(stats.tier, tier);
     assert.equal(stats.native, native === "on");
     record(profile, name, image, actual, {
       ...timing, allocationRequests: stats.allocations, frees: stats.frees,
       nativeCalls: stats.native_calls, regionCalls: stats.region_calls,
+      storage: memory.peaks, allocatorPeakBytes: memory.allocator,
     }, ...expected);
   }
 }
@@ -262,6 +292,14 @@ function hosts(profile, app, ...expected) {
   record(profile, "go", go, ...hostRun(go, []), ...expected);
 }
 
+// Every run finds the area as the program reserved it.
+async function runsApart(profile) {
+  for (const runtime of ["rt", "effect"]) {
+    const file = build(instancesApp, profile, `js-${runtime}`, ["--target", "js", "--runtime", runtime], "flick-main.js");
+    record(profile, `js-${runtime}`, file, (await instances(file)).join("\n"), {}, "instances", "found [0]\n".repeat(3).trim());
+  }
+}
+
 // Each program must be refused with one error, at `at`, before anything is
 // written: a caller-owned file in the output directory shows partial output.
 const refusals = [
@@ -285,6 +323,11 @@ const refusals = [
     name: "HiddenAllocation", targets: ["vm", "wasm"], code: "FLICK-T145",
     message: /`height` is marked `@no_alloc`, but `height` calls `pile`, which allocates memory/, at: /^pile n xs$/,
   },
+  // Only a native program for Linux knows that a buffer is on its stack.
+  {
+    name: "HostStack", targets: ["js", "go", "vm", "wasm"], code: "FLICK-T150",
+    message: /cannot certify physical host stack placement/, at: /^Stack\.with_buffer/,
+  },
   // The engine and the Go compiler choose where values live.
   {
     name: "HiddenAllocation", targets: ["js", "go"], code: "FLICK-T145",
@@ -292,12 +335,22 @@ const refusals = [
   },
 ].map(refusal => ({ ...refusal, cwd: refusal.name === "Owners" ? ownersApp : standalone(refusal.name) }));
 
+// JavaScript is refused with each runtime, and for a browser as for Node.
+const variants = {
+  js: ["--target", "js", "--runtime", "rt"],
+  "js-effect": ["--target", "js", "--runtime", "effect"],
+  "js-browser": [],
+};
 function refuse(profile, target, { name, cwd, code, message, at }) {
+  const config = join(cwd, "flick.toml");
+  const plain = readFileSync(config, "utf8");
+  if (target === "js-browser") writeFileSync(config, `${plain}[build]\nenvironment = "js/browser"\n`);
   const dest = join(cwd, `refused-${target}-${profile}`);
   mkdirSync(dest);
   writeFileSync(join(dest, "keep"), "original");
   const result = spawnSync(compiler, ["build", "--offline", "--quiet", "--diagnostics", "json",
-    "--profile", profile, "--target", target, "--out-dir", dest], { cwd, env, encoding: "utf8" });
+    "--profile", profile, ...(variants[target] ?? ["--target", target]), "--out-dir", dest], { cwd, env, encoding: "utf8" });
+  writeFileSync(config, plain);
   if (result.error) throw result.error;
   assert.ok(result.status > 0, `${target} accepted ${name}`);
   const errors = result.stderr.trim().split("\n").map(line => JSON.parse(line)).filter(d => d.severity === "error");
@@ -313,14 +366,24 @@ function refuse(profile, target, { name, cwd, code, message, at }) {
 
 for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
   for (const refusal of refusals) {
-    for (const target of refusal.targets) refuse(profile, target, refusal);
+    const targets = refusal.targets.flatMap(it => it === "js" ? Object.keys(variants) : it);
+    for (const target of targets) refuse(profile, target, refusal);
   }
-  await wasm(profile);
+  await wasm(profile, "wasm", [core, steadyCore, wit]);
+  // needs the tools of LLVM, which the smoke run does not ask for
+  if (!smoke) await wasm(profile, "native-wasm32", [nativeCore, nativeSteady, nativeWit]);
   for (const [app, ...expected] of [[consoleApp], [ownersApp, "ownership", owners.join("\n")]]) {
     vm(profile, app, ...expected);
     hosts(profile, app, ...expected);
   }
+  await runsApart(profile);
   vm(profile, steadyApp, "no-alloc", answers(steady));
+  report.goHeap.push(goHeap(profile, { app: allocationsApp, env, build, run, reports: memoryReports }));
+  console.log(`go ${profile}: allocations of ${report.goHeap.at(-1).cases.length} cases passed`);
+  for (const runtime of ["rt", "effect"]) {
+    report.jsHeap.push(jsHeap(profile, runtime, { app: jsAllocationsApp, env, build, run, reports: memoryReports }));
+    console.log(`js-${runtime} ${profile}: use of ${report.jsHeap.at(-1).cases.length} cases passed`);
+  }
 }
 const path = join(dir, "report.json");
 writeFileSync(path, JSON.stringify(report, null, 2) + "\n");

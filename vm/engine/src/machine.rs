@@ -11,7 +11,7 @@ use flick_core::ir::memory::MemorySpan;
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
-use flick_vm_core::{Heap, ObjectId, Value, next_execution_id};
+use flick_vm_core::{Heap, ObjectId, Value};
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 use flick_vm_stdlib::primitives::IsaacRng;
 use flick_vm_stdlib::runtime::interrupt;
@@ -82,6 +82,8 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) registers: Vec<FlatVal>,
     pub(super) globals: Vec<GlobalState>,
     pub(super) cells: Vec<FlatVal>,
+    /// Shared with a cold session or reserved for ephemeral rollback.
+    pub(super) shared_cells: usize,
     pub(super) lazies: Vec<FlatVal>,
     pub(super) owners: Vec<OwnerState>,
     pub(super) current_owner: usize,
@@ -185,21 +187,23 @@ pub(super) struct Machine<'p, 'h> {
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
     pub(super) fn new(
         heap: &'h mut FlatHeap,
         image: &'p Prepared,
+        execution: usize,
         arguments: Vec<FlatVal>,
         fuel: u64,
         host_mode: HostMode,
         program_args: Vec<String>,
         main_protocol: bool,
     ) -> Self {
-        let execution = next_execution_id();
         heap.set_ir_codes(&image.ir_codes);
         heap.set_execution(execution);
         let fallback_flat_tables =
             (!image.flat_tables.matches(image)).then(|| FlatPreparedTables::build(image));
+        let tables = fallback_flat_tables.as_ref().unwrap_or(&image.flat_tables);
+        heap.set_sole_tags(tables.sole_tags.clone());
         let main_stage = if !main_protocol {
             MainStage::Done
         } else if image.root.is_some() {
@@ -228,6 +232,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 .map(|_| GlobalState::Empty)
                 .collect(),
             cells: Vec::new(),
+            shared_cells: 0,
             lazies: Vec::new(),
             owners: vec![OwnerState::default()],
             current_owner: 0,
@@ -324,14 +329,10 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// The run's counters: the native runtime's, and the native C calls made.
     pub(super) fn take_counters(&mut self) -> ExecutionCounters {
         let mut counters = self.native.take().map_or_default(|t2| t2.counters);
+        counters.heap_words = self.heap.size_in_words();
         counters.ffi_calls = self.ffi_calls;
         counters.ffi_copies = self.ffi_copies;
         counters
-    }
-
-    pub(super) fn set_execution(&mut self, execution: usize) {
-        self.execution = execution;
-        self.heap.set_execution(execution);
     }
 
     #[inline]

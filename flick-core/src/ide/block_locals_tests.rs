@@ -35,8 +35,8 @@ fn a_parameter_of_a_server_fn_is_found_and_renamed_with_its_uses() {
 }
 
 #[test]
-fn the_render_of_a_component_sees_its_props_and_the_names_of_its_setup() {
-    let source = "module App.C exposing (c)\n\nimport Ui exposing (plugin ui, plugin component)\n\ncomponent c (p : String) =\n  let n = p\n  ui { text n }\n";
+fn a_markup_block_sees_the_view_parameter_and_local_values() {
+    let source = "module App.C exposing (c)\n\nimport Ui exposing (Ui, plugin ui)\n\nc : String -> Ui\nlet c p =\n  let n = p\n  ui { text n }\n";
     let f = fixture_of(&[("src/App/C.fl", source)]);
     let ide = f.ide();
     let file = f.file("App.C");
@@ -51,7 +51,7 @@ fn the_render_of_a_component_sees_its_props_and_the_names_of_its_setup() {
 
 #[test]
 fn a_ui_block_is_code_of_the_user_to_an_editor() {
-    let source = "module App.V exposing (view)\n\nimport Ui exposing (plugin ui)\n\nview : Ui.View Float\nlet view =\n  Ui.view (fun n -> ui {\n    let shown = show n\n    paragraph\n      text shown\n  })\n";
+    let source = "module App.V exposing (view)\n\nimport Ui exposing (plugin ui)\n\nview : Float -> Ui.Ui\nlet view n =\n  ui {\n    let shown = show n\n    paragraph\n      text shown\n  }\n";
     let f = fixture_of(&[("src/App/V.fl", source)]);
     let ide = f.ide();
     let file = f.file("App.V");
@@ -65,10 +65,7 @@ fn a_ui_block_is_code_of_the_user_to_an_editor() {
     assert!(head.contains("Describes a user interface"), "{head}");
     // an element whose children are the lines under it
     let (element, _) = ide.hover(file, at("paragraph") + 1).expect("an element");
-    assert!(
-        element.contains("paragraph : List (Ui^c) -> Ui^c"),
-        "{element}"
-    );
+    assert!(element.contains("paragraph : List Ui -> Ui"), "{element}");
     // a name of the open module, by what it is
     let (text, _) = ide
         .hover(file, at("text shown") + 1)

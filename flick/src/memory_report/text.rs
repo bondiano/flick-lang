@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Display, Formatter};
 
-use super::{Basis, Figure, Program, Quantity, Region, Report, Stage};
+use super::{Allocations, Basis, Figure, Program, Quantity, Region, Report, Stage};
 
 impl Display for Report {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -13,6 +13,9 @@ impl Display for Report {
         }
         if let Some(firmware) = &self.firmware {
             write!(f, ", firmware {firmware}")?;
+        }
+        for it in &self.runtime {
+            write!(f, ", {} {}", it.package, it.version)?;
         }
         writeln!(f)?;
         self.programs.iter().try_for_each(|program| program.fmt(f))
@@ -36,6 +39,9 @@ impl Display for Program {
             )?,
             None => writeln!(f, "no single file")?,
         }
+        if let Some(toolchain) = self.artifact.as_ref().and_then(|it| it.toolchain.as_ref()) {
+            writeln!(f, "  Built by {toolchain}")?;
+        }
         for (of, title) in [
             (Quantity::File, "In the files"),
             (Quantity::GuestMemory, "In the memory the program sees"),
@@ -47,22 +53,48 @@ impl Display for Program {
                 figures.into_iter().try_for_each(|figure| figure.fmt(f))?;
             }
         }
+        writeln!(f, "  On the heap")?;
+        let Allocations {
+            count,
+            basis,
+            source,
+            made,
+        } = &self.allocations;
+        line(f, "allocations", *count, *basis, source)?;
+        for (kind, count) in made {
+            line(
+                f,
+                kind,
+                Some(*count),
+                Basis::Measured,
+                "made by the runtime",
+            )?;
+        }
         self.regions.iter().try_for_each(|region| region.fmt(f))
     }
 }
 
 impl Display for Figure {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let bytes = self.bytes.map_or_else(|| "?".into(), |n| n.to_string());
-        let basis = match self.basis {
-            Basis::Exact => "",
-            Basis::Limit => "limit: ",
-            Basis::Measured => "measured: ",
-            Basis::Unknown => "unknown: ",
-        };
-        let Self { name, source, .. } = self;
-        writeln!(f, "    {name:<28}{bytes:>12}  {basis}{source}")
+        line(f, &self.name, self.bytes, self.basis, &self.source)
     }
+}
+
+fn line(
+    f: &mut Formatter<'_>,
+    name: &str,
+    number: Option<u64>,
+    basis: Basis,
+    source: &str,
+) -> fmt::Result {
+    let number = number.map_or_else(|| "?".into(), |n| n.to_string());
+    let basis = match basis {
+        Basis::Exact => "",
+        Basis::Limit => "limit: ",
+        Basis::Measured => "measured: ",
+        Basis::Unknown => "unknown: ",
+    };
+    writeln!(f, "    {name:<28}{number:>12}  {basis}{source}")
 }
 
 impl Display for Region {

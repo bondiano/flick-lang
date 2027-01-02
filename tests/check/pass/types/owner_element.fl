@@ -95,7 +95,7 @@ let kept f = within f
 sent_loop : Int -> Unit
 let sent_loop n =
   count : Int -> Unit
-  let rec count k = if k < 1 then () else count (k - 1)
+  let count k = if k < 1 then () else count (k - 1)
   need_send (fun () -> count n)
 
 // a type nothing infers has no values to keep with an owner

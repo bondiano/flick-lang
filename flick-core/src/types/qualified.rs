@@ -75,7 +75,7 @@ impl Checker<'_> {
                 }
             }
             _ => {
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 let type_args = match self.env.value(entity) {
                     Some(scheme) if !self.skip_ir_types => self.with_hidden_args(scheme, type_args),
                     _ => type_args,
@@ -371,6 +371,7 @@ impl Checker<'_> {
             namespace: Namespace::Value,
             name: super::companion_name(&e.name, name),
         };
+        self.check_below(&entity);
         let scheme = self.env.value(&entity).cloned()?;
         let live = self.live_scheme(&scheme);
         let (mut ty, type_args) = self.instantiate_args(&live, span);

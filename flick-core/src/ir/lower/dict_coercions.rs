@@ -33,9 +33,9 @@ impl Lower<'_> {
                 .methods
                 .iter()
                 .map(|m| {
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     let (source_ir, target_ir) = (m.source_ir.clone(), m.target_ir.clone());
-                    #[cfg(target_arch = "wasm32")]
+                    #[cfg(slim)]
                     let (source_ir, target_ir) = (None, None);
                     let mut body = Expr::with_ty(
                         ExprKind::Method {
@@ -77,7 +77,7 @@ impl Lower<'_> {
 
     /// The methods an instance defines.
     pub(super) fn methods(&mut self, decl: &Node, instance: &str) -> Vec<(String, Expr)> {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let _ = instance;
         decl.nodes()
             .filter(|n| n.kind == K::Members)
@@ -86,7 +86,7 @@ impl Lower<'_> {
             .filter_map(|member| {
                 self.fresh_definition();
                 let name = let_parts(member, self.text).name?;
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 {
                     self.current_item = format!("instance {instance}::{name}");
                 }

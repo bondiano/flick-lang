@@ -3,8 +3,11 @@
 
   # Usage:
   #   nix build .#flick              # ./result/bin/flick
+  #   nix build .#browser-llvm       # opt-in WebAssembly-only browser LLVM+LLD WASI bundle (#2536)
   #   nix profile install .#flick
   #   nix develop                    # toolchain, node, pnpm, go, just, and Binaryen
+  #   nix develop .#llvm             # default shell plus pinned LLVM 23 toolchain for native/wasm32 backend work
+  #   nix develop .#browser-llvm     # opt-in shell with pinned WASI-SDK (pkgsCross.wasi32), Emscripten, CMake, Ninja, Binaryen
   #
   # On NixOS, add the package without the flake:
   #   nixpkgs.overlays = [ inputs.flick.overlays.default ];
@@ -87,9 +90,10 @@
               };
             };
           });
+          browser-llvm = pkgs.callPackage ./nix/browser-llvm.nix { };
         in
         {
-          inherit flick;
+          inherit flick browser-llvm;
           inherit (pkgs) binaryen;
           default = flick;
         }
@@ -113,12 +117,10 @@
         let
           pkgs = pkgsFor system;
           rustToolchain = rustDevToolchainFor pkgs;
-        in
-        {
-          default = pkgs.mkShell {
-            name = "flick-dev";
-
-            packages = with pkgs; [
+          llvmPackages = pkgs.llvmPackages_23;
+          basePackages =
+            with pkgs;
+            [
               rustToolchain
               nodejs_24
               # pnpm 10+ reads the packageManager pin from package.json and
@@ -134,6 +136,12 @@
             ]
             # a sampling profiler for the compiler: `perf record -e cpu-clock:u`
             ++ lib.optionals stdenv.hostPlatform.isLinux [ perf ];
+        in
+        {
+          default = pkgs.mkShell {
+            name = "flick-dev";
+
+            packages = basePackages;
 
             env.RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
 
@@ -142,6 +150,69 @@
               echo "bootstrap: pnpm install --frozen-lockfile && just check"
             '';
           };
+
+          llvm = pkgs.mkShell {
+            name = "flick-llvm";
+
+            # Debug (-O0) native/C99 builds compile with -Werror; glibc warns when
+            # Nix's default fortify hardening injects _FORTIFY_SOURCE under -O0.
+            hardeningDisable = [ "fortify" ];
+
+            packages = basePackages ++ [
+              llvmPackages.llvm
+              llvmPackages.clang
+              llvmPackages.lld
+            ];
+
+            env.RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+
+            shellHook = ''
+              echo "flick llvm shell: $(${rustToolchain}/bin/rustc --version), $(${llvmPackages.llvm}/bin/opt --version | grep -m1 'LLVM version' | xargs), $(${llvmPackages.clang}/bin/clang --version | head -n 1)"
+            '';
+          };
+
+          browser-llvm =
+            let
+              wasi = pkgs.pkgsCross.wasi32;
+              wasiCc = wasi.stdenv.cc;
+              wasiBintools = wasiCc.bintools;
+              llvm21 = pkgs.llvmPackages_21;
+            in
+            pkgs.mkShell {
+              name = "flick-browser-llvm";
+              hardeningDisable = [ "all" ];
+
+              packages = [
+                wasiCc
+                wasiBintools
+                pkgs.emscripten
+                llvm21.clang
+                llvm21.llvm
+                llvm21.lld
+                llvm21.tblgen
+                pkgs.cmake
+                pkgs.ninja
+                pkgs.python3
+                pkgs.binaryen
+                pkgs.nodejs_24
+                pkgs.brotli
+              ];
+
+              env = {
+                WASI_CC = "${wasiCc}/bin/wasm32-unknown-wasip1-clang";
+                WASI_CXX = "${wasiCc}/bin/wasm32-unknown-wasip1-clang++";
+                WASI_AR = "${wasiBintools}/bin/wasm32-unknown-wasip1-ar";
+                WASI_RANLIB = "${wasiBintools}/bin/wasm32-unknown-wasip1-ranlib";
+                LLVM_TABLEGEN = "${llvm21.tblgen}/bin/llvm-tblgen";
+                FLICK_BROWSER_LLVM_SRC = "${llvm21.llvm.src}";
+                FLICK_BROWSER_LLD_SRC = "${llvm21.lld.src}";
+              };
+
+              shellHook = ''
+                echo "flick browser-llvm shell: wasi32-clang ${llvm21.llvm.version}, emscripten ${pkgs.emscripten.version}, binaryen ${pkgs.binaryen.version}"
+                echo "reproduce: node tools/browser-llvm/build.mjs --llvm-src \"\$FLICK_BROWSER_LLVM_SRC\" --lld-src \"\$FLICK_BROWSER_LLD_SRC\""
+              '';
+            };
         }
       );
 

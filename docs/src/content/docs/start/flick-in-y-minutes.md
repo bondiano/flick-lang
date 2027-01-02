@@ -128,7 +128,9 @@ let gaps = ((_2 - _1) 3 8, (_1 * _1) 4)      // (5, 16)
 let point = (_, 0) 7                        // (7, 0)
 ```
 
-With `use`, the rest of the block becomes the callback. Use `use a b <- f` for two parameters or `use <- f` for a callback that takes `()`. Mark self-recursion with `let rec` and put mutually recursive functions in one `rec` group. Polymorphic recursion needs an explicit `forall` binding every type variable.
+With `use`, the rest of the block becomes the callback. Use `use a b <- f` for two parameters or `use <- f` for a callback that takes `()`.
+
+Flick infers recursion. Here `sum` calls itself, and `even` and `odd` call each other. Polymorphic recursion needs an explicit `forall` binding every type variable.
 
 ```flick
 with_stop : (String -> a) -> a
@@ -140,22 +142,20 @@ let greet () =
   "Hello, " ++ stop           // "Hello, Oslo"
 
 sum : List Int -> Int
-let rec sum xs =
+let sum xs =
   match xs with
   | [] -> 0
   | [x, ...rest] -> x + sum rest
 
-rec {
-  even : List a -> Bool
-  let even = fun
-    | [] -> true
-    | [_, ...xs] -> odd xs
+even : List a -> Bool
+let even = fun
+  | [] -> true
+  | [_, ...xs] -> odd xs
 
-  odd : List a -> Bool
-  let odd = fun
-    | [] -> false
-    | [_, ...xs] -> even xs
-}
+odd : List a -> Bool
+let odd = fun
+  | [] -> false
+  | [_, ...xs] -> even xs
 ```
 
 An immediately applied lambda can infer its parameter type from the argument, as in `(fun h -> h ()) greet`. By default, [`FLICK-T097`](../../reference/errors/flick-t097/) requires a shorter equivalent form when one exists. For example, `fun x -> x` becomes `identity`.
@@ -477,7 +477,7 @@ let trace x = CallSite.place ++ " " ++ label x
 
 ## 12. Contracts, proofs and laws
 
-`flick prove` checks function contracts. `flick check` only type-checks these clauses. They add no runtime checks.
+`flick check` rejects `spend 10 12` because `12 <= 10` is false. To [verify the contract](../../reference/proofs/#function-contracts) for all allowed inputs, run `flick prove`. Neither clause adds a runtime check.
 
 ```flick
 spend : Int -> Int -> Int
@@ -670,7 +670,7 @@ sequence : Eff r e a -> Eff s f b ->{r + s; e + f} (a, b)
 let sequence a b = (await a, await b)
 ```
 
-`a ->{Atom.Read} b` runs synchronously. An explicit wait such as `Fiber.join` needs `Async`. `await` dispatches through `Awaitable` for `Eff`, `Lazy` and your own instances. `+` joins rows, counting duplicates once.
+`a ->{Read} b` runs synchronously. An explicit wait such as `Fiber.join` needs `Async`. `await` dispatches through `Awaitable` for `Eff`, `Lazy` and your own instances. `+` joins rows, counting duplicates once.
 
 [Stages](../../reference/effects/#stages) · [Sync](../../spec/01-direct-calls/#sync-stages) · [Suspended arguments](../../reference/effects/#task-and-await) · [Awaitable](../../reference/effects/#awaitable) · [Lazy cells](../../reference/effects/#lazy) · [Async](../../reference/effects/#what-may-suspend-async)
 
@@ -972,7 +972,7 @@ let stops = [" Oslo", "Voss "]
 let line = stops |> List.map String.trim |> String.join "/"
 let wire = Bytes.encode_utf8 line
 let size = Bytes.length wire   // 9
-let first = Bytes.get 0 wire   // Some 79
+let first = Bytes.at 0 wire   // Some 79
 ```
 
 Use `HashMap` to look up a stop by code, `Chunk` to join batches, and `Buffer m n a` when capacity belongs in the type. The `stream` package consumes a source one batch at a time. On JS, check the [Effect adapter settings](../../reference/backends/#2-switching-between-rt-and-effect). This function takes only the first two names before collecting them.
@@ -1065,7 +1065,7 @@ sql table Stops "stops" {
   platform : text as String
 }
 
-lookup : Sql.Template Pg { code : String } { platform : Option String }
+lookup : Sql.Template Pg Sql.ReadOnly { code : String } { platform : Option String }
 let lookup = sql p {
   from stop in Stops
   where stop.code == p.code
@@ -1085,25 +1085,31 @@ sql migration 1 "stops" {
 
 ## 25. Components and server functions
 
-The `ui` package targets JavaScript. Setup runs once per component instance. The `ui` block reads the current state on each render. `Action.exhaust` ignores new clicks while the previous action is running.
+In the `ui` package the model holds the count. The button sends `Increment`, `update` returns the next count and `view` builds the tree with the new label.
 
 ```flick
-import Action
-import Atom
-import Ui exposing (plugin component, plugin ui)
+module Main exposing (main)
 
-component tickets (initial : Int) =
-  let count = Atom.local initial
-  let add = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
-  ui {
-    let n = Atom.value count
-    button { on_click = add; disabled = false } (text "Tickets: \{n}")
-  }
+import Ui.Browser as Browser
+import Ui.Core as Core
+import Ui.Node as N
+
+type Msg = Increment
+
+update : Int -> Msg -> Core.Next Int Never
+let update count Increment = Core.stay (count + 1)
+
+view : Int -> N.Node Msg
+let view count = N.button [N.on_click Increment] [N.text (show count)]
+
+main : Unit ->{IO, Async} Unit
+let main () =
+  Browser.mount "app" { name = "Counter"; init = 0; update; view }
 ```
 
 Derive `Url` to parse and print routes and `Form` to validate text fields against a record's schema.
 
-For `Form` and the `server fn` below, add `@flick-lang/effect-ts` to `package.json` and [configure the JS runtime](../../reference/backends/#2-switching-between-rt-and-effect).
+For the `server fn` below, add `@flick-lang/effect-ts` to `package.json` and [configure the JS runtime](../../reference/backends/#2-switching-between-rt-and-effect).
 
 ```flick
 # import Form
@@ -1114,7 +1120,7 @@ type alias Booking = { passenger : String; stop : String }
   deriving Schema, Form
 ```
 
-[Components](../../reference/ui/#components) · [Actions](../../reference/ui/#actions) · [Server rendering](../../reference/ui/#server-rendered-initial-views) · [Routes](../../reference/route/) · [Forms](../../reference/form/)
+[Components and commands](../../reference/ui/) · [Routes](../../reference/route/) · [Forms](../../reference/form/)
 
 With `rpc`, a `server fn` declaration generates both sides of the call. The browser calls `stops ()`. On the server, `server stops` selects the implementation for `Server.handler`.
 

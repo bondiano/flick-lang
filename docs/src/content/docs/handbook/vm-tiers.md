@@ -52,20 +52,33 @@ Flick separates those responsibilities over one shared semantic foundation:
   `TagId`/`FieldId`/`ShapeId` tables (zero string allocations on hot
   construct/match/field paths), marshaling to cold `Heap`/`Value` only at host,
   FFI, plugin, session, and `.fvm` image boundaries. Any optimization guard
-  miss falls back cleanly to unspecialized bytecode.
+  miss falls back cleanly to unspecialized bytecode. `List.set`,
+  `List.map` and `List.map_indexed` change a list that nothing else has instead
+  of making another one. A record update in the callback of a map then changes
+  the record too, if only the list had it. A list of records, of tuples or of
+  values of a type with one constructor, with up to 8 fields each, keeps the
+  fields of all items side by side, without an object for each item. The Engine
+  picks this layout from the first item while the program runs, so generic
+  functions work on such lists too. An item that looks different turns the list
+  into an ordinary one. Reference always makes new objects.
 - **Engine native code (`vm/engine/src/native/`, `--native on`, default with
   `native-regions` and in `flick-vm-wasm`):** Compiles only
   `verify_bytecode`-verified 32-bit integer loops (`IntLoopPlan`, including
   bitwise/shift operations, structured forward branches, and period unrolling)
   and eligible pure regions (including `Int`/`Int64` arithmetic, `ListGetBranch`,
-  and `CompareOrdBranch`) into standalone core WebAssembly importing only from
-  `"flick_vm"`, backed by a 64 MiB linear-memory bump arena with loop and tail
-  watermark compaction. On native hosts, `wasmparser` validates the module and
-  Wasmtime + Cranelift compiles it; in browsers and Node `wasm32`,
+  and `CompareOrdBranch`) into core WebAssembly importing only from
+  `"flick_vm"`. Regions read the objects of the VM heap in place and make new
+  ones there, without a copy. On native hosts, `wasmparser` validates the
+  module and Wasmtime + Cranelift compiles it; in browsers and Node `wasm32`,
   `flick-vm-wasm` instantiates it through the host's synchronous `WebAssembly`
-  engine. `flick-vm run` without resource limits or `--stats-json` compiles
-  pure regions on a background thread: the program starts on the interpreter
-  and enters a region once it is ready.
+  engine. `flick run`, `flick test` and `flick-vm run` without resource limits or
+  `--stats-json` start the program on the interpreter at once. After four calls
+  for each instruction of the program, another thread compiles all of it, and
+  the program enters the native code once that is ready. A browser compiles at
+  the same moment, but the program waits. Where a function comes to something
+  that native code does not cover, the interpreter goes on from there. A task
+  that a host runs in steps leaves a long native loop at the end of its step. A
+  debugger attached during that pause stops in the middle of the loop.
 
 <figure class="arch-figure">
 <div class="arch-scroll">
@@ -121,11 +134,11 @@ Flick separates those responsibilities over one shared semantic foundation:
   <text class="arch-sub" x="616" y="207">Core Wasm ("flick_vm" only)</text>
   <text class="arch-sub" x="616" y="225">Native: Wasmtime + Cranelift</text>
   <text class="arch-sub" x="616" y="243">Browser: host WebAssembly</text>
-  <text class="arch-muted" x="616" y="261">64 MiB arena + watermark compact</text>
+  <text class="arch-muted" x="616" y="261">Regions work in the FlatHeap itself</text>
   <rect class="arch-box-sandbox" x="294" y="288" width="552" height="58"/>
   <text class="arch-title" x="308" y="308">Zero-Leak Bailout &amp; Adaptive Backoff</text>
-  <text class="arch-sub" x="308" y="325">Guard miss, trap, 64 MiB cap, fuel/stack limit, or scheduler replays in the Engine</text>
-  <text class="arch-muted" x="308" y="339">Repeated bailouts, &gt; 64 boundary nodes, or low work/copy ratio back off for the run</text>
+  <text class="arch-sub" x="308" y="325">The Engine goes on from a guard miss or fuel limit, replays after a trap</text>
+  <text class="arch-muted" x="308" y="339">Repeated bailouts or too little work per call back off for the run</text>
   <rect class="arch-box" x="14" y="362" width="832" height="80"/>
   <rect class="arch-bar-cobalt" x="14" y="362" width="4" height="80"/>
   <text class="arch-title" x="26" y="383">Shared VM Core (#![forbid(unsafe_code)], wasm32-clean)</text>
@@ -141,20 +154,25 @@ Flick separates those responsibilities over one shared semantic foundation:
 
 ### Deoptimization and adaptive backoff
 
-Native code runs with unmodified inputs copied or marshaled into a bounded
-linear-memory bump arena (`NATIVE_REGION_ARENA_LIMIT = 64 MiB`). Whenever a
-runtime guard misses, a WebAssembly trap occurs, the arena or stack cap fills,
-a fuel slice expires, or the cooperative scheduler requires attention, the
-native call discards its arena state with zero heap leaks and replays the
-exact call on the interpreted Engine.
+Native code never changes an object that existed before the call. It counts
+references only to the objects it makes, in free blocks and past the end of the
+heap.
 
-To prevent native boundary crossing from slowing down small or pointer-heavy
-functions, `RegionBackoffTable` (`vm/engine/src/machine_native_region.rs`)
-tracks per-entry bailouts, boundary node counts, and fuel consumed. Entries
-that bail out three times consecutively, exceed a 50% bailout rate after eight
-calls, cross `HEAVY_BOUNDARY_NODES = 64`, copy more boundary nodes than their
-work justifies, or perform too little work per high-frequency call back off to
-the interpreted Engine for the remainder of the run.
+When a runtime guard misses or a fuel slice expires, native code stops where it
+is. Each function from there up to the first one keeps what its registers hold,
+the heap takes over the new objects, and the interpreted Engine goes on with a
+frame of each function. Nothing runs twice.
+
+Some places cannot be handed over: a WebAssembly trap, a full stack, or the
+middle of an instruction that already changed something. There the heap forgets
+the new objects, older variables and `Ref`s get back what they held, and the
+interpreted Engine runs the call again with its original inputs.
+
+To prevent native calls from slowing down small functions, `RegionBackoffTable`
+(`vm/engine/src/machine_native_region.rs`) tracks per-entry bailouts and fuel
+consumed. Entries that bail out three times consecutively, exceed a 50% bailout
+rate after eight calls, or perform too little work per high-frequency call back
+off to the interpreted Engine for the remainder of the run.
 
 ## What Lean proves and what is checked differentially
 
@@ -473,15 +491,72 @@ GitHub-hosted runners) are published at
 | Flick VM (`engine --native on`) | `751.9 ms` (`494.7×`) | `4095.9 ms` (`330.2×`) | `2405.8 ms` (`276.4×`) | `356.1×` |
 | Flick VM baseline (`09be0b43b`, interp) | `2128×` | `3703×` | `1837×` | `2437×` |
 
-### Why native code accelerates pure loops while `Ref`-heavy benchmarks stay interpreted
+### What runs as native code and what stays interpreted
 
-The three `flick-bench` `fast` implementations mutate `List (Ref Int)` arrays
-inside effectful loops. Because `Ref.get` and `Ref.set` mutate heap cells
-outside a pure region, those outer loops stay in the bytecode interpreter while
-`--native on` eagerly compiles small pure helpers via Cranelift (`52,171` to
-`86,115` region calls with `21` to `78` zero-leak bailouts and adaptive
-backoff), adding roughly 4–13% compilation and boundary-marshaling overhead on
-those three tasks.
+A function runs as native code when some path through it performs no effect, and
+up to the effect on the others. Mutable
+variables, `Ref`, typed errors under `try` and iterators over lists are part of
+native code. So is a loop of a function that performs effects itself, as long as
+the turns of the loop do not: the Engine enters the loop natively and gets it
+back about every million units of fuel, which keeps interruption prompt.
+
+Performing an operation declared without `control` stays in native code too, when
+native code can run the arm that answers it to the end. Such an arm raises no
+error, runs no loop, performs no operation itself and calls no function that it
+got from elsewhere; its state can be in a `Ref`. A loop of a million such
+operations takes 0.36 s instead of 0.80 s, as long as the same loop without the
+effect, and 0.15 s instead of 1.28 s with a counter in a `Ref` (2026-12-29).
+
+Native code also runs `try … with` for an effect itself, with operations declared
+`control` and `abort`. An arm may call `resume` at any place, once or not at all;
+it may not store it or pass it on. A million operations under 62,500 handlers,
+whose arms still have work to do after `resume`, take 0.31 s instead of 1.25 s
+(2026-12-29). The interpreter does the rest: a handler that also catches errors,
+an operation performed inside of `try` for errors, of a comprehension or of a
+function that `List.map` and the like call, and a handler that was installed
+before its function had native code, such as one around the whole program.
+
+A release build (`--profile release`) copies a generic function for the instances
+it is called with, and calls the copy. `List.sort` of tuples then compares their
+fields, not through the methods of a dictionary, and the whole sort is native
+code: 200,000 pairs take 0.1 s instead of 6.0 s (2026-12-29, a machine under
+load). A sort is native only when native code covers its comparison. Debug
+builds, the REPL and the browser pass dictionaries.
+
+The function given to `List.map`, `List.fold_left` and the like is often known
+where it is used: a `fun`, a section or a top-level function. Native code calls
+such a function directly for each item, with both arguments at once in a fold.
+
+In a list that keeps the fields of its items side by side, native code reads
+and replaces them in place. That covers short functions given to list functions
+that only use fields of the item, record and tuple patterns, and reads of the
+fields of an item that a `for` loop or `List.at` finds, also in the branches
+after it. An item that is needed as a whole, to be kept or passed on, gets an
+object of its own then. 10,000 records are 25 objects instead of 20,025, and a
+pass that changes a field of each and sums them up takes half the time it takes
+with an object for each. `List.sort_by` moves the fields once, when the order is
+known, and takes a third less time. `List.set` with a new record takes 1.25 times
+longer, as that record is an object for a moment, and without native code work on
+such lists takes up to 1.2 times longer (2026-12-30). Records with a `Ref` in a
+field stay objects, as what changes in them is in the `Ref`.
+
+A text or `BigInt` literal is an object too. Native code makes it at most twice in
+a call, however often the call comes back to it.
+
+These stay in the interpreter:
+
+- code that performs other effects, with the comprehensions written directly in
+  it, and lazy sequences;
+- operations on `BigInt` of several hundred digits and more;
+- calls that make `Ref`s and need more than 64 MiB for new objects: `Ref`s that
+  hold themselves are only freed outside native code;
+- functions so small that entering native code costs more than they do.
+
+The table above was measured before native code covered `Ref`, such loops and
+lists of more than 65,533 items. Now native code takes 95 ms instead of 599 ms
+for `aoc2024-d06`, 195 ms instead of 2,024 ms for `mt-histogram` and 933 ms
+instead of 3,131 ms for `render-keyed-diff`, whose lists have 80,401 items
+(`fast`, `small`, 2026-12-27, a machine under load).
 
 On pure computational loops and the in-repo VM workloads (`vm/bench/perf/`),
 the split across all three execution modes shows where each tier pays off:

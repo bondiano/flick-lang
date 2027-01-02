@@ -47,7 +47,7 @@ impl<'a> Gen<'a> {
         func: &Expr,
         arg: &Expr,
     ) -> Option<Typed<'a>> {
-        if !self.specialized || self.generator {
+        if !self.expand_loops() || self.generator {
             return None;
         }
         let s_expr = self.match_string_chars(arg)?;
@@ -138,7 +138,7 @@ impl<'a> Gen<'a> {
         cb_expr: &Expr,
         s_expr: &Expr,
     ) -> Option<Typed<'a>> {
-        if !self.specialized || self.generator {
+        if !self.expand_loops() || self.generator {
             return None;
         }
         let str_gt = GoType::Scalar(Native::String);
@@ -193,7 +193,7 @@ impl<'a> Gen<'a> {
         piped: bool,
         acc_ty: Option<GoType>,
     ) -> Option<Typed<'a>> {
-        if !self.specialized || self.generator {
+        if !self.expand_loops() || self.generator {
             return None;
         }
         let str_gt = GoType::Scalar(Native::String);

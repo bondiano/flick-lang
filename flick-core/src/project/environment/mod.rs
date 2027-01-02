@@ -1,24 +1,24 @@
 //! Environment resolution, backend tag axes, host packages, and condition tag
 //! vocabulary validation (`FLICK-P059`, `FLICK-P065`, `FLICK-P066`, `FLICK-F014`).
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(feature = "native-project")]
 mod abi;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod backends;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod select;
 mod types;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use backends::official_backends;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use backends::{select_foreign_backend, upsert_backend};
 pub use types::{BackendAxis, BackendTags, ResolvedEnvironment, TargetOverride};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::config::HostConfig;
 #[cfg(feature = "native-project")]
 use super::packages::Packages;
@@ -30,11 +30,11 @@ use crate::resolve::ModuleSyntax;
 use crate::source::{SourceFile, SourceMap, Span};
 use crate::syntax::when;
 use crate::types::{ForeignBackendSpec, NativeOverrideEnv};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use select::resolve_selected;
 
 /// Result of resolving a project's environment and building its tag vocabulary.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) struct EnvironmentContext {
     pub vocabulary: BTreeSet<String>,
     /// False when a frontend-only host (`!host.loads_backends()`) cannot load
@@ -55,7 +55,7 @@ pub(super) struct EnvironmentContext {
 }
 
 /// Validates `@when "<cond>"` on a standalone file checked outside any project.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn validate_standalone_when(
     syntax: &ModuleSyntax,
     file: &SourceFile,
@@ -77,7 +77,7 @@ pub(crate) fn validate_standalone_when(
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) fn validate_module_when(
     cond: &str,
     literal_span: Option<Span>,
@@ -98,7 +98,7 @@ pub(super) fn validate_module_when(
 
 /// Validates every tag referenced in `cond` against `vocabulary`, emitting
 /// `FLICK-P066` at each unknown tag's subspan.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(crate) fn validate_condition_tags(
     cond: &str,
     literal_span: Option<Span>,
@@ -148,7 +148,7 @@ fn validate_tags_against(
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 const OFFICIAL_TAGS: &[&str] = &[
     "browser",
     "bun",
@@ -164,20 +164,20 @@ const OFFICIAL_TAGS: &[&str] = &[
     "vm",
 ];
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl EnvironmentContext {
     pub(crate) fn native_overrides(&self) -> &NativeOverrideEnv {
         &self.native_overrides
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 pub(super) struct EnvironmentContext {
     pub foreign_backend: ForeignBackendSpec,
     pub validate_foreign_metadata: bool,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 impl EnvironmentContext {
     pub(super) fn standalone() -> Self {
         Self {
@@ -196,7 +196,7 @@ impl EnvironmentContext {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 pub(crate) fn validate_standalone_when(
     syntax: &ModuleSyntax,
     file: &SourceFile,
@@ -214,7 +214,7 @@ pub(crate) fn validate_standalone_when(
     );
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 pub(super) fn validate_module_when(
     cond: &str,
     literal_span: Option<Span>,
@@ -225,7 +225,7 @@ pub(super) fn validate_module_when(
     validate_tags_against(cond, literal_span, source_text, OFFICIAL_TAGS, diagnostics);
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
     _host: &dyn Host,
@@ -243,7 +243,7 @@ pub(super) fn resolve(
 
 /// Resolves the project's active environment (when `require_resolved` is true)
 /// and validates host declarations, `[host] requires`, and `[package] when` tags.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn resolve(
     host: &dyn Host,

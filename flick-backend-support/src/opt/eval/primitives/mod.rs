@@ -13,6 +13,7 @@ mod ops;
 use std::rc::Rc;
 
 use flick_ir::{Constructor, Foreign, ItemKind, Lang, Module};
+use serde::{Deserialize, Serialize};
 
 use super::value::Value;
 use super::{DictValue, EvalBudget, PrimitiveEval, PrimitiveOutcome, StopReason};
@@ -157,7 +158,7 @@ impl NativePrimitive {
 ///
 /// Stored as a compact bitmask over audited built-in declarations so the
 /// browser WASM compiler incurs no entry-vector or string-table overhead.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ReviewedPrimitives {
     bits: u32,
     instances_module: Option<Rc<str>>,
@@ -165,6 +166,14 @@ pub struct ReviewedPrimitives {
 }
 
 impl ReviewedPrimitives {
+    /// Whether [`Self::build`] looks at a built-in module of this name.
+    pub fn looks_at(module: &str, lang: &Known<'_>) -> bool {
+        matches!(module, "Int" | "String" | "List" | "List.Core")
+            || [Lang::Instances, Lang::Option]
+                .iter()
+                .any(|&role| lang.get(role).is_some_and(|(owner, _)| owner == module))
+    }
+
     /// Resolves reviewed native primitives from `modules`, accepting ONLY
     /// declarations in modules where `is_builtin(module.name)` holds, whose
     /// `ItemKind::Foreign` matches the exact reviewed built-in identity, stage,
@@ -355,7 +364,8 @@ impl PrimitiveEval for ReviewedPrimitives {
     }
 
     fn list_primitive(&self, module: &str, name: &str) -> Option<NativePrimitive> {
-        self.lookup(module, name).filter(|p| p.of_list())
+        self.lookup(module, name)
+            .filter(|&p| p.of_list() || p == NativePrimitive::ListMap)
     }
 
     fn list_combinator(

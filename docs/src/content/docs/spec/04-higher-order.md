@@ -1,6 +1,6 @@
 ---
 title: "Higher-order functions and collection traversal"
-source_hash: "7f5a51126fba2ff1"
+source_hash: "03187ffc00eec639"
 ---
 
 ## Pure and effectful traversal
@@ -31,7 +31,7 @@ let load_users_parallel user_ids =
   parallel_all 8 (requests_for user_ids)
 ```
 
-`List.map` is unified over pure and effectful callbacks: with a pure callback it lowers directly to the zero-overhead pure implementation without runtime staging; with an effectful callback it runs sequentially from left to right and short-circuits on typed errors. `parallel_all` keeps concurrency explicit with a concurrency limit, and building `requests_for user_ids` does not start the requests. `List.map_effect` remains as a deprecated alias for `List.map`.
+`List.map` accepts both pure and effectful callbacks. A pure callback makes the traversal pure. An effectful traversal runs from left to right and stops on the first typed error. `parallel_all` keeps concurrency explicit with a concurrency limit, and building `requests_for user_ids` does not start the requests. `List.map_effect` remains as a deprecated alias for `List.map`.
 
 ```text
 List.map :
@@ -45,7 +45,11 @@ List.map_effect :
 
 Partial application keeps the callback: a later runtime stage needs live what its earlier parameters reach, which elision reads into the signature, so the signature need not write it. After an eager traversal, the resulting `List b` keeps the captures of `b` itself, but need not retain the already executed callback. This is more precise than the general `Functor.map`, which remains pure and allows deferred application.
 
-Because `a -> b` and `a ->{} b` are unified (`#2279`), pure instantiations of unified standard library combinators (`List.map`, `List.filter`, `List.fold_left`, `Option.map`, `Result.map`, `Stream.map`, etc.) dispatch directly to their `@pure_impl` fast paths, keeping a plain calling convention for pure callbacks and runtime staging only when effects or linear ownership require it. Separate `*_effect` functions remain only where the semantics genuinely differ (for example `Effect.filter_map_effect`, `Effect.replicate_effect`, `DateTime.zone_make_named_effect`, `Request.complete_effect`, `Logger.write_effect`, `Codec.catch_decoding_effect`, `Codec.catch_encoding_effect`, `Codec.check_effect`, and distinct `Stream`/`Channel`/`Sink` combinators).
+Since `a ->{} b` and `a -> b` are the same type, a single public signature covers both cases. After inferring the rows and checking ownership, the compiler can select a [specialized implementation](../../reference/syntax/#effect-specialization). For example, it can derive the pure variant of `Option.map` from its body. The explicit `@specialize pure` variant of `List.map` requires copyable elements, so linear elements keep the general implementation.
+
+If an `@specialize` implementation omits its signature, the compiler derives it from the general one. For `pure` the callback becomes pure. For `sync` the callback needs no services and may still fail. Empty rows simplify even inside other types. For instance, when `Stream.map` takes a pure callback, `Stream (r + r2) (e + e2) b` becomes `Stream r e b`. The operation `SynchronizedRef.update` keeps its own `Async` service. When the error row is also a parameter of the input data, it stays polymorphic. For example, the pure callback of `RequestResolver.from_function` still accepts `Entry p e a` for any `e`.
+
+Some `*_effect` functions have distinct semantics (for example `Effect.filter_map_effect`, `Effect.replicate_effect`, `DateTime.zone_make_named_effect`, `Request.complete_effect`, `Logger.write_effect`, `Codec.catch_decoding_effect`, `Codec.catch_encoding_effect`, `Codec.check_effect`, and distinct `Stream`/`Channel`/`Sink` combinators).
 
 ## `do`, `for` and comprehensions
 
@@ -76,7 +80,7 @@ let pair_optional left right =
 
 Bindings joined with `and`, `x <- a and y <- b`, run independently: neither value sees what the other binds, and `map2` of `Applicative` combines them. A group followed only by `pure e` needs `Applicative` alone, so it fits types that are not monads, such as a validation that collects every error; with more statements after it, the rest is `flat_map` over the tuple of the group. Over `Eff`, `map2` runs the two one after the other; running them concurrently stays explicit with `parallel`.
 
-`for { x <- xs; if p x; y <- ys x } yield e` is a lazy `Seq` compiled to one native generator; `[for … yield e]` is the strict `List`, compiled to a loop. `x <- source` takes the elements of an `Iterable` source (`List`, `Seq`), and a refutable pattern there skips the elements that do not match; `if c` skips the element unless `c`, and `let` scopes over the rest. Without braces the clauses are separated by `;`, and a guard's `if` starts a new one: `[for x <- xs if x > 0 yield x]`. The body of a generator makes Sync calls at most (`->{Atom.Read}`, [Sync stages](../01-direct-calls/#sync-stages)), and only where the stage that builds it may: each step of a lazy `Seq` reads the services of that stage, captured when the `Seq` is built, and a strict list reads them at once. A runtime call may suspend, so it is an error there; iterating a `Seq` again runs its Sync calls again, reading the atoms as they are then. A `Seq` runs its steps later, but they are pure and use no region; one whose steps read atoms holds the reader of the function that builds it, which ends when that function returns, so the sequence cannot leave it (`FLICK-G001`, `FLICK-G002`): iterate it there, pass it to a function that consumes it, or build a list.
+`for { x <- xs; if p x; y <- ys x } yield e` is a lazy `Seq` compiled to one native generator; `[for … yield e]` is the strict `List`, compiled to a loop. `x <- source` takes the elements of an `Iterable` source (`List`, `Seq`), and a refutable pattern there skips the elements that do not match; `if c` skips the element unless `c`, and `let` scopes over the rest. Without braces the clauses are separated by `;`, and a guard's `if` starts a new one: `[for x <- xs if x > 0 yield x]`. The body of a generator makes Sync calls at most (`->{Read}`, [Sync stages](../01-direct-calls/#sync-stages)), and only where the stage that builds it may: each step of a lazy `Seq` reads the services of that stage, captured when the `Seq` is built, and a strict list reads them at once. A runtime call may suspend, so it is an error there; iterating a `Seq` again runs its Sync calls again. A sequence whose steps use an `@sync reader` service captures the reader of the function that builds it. That reader expires when the function returns, so the sequence cannot leave it (`FLICK-G001`, `FLICK-G002`): iterate it there, pass it to a function that consumes it, or build a list.
 
 `for … do body` in place of `yield e` runs the body, a `Unit` block, for each element right there. Its clauses and body may make runtime calls, which join the rows of the enclosing function.
 

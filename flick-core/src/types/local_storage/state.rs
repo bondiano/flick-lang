@@ -5,7 +5,7 @@ use super::STORAGE_MODULE;
 use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::ty::{Effects, Row, Type};
+use crate::types::ty::{Effects, Norm, Row, Type};
 use crate::types::unify::Store;
 use crate::types::{Checker, Elem};
 
@@ -87,15 +87,50 @@ pub(in crate::types) fn without_region_state(
     norm.into_type()
 }
 
-/// The modules whose primitives are storage operations: local arrays and the
-/// slots a buffer pool lends.
-const STORAGE_MODULES: [&str; 2] = ["Local.Array", "BufferPool"];
+/// The modules whose primitives are storage operations: local arrays, the
+/// slots a buffer pool lends and the ranges of either.
+const STORAGE_MODULES: [&str; 4] = [
+    "Local.Array",
+    "BufferPool",
+    "Buffer.Range.Core",
+    "Buffer.Stack",
+];
 
 impl Checker<'_> {
+    /// The element of `declared` that has to allow `ty`, an element named
+    /// `label`, and whether that choice is final.
+    ///
+    /// A `mut` block inside another, or in a function with `mut s`, runs with
+    /// a `mut` element for each region, so the region of `ty` chooses. While a
+    /// region is unknown the choice may still change. One that stays unknown
+    /// belongs to no handle of these blocks: it takes the outermost region,
+    /// which is open wherever the row is.
+    pub(in crate::types) fn allowing<'n>(
+        &self,
+        declared: &'n Norm,
+        label: &Elem,
+        ty: &Type,
+    ) -> Option<(&'n Type, bool)> {
+        let found = declared.get(label)?;
+        // an inner region stands before an outer one
+        let mut states = (declared.entries.iter().rev())
+            .filter(|(l, _)| l == label)
+            .filter_map(|(_, t)| Some((t, self.store.resolve(state_region(t)?))));
+        let Some(region) = state_region(ty).filter(|_| states.clone().nth(1).is_some()) else {
+            return Some((found, true));
+        };
+        let region = self.store.resolve(region);
+        if let Some((same, _)) = states.clone().find(|(_, r)| *r == region) {
+            return Some((same, true));
+        }
+        let open = |r: &Type| matches!(r, Type::Meta(_));
+        let later = states.find(|(_, r)| open(&region) || open(r));
+        Some(later.map_or((found, true), |(state, _)| (state, false)))
+    }
+
     /// Whether the foreign `decl` is a storage primitive: a binding of the
-    /// reserved `flick:storage`, which only `Local.Array` and `BufferPool`
-    /// declare and which lowers to a storage operation, so its arrow may be a
-    /// local one.
+    /// reserved `flick:storage`, which only `STORAGE_MODULES` declare and
+    /// which lowers to a storage operation, so its arrow may be a local one.
     pub(in crate::types) fn storage_primitive(&mut self, decl: &Node) -> bool {
         let binds = (decl.tokens().into_iter())
             .any(|t| t.kind == K::String && t.text(self.text) == "\"flick:storage\"");

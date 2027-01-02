@@ -186,12 +186,6 @@ foreign pure option_as_null from "flick:rt" "codecOptionNull"
 option_as_nullish : PureCodec Json a -> PureCodec Json (Option a)
 foreign pure option_as_nullish from "flick:rt" "codecOptionNullish"
 
-on_missing_pure : (Unit -> a)^c -> FieldCodec rd a -> FieldCodec rd a
-foreign pure on_missing_pure from "flick:rt" "dslOnMissing"
-  arity 2
-  retention call
-
-@pure_impl on_missing_pure
 /// A missing key decodes to `default ()`, called once per decode; `null` or
 /// a wrong value is still an error. Pure when `default` is pure; otherwise
 /// decoding requires `r` and may fail with `SchemaError`.
@@ -199,6 +193,7 @@ on_missing : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd 
 foreign pure on_missing from "flick:rt" "dslOnMissingEffect"
   arity 2
   retention call
+  @specialize pure "dslOnMissing"
 
 /// Deprecated alias for `on_missing`.
 on_missing_effect : (Unit ->{r; SchemaError} a)^c -> FieldCodec rd a -> FieldCodec (rd + r) a

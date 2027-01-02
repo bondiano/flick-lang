@@ -49,14 +49,15 @@ type Flagged (b : Truth) = Flagged
             .interface
             .clone();
         let pkg_path = PathBuf::from("/pkg/ext-sonar/src/Ext/Sonar.fl");
-        let mut ext_iface = sonar_iface;
+        let mut ext_iface = sonar_iface.as_ref().clone();
         ext_iface.module = "Ext.Sonar".into();
         for exp in &mut ext_iface.exports {
             exp.entity.module = "Ext.Sonar".into();
         }
-        f.analysis
-            .packages
-            .insert("Ext.Sonar".into(), (ext_iface, Some(pkg_path.clone())));
+        f.analysis.packages.insert(
+            "Ext.Sonar".into(),
+            (ext_iface.into(), Some(pkg_path.clone())),
+        );
         pkg_path
     };
 

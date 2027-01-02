@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "errors(&steps(\"    send Push expect Open\"))"
+---
+refused `Open`: expected `rejected`: an input is accepted unless the line says so

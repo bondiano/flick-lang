@@ -1,0 +1,9 @@
+module App.Range exposing (clamp)
+
+clamp : Int -> Int -> Int -> Int
+let clamp low high n
+where
+  require (low <= high)
+  ensure (fun kept -> low <= kept && kept <= high)
+=
+  if n < low then low else if high < n then high else n

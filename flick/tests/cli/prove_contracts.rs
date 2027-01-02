@@ -73,6 +73,32 @@ fn diag_slice<'a>(source: &'a str, diag: &Value) -> &'a str {
 }
 
 #[test]
+fn a_promise_of_what_a_class_method_computes_is_refused() {
+    let main = |clause: &str| {
+        format!(
+            "module App.Main exposing (keep)\n\n\
+             class Weighed a =\n  weight : a -> Int\n\n\
+             instance Weighed Int =\n  let weight n = n + n\n\n\
+             keep : Int -> Int\nlet keep n\nwhere\n  require (0 <= n)\n  \
+             ensure (fun r -> r == 0 || 0 < {clause})\n=\n  n\n"
+        )
+    };
+    // the program has `weight 2147483647` = -2, and a clause adds integers
+    let (method, own) = (main("weight n"), main("n + n"));
+    let found = |name: &str, source: &str| {
+        let dir = project(name, &[("flick.toml", LIB), ("src/App/Main.fl", source)]);
+        flick_in(&dir, &["prove", "--diagnostics", "json"])
+    };
+    let out = found("contract_class_method", &method);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let diags = json_diagnostics(&out.stderr);
+    assert_eq!(diags[0]["code"], "FLICK-T082", "{diags:?}");
+    assert_eq!(diag_slice(&method, &diags[0]), "n + n");
+    let out = found("contract_own_arithmetic", &own);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+#[test]
 fn consume_certifies_and_buggy_consume_reports_t087_with_verified_counterexample() {
     let dir = project(
         "prove_contracts_consume",
@@ -290,7 +316,7 @@ where
   a / b
 
 rec_bad : Int -> Int
-let rec rec_bad n
+let rec_bad n
 where
   require (0 <= n)
   ensure (fun r -> 0 <= r)
@@ -306,21 +332,19 @@ where
 ";
     let cyclic = r"module App.Cyclic exposing (even_ish, odd_ish, caller)
 
-rec {
-  even_ish : Int -> Int
-  let even_ish n
-  where
-    ensure (fun r -> r > 0)
-  =
-    if n == 0 then 1 else odd_ish (n - 1)
+even_ish : Int -> Int
+let even_ish n
+where
+  ensure (fun r -> r > 0)
+=
+  if n == 0 then 1 else odd_ish (n - 1)
 
-  odd_ish : Int -> Int
-  let odd_ish n
-  where
-    ensure (fun r -> r > 0)
-  =
-    if n == 0 then 1 else even_ish (n - 1)
-}
+odd_ish : Int -> Int
+let odd_ish n
+where
+  ensure (fun r -> r > 0)
+=
+  if n == 0 then 1 else even_ish (n - 1)
 
 caller : Int -> Int
 let caller n

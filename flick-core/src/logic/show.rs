@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use flick_ir::Lit;
 
 use super::eval::{Nf, NfPat};
-use super::term::Literal;
+use super::term::{CONS, Ctor, LISTS, Literal};
 
 pub fn show(nf: &Nf) -> String {
     let mut out = String::new();
@@ -41,6 +41,7 @@ fn literal(l: &Literal) -> String {
 /// Writes `nf`, under `depth` bound variables, parenthesized as an argument.
 fn write(nf: &Nf, out: &mut String, argument: bool, depth: u32) {
     let compound = match nf {
+        Nf::Con(c, args) if is_cons(c) => args.len() == 2 && !ends(&args[1]),
         Nf::Con(c, args) => !args.is_empty() && c.name != "(,)",
         Nf::App(..) | Nf::Lam(_) | Nf::Match(..) => true,
         _ => false,
@@ -65,6 +66,7 @@ fn write(nf: &Nf, out: &mut String, argument: bool, depth: u32) {
             }
             out.push(')');
         }
+        Nf::Con(c, args) if is_cons(c) && args.len() == 2 => list(args, out, depth),
         Nf::Con(c, args) => {
             out.push_str(&c.name);
             for a in args {
@@ -99,6 +101,40 @@ fn write(nf: &Nf, out: &mut String, argument: bool, depth: u32) {
     }
 }
 
+fn is_cons(c: &Ctor) -> bool {
+    c.module == LISTS && c.name == CONS
+}
+
+/// Whether the list `nf` is written to its end.
+fn ends(nf: &Nf) -> bool {
+    match nf {
+        Nf::Con(c, args) if is_cons(c) => args.get(1).is_some_and(ends),
+        Nf::Con(c, _) => c.module == LISTS,
+        _ => false,
+    }
+}
+
+/// A list of a first element and a rest: `[x, y]`, or `[x, y] ++ rest` when
+/// the rest is not written.
+fn list(cell: &[Nf], out: &mut String, depth: u32) {
+    out.push('[');
+    let mut at = cell;
+    loop {
+        write(&at[0], out, false, depth);
+        match &at[1] {
+            Nf::Con(c, next) if is_cons(c) && next.len() == 2 => {
+                out.push_str(", ");
+                at = next;
+            }
+            Nf::Con(c, _) if c.module == LISTS => return out.push(']'),
+            rest => {
+                out.push_str("] ++ ");
+                return write(rest, out, true, depth);
+            }
+        }
+    }
+}
+
 fn pattern(p: &NfPat, out: &mut String, at: &mut u32) {
     match p {
         NfPat::Wild => out.push('_'),
@@ -107,6 +143,13 @@ fn pattern(p: &NfPat, out: &mut String, at: &mut u32) {
             *at += 1;
         }
         NfPat::Lit(l) => out.push_str(&literal(l)),
+        NfPat::Con(c, fields) if is_cons(c) && fields.len() == 2 => {
+            out.push('[');
+            pattern(&fields[0], out, at);
+            out.push_str(", ...");
+            pattern(&fields[1], out, at);
+            out.push(']');
+        }
         NfPat::Con(c, fields) => {
             out.push_str(&c.name);
             for f in fields {

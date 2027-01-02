@@ -19,14 +19,14 @@ let tests = [
     ),
   ],
   Test.group "get" [
-    Test.test "the first" (fun () -> Test.is_true "first" (List.get 0 (same [10, 20]) == Some 10)),
-    Test.test "the last" (fun () -> Test.is_true "last" (List.get 1 (same [10, 20]) == Some 20)),
-    Test.test "past the end" (fun () -> Test.is_true "end" (List.get 2 (same [10, 20]) == None)),
+    Test.test "the first" (fun () -> Test.is_true "first" (List.at 0 (same [10, 20]) == Some 10)),
+    Test.test "the last" (fun () -> Test.is_true "last" (List.at 1 (same [10, 20]) == Some 20)),
+    Test.test "past the end" (fun () -> Test.is_true "end" (List.at 2 (same [10, 20]) == None)),
     Test.test "a negative index" (fun () ->
-      Test.is_true "negative" (List.get (-1) (same [10, 20]) == None)
+      Test.is_true "negative" (List.at (-1) (same [10, 20]) == None)
     ),
     Test.test "of a nested list" (fun () ->
-      Test.is_true "nested" (List.get 1 (same [[1], [2, 3]]) == Some [2, 3])
+      Test.is_true "nested" (List.at 1 (same [[1], [2, 3]]) == Some [2, 3])
     ),
   ],
   Test.group "initialize" [

@@ -2,17 +2,14 @@ use std::mem;
 use std::sync::Arc;
 
 use super::{
-    Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, codes,
-    expected_name, io, module_path,
+    Diagnostic, Edit, Loaded, Loader, ModuleSyntax, Path, PathBuf, Root, Severity, Span, Tree,
+    codes, expected_name, io, module_path, tree,
 };
-use crate::clock::{micros, timed};
 use crate::implicit_packages::STD;
 use crate::project::{COMPANION, COMPANIONS, PackageSelection, companion_module, companion_of};
 use crate::resolve::{self, Header, Import, Interface, Item, ItemKind, TESTS};
 use crate::source::FileId;
-use crate::syntax::{self, Parse};
 use crate::types::{self, STD_PRELUDE};
-use tracing::debug;
 
 impl Loader<'_> {
     /// The interfaces of the built-in modules, in the mode of this run.
@@ -50,31 +47,25 @@ impl Loader<'_> {
     }
 
     /// The parse of a module, from an earlier run while its text and head catalog stay the same.
-    pub(super) fn parsed(&mut self, path: &Path, file: FileId) -> (Arc<Parse>, Arc<ModuleSyntax>) {
+    pub(super) fn parsed(&mut self, path: &Path, file: FileId) -> (Arc<Tree>, Arc<ModuleSyntax>) {
         let text = &self.sources.get(file).text;
-        if let Some(found) = self
-            .cache
-            .as_ref()
-            .and_then(|c| c.parsed(path, file, text, &self.head_catalog))
+        let root = self.project.map(|project| project.root.as_path());
+        if let Some(found) = (self.cache.as_mut())
+            .and_then(|cache| cache.parsed(path, file, text, &self.head_catalog, root))
         {
             return found;
         }
-        let ((parse, module), elapsed) = timed(|| {
-            let parse =
-                Arc::new(syntax::parse_with_catalog(text, file, &self.head_catalog).into_module());
-            let module = Arc::new(resolve::module_syntax(&parse.tree, text, file));
-            (parse, module)
-        });
-        debug!(micros = micros(elapsed), "frontend parse");
+        let tree = Arc::new(Tree::from(tree::parse(text, file, &self.head_catalog)));
+        let module = Arc::new(resolve::module_syntax(&tree.tree, text, file));
         if let Some(cache) = &mut self.cache {
-            let parsed = (parse.clone(), module.clone());
+            let parsed = (tree.clone(), module.clone());
             cache.keep_parsed(path, file, text, Arc::clone(&self.head_catalog), parsed);
         }
-        (parse, module)
+        (tree, module)
     }
 
     /// The directory a module of `root` names itself from.
-    fn root_dir(&self, root: &Root) -> Option<PathBuf> {
+    pub(super) fn root_dir(&self, root: &Root) -> Option<PathBuf> {
         match (root, self.project) {
             (Root::Source, Some(p)) => Some(p.source_root()),
             (Root::Test, Some(p)) => Some(p.test_root()),
@@ -90,10 +81,11 @@ impl Loader<'_> {
 
     /// Loads and registers a module file once; `Ok(None)` if it is already loaded.
     pub(super) fn load(&mut self, path: &Path) -> io::Result<Option<usize>> {
-        if self.modules.iter().any(|m| m.path == path) {
+        if self.paths.contains(path) {
             return Ok(None);
         }
         let bytes = self.host.read(path)?;
+        self.paths.insert(path.to_path_buf());
         // a map kept across runs gives an unchanged module its id again, which
         // the module cache needs to reuse it
         let (file, utf8) = self.sources.intern_bytes(self.host.display(path), bytes);
@@ -110,16 +102,13 @@ impl Loader<'_> {
         let named = expected.as_ref().and_then(|e| e.as_deref());
         let (parse, syntax) = self.syntax_of(path, file, loader.is_some(), named);
         let header = syntax.header.as_ref();
-        let mut name = match (header, &expected) {
+        let name = match (header, &expected) {
             (Some(h), _) => h.name.clone(),
             (None, Some(Some(name))) => name.clone(),
             _ => String::new(),
         };
         if let Some(expected) = &expected {
             self.check_header(path, file, root_dir.as_deref(), expected.as_deref(), header);
-        }
-        if companion.is_some() && !name.is_empty() {
-            name.push_str(COMPANION);
         }
         if let (Root::Other(dir), Some(h)) = (&mut root, header) {
             // `x/App/Users.fl` declaring `App.Users` imports siblings from `x/`
@@ -129,6 +118,16 @@ impl Loader<'_> {
                 .and_then(|p| p.strip_suffix(tail.to_str()?))
                 .map(PathBuf::from);
         }
+        let mut name = self.module_id(&root, &name);
+        let mut syntax = self.with_ids(&root, syntax);
+        if syntax.header.as_ref().is_some_and(|h| h.name != name) {
+            let header = Arc::make_mut(&mut syntax).header.as_mut();
+            header.expect("a header").name.clone_from(&name);
+        }
+        if companion.is_some() && !name.is_empty() {
+            name.push_str(COMPANION);
+        }
+        let header = syntax.header.as_ref();
         let index = self.modules.len();
         #[cfg(feature = "native-project")]
         if companion.is_none() && matches!(root, Root::Source | Root::Test | Root::Proof) {
@@ -239,13 +238,10 @@ impl Loader<'_> {
     /// module paths are unique in a graph, so it does not shadow that one.
     #[cfg(feature = "native-project")]
     fn duplicate_of_package(&mut self, name: &str, at: Span) {
-        // a built-in module never loads from the package, so it shadows nothing
-        let Some(project) = self
-            .project
-            .filter(|_| !name.is_empty() && !super::imports::built_in(name))
-        else {
+        let Some(project) = self.project.filter(|_| !name.is_empty()) else {
             return;
         };
+        let path = types::written(name);
         let file = module_path(name);
         let declared = (self.packages.libraries())
             .filter(|(package, dir, _)| {
@@ -254,6 +250,7 @@ impl Loader<'_> {
                     .dependencies
                     .iter()
                     .any(|d| d.name == *package)
+                    && self.module_id(&Root::Package((*package).to_owned()), &path) == name
                     && self.host.read(&dir.join(&file)).is_ok()
             })
             .find_map(|(package, _, _)| {
@@ -376,7 +373,7 @@ fn companion_syntax(syntax: Arc<ModuleSyntax>, name: &str, file: FileId) -> Arc<
     syntax.imports.push(Import {
         module: module.to_owned(),
         span,
-        alias: None,
+        alias: Some(types::written(module).into_owned()).filter(|path| path != module),
         exposing: vec![Item {
             kind: ItemKind::All,
             name: String::new(),

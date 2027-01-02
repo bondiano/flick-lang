@@ -25,6 +25,8 @@ impl Heap {
         contents
             .try_reserve_exact(ArenaBlock::max_requests(budget))
             .ok()?;
+        let slots = contents.capacity() * size_of::<Value>();
+        let block = block.counted(&mut self.reserved, slots);
         let root = self.allocate(Data::Arena {
             execution,
             contents,
@@ -63,5 +65,67 @@ impl Heap {
             return Err(Error::ForeignArena);
         }
         Ok((block, contents))
+    }
+
+    /// Drops the block of an arena that closes. One a host operation works
+    /// with stays, still charged to the heap, until that ends.
+    pub fn close_block(&mut self, arena: ObjectId, block: Option<Box<ArenaBlock>>) {
+        if let Some(block) = block.filter(|block| block.in_flight()) {
+            self.live_bytes = self.live_bytes.saturating_add(block.reserved_bytes());
+            self.closed_blocks.push((arena, block));
+        }
+    }
+
+    /// Starts a host operation on the slot of `lease`, as
+    /// [`ArenaBlock::pool_hand_over`] does.
+    pub fn hand_over_lease(&mut self, lease: &ArenaView) -> Option<(u64, Vec<u8>)> {
+        let (block, _) = self.arena_block_mut(lease.arena.execution, &lease.arena).ok()?;
+        block.pool_hand_over(lease.index)
+    }
+
+    /// Whether host operation `generation` still works with the slot of `lease`.
+    #[must_use]
+    pub fn lease_in_flight(&mut self, lease: &ArenaView, generation: u64) -> bool {
+        self.arena_block_mut(lease.arena.execution, &lease.arena)
+            .is_ok_and(|(block, _)| block.flight(lease.index) == Some(generation))
+    }
+
+    /// Ends host operation `generation` on the slot of `lease`, as
+    /// [`ArenaBlock::pool_complete`] does, also after the arena closed.
+    pub fn complete_lease(&mut self, lease: &ArenaView, generation: u64, received: &[u8]) -> bool {
+        if let Ok((block, _)) = self.arena_block_mut(lease.arena.execution, &lease.arena) {
+            return block.pool_complete(lease.index, generation, received);
+        }
+        let mut closed = self.closed_blocks.iter();
+        let Some(at) = closed.position(|(arena, _)| *arena == lease.arena.id) else {
+            return false;
+        };
+        let block = &mut self.closed_blocks[at].1;
+        let ended = block.pool_complete(lease.index, generation, received);
+        if !block.in_flight() {
+            let (_, block) = self.closed_blocks.swap_remove(at);
+            self.live_bytes = self.live_bytes.saturating_sub(block.reserved_bytes());
+        }
+        ended
+    }
+
+    /// What the storage takes now.
+    fn storage_now(&self) -> StorageBytes {
+        StorageBytes {
+            objects: self.objects.capacity() * size_of::<Slot>(),
+            metadata: self.free_list.capacity() * size_of::<usize>(),
+            backing: Reserved::now(&self.reserved),
+            machine: None,
+        }
+    }
+
+    /// The most each part of the storage took: of this heap, and of the
+    /// machines that ran on it.
+    #[must_use]
+    pub fn storage(&self) -> StorageBytes {
+        self.storage.most(StorageBytes {
+            backing: Reserved::most(&self.reserved),
+            ..self.storage_now()
+        })
     }
 }

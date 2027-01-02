@@ -53,7 +53,7 @@ let options = { host = "127.0.0.1"; port = 0; gracefulShutdownTimeout = None }
 /// The socket of `/ws/:id`: it answers each message with the route's `id`,
 /// and a `bye` ends it from the server's side.
 socket : String -> WebSocket ->{Async; Http.WebSocket.WebSocketError} Unit
-let rec socket id connection =
+let socket id connection =
   match Http.WebSocket.receive connection with
   | Some (Http.WebSocket.Text "bye") ->
     let _ = Http.WebSocket.send_text connection "bye"

@@ -2,6 +2,7 @@
 //! turns them into the exit code.
 
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,15 @@ const DONE: Style = Style::new()
 pub struct Outcome {
     pub sources: SourceMap,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl From<Diagnostic> for Outcome {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Outcome {
+            sources: SourceMap::default(),
+            diagnostics: vec![diagnostic],
+        }
+    }
 }
 
 pub trait Command {
@@ -85,6 +95,14 @@ pub fn plural(n: usize, word: &str) -> String {
     } else {
         format!("{n} {word}s")
     }
+}
+
+/// `path` with `/` between its parts.
+pub fn slashed(path: &Path) -> String {
+    let parts: Vec<String> = (path.components())
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    parts.join("/")
 }
 
 /// Whether `outcome` holds an error, so that a command says nothing of what

@@ -8,7 +8,7 @@ use super::{Action, Ide, tree};
 use crate::diagnostics::{Edit, codes};
 use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::{ImportEntry, import_entries, import_line_edit};
+use crate::resolve::{ImportEntry, import_line_edit};
 use crate::source::{FileId, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -20,23 +20,41 @@ pub(super) struct TypeImport<'a> {
     pub edit: Edit,
 }
 
+fn import_target(owner: &Analyzed, from: &Analyzed) -> bool {
+    !owner.inline && owner.name != from.name && (from.test || !owner.test)
+}
+
 impl Ide<'_> {
-    /// Project modules and public built-in facades. Core modules can be
+    /// Apply the same visibility rules to a path and to its exposing list.
+    pub(super) fn import_interface(&self, module: &str, from: &Analyzed) -> Option<&Interface> {
+        if let Some(owner) = self.analysis.by_id(module) {
+            if !import_target(owner, from) {
+                return None;
+            }
+        } else if !sees(from, module) {
+            return None;
+        }
+        self.completion_interface(module, from)
+    }
+
+    /// Project modules and public built-ins. Only explicit import paths
+    /// include built-in submodules beyond the facades. Core modules can be
     /// qualified without an import, but exposing a name still needs one.
     pub(super) fn importable_modules(
         &self,
         m: &Analyzed,
+        submodules: bool,
     ) -> impl Iterator<Item = (&Interface, bool)> {
         let project = self
             .analysis
             .modules
             .iter()
-            .filter(|x| !x.inline)
+            .filter(|x| import_target(x, m))
             .map(|x| (x.name.as_str(), true));
         let builtin = builtins()
             .iter()
-            .filter(|i| {
-                !i.module.contains('.')
+            .filter(move |i| {
+                (submodules || !i.module.contains('.'))
                     && !matches!(i.module.as_str(), "Prelude" | "Instances")
                     && sees(m, &i.module)
             })
@@ -96,7 +114,7 @@ impl Ide<'_> {
         imports
             .into_iter()
             .map(|i| Action {
-                title: format!("import `{name}` from `{}`", i.module),
+                title: format!("import `{name}` from `{}`", self.import_path(i.module)),
                 kind: "quickfix",
                 edits: vec![i.edit],
             })
@@ -114,11 +132,11 @@ impl Ide<'_> {
             .tree
             .nodes()
             .filter(|n| n.kind == K::ImportDecl)
-            .flat_map(|n| import_entries(n, text))
+            .flat_map(|n| m.import_entries(n, text))
             .collect();
         let class = class_head(path);
         let mut out = Vec::new();
-        for (interface, _) in self.importable_modules(m) {
+        for (interface, _) in self.importable_modules(m, false) {
             let module = &interface.module;
             for export in &interface.exports {
                 let name = &export.entity.name;
@@ -141,7 +159,7 @@ impl Ide<'_> {
                     import_line_edit(
                         &m.tree,
                         m.file,
-                        &format!("import {module} exposing ({name})"),
+                        &format!("import {} exposing ({name})", self.import_path(module)),
                     )
                 };
                 out.push(TypeImport {

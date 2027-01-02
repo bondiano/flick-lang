@@ -12,41 +12,58 @@
 //!
 //! The core counts in UTF-8 bytes and an editor in UTF-16 units, so every
 //! position crosses this boundary as a UTF-16 offset.
+//!
+//! Without the feature `compiler` the module only reads the text, which with
+//! `machines` is all that the statechart view needs.
+// what the compiler alone uses is left without a caller there
+#![cfg_attr(not(feature = "compiler"), allow(dead_code, unused_imports))]
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
+use flick_core::diagnostics::Diagnostic;
+#[cfg(not(target_arch = "wasm32"))]
+use flick_core::diagnostics::codes;
 use flick_core::diagnostics::render::json_events;
-use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::ide::Ide;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::plugin::Expander;
 use flick_core::project::{self, Analysis, ModuleCache};
 use flick_core::source::{FileId, SourceMap};
-use flick_core::types::EvalBudget;
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
+mod builtins;
+#[cfg(feature = "compiler")]
+mod compiler;
 mod component;
+#[cfg(feature = "compiler")]
 mod format;
+#[cfg(feature = "compiler")]
 mod ide;
+#[cfg(any(feature = "machines", not(target_arch = "wasm32")))]
+mod machines;
 mod packages;
 mod plugins;
+#[cfg(feature = "compiler")]
 mod repl;
 mod session_support;
 mod utf16;
+#[cfg(feature = "compiler")]
+mod vm_build;
 
+pub use builtins::{builtin_interfaces, install_builtin_interfaces};
+#[cfg(feature = "compiler")]
 pub use format::format;
 
 pub use packages::offered_packages;
 pub use plugins::{JsCompilerPlugin, PluginHostBridge};
+#[cfg(feature = "compiler")]
 pub use repl::ReplSession;
 pub use utf16::{byte_offset, positions, utf16_offset};
 
-use component::{ComponentReply, PrepareReply, PreparedEmit};
-use plugins::JsPlugin;
-use session_support::{DISPLAYED, Demo, Emitted, VirtualPackages, has_errors, kind, path};
+use component::PreparedEmit;
+use session_support::{DISPLAYED, Demo, Emitted, VirtualPackages, path};
 
 /// Version of the compiler in this build, e.g. `"0.1.0"`.
 #[wasm_bindgen]
@@ -74,6 +91,12 @@ pub struct Session {
     prepared: RefCell<Option<Box<PreparedEmit>>>,
     /// Contiguous packed `program` + declared inputs blob awaiting `take_prepared_blob`.
     prepared_blob: RefCell<Option<Vec<u8>>>,
+    /// The most recent prepared isolated Wasm export request awaiting `finish_wasm_export_with_bytes`.
+    prepared_wasm: RefCell<Option<Box<PreparedEmit>>>,
+    /// Contiguous packed `program` + typed-memory inputs blob awaiting `take_prepared_wasm_blob`.
+    prepared_wasm_blob: RefCell<Option<Vec<u8>>>,
+    /// Encoded CBOR `memory::Program` blob awaiting `take_prepared_vm_blob`.
+    prepared_vm_blob: Option<Vec<u8>>,
 }
 
 impl Default for Session {
@@ -109,16 +132,17 @@ impl Session {
             emitted: RefCell::new(None),
             prepared: RefCell::new(None),
             prepared_blob: RefCell::new(None),
+            prepared_wasm: RefCell::new(None),
+            prepared_wasm_blob: RefCell::new(None),
+            prepared_vm_blob: None,
         }
     }
 
     /// Registers a virtual source package (`files_json` maps paths relative to
     /// `src/`, e.g. `"Ui.fl"`, to Flick source text) for this session.
     pub fn register_package(&mut self, package: &str, files_json: &str) -> Result<(), JsValue> {
-        let files: BTreeMap<String, String> = serde_json::from_str(files_json).map_err(|e| {
-            JsValue::from_str(&format!("invalid package bundle for `{package}`: {e}"))
-        })?;
-        self.virtual_pkgs.register_package(package, files);
+        self.virtual_pkgs
+            .register_package_json(package, files_json)?;
         self.reanalyse();
         Ok(())
     }
@@ -126,8 +150,7 @@ impl Session {
     /// Registers a browser-hosted `flick:plugin@0.7.0` WebAssembly compiler
     /// plugin for `package` in this session.
     pub fn register_plugin(&mut self, package: &str, plugin: JsCompilerPlugin) {
-        self.virtual_pkgs
-            .register_plugin(package, Arc::new(JsPlugin::register(plugin)));
+        self.virtual_pkgs.register_js_plugin(package, plugin);
         self.reanalyse();
     }
 
@@ -153,192 +176,6 @@ impl Session {
         self.diagnostics(&self.sources, &self.analysis.diagnostics)
             .to_string()
     }
-
-    /// Prepares a `flick:backend@0.1.0` `BuildRequest` and packed binary blob
-    /// for the pinned official `flick/js` component.
-    ///
-    /// Returns either `{ "status": "done", "emitted": <Emitted> }` when the
-    /// frontend already failed, or `{ "status": "ready", "pin", "request",
-    /// "program_range", "input_ranges" }` to dispatch with [`Self::take_prepared_blob`]
-    /// to the isolated backend worker.
-    pub fn prepare_emit(&self, profile: &str, include_declarations: bool) -> String {
-        let mut emitted = self.emitted_mut();
-        let Emitted {
-            analysis, sources, ..
-        } = &mut *emitted;
-        match component::prepare(profile, include_declarations, analysis, sources) {
-            Ok(prepared) => {
-                let mut wire_request = prepared.request.clone();
-                let program_len = wire_request.program.len();
-                let total_input_len: usize = prepared.inputs.values().map(Vec::len).sum();
-                let mut blob = Vec::with_capacity(program_len + total_input_len);
-                blob.extend_from_slice(&wire_request.program);
-                wire_request.program.clear();
-                let mut input_ranges = BTreeMap::new();
-                for (id, bytes) in &prepared.inputs {
-                    let offset = blob.len();
-                    blob.extend_from_slice(bytes);
-                    input_ranges.insert(id.clone(), [offset, bytes.len()]);
-                }
-                let reply = PrepareReply::Ready {
-                    pin: prepared.request.backend.clone(),
-                    request: Box::new(wire_request),
-                    program_range: [0, program_len],
-                    input_ranges,
-                };
-                *self.prepared_blob.borrow_mut() = Some(blob);
-                *self.prepared.borrow_mut() = Some(Box::new(prepared));
-                serde_json::to_string(&reply).expect("prepare reply serializes")
-            }
-            Err((diagnostics, dts_diagnostics)) => {
-                *self.prepared.borrow_mut() = None;
-                *self.prepared_blob.borrow_mut() = None;
-                let mut out = Self::empty_output();
-                out["diagnostics"] = self.diagnostics(sources, &diagnostics);
-                out["dts_diagnostics"] = self.diagnostics(sources, &dts_diagnostics);
-                serde_json::to_string(&PrepareReply::Done { emitted: out })
-                    .expect("prepare error reply serializes")
-            }
-        }
-    }
-
-    /// Returns and clears the packed binary `program` + declared inputs blob
-    /// from the most recent `"ready"` [`Self::prepare_emit`] call.
-    pub fn take_prepared_blob(&self) -> Vec<u8> {
-        self.prepared_blob.borrow_mut().take().unwrap_or_default()
-    }
-
-    /// Validates the `flick:backend@0.1.0` `BuildResult` (or error diagnostics)
-    /// returned by the isolated backend worker, slicing artifact bytes from
-    /// `artifact_blob` when `artifact_ranges` is present, and builds the
-    /// playground `Emitted` JSON payload with UTF-16 editor positions.
-    pub fn finish_emit_with_bytes(
-        &self,
-        profile: &str,
-        include_declarations: bool,
-        result_json: &str,
-        artifact_blob: &[u8],
-    ) -> String {
-        let prepared = self.prepared.borrow_mut().take();
-        *self.prepared_blob.borrow_mut() = None;
-        let emitted = self.emitted_mut();
-        let sources = &emitted.sources;
-        let analysis = &emitted.analysis;
-        let Some(prepared) = prepared else {
-            let mut out = Self::empty_output();
-            let diag = Diagnostic::new(
-                codes::P013,
-                Severity::Error,
-                "finish_emit called without a matching prepare_emit",
-            );
-            out["diagnostics"] = self.diagnostics(sources, &[diag]);
-            out["dts_diagnostics"] = Value::Array(Vec::new());
-            return out.to_string();
-        };
-        if prepared.profile != profile || prepared.include_declarations != include_declarations {
-            let mut out = Self::empty_output();
-            let diag = Diagnostic::new(
-                codes::P013,
-                Severity::Error,
-                "finish_emit profile or declaration options differ from prepare_emit",
-            );
-            out["diagnostics"] = self.diagnostics(sources, &[diag]);
-            out["dts_diagnostics"] = Value::Array(Vec::new());
-            return out.to_string();
-        }
-        let reply = match ComponentReply::from_json_str(result_json) {
-            Ok(reply) => reply,
-            Err(error) => ComponentReply::TransportError {
-                message: format!("invalid backend worker reply JSON: {error}"),
-            },
-        };
-        let (artifacts, diagnostics) = component::finish(&prepared, reply, artifact_blob);
-        let mut out = if has_errors(&diagnostics) {
-            Self::empty_output()
-        } else {
-            Self::output(artifacts, include_declarations, analysis)
-        };
-        out["diagnostics"] = self.diagnostics(sources, &diagnostics);
-        out["dts_diagnostics"] = self.diagnostics(sources, &prepared.dts_diagnostics);
-        out.to_string()
-    }
-
-    /// Validates the `flick:backend@0.1.0` `BuildResult` (or error diagnostics)
-    /// returned by the isolated backend worker and builds the playground
-    /// `Emitted` JSON payload with UTF-16 editor positions.
-    pub fn finish_emit(
-        &self,
-        profile: &str,
-        include_declarations: bool,
-        result_json: &str,
-    ) -> String {
-        self.finish_emit_with_bytes(profile, include_declarations, result_json, &[])
-    }
-
-    /// `{ "js", "dts", "files", "entry", "diagnostics", "dts_diagnostics" }`
-    /// for the last analysed module as `flick build --profile <profile>
-    /// --declarations` writes it. On native targets, drives the exact same
-    /// `prepare_emit` -> `flick/js` component contract -> `finish_emit` path.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn emit(&self, profile: &str) -> String {
-        self.emit_via_component(profile, false)
-    }
-
-    /// The normal emit plus declaration files for resolving re-exported signatures.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn emit_declarations(&self, profile: &str) -> String {
-        self.emit_via_component(profile, true)
-    }
-
-    /// `{ "text", "from", "to" }`: what hovering at the UTF-16 offset `at`
-    /// shows, as Markdown, and the range it is about; `null` for nothing.
-    pub fn hover(&self, at: u32) -> String {
-        self.hover_with_budget(at, EvalBudget::INTERACTIVE.steps)
-    }
-
-    /// [`Session::hover`] with an explicit interactive reduction step budget.
-    pub fn hover_with_budget(&self, at: u32, max_steps: u32) -> String {
-        let Some(file) = self.file() else {
-            return "null".to_owned();
-        };
-        let ide = Ide {
-            analysis: &self.analysis,
-            sources: &self.sources,
-        };
-        let budget = EvalBudget {
-            steps: max_steps,
-            ..EvalBudget::INTERACTIVE
-        };
-        ide.hover_with_options(file, byte_offset(&self.text, at), budget, None)
-            .ok()
-            .flatten()
-            .map_or_else(
-                || "null".to_owned(),
-                |(text, (start, end))| ide::hover_json(&self.text, &text, start, end),
-            )
-    }
-
-    /// A JSON array of `{ "label", "kind", "detail" }`: what may stand at the
-    /// UTF-16 offset `at`; `dotted` when a `.` was just typed.
-    pub fn complete(&self, at: u32, dotted: bool) -> String {
-        let Some(file) = self.file() else {
-            return "[]".to_owned();
-        };
-        let ide = Ide {
-            analysis: &self.analysis,
-            sources: &self.sources,
-        };
-        let items: Vec<ide::CompletionObj> = ide
-            .complete(file, byte_offset(&self.text, at), dotted)
-            .into_iter()
-            .map(|c| ide::CompletionObj {
-                label: c.label,
-                kind: kind(c.kind),
-                detail: c.detail,
-            })
-            .collect();
-        serde_json::to_string(&items).unwrap_or_default()
-    }
 }
 
 impl Session {
@@ -356,6 +193,9 @@ impl Session {
         self.emitted = RefCell::new(None);
         self.prepared = RefCell::new(None);
         self.prepared_blob = RefCell::new(None);
+        self.prepared_wasm = RefCell::new(None);
+        self.prepared_wasm_blob = RefCell::new(None);
+        self.prepared_vm_blob = None;
         let host = Demo::new(&self.text, &self.packages, &self.virtual_pkgs);
         let mut cache = self.cache.borrow_mut();
         self.analysis =
@@ -400,46 +240,7 @@ pub fn explain(code: &str) -> String {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod test_ui_support {
-    use std::collections::BTreeMap;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Arc;
-
-    use flick_core::plugin::Native;
-
-    use crate::VirtualPackages;
-
-    pub(crate) fn populate_test_ui(virtual_pkgs: &mut VirtualPackages) {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src");
-        let files = collect_test_fl_files(&root, &root);
-        virtual_pkgs.register_package("ui", files);
-        virtual_pkgs.register_plugin("ui", Arc::new(Native::new("ui", flick_plugin_ui::UiPlugin)));
-    }
-
-    fn collect_test_fl_files(root: &Path, dir: &Path) -> BTreeMap<String, String> {
-        let mut out = BTreeMap::new();
-        for entry in fs::read_dir(dir).expect("read packages/ui/src") {
-            let entry = entry.expect("dir entry");
-            let path = entry.path();
-            if path.is_dir() {
-                out.extend(collect_test_fl_files(root, &path));
-            } else if path.extension().and_then(|e| e.to_str()) == Some("fl") {
-                let rel = path
-                    .strip_prefix(root)
-                    .expect("relative")
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let text = fs::read_to_string(&path).expect("read .fl");
-                out.insert(rel, text);
-            }
-        }
-        out
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) use test_ui_support::populate_test_ui;
+pub(crate) use tests::populate_test_ui;
 
 #[cfg(test)]
 mod tests;

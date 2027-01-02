@@ -72,7 +72,12 @@ fn lowered(body: &str) -> flick_ir::Module {
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "pre-opt: {problems:?}");
     let mut optimized = module.clone();
-    optimize(&mut optimized, &|_| true, &|_, _| None, &|_, _| None);
+    optimize(
+        &mut optimized,
+        &|_| true,
+        &|_: &str, _: &str| None,
+        &|_, _| None,
+    );
     let problems = validate_module(&optimized);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
     module
@@ -113,6 +118,25 @@ let total n = mut {
         loads,
         slice::from_ref(region),
         "the helper loads from its own region"
+    );
+}
+
+#[test]
+fn a_callback_names_the_region_of_its_parameter() {
+    let module = lowered(
+        r"with_counter : Int -> (forall s. Local s Counter ->{mut s} Int) -> Int
+let with_counter n body = mut { body (counter n) }
+
+read : Int -> Int
+let read n = with_counter n (fun c -> c.value)
+",
+    );
+    let mut loads = Vec::new();
+    regions_and_loads(find_body(&module, "read"), &mut Vec::new(), &mut loads);
+    assert_eq!(
+        loads,
+        ["s"],
+        "a backend reads it in the type of the callback"
     );
 }
 
@@ -160,4 +184,33 @@ let shared n = mut {
     let (mut blocks, mut loads) = (Vec::new(), Vec::new());
     regions_and_loads(find_body(&module, "shared"), &mut blocks, &mut loads);
     assert_eq!(loads, slice::from_ref(outer));
+}
+
+/// The IR has the type of every loan, also when nothing in the program
+/// determines what the loan returns.
+#[test]
+fn a_loan_whose_result_type_nothing_determines_is_valid_ir() {
+    lowered(
+        r#"
+hold : (forall (u : Region). Local u Counter ->{mut u} b) -> Option b
+let hold body = Some (mut { body (counter 1) })
+
+helper : Unit -> Unit
+let helper () =
+  ignore (hold (fun c ->
+    increment c
+    []
+  ))
+
+never : Unit -> Unit
+let never () =
+  ignore (hold (fun c ->
+    increment c
+    Flick.Defect.defect "stop"
+  ))
+
+owned : Owned Counter ->{State} Unit
+let owned c = ignore (borrow_owned c (fun view -> if view.value > 0 then [] else []))
+"#,
+    );
 }

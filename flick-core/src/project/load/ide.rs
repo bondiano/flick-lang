@@ -9,15 +9,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::{Compilation, Loaded, Mode, ModuleCache, Root, run, run_in};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Interface, fingerprint};
 use crate::ir;
 use crate::plugin::EditorBlock;
 use crate::plugin::expansion::Expansion;
 use crate::project::{Host, Project};
+use crate::resolve::{Ids, ImportEntry, ModuleSyntax, import_entries, module_syntax};
 use crate::source::{FileId, SourceMap};
 use crate::syntax::Parse;
 use crate::syntax::cst::Node;
+use crate::types;
 #[cfg(feature = "native-project")]
 use crate::types::builtins;
 use crate::types::{ForeignBackendSpec, PluginAttribute, Typing};
@@ -63,7 +65,7 @@ pub struct Analyzed {
     pub package: Option<String>,
     pub tree: SourceTree,
     pub typing: Arc<Typing>,
-    pub interface: Interface,
+    pub interface: Arc<Interface>,
     /// Its plugin blocks, whose plugins editors ask.
     pub editing: Vec<EditorBlock>,
     /// The module with its plugin blocks expanded, when it has any.
@@ -73,10 +75,27 @@ pub struct Analyzed {
     pub implicit: Vec<String>,
     /// The official packages whose built-in modules it sees; `None`, all.
     pub packages: Option<Vec<&'static str>>,
+    /// The module paths its imports write whose ids are others.
+    pub ids: Ids,
 }
 
 impl Analyzed {
-    pub(super) fn new(loaded: &Loaded, typing: Arc<Typing>, interface: Interface) -> Self {
+    /// A migration needs checked bindings, and never edits a dependency
+    /// or a source with unresolved names or syntax errors.
+    pub fn add_recursion_fixes(&self, sources: &SourceMap, diagnostics: &mut Vec<Diagnostic>) {
+        if self.package.is_some()
+            || self.typing.redundant_rec.is_empty()
+            || diagnostics.iter().any(|d| {
+                d.severity == Severity::Error && d.span.is_some_and(|s| s.file == self.file)
+            })
+        {
+            return;
+        }
+        let text = &sources.get(self.file).text;
+        diagnostics.extend(self.typing.recursion_fixes(&self.tree, text, self.file));
+    }
+
+    pub(super) fn new(loaded: &Loaded, typing: Arc<Typing>, interface: Arc<Interface>) -> Self {
         Analyzed {
             name: loaded.name.clone(),
             inline: false,
@@ -88,7 +107,7 @@ impl Analyzed {
                 _ => None,
             },
             tree: loaded.expansion.as_ref().map_or_else(
-                || SourceTree::Parsed(Arc::clone(&loaded.parse)),
+                || SourceTree::Parsed(Arc::clone(loaded.parse.parse())),
                 |e| SourceTree::Expanded(Arc::clone(e)),
             ),
             typing,
@@ -99,7 +118,25 @@ impl Analyzed {
                 .map(|i| i.module.clone())
                 .collect(),
             packages: loaded.syntax.packages.clone(),
+            ids: Arc::clone(&loaded.syntax.ids),
         }
+    }
+
+    /// The header and imports of `text`, its source, by module ids.
+    pub fn syntax(&self, text: &str) -> Arc<ModuleSyntax> {
+        self.syntax_of(&self.tree, text)
+    }
+
+    /// [`Self::syntax`] of a part or a changed copy of its tree.
+    pub fn syntax_of(&self, tree: &Node, text: &str) -> Arc<ModuleSyntax> {
+        Arc::new(module_syntax(tree, text, self.file)).with_known_ids(&self.ids)
+    }
+
+    /// The modules `decl`, an import of its source `text`, names, by id.
+    pub fn import_entries<'a>(&self, decl: &'a Node, text: &'a str) -> Vec<ImportEntry<'a>> {
+        (import_entries(decl, text).into_iter())
+            .map(|e| e.with_id(&self.ids))
+            .collect()
     }
 }
 
@@ -111,7 +148,7 @@ pub struct Analysis {
     pub diagnostics: Vec<Diagnostic>,
     /// External/saved package interfaces and their `.fl` or `.iface` file paths, by module name.
     #[cfg(feature = "native-project")]
-    pub packages: BTreeMap<String, (Interface, Option<PathBuf>)>,
+    pub packages: BTreeMap<String, (Arc<Interface>, Option<PathBuf>)>,
     /// Foreign adapter words and type-form attributes declared by the active backend.
     pub foreign_backend: ForeignBackendSpec,
     /// Custom `@attributes` declared by active plugins.
@@ -119,8 +156,15 @@ pub struct Analysis {
 }
 
 impl Analysis {
+    /// The module of the path or the id `name`.
     pub fn module(&self, name: &str) -> Option<&Analyzed> {
-        self.modules.iter().find(|m| m.name == name)
+        let path = types::written(name);
+        (self.modules.iter()).find(|m| m.name == name || types::written(&m.name) == path)
+    }
+
+    /// The module of the id `id`, never another of the same path.
+    pub fn by_id(&self, id: &str) -> Option<&Analyzed> {
+        self.modules.iter().find(|m| m.name == id)
     }
 
     pub fn by_file(&self, file: FileId) -> Option<&Analyzed> {
@@ -182,7 +226,7 @@ pub fn analyze_rt(
 }
 
 /// [`analyze`], reusing and updating what `cache` holds of earlier runs; for
-/// editors, so its compilation holds no modules.
+/// editors, so its compilation holds modules only when `cache` keeps the IR.
 pub fn analyze_with(
     host: &dyn Host,
     sources: &mut SourceMap,
@@ -196,10 +240,12 @@ pub fn analyze_with(
         project,
         roots,
         Mode::Analyze,
-        Some(cache),
+        Some(&mut *cache),
         None,
     );
-    output.compilation.modules.clear();
+    if !cache.keep_ir {
+        output.compilation.modules.clear();
+    }
     Analysis {
         modules: output.analyzed,
         compilation: output.compilation,
@@ -308,7 +354,7 @@ pub fn analysis_fingerprint(compilation: &Compilation) -> Result<String, String>
 pub(super) fn collect_packages(
     loader: &super::Loader<'_>,
     analyze: bool,
-) -> BTreeMap<String, (Interface, Option<PathBuf>)> {
+) -> BTreeMap<String, (Arc<Interface>, Option<PathBuf>)> {
     if !analyze {
         return BTreeMap::new();
     }
@@ -321,7 +367,10 @@ pub(super) fn collect_packages(
                 .precompiled
                 .saved_path(name)
                 .or_else(|| iface.source.as_ref().map(PathBuf::from));
-            (name.clone(), (iface.clone(), path))
+            (
+                name.clone(),
+                (Arc::clone(iface.clone().into_counted().shared()), path),
+            )
         })
         .collect()
 }
@@ -336,7 +385,7 @@ mod keep_ir_tests {
     use std::sync::Arc;
 
     use super::{ModuleCache, analyze_rt_editor_with, analyze_rt_with, analyze_with};
-    use crate::project::config::{Build, Config, Kind};
+    use crate::project::config::{Build, Config, Kind, TestConfig};
     use crate::project::{Host, Project};
     use crate::source::SourceMap;
     use crate::types::Thresholds;
@@ -399,6 +448,8 @@ mod keep_ir_tests {
                 plugins: BTreeMap::new(),
                 #[cfg(feature = "native-project")]
                 tools: BTreeMap::new(),
+                #[cfg(feature = "native-project")]
+                test: TestConfig::default(),
             },
         }
     }

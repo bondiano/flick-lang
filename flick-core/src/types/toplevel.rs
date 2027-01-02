@@ -1,8 +1,7 @@
-//! The top level of a module: declarations are order-independent, so a value
-//! without a signature is inferred when it is first used. Recursion must be
-//! explicit: a function that uses itself is `let rec`, functions that
-//! use each other share a `rec { … }` group, and values never recurse.
+//! Declarations are order-independent. Infer recursive function groups
+//! before checking bodies, then check uses of values for evaluation cycles.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::mem;
 
@@ -14,17 +13,21 @@ use super::ownership::Lends;
 use super::ty::Type;
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
+use crate::resolve::specializations;
 use crate::source::Span;
 use crate::syntax::cst::{Node, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
 
+mod automatic;
 mod current;
 mod cycles;
 mod lookup;
+mod owner;
 mod rec_trial;
 mod unsigned_rec;
 use current::prev_non_attr;
 pub(in crate::types) use current::{foreign_name, next_non_attr};
+use owner::{Extent, covers};
 
 #[derive(Default)]
 pub struct TopLevel<'a> {
@@ -32,6 +35,8 @@ pub struct TopLevel<'a> {
     exported_values: HashSet<String>,
     by_name: HashMap<String, usize>,
     items: Vec<Item<'a>>,
+    /// The places of the declarations, found when a check first asks.
+    extents: OnceCell<Vec<Extent>>,
     /// The item being checked, whose uses of other items are recorded.
     current: Option<usize>,
     edges: Vec<(usize, usize, Span)>,
@@ -70,9 +75,7 @@ impl TopLevel<'_> {
             .get(name)
             .is_some_and(|&index| self.items[index].sig.is_some())
     }
-    /// The name of the top-level definition whose declaration holds `offset`:
-    /// the user's code of a block is in the declaration the block gave, which
-    /// stands after the module's own text, from `generated` on.
+    /// The enclosing definition, including user code spliced into generated blocks.
     pub fn definition_at(&self, offset: u32, generated: u32) -> Option<&str> {
         let holds = |i: &&Item| {
             let (start, end) = i.decl.range();
@@ -87,15 +90,6 @@ impl TopLevel<'_> {
     pub fn declares(&self, name: &str) -> bool {
         self.by_name.contains_key(name)
     }
-}
-
-/// Whether a node of the user's code under `node`, before `generated`,
-/// holds `offset`; a generated node may range from the user's code to its own.
-pub(super) fn covers(node: &Node, offset: u32, generated: u32) -> bool {
-    node.nodes().any(|n| {
-        let (start, end) = n.range();
-        (start <= offset && offset < end && end <= generated) || covers(n, offset, generated)
-    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,8 +120,12 @@ impl<'a> Checker<'a> {
         self.declare_schemas(&decls);
         self.declare_checks(&decls);
         self.declare_invariants(&decls);
-        self.collect(&decls);
+        let variants = specializations::variants(tree, self.text);
+        self.name_specializations(tree, &variants);
+        self.collect(tree, &decls);
         self.collect_pure_impls(&decls);
+        self.collect_explicit_impls(&variants);
+        self.collect_automatic_impls();
         self.foreign_contracts();
         if self.mode == super::BuiltinCheckMode::InterfaceOnly {
             for item in &mut self.top.items {
@@ -149,7 +147,7 @@ impl<'a> Checker<'a> {
                 if decl.kind == K::LetDecl
                     && scheme.is_some()
                     && decl.nodes().any(|n| n.kind == K::NativeOverride)
-                    && self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s))
+                    && self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s), false)
                 {
                     self.top.items[i].state = State::Done;
                 }
@@ -175,8 +173,11 @@ impl<'a> Checker<'a> {
         self.settle_widened();
         self.settle_ownership();
         self.check_instances(&declared);
-        self.check_proofs(&decls);
-        self.check_laws(&decls);
+        // lowering reads neither: `ir::builtin_laws` checks them when a proof asks
+        if !skip_native {
+            self.check_proofs(&decls);
+            self.check_laws(&decls);
+        }
         self.check_contracts(&decls);
         self.solve_rows();
         self.settle_widened();
@@ -186,6 +187,7 @@ impl<'a> Checker<'a> {
         self.labelled(&decls);
         self.check_host_exports(&decls);
         self.check_function_attribute(FunctionAttribute::Inline, &decls);
+        self.check_function_attribute(FunctionAttribute::Optimize, &decls);
         self.check_function_attribute(FunctionAttribute::NoAlloc, &decls);
         self.recursion();
         self.unknown_types();
@@ -210,39 +212,43 @@ impl<'a> Checker<'a> {
                 && decl.nodes().any(|n| n.kind == K::NativeOverride)
                 && !(skip_native && scheme.is_some())
             {
-                self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s));
+                self.check_native_overrides(decl, scheme.as_ref().map(|(s, _)| s), false);
             }
         }
     }
 
-    /// Pairs signatures with the definitions right below them and makes
-    /// every top-level value known by name.
-    fn collect(&mut self, decls: &[&'a Node]) {
-        let mut group = 0;
+    /// Pair signatures with definitions and register top-level names.
+    fn collect(&mut self, tree: &Node, decls: &[&'a Node]) {
+        let groups =
+            super::FunctionGroups::of(tree, self.text, self.file, self.generated, Some(&self.env));
+        self.typing
+            .recursive_lets
+            .extend(groups.members.keys().copied());
+        #[cfg(feature = "ide")]
+        self.typing.redundant_rec.extend(groups.redundant);
+
         for (i, decl) in decls.iter().enumerate() {
             match decl.kind {
                 K::LetDecl => {
-                    // a misplaced signature is reported once and still used
-                    let sig = prev_non_attr(decls, i)
-                        .filter(|s| s.kind == K::Signature && self.pairs(s, decl))
-                        .or_else(|| self.misplaced(decls, decl));
-                    let own = decl.has_token(K::RecKw).then(|| {
-                        group += 1;
-                        group
-                    });
-                    if sig.is_none() && decl.nodes().any(|n| n.kind == K::NativeOverride) {
+                    let sig = self.paired_signature(decls, i);
+                    let own = groups.members.get(&decl.range()).copied();
+                    if sig.is_none()
+                        && !self.typing.specializations.contains_key(&decl.range())
+                        && decl.nodes().any(|n| n.kind == K::NativeOverride)
+                    {
                         self.missing_native_signature(decl);
                     }
                     self.add_item(decl, sig, own, None);
                 }
                 K::ForeignDecl => {
-                    let sig = prev_non_attr(decls, i)
-                        .filter(|s| s.kind == K::Signature && self.pairs(s, decl))
-                        .or_else(|| self.misplaced(decls, decl));
+                    let sig = self.paired_signature(decls, i);
                     let blocked = foreign_words(decl)
                         .0
                         .is_some_and(|t| t.text(self.text) == "blocked");
-                    if sig.is_none() && !blocked {
+                    if sig.is_none()
+                        && !blocked
+                        && !self.typing.specializations.contains_key(&decl.range())
+                    {
                         let name = foreign_name(decl, self.text).unwrap_or_default();
                         self.error(
                             codes::T004,
@@ -263,7 +269,6 @@ impl<'a> Checker<'a> {
                     }
                 }
                 K::RecGroup => {
-                    group += 1;
                     let members: Vec<&'a Node> = decl
                         .nodes()
                         .filter(|n| n.kind == K::Members)
@@ -279,7 +284,12 @@ impl<'a> Checker<'a> {
                                 {
                                     self.missing_native_signature(member);
                                 }
-                                self.add_item(member, sig, Some(group), None);
+                                self.add_item(
+                                    member,
+                                    sig,
+                                    groups.members.get(&member.range()).copied(),
+                                    None,
+                                );
                             }
                             K::Signature
                                 if !next_non_attr(&members, j)
@@ -313,7 +323,7 @@ impl<'a> Checker<'a> {
         group: Option<usize>,
         foreign_group: Option<&'a Node>,
     ) {
-        let (names, function, rec_value_reported) =
+        let (mut names, function, rec_value_reported) =
             if matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
                 (
                     foreign_name(decl, self.text)
@@ -346,8 +356,14 @@ impl<'a> Checker<'a> {
                 )
             });
         let index = self.top.items.len();
+        let implementation = self.typing.specializations.get(&decl.range());
+        if let (Some(name), Some(helper)) = (names.first_mut(), implementation) {
+            name.clone_from(helper);
+        }
         for name in &names {
-            self.env.declare(Namespace::Value, name);
+            if implementation.is_none() {
+                self.env.declare(Namespace::Value, name);
+            }
             self.top.by_name.insert(name.clone(), index);
             if let Some((scheme, _)) = &scheme {
                 let entity = self.env.entity(Namespace::Value, name);
@@ -414,9 +430,11 @@ impl<'a> Checker<'a> {
             for &j in &members {
                 self.top.current = Some(j);
                 self.check_definition(j);
+                self.resolve_adaptive_reads_since(0);
                 self.settle_operators();
             }
         }
+        self.resolve_adaptive_reads_since(0);
         self.settle_rows(false);
         self.solve_classes(false);
         self.solve_rows();
@@ -462,6 +480,12 @@ impl<'a> Checker<'a> {
             }
             return;
         };
+        let name = self
+            .typing
+            .specializations
+            .get(&decl.range())
+            .cloned()
+            .unwrap_or(name);
         let entity = self.env.entity(Namespace::Value, &name);
         if let Some((scheme, _)) = scheme {
             let outer = self.begin_row_steps(&scheme);

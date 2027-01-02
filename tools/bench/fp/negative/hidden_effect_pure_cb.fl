@@ -1,0 +1,12 @@
+// Negative fixture (#2548): hidden service effect inside a callback required to be pure.
+// Expected compiler rejection: FLICK-E001 / FLICK-E002.
+module Bench.Fp.Negative.HiddenEffectPureCb exposing (..)
+
+service Audit =
+  record : Int -> Int
+
+apply_pure : (Int -> Int) -> Int -> Int
+let apply_pure f x = f x
+
+bad_hidden_effect : Unit -> Int
+let bad_hidden_effect () = apply_pure Audit.record 7

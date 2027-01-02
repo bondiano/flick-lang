@@ -110,7 +110,7 @@ import String
 make_str : Int -> String -> String
 let make_str count chunk =
   go : Int -> String -> String -> String
-  let rec go rem cur acc =
+  let go rem cur acc =
     if rem <= 0 then
       acc
     else
@@ -187,7 +187,7 @@ import String
 make_str : Int -> String -> String
 let make_str count chunk =
   go : Int -> String -> String -> String
-  let rec go rem cur acc =
+  let go rem cur acc =
     if rem <= 0 then
       acc
     else

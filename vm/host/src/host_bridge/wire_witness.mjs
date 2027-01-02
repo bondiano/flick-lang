@@ -3,11 +3,14 @@
 
 export const tagHashToFull = new Map();
 const fullToTagHash = new Map();
+// Both numeric types become JS numbers. Keep the original Int fields on the
+// decoded record only, without exposing metadata to the host or retaining it.
+export const intFields = new WeakMap();
 export const tupleArrays = new WeakSet();
 export const opaqueObjects = new WeakSet();
 
 // The runtime hashes the constructors of the `ui` package with its name.
-const UI_MODULE = /^(?:Ui|Atom|Action|Form|Reactivity)\./;
+const UI_MODULE = /^(?:Ui|Form)\./;
 
 export function registerTag(fullTag, tagFn) {
   if (fullTag.includes("#")) return fullTag;
@@ -29,9 +32,6 @@ export function initWellKnownTags(tagFn) {
     "Arbitrary.PropertyFailure.PropertyError",
     "Arbitrary.PropertyFailure.ReturnedFalse",
     "Arbitrary.SampleError.SampleError",
-    "Atom.Async.Failed",
-    "Atom.Async.Loaded",
-    "Atom.Async.Loading",
     "BigDecimal.DecimalError.DecimalError",
     "Cause.NoSuchElementError.NoSuchElementError",
     "ChildProcess.ProcessError.ProcessError",
@@ -151,16 +151,6 @@ export function initWellKnownTags(tagFn) {
     "Tracer.SpanStatus.Started",
     "Tx.RetryReason.Conflict",
     "Tx.RetryReason.Retry",
-    "Ui.Detached.Detached",
-    "Ui.Level.H1",
-    "Ui.Level.H2",
-    "Ui.Level.H3",
-    "Ui.Level.H4",
-    "Ui.Level.H5",
-    "Ui.Level.H6",
-    "Ui.Live.Assertive",
-    "Ui.Live.Off",
-    "Ui.Live.Polite",
   ]) {
     registerTag(full, tagFn);
   }

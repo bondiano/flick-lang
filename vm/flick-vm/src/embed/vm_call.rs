@@ -164,6 +164,8 @@ impl EmbeddedVm {
         if !has_pending_embed_host_task(suspended, raw) {
             return Err(EmbedError::UnknownHostTask(id));
         }
+        self.host_registry
+            .check_leases(id, &mut self.session.heap)?;
         let expected_ty = self.host_registry.pending_return_type(raw).cloned();
         let heap_val = to_heap_value(
             &mut self.session.heap,
@@ -200,6 +202,8 @@ impl EmbeddedVm {
         if !has_pending_embed_host_task(suspended, raw) {
             return Err(EmbedError::UnknownHostTask(id));
         }
+        self.host_registry
+            .check_leases(id, &mut self.session.heap)?;
         let heap_err = to_heap_value(
             &mut self.session.heap,
             error,

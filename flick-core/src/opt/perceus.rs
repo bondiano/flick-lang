@@ -4,16 +4,22 @@
 //! rewrite of typed expressions. [`lower`] accepts either debug or optimized
 //! compiler modules; existing JS/Go codegen still has its own typed-IR path.
 
+mod codes;
 mod source;
+pub use codes::{code_mut, each_operation_mut};
 pub use source::{
     AggregatePolicy, FallbackTarget, LowerError, lower, lower_roots_for_attach_client,
-    lower_roots_for_vm, lower_roots_with_aggregates, lower_roots_with_declarations,
-    lower_roots_with_declarations_without_list_fuse, lower_roots_with_declarations_without_reuse,
+    lower_roots_for_vm, lower_roots_typed, lower_roots_with_aggregates,
+    lower_roots_with_declarations, lower_roots_with_declarations_without_list_fuse,
+    lower_roots_with_declarations_without_reuse, lower_roots_with_declarations_without_transients,
     lower_roots_with_foreign_bridge, lower_roots_with_stdlib_bridge, lower_with_aggregates,
     lower_with_declarations, lower_without_reuse,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use source::{lower_roots_specialized, lower_specialized};
+pub use source::{
+    lower_roots_specialized, lower_roots_with_declarations_and_fusion_report, lower_specialized,
+    specialize_for_vm,
+};
 
 use flick_backend_support::perceus as reuse;
 #[cfg(test)]

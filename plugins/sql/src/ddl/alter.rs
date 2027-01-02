@@ -42,6 +42,7 @@ impl Schema {
                 let Some(t) = self.table(table) else { return };
                 let before = t.columns.len();
                 t.columns.retain(|c| c.name != name);
+                t.unique_keys.retain(|(_, cols)| !cols.contains(&name));
                 if t.columns.len() == before {
                     self.problem(span(action), format!("no column `{name}` in `{table}`"));
                 }
@@ -58,7 +59,18 @@ impl Schema {
                     .table(table)
                     .and_then(|t| t.columns.iter_mut().find(|c| c.name == from))
                 {
-                    Some(c) => c.name = to,
+                    Some(c) => {
+                        c.name.clone_from(&to);
+                        if let Some(t) = self.table(table) {
+                            for (_, cols) in &mut t.unique_keys {
+                                for col in cols {
+                                    if *col == from {
+                                        col.clone_from(&to);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     None => self.problem(span(action), format!("no column `{from}` in `{table}`")),
                 }
             }
@@ -117,6 +129,10 @@ impl Schema {
         {
             let before = self.indexes.len();
             self.indexes.retain(|i| i != name);
+            for t in &mut self.tables {
+                t.unique_keys
+                    .retain(|(idx, _)| idx.as_deref() != Some(name.as_str()));
+            }
             if self.indexes.len() == before && !exists {
                 self.problem(span(words), format!("no index `{name}` here"));
             }

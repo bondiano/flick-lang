@@ -1,0 +1,347 @@
+/// A store of turns as a model: it takes an input, the state after it and the
+/// commands together, or nothing of them. A call of `commit` hands a turn over
+/// and waits. When the store takes it, whether the answer comes back and when
+/// the client ends in the middle are choices, so a check finds what is left
+/// after each of them. That the store does so is an assumption about the real
+/// one, which nothing here compares with it.
+module Machine.Journal exposing (
+  Actions,
+  Choice(..),
+  Intent,
+  Journal,
+  Kept,
+  Limits,
+  Loaded,
+  Operations,
+  Outcome(..),
+  Place(..),
+  Save(..),
+  Stage(..),
+  Turn,
+  Unacknowledged(..),
+  Unwritten(..),
+  View,
+  atomic,
+)
+
+import List
+import Machine.Service as Service exposing (Change, Model(..), Reply(..))
+
+/// What one input makes of a state.
+type alias Turn input state command = {
+  /// Which input it is. The store takes each of them once.
+  id : Int
+  /// The state that the turn began with, by its revision.
+  revision : Int
+  input : input
+  next : state
+  commands : List command
+}
+
+type Save =
+  /// The turn is in the store, by this call or by an earlier one with its `id`.
+  | Stored
+  /// Another turn came first, and nothing of this one was taken.
+  | Conflict
+
+/// Nothing of the turn is in the store: it has no encoding, or the store is
+/// full. When the same turn was handed over before, that one may still come in.
+type error Unwritten = Unwritten
+
+/// Nobody knows whether the store has the turn, or will have it. `find` tells
+/// that it has.
+type error Unacknowledged = Unacknowledged
+
+/// A command of a turn that the store has. The two numbers name it for as long
+/// as it lasts, so whoever gets it twice can see that.
+type alias Intent command = {
+  /// The `id` of the turn.
+  turn : Int
+  /// Which command of its turn it is, from 0.
+  command : Int
+  body : command
+  /// Whether somebody noted that it was sent.
+  sent : Bool
+}
+
+type alias Loaded state = {
+  revision : Int
+  /// `None` when no turn was stored.
+  state : Option state
+}
+
+/// What the store said of a turn.
+type Outcome = Saved Save | Refused | Lost
+
+/// How far the turn is that the client waits for.
+type Stage =
+  /// The store did not look at it.
+  | Asked
+  /// It did, and the answer is on its way.
+  | Decided Outcome
+  /// The client can read the answer.
+  | Answered Outcome
+
+type alias Kept input state command = {
+  /// How many turns were stored, those of others among them.
+  revision : Int
+  state : Option state
+  /// The `id` of each input that was stored, with the revision that it made.
+  log : List (Int, Int)
+  /// The commands that nobody confirmed, in the order of their turns.
+  outbox : List (Intent command)
+  /// Turns that were handed over and that nobody waits for any more. The store
+  /// may still take them.
+  asked : List (Turn input state command)
+  /// The turn that the client waits for.
+  call : Option { turn : Turn input state command; stage : Stage }
+  /// How often the client ended.
+  crashes : Int
+  /// How many turns of others came.
+  rivals : Int
+}
+
+/// Everything in the log, the state and the outbox outlasts the client.
+type alias Limits = {
+  /// So many turns of the client are stored in all; then `Unwritten`.
+  turns : Int
+  /// The client ends and starts anew so often at most.
+  crashes : Int
+  /// So many turns of others at most. They leave the state as it is.
+  rivals : Int
+  /// Whether a turn may have no encoding.
+  failures : Bool
+}
+
+/// Which of the turns that were handed over, from the first.
+type Place = First | Second | Third | Fourth
+
+/// What may happen by itself.
+type Choice =
+  /// The store looks at a turn and takes all of it or nothing. After that the
+  /// turn outlasts everything.
+  | Decide Place
+  /// The store cannot write a turn.
+  | Refuse Place
+  /// The answer comes to the client.
+  | Answer
+  /// No answer comes: the call fails with `Unacknowledged`. The store may have
+  /// the turn, or take it later.
+  | Lose
+  /// The client ends. What waited for an answer is gone with it.
+  | Crash
+  /// Another turn is stored first.
+  | Overtake
+
+/// The store after a call, with what the call gets.
+type alias Told input state command note failure value =
+  (
+    Change (Kept input state command) note,
+    Reply failure value,
+  )
+
+type alias Operations input state command note = {
+  /// The state after the last turn that was stored.
+  load : Kept input state command ->
+    Unit ->
+    Told input state command note (Errors none) (Loaded state)
+  commit : Kept input state command ->
+    Turn input state command ->
+    Told input state command note (Errors {Unwritten, Unacknowledged}) Save
+  /// The revision that the input with this `id` made, if it was stored.
+  find : Kept input state command -> Int -> Told input state command note (Errors none) (Option Int)
+  /// The commands that nobody confirmed.
+  pending : Kept input state command ->
+    Unit ->
+    Told input state command note (Errors none) (List (Intent command))
+  /// Notes that a command was sent, by its turn and its number.
+  sent : Kept input state command -> (Int, Int) -> Told input state command note (Errors none) Unit
+  /// Drops a command, since it is certain that it was received.
+  confirmed : Kept input state command ->
+    (Int, Int) ->
+    Told input state command note (Errors none) Unit
+}
+
+/// The commands in the outbox by their turn and their number.
+type alias View = {
+  revision : Int
+  stored : List Int
+  unsent : List (Int, Int)
+  sent : List (Int, Int)
+  asked : List Int
+  crashes : Int
+}
+
+/// Which choices are of one kind, for a `fairness` clause.
+type alias Actions = {
+  decide : Choice -> Bool
+  refuse : Choice -> Bool
+  answer : Choice -> Bool
+  lose : Choice -> Bool
+  crash : Choice -> Bool
+  overtake : Choice -> Bool
+}
+
+type alias Journal input state command note =
+  Model (Kept input state command) (Operations input state command note) Choice note View Actions
+
+/// A store that takes a turn as a whole.
+atomic : Limits -> Journal input state command note
+let atomic limits =
+  Model {
+    initial = {
+      revision = 0
+      state = None
+      log = []
+      outbox = []
+      asked = []
+      call = None
+      crashes = 0
+      rivals = 0
+    }
+    operations = {
+      load = fun kept () -> Service.returns kept { revision = kept.revision; state = kept.state }
+      commit
+      find = fun kept id ->
+        let found = List.find (fun (of, _) -> of == id) kept.log
+        Service.returns kept (Option.map (fun (_, revision) -> revision) found)
+      pending = fun kept () -> Service.returns kept kept.outbox
+      sent = fun kept name ->
+        let marked intent = if is name intent then { ...intent; sent = true } else intent
+        Service.returns { ...kept; outbox = List.map marked kept.outbox } ()
+      confirmed = fun kept name ->
+        Service.returns
+          { ...kept; outbox = List.filter (fun intent -> not (is name intent)) kept.outbox }
+          ()
+    }
+    happen = fun kept choice ->
+      happened limits kept choice |> Option.map (fun state -> { state; notes = [] })
+    observe = fun kept -> {
+      revision = kept.revision
+      stored = List.map (fun (id, _) -> id) kept.log
+      unsent = List.filter (not _.sent) kept.outbox |> List.map name_of
+      sent = List.filter .sent kept.outbox |> List.map name_of
+      asked = List.map .id (kept.asked ++ awaited kept)
+      crashes = kept.crashes
+    }
+    actions = {
+      decide = fun
+        | Decide _ -> true
+        | _ -> false
+      refuse = fun
+        | Refuse _ -> true
+        | _ -> false
+      answer = (== Answer)
+      lose = (== Lose)
+      crash = (== Crash)
+      overtake = (== Overtake)
+    }
+  }
+
+name_of : Intent command -> (Int, Int)
+let name_of intent = (intent.turn, intent.command)
+
+is : (Int, Int) -> Intent command -> Bool
+let is name intent = name_of intent == name
+
+/// The same call again waits for the turn that it handed over before.
+commit :
+  Kept input state command ->
+  Turn input state command ->
+  Told input state command note (Errors {Unwritten, Unacknowledged}) Save
+let commit kept turn =
+  match kept.call with
+  | Some call when call.turn == turn ->
+    match call.stage with
+    | Answered (Saved save) -> Service.returns { ...kept; call = None } save
+    | Answered Refused -> failed { ...kept; call = None } Unwritten
+    | Answered Lost -> failed { ...kept; call = None } Unacknowledged
+    | Asked | Decided _ -> Service.waits kept
+  | _ -> Service.leaves { ...left kept; call = Some { turn; stage = Asked } }
+
+failed :
+  Kept input state command ->
+  Errors {Unwritten, Unacknowledged} ->
+  Told input state command note (Errors {Unwritten, Unacknowledged}) Save
+let failed = Service.fails
+
+/// The turn of the call that the store did not look at.
+awaited : Kept input state command -> List (Turn input state command)
+let awaited kept =
+  match kept.call with
+  | Some { turn; stage = Asked } -> [turn]
+  | _ -> []
+
+/// Nobody waits any more, and the store may still take the turn. Of two that
+/// are the same it takes one.
+left : Kept input state command -> Kept input state command
+let left kept =
+  let others = List.filter (fun turn -> not (List.any (== turn) kept.asked)) (awaited kept)
+  { ...kept; call = None; asked = kept.asked ++ others }
+
+happened : Limits -> Kept input state command -> Choice -> Option (Kept input state command)
+let happened limits kept choice =
+  match (choice, kept.call) with
+  | (Decide place, _) -> looked place kept |> Option.map (decided limits kept)
+  | (Refuse place, _) when limits.failures ->
+    match looked place kept with
+    | Some (turn, told) when not (is_stored turn kept) -> Some (told Refused)
+    | _ -> None
+  | (Answer, Some { turn; stage = Decided outcome }) ->
+    Some { ...kept; call = Some { turn; stage = Answered outcome } }
+  | (Lose, Some { turn; stage = Asked | Decided _ }) ->
+    Some { ...left kept; call = Some { turn; stage = Answered Lost } }
+  | (Crash, _) when kept.crashes < limits.crashes ->
+    Some { ...left kept; crashes = kept.crashes + 1 }
+  | (Overtake, _) when kept.rivals < limits.rivals ->
+    Some { ...kept; revision = kept.revision + 1; rivals = kept.rivals + 1 }
+  | _ -> None
+
+is_stored : Turn input state command -> Kept input state command -> Bool
+let is_stored turn kept = List.any (fun (id, _) -> id == turn.id) kept.log
+
+decided :
+  Limits ->
+  Kept input state command ->
+  (Turn input state command, Outcome -> Kept input state command) ->
+  Kept input state command
+let decided limits kept (turn, told) =
+  if is_stored turn kept then
+    told (Saved Stored)
+  else if turn.revision != kept.revision then
+    told (Saved Conflict)
+  else if List.length kept.log >= limits.turns then
+    told Refused
+  else
+    let intents =
+      List.map_indexed
+        (fun command body -> { turn = turn.id; command; body; sent = false })
+        turn.commands
+    let revision = kept.revision + 1
+    {
+      ...told (Saved Stored)
+      revision
+      state = Some turn.next
+      log = kept.log ++ [(turn.id, revision)]
+      outbox = kept.outbox ++ intents
+    }
+
+/// The turn at the place, and the state once the store looked at it. Only the
+/// call that handed over this one gets the answer: another with the same `id`
+/// is another turn.
+looked :
+  Place ->
+  Kept input state command ->
+  Option (Turn input state command, Outcome -> Kept input state command)
+let looked place kept =
+  let at =
+    match place with
+    | First -> 0
+    | Second -> 1
+    | Third -> 2
+    | Fourth -> 3
+  match (List.at at kept.asked, awaited kept) with
+  | (Some turn, _) -> Some (turn, fun _ -> { ...kept; asked = List.filter (!= turn) kept.asked })
+  | (None, [turn]) when at == List.length kept.asked ->
+    Some (turn, fun outcome -> { ...kept; call = Some { turn; stage = Decided outcome } })
+  | _ -> None

@@ -29,6 +29,7 @@ mod conformance_tests;
 pub(crate) use flick_core::repl::debug_command;
 mod dispatch;
 mod dispatch_inspect;
+mod dispatch_response;
 mod dispatch_runtime;
 mod editing;
 pub mod editor;
@@ -39,6 +40,7 @@ mod execution_start;
 mod go_conformance_tests;
 #[cfg(test)]
 mod graph_tests;
+mod hangup;
 mod help;
 pub mod highlighter;
 pub mod history;
@@ -62,6 +64,7 @@ pub mod session_io;
 #[cfg(test)]
 mod session_io_tests;
 mod signature;
+mod spinner;
 mod terminal;
 pub(crate) mod transcript;
 #[cfg(test)]
@@ -76,6 +79,8 @@ mod view_highlight;
 mod view_tests;
 #[cfg(feature = "vm")]
 mod vm_breakpoints;
+#[cfg(all(test, feature = "vm"))]
+mod vm_breakpoints_machine_tests;
 #[cfg(all(test, feature = "vm"))]
 mod vm_breakpoints_tests;
 #[cfg(feature = "vm")]

@@ -1,151 +1,33 @@
-//! native pure-region dispatch and zero-leak Engine bailout replay.
+//! Calls of native regions, and what the Engine does with one that ends early.
 
 #![cfg(feature = "wasm-region-emit")]
 
 use std::sync::atomic::Ordering;
 
-use super::machine::{Machine, RegVal, SliceBudget};
-use crate::native::region::runtime::{RegionRunOutcome, execute_region_entry};
-use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
+use flick_vm_core::Error;
 use flick_vm_core::sandbox::WallDeadline;
+use flick_vm_kernel::scheduler::SchedulerHost;
+use flick_vm_kernel::value::KernelValue;
 
-/// Consecutive native bailouts before a region entry is disabled for the run.
-const CONSECUTIVE_BAILOUT_LIMIT: u32 = 3;
-
-/// Minimum calls before evaluating a region entry's overall bailout rate (>= 50%).
-const MIN_CALLS_FOR_BAILOUT_RATE: u64 = 8;
-
-/// Minimum completed calls before evaluating work-to-boundary-copy ratio.
-const MIN_CALLS_FOR_WORK_RATIO: u64 = 4;
-
-/// Minimum average boundary nodes per call before applying the work-to-copy ratio check.
-const MIN_AVG_BOUNDARY_FOR_RATIO: u64 = 32;
-
-/// Minimum Wasm fuel units required per boundary node on medium/large boundaries.
-const WORK_PER_BOUNDARY_NODE: u64 = 2;
-
-/// Minimum calls before disabling a tiny non-loop region whose per-call work
-/// does not amortize Wasm boundary-crossing overhead.
-const MIN_CALLS_FOR_TINY_WORK: u64 = 12_288;
-
-/// Minimum average Wasm fuel consumed per call to keep entering a high-frequency region.
-const MIN_FUEL_PER_CALL: u64 = 48;
-
-const FLAG_DISABLED_BACKOFF: u8 = 1 << 0;
-const FLAG_DISABLED_TRAP: u8 = 1 << 1;
-const FLAG_DISABLED_ARENA: u8 = 1 << 2;
-
-#[derive(Debug, Clone, Default)]
-struct RegionBackoffEntry {
-    calls: u64,
-    bailouts: u64,
-    consecutive_bailouts: u32,
-    total_fuel: u64,
-    total_boundary_nodes: u64,
-}
-
-/// Per-run adaptive backoff state for compiled pure-region entries.
-#[derive(Debug, Default)]
-pub(super) struct RegionBackoffTable {
-    flags: Vec<u8>,
-    entries: Vec<RegionBackoffEntry>,
-}
-
-impl RegionBackoffTable {
-    #[inline]
-    fn is_disabled(&self, code: usize, hook: RegionBailoutHook) -> bool {
-        let Some(&flags) = self.flags.get(code) else {
-            return false;
-        };
-        if flags == 0 {
-            return false;
-        }
-        (hook != RegionBailoutHook::ForceWasmTrap && (flags & FLAG_DISABLED_TRAP) != 0)
-            || (hook != RegionBailoutHook::ForceArenaLimit && (flags & FLAG_DISABLED_ARENA) != 0)
-            || (hook == RegionBailoutHook::None && (flags & FLAG_DISABLED_BACKOFF) != 0)
-    }
-
-    fn ensure_slot(&mut self, code: usize) -> (&mut u8, &mut RegionBackoffEntry) {
-        if code >= self.flags.len() {
-            self.flags.resize(code + 1, 0);
-            self.entries
-                .resize_with(code + 1, RegionBackoffEntry::default);
-        }
-        (&mut self.flags[code], &mut self.entries[code])
-    }
-
-    fn record_completed(
-        &mut self,
-        code: usize,
-        fuel_consumed: u64,
-        boundary_nodes: usize,
-        heavy_boundary: bool,
-        hook: RegionBailoutHook,
-    ) {
-        if hook != RegionBailoutHook::None {
-            return;
-        }
-        let (flags, entry) = self.ensure_slot(code);
-        entry.calls += 1;
-        entry.consecutive_bailouts = 0;
-        entry.total_fuel = entry.total_fuel.saturating_add(fuel_consumed);
-        entry.total_boundary_nodes = entry
-            .total_boundary_nodes
-            .saturating_add(u64::try_from(boundary_nodes).unwrap_or(u64::MAX));
-        if heavy_boundary
-            || (entry.calls >= MIN_CALLS_FOR_WORK_RATIO
-                && entry.total_boundary_nodes
-                    >= entry.calls.saturating_mul(MIN_AVG_BOUNDARY_FOR_RATIO)
-                && entry.total_fuel
-                    < entry
-                        .total_boundary_nodes
-                        .saturating_mul(WORK_PER_BOUNDARY_NODE))
-            || (entry.calls >= MIN_CALLS_FOR_TINY_WORK
-                && entry.total_fuel < entry.calls.saturating_mul(MIN_FUEL_PER_CALL))
-        {
-            *flags |= FLAG_DISABLED_BACKOFF;
-        }
-    }
-
-    fn record_bailout(
-        &mut self,
-        code: usize,
-        kind: RegionBailoutKind,
-        heavy_boundary: bool,
-        hook: RegionBailoutHook,
-    ) {
-        let (flags, entry) = self.ensure_slot(code);
-        if kind == RegionBailoutKind::Trap && hook != RegionBailoutHook::ForceWasmTrap {
-            *flags |= FLAG_DISABLED_TRAP;
-        } else if kind == RegionBailoutKind::ArenaLimit
-            && hook != RegionBailoutHook::ForceArenaLimit
-        {
-            *flags |= FLAG_DISABLED_ARENA;
-        }
-        if hook != RegionBailoutHook::None {
-            return;
-        }
-        entry.calls += 1;
-        entry.bailouts += 1;
-        entry.consecutive_bailouts = entry.consecutive_bailouts.saturating_add(1);
-        if heavy_boundary
-            || entry.consecutive_bailouts >= CONSECUTIVE_BAILOUT_LIMIT
-            || (entry.calls >= MIN_CALLS_FOR_BAILOUT_RATE
-                && entry.bailouts.saturating_mul(2) >= entry.calls)
-        {
-            *flags |= FLAG_DISABLED_BACKOFF;
-        }
-    }
-}
+use super::machine::{ColdEnd, End, Machine, RegVal, SliceBudget};
+use super::machine_state::LoopState;
+use crate::native::region::heap::left::LeftPart;
+use crate::native::region::heap::run::{Call, HeapRun};
+use crate::native::region::layout::{HOOK_FORCE_GUARD, HOOK_FORCE_TRAP};
+use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
 
 /// Maximum fuel granted to one pure-region Wasm invocation while a wall-clock
-/// deadline is active (~5-20 ms in native/browser Wasm), so wall deadlines are
-/// observed promptly without disabling native code under default sandboxes.
+/// deadline is active or another fiber waits (~5-20 ms in native/browser Wasm), so
+/// that deadlines, timers and other fibers are not kept waiting for long.
 const NATIVE_REGION_WALL_MAX_FUEL: u64 = 2_000_000;
 
 /// Fuel allowance per remaining wall-clock millisecond so tight deadlines
 /// (e.g. 1-50 ms tests) bail out promptly before overshooting.
 const NATIVE_REGION_WALL_FUEL_PER_MS: u64 = 20_000;
+
+/// The fuel of one call while other fibers are ready or wait for a timer, some
+/// tens of microseconds. Each of them can wait that long for every busy fiber.
+const NATIVE_REGION_SHARED_FUEL: u64 = 20_000;
 
 /// Minimum fuel slice granted to a pure-region call during cooperative stepping
 /// (still strictly bounded by `self.fuel` and any wall-clock cap) so whole pure
@@ -153,16 +35,40 @@ const NATIVE_REGION_WALL_FUEL_PER_MS: u64 = 20_000;
 /// across small cooperative slices.
 const COOP_REGION_MIN_FUEL: u64 = 2_000_000;
 
+/// The fuel from which on a call was worth it, even if the interpreter had to
+/// finish it. Two frames cost about as much as 15 units save.
+const MIN_FUEL_BEFORE_LEAVING: u64 = 50;
+
+/// How a call of a region ended.
+pub(super) enum RegionResult {
+    Returned(RegVal),
+    /// The error it raised.
+    Raised(RegVal),
+    /// What the interpreter goes on with.
+    Left(Vec<LeftPart>),
+}
+
 impl Machine<'_, '_> {
     #[inline]
     pub(super) fn has_native_region(&self, code: usize) -> bool {
-        let Some(t2) = self.native.as_ref() else {
+        let Some(native) = self.native.as_ref() else {
             return false;
         };
-        t2.regions.has_entry(code)
-            && !t2.regions.is_compiling()
-            && (t2.hook == BailoutHook::None || t2.region_hook != RegionBailoutHook::None)
-            && !t2.region_backoff.is_disabled(code, t2.region_hook)
+        let is_native = native.regions.has_entry(code)
+            && (native.hook == BailoutHook::None || native.region_hook != RegionBailoutHook::None)
+            && !native.region_backoff.is_disabled(code, native.region_hook);
+        if !is_native {
+            native.regions.count_call();
+        }
+        is_native
+    }
+
+    /// Counts a call that the interpreter runs.
+    #[inline]
+    pub(super) fn count_call(&self) {
+        if let Some(native) = &self.native {
+            native.regions.count_call();
+        }
     }
 
     pub(super) fn record_native_region_bailout(&mut self, kind: RegionBailoutKind) {
@@ -185,8 +91,9 @@ impl Machine<'_, '_> {
             .wall_deadline
             .as_ref()
             .is_some_and(WallDeadline::is_expired);
-        !self.run_queue.is_empty()
-            || (!self.test_clock_mode && !self.timers.is_empty())
+        // with a virtual clock, what others do next must not depend on when the
+        // native code was ready
+        (self.others_wait() && (!self.s_uses_live_clock() || self.is_first_turn()))
             || self.attn.interrupt_requested().is_some()
             || has_wall_deadline
             || sandbox_expired
@@ -198,7 +105,7 @@ impl Machine<'_, '_> {
     /// core WebAssembly module.
     ///
     /// On `Some(result)`, `self.fuel` is reduced by the consumed fuel; caller
-    /// must release `args` via `Heap::drop_values`.
+    /// must go on with `finish_native_region`.
     /// On `None`, `self.fuel`, `self.heap`, and `args` remain untouched so the Engine
     /// replays the call with its original unmodified inputs.
     #[expect(
@@ -210,13 +117,13 @@ impl Machine<'_, '_> {
         code: usize,
         args: &[RegVal],
         added_frames: usize,
-    ) -> Option<RegVal> {
+    ) -> Option<RegionResult> {
         if self.debug_blocks_native() || self.sandbox.abort.is_some() {
             return None;
         }
-        let (meta, hook, entry_has_loop) = {
+        let (entry, hook) = {
             let t2 = self.native.as_ref()?;
-            let meta = t2.regions.entry_for(code)?;
+            let (entry, meta) = t2.regions.compiled()?.entry_for(code)?;
             if (t2.hook != BailoutHook::None && t2.region_hook == RegionBailoutHook::None)
                 || t2.region_backoff.is_disabled(code, t2.region_hook)
                 || meta
@@ -226,11 +133,7 @@ impl Machine<'_, '_> {
             {
                 return None;
             }
-            (
-                meta,
-                t2.region_hook,
-                !meta.integer_loop_candidates.is_empty(),
-            )
+            (entry, t2.region_hook)
         };
         if let RegionBailoutHook::ForceBeforeCall(kind) = hook {
             self.record_native_region_bailout(kind);
@@ -240,13 +143,6 @@ impl Machine<'_, '_> {
             self.record_native_region_bailout(RegionBailoutKind::Guard);
             return None;
         }
-        let force_instantiate = hook != RegionBailoutHook::None;
-        let handle = self
-            .native
-            .as_ref()?
-            .regions
-            .resolve_handle(force_instantiate, entry_has_loop)?;
-
         let mut region_fuel = self.fuel;
         if let SliceBudget::Active { remaining, .. } = self.slice_budget {
             region_fuel = region_fuel.min(remaining.max(COOP_REGION_MIN_FUEL));
@@ -262,6 +158,14 @@ impl Machine<'_, '_> {
                 .min(NATIVE_REGION_WALL_MAX_FUEL);
             region_fuel = region_fuel.min(wall_cap);
         }
+        if self.others_wait() {
+            region_fuel = region_fuel.min(NATIVE_REGION_SHARED_FUEL);
+        } else if !self.parked_fibers.is_empty() {
+            region_fuel = region_fuel.min(NATIVE_REGION_WALL_MAX_FUEL);
+        }
+        if let RegionBailoutHook::LimitFuel(most) = hook {
+            region_fuel = region_fuel.min(most);
+        }
         if region_fuel == 0 {
             self.record_native_region_bailout(RegionBailoutKind::Guard);
             return None;
@@ -272,62 +176,182 @@ impl Machine<'_, '_> {
                 .unwrap_or(i32::MAX)
         });
 
-        if let Some(t2) = self.native.as_mut() {
-            t2.counters.region_calls += 1;
-        }
+        self.find_native_arms();
+        let mut items = Vec::new();
+        let mut unanswered = Vec::new();
+        let native = self.native.as_mut()?;
+        native.counters.region_calls += 1;
+        let regions = native.regions.compiled()?.regions();
 
-        match execute_region_entry(
-            handle,
-            meta,
-            self.heap,
-            self.image,
-            self.execution,
-            &self.globals,
+        // a region counts no fuel from `i64::MAX`, and the backoff needs the count
+        let fuel = i64::try_from(region_fuel).map_or(i64::MAX - 1, |fuel| fuel.min(i64::MAX - 1));
+        let mut call = Call {
+            execution: self.execution,
+            globals: &mut self.globals,
+            arms: &native.arms.known,
+            unanswered: &mut unanswered,
+            refs: &mut self.cells,
+            items: &mut items,
             args,
-            region_fuel,
+            fuel,
             stack_budget,
-            hook,
-        ) {
-            RegionRunOutcome::Completed {
-                result,
-                remaining_fuel,
-                fuel_consumed,
-                boundary_nodes,
-                heavy_boundary,
-            } => {
-                if let Some(inst) = self.instrumentation.as_deref_mut() {
-                    inst.metrics.native_region_entries += 1;
-                }
+            hook_flags: match hook {
+                RegionBailoutHook::ForceWasmTrap => HOOK_FORCE_TRAP,
+                RegionBailoutHook::ForceWasmGuard => HOOK_FORCE_GUARD,
+                _ => 0,
+            },
+        };
+        let run = regions.run(entry, self.heap, &mut call);
+        native.arms.ask(unanswered);
+        let (result, left) = match run {
+            HeapRun::Completed(result, left) => (RegionResult::Returned(result), left),
+            HeapRun::Raised(error, left) => (RegionResult::Raised(error), left),
+            HeapRun::Left(frames, left) => (RegionResult::Left(frames), left),
+            failed => {
+                let kind = if matches!(failed, HeapRun::Trap) {
+                    RegionBailoutKind::Trap
+                } else {
+                    RegionBailoutKind::Guard
+                };
                 if let Some(t2) = self.native.as_mut() {
-                    t2.region_backoff.record_completed(
-                        code,
-                        fuel_consumed,
-                        boundary_nodes,
-                        heavy_boundary,
-                        hook,
-                    );
-                }
-                if region_fuel != u64::MAX {
-                    let consumed = region_fuel.saturating_sub(remaining_fuel);
-                    if self.fuel != u64::MAX {
-                        self.fuel = self.fuel.saturating_sub(consumed);
-                    }
-                    if let SliceBudget::Active { remaining, .. } = &mut self.slice_budget {
-                        *remaining = remaining.saturating_sub(consumed);
-                    }
-                }
-                Some(result)
-            }
-            RegionRunOutcome::Bailout {
-                kind,
-                heavy_boundary,
-            } => {
-                if let Some(t2) = self.native.as_mut() {
-                    t2.region_backoff
-                        .record_bailout(code, kind, heavy_boundary, hook);
+                    t2.region_backoff.record_bailout(code, kind, hook);
                 }
                 self.record_native_region_bailout(kind);
-                None
+                return None;
+            }
+        };
+        if !items.is_empty() {
+            let all = self.items_of_generator().expect("a generator that runs");
+            all.append(&mut items);
+        }
+        let consumed = u64::try_from(fuel - left).unwrap_or(0);
+        if let Some(inst) = self.instrumentation.as_deref_mut() {
+            inst.metrics.native_region_entries += 1;
+            inst.on_native_bypass(code, "vm-native-region");
+        }
+        if self.s_uses_live_clock() && !self.is_first_turn() {
+            // the others get their turn, as after so many steps
+            let steps = u32::try_from(consumed).unwrap_or(u32::MAX);
+            self.quantum = self.quantum.saturating_sub(steps);
+        }
+        let is_left = matches!(result, RegionResult::Left(_));
+        if let Some(t2) = self.native.as_mut() {
+            if is_left && consumed < MIN_FUEL_BEFORE_LEAVING {
+                (t2.region_backoff).record_bailout(code, RegionBailoutKind::Left, hook);
+            } else {
+                t2.region_backoff.record_completed(code, consumed, hook);
+            }
+            t2.counters.region_completed += u64::from(!is_left);
+        }
+        if is_left {
+            self.record_native_region_bailout(RegionBailoutKind::Left);
+        }
+        if self.fuel != u64::MAX {
+            self.fuel = self.fuel.saturating_sub(consumed);
+        }
+        if region_fuel != u64::MAX
+            && let SliceBudget::Active { remaining, .. } = &mut self.slice_budget
+        {
+            *remaining = remaining.saturating_sub(consumed);
+        }
+        Some(result)
+    }
+
+    /// Whether another fiber is ready or waits for a timer.
+    fn others_wait(&self) -> bool {
+        !self.run_queue.is_empty() || (!self.test_clock_mode && !self.timers.is_empty())
+    }
+
+    /// Whether an interruption still waits for the first steps of the fiber, which
+    /// native code does not count.
+    fn is_first_turn(&self) -> bool {
+        let fiber = self.fiber_table.get(&self.active_fiber);
+        fiber.is_some_and(|fiber| fiber.first_turn.is_some())
+    }
+
+    /// The items so far of the innermost generator that runs; `None` when it gives
+    /// them out one by one or has a limit.
+    fn items_of_generator(&mut self) -> Option<&mut Vec<RegVal>> {
+        self.frames
+            .iter_mut()
+            .rev()
+            .find_map(|frame| match &mut frame.end {
+                End::GeneratorStep { .. } => Some(None),
+                End::Cold(cold) => match cold.as_mut() {
+                    ColdEnd::GenerateStrict {
+                        items, remaining, ..
+                    } => Some(remaining.is_none().then_some(items)),
+                    _ => None,
+                },
+                _ => None,
+            })?
+    }
+
+    /// Runs the loop of `state` natively from its next turn on, until it ends or
+    /// had its share of the fuel. `None` when the interpreter has to run the turn
+    /// after that.
+    pub(super) fn try_run_native_turns(
+        &mut self,
+        state: &LoopState,
+    ) -> Result<Option<RegionResult>, Error> {
+        let Some(native) = self.native.as_ref() else {
+            return Ok(None);
+        };
+        let entry = (native.regions.compiled())
+            .and_then(|compiled| compiled.loop_entry(state.code, state.id));
+        let Some((code, yields)) = entry else {
+            native.regions.count_call();
+            return Ok(None);
+        };
+        let can_enter = self.pending_handler.is_none()
+            && !self.is_first_turn()
+            && (!yields || self.items_of_generator().is_some());
+        if !can_enter || !self.has_native_region(code) {
+            return Ok(None);
+        }
+        let Some(result) = self.try_run_native_region(code, &state.args, 1) else {
+            return Ok(None);
+        };
+        let is_between_turns = match &result {
+            RegionResult::Returned(value) => value.is_uninit(),
+            RegionResult::Raised(_) => false,
+            RegionResult::Left(frames) => frames.is_empty(),
+        };
+        if !is_between_turns {
+            return Ok(Some(result));
+        }
+        self.collect_refs()?;
+        // the next step looks for interruptions, timers and answers of the host
+        self.quantum = 0;
+        Ok(None)
+    }
+
+    /// Goes on after a region that had `args`: with `end`, or with that of the
+    /// frame when the region took its place.
+    pub(super) fn finish_native_region(
+        &mut self,
+        result: RegionResult,
+        args: Vec<RegVal>,
+        end: Option<End>,
+    ) -> Result<(), Error> {
+        let mut roots = Vec::new();
+        for arg in args {
+            KernelValue::push_roots(arg, &mut roots);
+        }
+        self.heap.drop_values(roots)?;
+        // the region can have made some
+        self.collect_refs()?;
+        match (result, end) {
+            (RegionResult::Returned(value), Some(end)) => {
+                self.pending = Some(value);
+                self.deliver_end(end)
+            }
+            (RegionResult::Returned(value), None) => self.return_reg(value),
+            (RegionResult::Left(parts), end) => self.push_left(parts, end),
+            (RegionResult::Raised(error), end) => {
+                self.scratch.push(error);
+                self.raise_ordinary()?;
+                end.map_or(Ok(()), |end| self.fail_end(end))
             }
         }
     }

@@ -5,77 +5,16 @@ use std::mem;
 
 use super::cold::{ColdObject, FlatExitData, FlatStoredReason};
 use super::heap::{FlatCause, FlatHeap, FlatId};
-use super::interners::{TAG_ERR, TAG_NONE, TAG_OK, TAG_SOME, TAG_TUPLE, TagId};
+use super::interners::{TAG_ERR, TAG_LIST, TAG_NONE, TAG_OK, TAG_SOME, TAG_TUPLE, TagId};
 use super::layout::{
-    OBJ_AGGREGATE, OBJ_ARENA, OBJ_CAUSE, OBJ_CELL, OBJ_EXIT, OBJ_LOCAL_ARRAY, OBJ_TAGGED,
-    OBJ_VAR_CELL, word0_kind, word1_aux_id,
+    OBJ_AGGREGATE, OBJ_ARENA, OBJ_CAUSE, OBJ_CELL, OBJ_EXIT, OBJ_FLAT_LIST, OBJ_LIST,
+    OBJ_LOCAL_ARRAY, OBJ_TAGGED, OBJ_VAR_CELL, word0_kind, word1_aux_id,
 };
 use super::val::FlatVal;
 use crate::causes::DefectSpec;
 use crate::heap::{Data, Error, ObjectId};
 
 impl FlatHeap {
-    pub fn cell_allocate(&mut self, execution: usize, contents: FlatVal) -> (FlatVal, FlatVal) {
-        let (_, cell_val) = self.alloc_cell(execution, contents);
-        let handle = self.dup(cell_val).expect("dup cell");
-        (handle, cell_val)
-    }
-
-    pub fn cell_read_val(&mut self, execution: usize, cell: FlatVal) -> Result<FlatVal, Error> {
-        let id = FlatId::from_ptr_val(cell).ok_or(Error::ExpectedCell)?;
-        self.cell_read(execution, id)
-    }
-
-    pub fn cell_write_val(
-        &mut self,
-        execution: usize,
-        cell: FlatVal,
-        replacement: FlatVal,
-    ) -> Result<FlatVal, Error> {
-        let id = FlatId::from_ptr_val(cell).ok_or(Error::ExpectedCell)?;
-        let ptr = self.check_id(id)?;
-        if word0_kind(self.word0(ptr)) != OBJ_CELL {
-            self.drop_val(replacement)?;
-            return Err(Error::ExpectedCell);
-        }
-        let cold_idx = word1_aux_id(self.word1(ptr));
-        let Some(ColdObject::Cell {
-            execution: ex,
-            contents,
-        }) = self.cold_get_mut(cold_idx)
-        else {
-            self.drop_val(replacement)?;
-            return Err(Error::ExpectedCell);
-        };
-        if *ex != execution {
-            self.drop_val(replacement)?;
-            return Err(Error::ForeignCell);
-        }
-        contents.replace(replacement).ok_or(Error::ClosedCell)
-    }
-
-    pub fn cell_same(&self, execution: usize, l: FlatVal, r: FlatVal) -> Result<bool, Error> {
-        let lid = FlatId::from_ptr_val(l).ok_or(Error::ExpectedCell)?;
-        let rid = FlatId::from_ptr_val(r).ok_or(Error::ExpectedCell)?;
-        for id in [lid, rid] {
-            let ptr = self.check_id(id)?;
-            if word0_kind(self.word0(ptr)) != OBJ_CELL {
-                return Err(Error::ExpectedCell);
-            }
-            match self.cold_get(word1_aux_id(self.word1(ptr))) {
-                Some(ColdObject::Cell {
-                    execution: ex,
-                    contents: Some(_),
-                }) if *ex == execution => {}
-                Some(ColdObject::Cell { execution: ex, .. }) if *ex != execution => {
-                    return Err(Error::ForeignCell);
-                }
-                _ => return Err(Error::ClosedCell),
-            }
-        }
-        Ok(lid == rid)
-    }
-
     pub fn apply_modify_pair(
         &mut self,
         execution: usize,
@@ -123,16 +62,9 @@ impl FlatHeap {
         let ptr = self.check_ptr(root)?;
         let kind = word0_kind(self.word0(ptr));
         if kind == OBJ_CELL {
-            let cold_idx = word1_aux_id(self.word1(ptr));
-            let Some(ColdObject::Cell { contents, .. }) = self.cold_get_mut(cold_idx) else {
-                return Err(Error::ExpectedCell);
-            };
-            return if let Some(val) = contents.take() {
-                detached.push(val);
-                Ok(true)
-            } else {
-                Ok(false)
-            };
+            let contents = self.close_cell(ptr);
+            detached.extend(contents);
+            return Ok(contents.is_some());
         }
         if kind == OBJ_ARENA {
             return self.arena_close(root, detached).map(|()| false);
@@ -339,6 +271,7 @@ impl FlatHeap {
             if let FlatStoredReason::Die(v) = r {
                 if let Ok(dptr) = self.check_ptr(*v) {
                     match word0_kind(self.word0(dptr)) {
+                        OBJ_LIST | OBJ_FLAT_LIST => return Ok(Some(TAG_LIST.as_str().to_owned())),
                         OBJ_TAGGED | OBJ_AGGREGATE => {
                             let tag = TagId::from_raw(word1_aux_id(self.word1(dptr)));
                             let s = tag.as_str();

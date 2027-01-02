@@ -1,0 +1,106 @@
+// Each subscription has its own generation. One batch commits one keyed
+// projection and total. A failed or superseded source cannot change a retry.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Stream.Keyed as Keyed exposing (Change(..))
+import Ui.Core as Core
+import Ui.Host as Root
+import Ui.Log as Log
+import Ui.Node as N
+
+type alias Order = { paid : Bool; cents : Int }
+
+type alias Changes = List (Change String Order)
+
+type alias Model = { generation : Int; rows : Option (Keyed.View String Int Unit) }
+
+type Msg = Batch Int Changes | Failed Int | Retry
+
+looked : Bool -> Bool
+foreign pure looked from "./keyed.mjs" "looked"
+  arity 1
+
+looks_since : Unit ->{IO} Int
+foreign looks_since from "./keyed.mjs" "looksSince"
+  arity 0
+
+paid : Keyed.Query Order Int Unit
+let paid = { keep = (looked _.paid); project = .cents; group = (fun _ -> ()); amount = .cents }
+
+fresh : Int -> Model
+let fresh generation = { generation; rows = Some Keyed.empty }
+
+update : Model -> Msg -> Core.Next Model Never
+let update model = fun
+  | Retry -> Core.stay (fresh (model.generation + 1))
+  | Failed id ->
+    if id == model.generation then Core.stay { ...model; rows = None } else Core.stay model
+  | Batch id changes ->
+    if id == model.generation then
+      Core.stay { ...model; rows = Option.map (Keyed.apply paid changes) model.rows }
+    else
+      Core.stay model
+
+view : Model -> N.Node Msg
+let view model =
+  match model.rows with
+  | None -> N.text "offline"
+  | Some rows ->
+    N.text
+      (show (Keyed.rows rows)
+        ++ " count "
+        ++ show (Keyed.count rows)
+        ++ " total "
+        ++ show (Keyed.total rows))
+
+all : Int -> Changes
+let all cents =
+  [Put "A" { paid = true; cents }]
+    ++ List.map (fun n -> Put ("open " ++ show n) { paid = false; cents = n }) (List.range 0 100)
+
+type alias Mounted = Root.MountedRoot Model Msg Never
+
+mount : Model ->{Alloc} Mounted
+let mount init = Root.mount { name = "Orders"; init; update; view }
+
+send : Mounted -> Msg ->{State} Unit
+let send root msg = ignore (Root.send root (Log.FromSubscription "orders") msg)
+
+step : Mounted -> String ->{State, IO, Host.Console} Unit
+let step root name =
+  let text = String.join "" (Root.texts root)
+  Platform.stdout_line (name ++ ": " ++ text ++ ", looked at " ++ show (looks_since ()))
+
+main : Unit ->{Alloc, State, IO, Host.Console; AppError} Unit
+let main () =
+  let root = mount (fresh 1)
+  send root (Batch 1 (all 500))
+  step root "all orders"
+  send root (Batch 1 [Put "B" { paid = true; cents = 300 }])
+  step root "B is paid"
+  send root (Batch 1 [Put "A" { paid = true; cents = 1 }, Put "A" { paid = true; cents = 150 }])
+  step root "A changes twice"
+  send root (Batch 1 [Remove "B"])
+  step root "B is removed"
+  send root (Batch 1 [Put "A" { paid = true; cents = 7 }])
+  send root (Failed 1)
+  step root "the source fails"
+  send root Retry
+  send root (Batch 2 (all 150))
+  step root "a retry"
+  send root Retry
+  send root (Batch 3 (all 150))
+  send root (Batch 2 [Put "C" { paid = true; cents = 9 }])
+  step root "a run in place of another"
+  let retained = Root.model root
+  Root.close root
+  let next = mount retained
+  send next (Batch 3 [Put "D" { paid = true; cents = 1000 }])
+  step next "mounted again"
+  Root.close next
+  let other = mount (fresh 1)
+  send other (Batch 1 (all 20))
+  step other "a new store"
+  Root.close other

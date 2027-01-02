@@ -45,11 +45,14 @@ module Arena exposing (
   capacity,
   read,
   write,
+  lend,
   copy_out,
   aligned,
 )
 
-import Buffer exposing (Fin, Managed, Size)
+import Buffer exposing (Fin, Managed, RangeError, Size)
+import Buffer.Range exposing (Range)
+import Buffer.Range.Core as Core
 import Int
 import Memory.Placement exposing (Aligned, ExternalRam, InternalRam, LinearMemory, ReadOnlyFlash)
 
@@ -305,6 +308,28 @@ write : Fin n -> a -> Buffer s m n a ->{State, Scope s} Unit
 let write i x b =
   match b with
   | Buffer handle -> write_at handle (Buffer.index i) x
+
+lend_block :
+  Handle s m a -> (forall (u : Region). Core.Block u a ->{mut u} b)^c ->{State, Scope s} b
+foreign effect lend_block from "flick:rt" "borrowOwned"
+  retention call
+
+/// Lends `count` elements from `start` to `body`, to read in place. `body`
+/// cannot write the buffer.
+lend :
+  Buffer s m n a ->
+  Int ->
+  Int ->
+  (forall (u : Region). Range u a ->{mut u} b)^c ->{State, Scope s}
+  Result RangeError b
+let lend b start count body =
+  match b with
+  | Buffer handle ->
+    lend_block handle (fun block ->
+      match Core.part (Core.InBlock block) start count (capacity_of handle) with
+      | Ok range -> Ok (body range)
+      | Err e -> Err e
+    )
 
 elements : Handle s m a ->{State, Scope s} List a
 foreign elements from "flick:rt" "arenaElements"

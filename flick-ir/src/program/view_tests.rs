@@ -30,6 +30,7 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
                 dict_constraints: Vec::new(),
                 ty: Some(pair_ty.clone()),
                 inline: Some(crate::InlineHint::Always),
+                optimize: None,
                 body: Expr::with_ty(
                     ExprKind::Tuple(vec![
                         Expr::with_ty(
@@ -86,6 +87,7 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
                 dict_constraints: Vec::new(),
                 ty: Some(float_ty.clone()),
                 inline: None,
+                optimize: None,
                 body: Expr::with_ty(ExprKind::Lit(Lit::Float(3.0)), std_span, Some(float_ty)),
             },
             span: std_span,
@@ -109,12 +111,12 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
         files: vec!["app7.fl".into(), "app9.fl".into(), "std.fl".into()],
         modules: vec![
             crate::ModuleView {
-                module: &app,
+                module: (&app).into(),
                 builtin: false,
                 files: app_map,
             },
             crate::ModuleView {
-                module: &std_mod,
+                module: (&std_mod).into(),
                 builtin: true,
                 files: crate::FileMap::Constant(FileId::new(2)),
             },
@@ -288,6 +290,7 @@ fn each_referenced_module_finds_every_ir_module_reference() {
                     }],
                     ty: None,
                     inline: None,
+                    optimize: None,
                     body,
                 },
                 span,

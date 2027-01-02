@@ -12,6 +12,8 @@ use serde_json::Value;
 
 /// The checked-in pin of the official `flick/js` component.
 const JS_BACKEND_PIN_JSON: &str = include_str!("../../../backends/js/package/backend.json");
+/// The checked-in pin of the official `flick/native` component.
+const NATIVE_BACKEND_PIN_JSON: &str = include_str!("../../../backends/native/package/backend.json");
 
 #[derive(Deserialize)]
 struct PinFile {
@@ -25,9 +27,8 @@ struct PinIdentity {
     version: String,
 }
 
-pub(crate) fn js_backend_pin() -> BackendPin {
-    let parsed: PinFile =
-        serde_json::from_str(JS_BACKEND_PIN_JSON).expect("checked-in js backend.json is valid");
+fn parse_pin(raw: &str) -> BackendPin {
+    let parsed: PinFile = serde_json::from_str(raw).expect("checked-in backend.json is valid");
     BackendPin {
         identity: BackendId {
             id: parsed.identity.id,
@@ -35,6 +36,14 @@ pub(crate) fn js_backend_pin() -> BackendPin {
         },
         sha256: parsed.sha256,
     }
+}
+
+pub(crate) fn js_backend_pin() -> BackendPin {
+    parse_pin(JS_BACKEND_PIN_JSON)
+}
+
+pub(crate) fn native_backend_pin() -> BackendPin {
+    parse_pin(NATIVE_BACKEND_PIN_JSON)
 }
 
 /// JSON payload returned by `Session::prepare_emit`.
@@ -73,111 +82,54 @@ pub(crate) enum ComponentReply {
     },
 }
 
+#[derive(Deserialize)]
+struct RawComponentReply {
+    status: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    descriptor: Option<Descriptor>,
+    result: Option<BuildResult>,
+    artifact_ranges: Option<Vec<(usize, usize)>>,
+    artifact_bytes_b64: Option<Vec<String>>,
+    diagnostics: Option<Vec<BackendDiagnostic>>,
+    message: Option<String>,
+}
+
 impl ComponentReply {
-    /// Parses `ComponentReply` manually from JSON without `#[serde(tag = "...")]`
-    /// so `serde::private::de::content::ContentDeserializer` is not instantiated.
+    /// Parses `ComponentReply` via a flat struct without `#[serde(tag = "...")]`
+    /// or `serde_json::from_value`, avoiding both `serde`'s `ContentDeserializer`
+    /// and `serde_json::value::Deserializer` instantiations on `wasm32`.
     pub(crate) fn from_json_str(raw: &str) -> Result<Self, String> {
-        let Value::Object(mut map) =
-            serde_json::from_str::<Value>(raw).map_err(|err| err.to_string())?
-        else {
-            return Err("expected JSON object".to_owned());
-        };
-        let status = map
-            .get("status")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "missing or non-string field `status`".to_owned())?
-            .to_owned();
-        match status.as_str() {
+        let parsed: RawComponentReply = serde_json::from_str(raw).map_err(|err| err.to_string())?;
+        match parsed.status.as_str() {
             "ok" => {
-                #[cfg(not(target_arch = "wasm32"))]
-                let descriptor = match map.remove("descriptor") {
-                    None | Some(Value::Null) => None,
-                    Some(val) => Some(
-                        serde_json::from_value(val)
-                            .map_err(|err| format!("invalid `descriptor`: {err}"))?,
-                    ),
-                };
-                let result_val = map
-                    .remove("result")
+                let result = parsed
+                    .result
                     .ok_or_else(|| "missing field `result`".to_owned())?;
-                let result: BuildResult = serde_json::from_value(result_val)
-                    .map_err(|err| format!("invalid `result`: {err}"))?;
-                let artifact_ranges = match map.remove("artifact_ranges") {
-                    None | Some(Value::Null) => None,
-                    Some(val) => Some(parse_artifact_ranges(val)?),
-                };
-                let artifact_bytes_b64 = match map.remove("artifact_bytes_b64") {
-                    None | Some(Value::Null) => None,
-                    Some(val) => Some(
-                        serde_json::from_value(val)
-                            .map_err(|err| format!("invalid `artifact_bytes_b64`: {err}"))?,
-                    ),
-                };
                 Ok(Self::Ok {
                     #[cfg(not(target_arch = "wasm32"))]
-                    descriptor,
+                    descriptor: parsed.descriptor,
                     result,
-                    artifact_ranges,
-                    artifact_bytes_b64,
+                    artifact_ranges: parsed.artifact_ranges,
+                    artifact_bytes_b64: parsed.artifact_bytes_b64,
                 })
             }
             "err" => {
-                #[cfg(not(target_arch = "wasm32"))]
-                let descriptor = match map.remove("descriptor") {
-                    None | Some(Value::Null) => None,
-                    Some(val) => Some(
-                        serde_json::from_value(val)
-                            .map_err(|err| format!("invalid `descriptor`: {err}"))?,
-                    ),
-                };
-                let diags_val = map
-                    .remove("diagnostics")
+                let diagnostics = parsed
+                    .diagnostics
                     .ok_or_else(|| "missing field `diagnostics`".to_owned())?;
-                let diagnostics: Vec<BackendDiagnostic> = serde_json::from_value(diags_val)
-                    .map_err(|err| format!("invalid `diagnostics`: {err}"))?;
                 Ok(Self::Err {
                     #[cfg(not(target_arch = "wasm32"))]
-                    descriptor,
+                    descriptor: parsed.descriptor,
                     diagnostics,
                 })
             }
             "transport_error" => {
-                let msg_val = map
-                    .remove("message")
+                let message = parsed
+                    .message
                     .ok_or_else(|| "missing field `message`".to_owned())?;
-                let Value::String(message) = msg_val else {
-                    return Err("invalid field `message`: expected string".to_owned());
-                };
                 Ok(Self::TransportError { message })
             }
             other => Err(format!("unknown status `{other}`")),
         }
     }
-}
-
-fn parse_artifact_ranges(value: Value) -> Result<Vec<(usize, usize)>, String> {
-    let Value::Array(items) = value else {
-        return Err("invalid `artifact_ranges`: expected array".to_owned());
-    };
-    let mut ranges = Vec::with_capacity(items.len());
-    for item in items {
-        let Value::Array(pair) = item else {
-            return Err("invalid `artifact_ranges` entry: expected [offset, len]".to_owned());
-        };
-        if pair.len() != 2 {
-            return Err("invalid `artifact_ranges` entry: expected 2 elements".to_owned());
-        }
-        let offset_u64 = pair[0]
-            .as_u64()
-            .ok_or_else(|| "invalid `artifact_ranges` offset".to_owned())?;
-        let len_u64 = pair[1]
-            .as_u64()
-            .ok_or_else(|| "invalid `artifact_ranges` len".to_owned())?;
-        let offset = usize::try_from(offset_u64)
-            .map_err(|_| "`artifact_ranges` offset overflows usize".to_owned())?;
-        let len = usize::try_from(len_u64)
-            .map_err(|_| "`artifact_ranges` len overflows usize".to_owned())?;
-        ranges.push((offset, len));
-    }
-    Ok(ranges)
 }

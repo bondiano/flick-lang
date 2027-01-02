@@ -4,22 +4,25 @@
 //! runner's stdin: every running test closes its scope) and starts the next
 //! one after it.
 
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ExitCode};
-use std::time::{Duration, SystemTime};
-use std::{fs, thread};
+use std::process::{Child, Command, ExitCode, ExitStatus};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::artifact::{Artifact, resolve_root, validate_root};
 use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::project::{self, ModuleCache, Project};
+use flick_core::project::{self, ModuleCache};
 use flick_core::source::SourceMap;
+use tracing::debug;
 
 use super::build::{BuildPlan, Purpose, artifacts, publish_artifacts, release, target_override};
 use super::check::select;
+use super::watch::Watcher;
 use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options::{self, ResolvedOptions};
 use crate::backends::{self, Selected};
+use crate::cache::Said;
 use crate::package_cache;
 use crate::progress::{Mode, Progress};
 use crate::sources::FsHost;
@@ -27,12 +30,18 @@ use crate::{builtins, cache, child, report, sources, timings, vm};
 use flick_core::build::Extras;
 
 mod cached;
+mod reads;
 mod runner;
+pub(super) mod verdict;
 use cached::cached_prepare;
 use runner::{Runner, runner_command, start};
+use verdict::Build;
 
 /// Where the test build goes, inside the project.
 const OUT_DIR: &str = ".flick/test";
+
+/// The events of what the tests write to stderr.
+const STDERR: &str = "application-stderr";
 
 fn is_vm_test(options: &TestArguments, global: &GlobalArguments) -> bool {
     if vm::is_vm_target(options.target.as_deref(), None) {
@@ -65,12 +74,55 @@ pub fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match child::spawn(&mut command, global, "application-stderr").and_then(|r| r.wait(&signals)) {
+    let ended = if options.list {
+        child::spawn(&mut command, global, STDERR).and_then(|r| r.wait(&signals))
+    } else {
+        run(&runner.build, &mut command, options, global, &signals)
+    };
+    match ended {
         Ok(status) => ExitCode::from(child::code(status)),
         Err(err) => {
             eprintln!("error: cannot run `{}`: {err}", runner.display());
             ExitCode::from(2)
         }
+    }
+}
+
+/// Runs the tests, or shows the run that passed with all the same inputs.
+fn run(
+    build: &Build,
+    command: &mut Command,
+    options: &TestArguments,
+    global: &GlobalArguments,
+    signals: &AtomicUsize,
+) -> io::Result<ExitStatus> {
+    let key = match build.key(command, options, global) {
+        Ok(key) => key,
+        Err(why) => {
+            debug!(rerun = %why);
+            return child::spawn(command, global, STDERR)?.wait(signals);
+        }
+    };
+    if !options.no_cache && build.replay(&key, global, mode(options, global)) {
+        return Ok(ExitStatus::default());
+    }
+    let (status, written) = child::record(command, global, STDERR, signals)?;
+    // an input that changed meanwhile may not be the one the tests read
+    let unchanged = build.key(command, options, global).as_ref() == Ok(&key);
+    if status.success() && signals.load(Ordering::Relaxed) == 0 && unchanged {
+        build.passed(&key, &written);
+    } else {
+        build.failed(&key);
+    }
+    Ok(status)
+}
+
+/// How the phases are shown: a JSON report stands alone.
+fn mode(options: &TestArguments, global: &GlobalArguments) -> Mode {
+    if matches!(options.reporter, Reporter::Json) {
+        Mode::Hidden
+    } else {
+        Mode::for_cli(global)
     }
 }
 
@@ -81,11 +133,7 @@ fn prepare(
     global: &GlobalArguments,
     modules: Option<&mut ModuleCache>,
 ) -> Result<Runner, u8> {
-    let progress = Progress::new(if matches!(options.reporter, Reporter::Json) {
-        Mode::Hidden
-    } else {
-        Mode::for_cli(global)
-    });
+    let progress = Progress::new(mode(options, global));
     let mut sources = SourceMap::default();
     let host = FsHost::new();
     let fail = |sources: &SourceMap, diagnostics: Vec<Diagnostic>| {
@@ -178,11 +226,25 @@ fn prepare(
         );
     }
     progress.stage("Checking test cache");
-    if let Some(runner) = cached_prepare(&project, &key, &out, &progress, &backend) {
-        return Ok(runner);
+    let refused = |diagnostics: &[Diagnostic]| {
+        diagnostics.iter().any(|d| {
+            d.severity == Severity::Error
+                || (global.warnings_as_errors && d.severity == Severity::Warning)
+        })
+    };
+    if let Some((runner, said)) =
+        cached_prepare(&mut sources, &project, &key, &out, &progress, &backend)
+    {
+        drop(progress);
+        report::render(global, &sources, &said);
+        return if refused(&said) {
+            Err(report::code(&said).max(1))
+        } else {
+            Ok(runner)
+        };
     }
     progress.stage("Preparing compiler");
-    if let Err(diagnostic) = builtins::prepare_in(stages_by_class) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(stages_by_class) {
         drop(progress);
         return fail(&sources, vec![diagnostic]);
     }
@@ -207,28 +269,20 @@ fn prepare(
         modules,
     );
     super::build::hooks::ir(Some(&project), &mut compilation, &mut diagnostics);
-    let errors = diagnostics.iter().any(|d| {
-        d.severity == Severity::Error
-            || (global.warnings_as_errors && d.severity == Severity::Warning)
-    });
     let progress = if diagnostics.is_empty() {
         progress
     } else {
         drop(progress);
         report::render(global, &sources, &diagnostics);
-        if errors {
+        if refused(&diagnostics) {
             return Err(report::code(&diagnostics).max(1));
         }
-        Progress::new(if matches!(options.reporter, Reporter::Json) {
-            Mode::Hidden
-        } else {
-            Mode::for_cli(global)
-        })
+        Progress::new(mode(options, global))
     };
     let suites: Vec<String> = compilation
         .modules
         .iter()
-        .filter(|m| m.test && m.interface.exports_value("tests"))
+        .filter(|m| m.test && m.interface.outline().exports_value("tests"))
         .filter(|m| wanted.is_empty() || wanted.contains(&m.path))
         .filter(|m| compilation.module_available(&m.name))
         .map(|m| m.name.clone())
@@ -263,17 +317,10 @@ fn prepare(
     } else {
         drop(progress);
         report::render(global, &sources, &emitted.diagnostics);
-        if emitted.diagnostics.iter().any(|d| {
-            d.severity == Severity::Error
-                || (global.warnings_as_errors && d.severity == Severity::Warning)
-        }) {
+        if refused(&emitted.diagnostics) {
             return Err(report::code(&emitted.diagnostics).max(1));
         }
-        Progress::new(if matches!(options.reporter, Reporter::Json) {
-            Mode::Hidden
-        } else {
-            Mode::for_cli(global)
-        })
+        Progress::new(mode(options, global))
     };
     let read = (&roots[..], &*host.cwd, &sources);
     let store = |artifacts: &[Artifact]| {
@@ -284,127 +331,27 @@ fn prepare(
             options.target.as_deref(),
             &resolved,
         );
-        diagnostics.is_empty()
-            && emitted.diagnostics.is_empty()
-            && cache::store_built(
+        let said = Said::new(&sources, diagnostics.iter().chain(&emitted.diagnostics));
+        said.is_some_and(|said| {
+            cache::store_built(
                 &project,
                 read,
                 options.target.as_deref(),
                 &key,
                 &now,
-                artifacts,
+                (artifacts, &said),
             )
+        })
     };
     store(&emitted.artifacts);
     drop(progress);
-    Ok(Runner::component(out, &backend))
-}
-
-/// The source and test roots and the configuration of the project.
-pub fn watched(global: &GlobalArguments) -> Vec<PathBuf> {
-    let host = FsHost::new();
-    let explicit = global.project.as_deref().map(Path::new);
-    match project::discover(&host, &mut SourceMap::default(), &host.cwd, explicit) {
-        Ok(Some(project)) => watched_roots(&project),
-        _ => vec![host.cwd],
-    }
-}
-
-/// Like [`watched`], also watching the project's proof root for `flick prove --watch`.
-pub fn watched_with_proofs(global: &GlobalArguments) -> Vec<PathBuf> {
-    let host = FsHost::new();
-    let explicit = global.project.as_deref().map(Path::new);
-    match project::discover(&host, &mut SourceMap::default(), &host.cwd, explicit) {
-        Ok(Some(project)) => {
-            let mut roots = watched_roots(&project);
-            let proof_root = project.proof_root();
-            if proof_root.is_dir() {
-                roots.push(proof_root);
-            }
-            roots
-        }
-        _ => vec![host.cwd],
-    }
-}
-
-/// What a watch of `project` follows: its roots, its configuration and the
-/// libraries it depends on by path.
-pub fn watched_roots(project: &Project) -> Vec<PathBuf> {
-    // shortcut: only direct path dependencies are watched, add theirs when a workspace nests libraries
-    let libraries = project
-        .config
-        .dependencies
-        .iter()
-        .filter_map(|d| Some(project::normalize(&project.root.join(d.path()?))));
-    [
-        project.source_root(),
-        project.test_root(),
-        project.root.join(project::CONFIG_FILE),
-    ]
-    .into_iter()
-    .chain(libraries)
-    .collect()
-}
-
-/// Per-path filesystem state, independent of the newest timestamp in the tree.
-#[derive(Debug, PartialEq, Eq)]
-pub struct WatchSnapshot(Vec<WatchedPath>);
-
-#[derive(Debug, PartialEq, Eq)]
-struct WatchedPath {
-    path: PathBuf,
-    modified: Option<SystemTime>,
-    size: u64,
-    directory: bool,
-}
-
-/// Captures changes, additions and removals even when another file is future-dated.
-pub fn watch_snapshot(paths: &[PathBuf]) -> WatchSnapshot {
-    fn capture(path: &Path, out: &mut Vec<WatchedPath>) {
-        let Ok(meta) = fs::metadata(path) else {
-            return;
-        };
-        out.push(WatchedPath {
-            path: path.to_path_buf(),
-            modified: meta.modified().ok(),
-            size: meta.len(),
-            directory: meta.is_dir(),
-        });
-        if meta.is_dir()
-            && let Ok(entries) = fs::read_dir(path)
-        {
-            for entry in entries.flatten() {
-                capture(&entry.path(), out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for path in paths {
-        capture(path, &mut out);
-    }
-    out.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    WatchSnapshot(out)
-}
-
-/// The snapshot once two in a row agree: a save that truncates a file and
-/// then writes it is one change, not a build of each state. A file that
-/// keeps changing (a log in a watched directory) ends the wait after about
-/// a second, with the latest snapshot.
-pub fn settled_snapshot(paths: &[PathBuf]) -> WatchSnapshot {
-    settle(paths, || thread::sleep(Duration::from_millis(50)))
-}
-
-fn settle(paths: &[PathBuf], mut pause: impl FnMut()) -> WatchSnapshot {
-    let mut last = watch_snapshot(paths);
-    for _ in 0..20 {
-        pause();
-        let now = watch_snapshot(paths);
-        if now == last {
-            break;
-        }
-        last = now;
-    }
-    last
+    let reads = if stages_by_class || choice.short() == "go" {
+        reads::of(&compilation, &output.suites, stages_by_class)
+    } else {
+        Err("this target runs the tests on a host library".to_owned())
+    };
+    let build = Build::compiled(&project, &key, reads, &emitted.artifacts);
+    Ok(Runner::component(out, &backend, build))
 }
 
 /// Stops a run: closing its stdin lets every running test close its scope,
@@ -415,103 +362,24 @@ fn stop(child: &mut Child) {
 }
 
 fn watch(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
-    let paths = watched(global);
+    let mut watcher = Watcher::of_project(global, false);
     // what the runs of this session compiled: a change compiles what it reaches
     let mut modules = ModuleCache::default();
     loop {
-        let before = settled_snapshot(&paths);
+        let before = watcher.settled();
         let prepared = prepare(options, global, Some(&mut modules));
         // each run reports its build, before its tests start
-        timings::report(global);
+        timings::report(global, timings::Status::of(prepared.is_ok()));
         let mut child = prepared
             .ok()
             .and_then(|runner| start(&runner, options, global, true).ok());
-        while watch_snapshot(&paths) == before {
-            thread::sleep(Duration::from_millis(200));
+        while !watcher.changed(&before) {
+            watcher.pause();
         }
         if let Some(child) = &mut child {
             stop(child);
         }
         timings::discard();
         println!("\n— a file changed: running the tests again —\n");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::env;
-    use std::fs::{File, FileTimes};
-    use std::process;
-    use std::time::UNIX_EPOCH;
-
-    use super::*;
-
-    #[test]
-    fn snapshots_follow_each_path_despite_future_timestamps() {
-        let root = env::temp_dir().join(format!("flick-watch-snapshot-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("fixture");
-        let future = root.join("Future.fl");
-        let ordinary = root.join("Main.fl");
-        fs::write(&future, "future").expect("future");
-        fs::write(&ordinary, "1").expect("main");
-        let set_time = |path: &Path, seconds| {
-            File::open(path)
-                .expect("file")
-                .set_times(FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)))
-                .expect("timestamp");
-        };
-        set_time(&future, 4_102_444_800);
-        set_time(&ordinary, 1_000);
-        let paths = [root.clone()];
-        let before = watch_snapshot(&paths);
-        assert_eq!(before, watch_snapshot(&paths), "stable order and state");
-        fs::write(&ordinary, "2").expect("change");
-        set_time(&ordinary, 2_000);
-        let changed = watch_snapshot(&paths);
-        assert_ne!(before, changed, "the future file cannot mask another file");
-        let created = root.join("New.fl");
-        fs::write(&created, "new").expect("create");
-        set_time(&created, 1_000);
-        let added = watch_snapshot(&paths);
-        assert_ne!(changed, added, "creation changes path identity");
-        fs::remove_file(created).expect("delete");
-        assert_ne!(
-            added,
-            watch_snapshot(&paths),
-            "deletion changes path identity"
-        );
-        fs::remove_dir_all(&root).expect("delete root");
-        assert_eq!(watch_snapshot(&paths), WatchSnapshot(Vec::new()));
-    }
-
-    #[test]
-    fn a_save_settles_on_the_saved_file_and_a_busy_file_ends_the_wait() {
-        let root = env::temp_dir().join(format!("flick-watch-settle-{}", process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("fixture");
-        let main = root.join("Main.fl");
-        fs::write(&main, "old").expect("old");
-        let paths = [root.clone()];
-        // a save has truncated the file and writes it during the first pause
-        File::create(&main).expect("truncate");
-        let mut saved = false;
-        let mut save = || {
-            if !saved {
-                fs::write(&main, "saved").expect("write");
-                saved = true;
-            }
-        };
-        let settled = settle(&paths, &mut save);
-        save();
-        assert_eq!(settled, watch_snapshot(&paths), "the saved file");
-        let mut writes = 0;
-        let busy = settle(&paths, || {
-            writes += 1;
-            fs::write(&main, "x".repeat(writes)).expect("write");
-        });
-        assert_eq!(writes, 20, "the wait is bounded");
-        assert_eq!(busy, watch_snapshot(&paths), "the latest state");
-        fs::remove_dir_all(&root).expect("delete root");
     }
 }

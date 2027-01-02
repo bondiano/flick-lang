@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "f590f367aaae9906"
+source_hash: "aa99942f80a8cb8d"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -17,7 +17,7 @@ source_hash: "f590f367aaae9906"
 | - | - |
 | `flick run --target vm [--runtime <name>] [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Запускает вход проекта, отдельный файл `.fl` или образ `.fvm` внутри процесса. По умолчанию использует Движок, с нативным кодом в сборках с `native-regions` (иначе только интерпретацию). Флаг `--attach` открывает аутентифицированный слушатель `flick-attach/0.1` (выключен по умолчанию). В `dev` связывает [плагины ВМ](#плагины-вм) из зависимостей или встроенные в образы `.fvm` (в том числе с `--attach`). Флаги возможностей ограничивают запуски как исходников, так и образов `.fvm`. |
 | `flick test --target vm [--runtime <name>] [--vm-tier <tier>] [--native on\|off] [test flags]` | Исполняет тесты проекта (чистые, эффектные, с виртуальными часами и свойства на 100 выборок с фиксированным зерном) внутри процесса, связывая один экземпляр каждого пакетного [плагина ВМ](#плагины-вм) на прогон тестов с учётом флагов возможностей, и проверяет отсутствие утечек слотов кучи и дескрипторов хоста после каждого набора. |
-| `flick build --target vm [--runtime <name>] [--tier <tier>] [--native on\|off] [--exe] [sandbox flags]` | Записывает образы `.fvm` в `out-dir` (`--profile debug\|release`), встраивая проверенные компоненты `[package] vm-plugin` в `dev`, а с флагом `--exe` упаковывает каждый вход приложения в самодостаточный исполняемый файл Quickbin `flick-<entry>` (`flick-<entry>.exe` на Windows). |
+| `flick build --target vm [--runtime <name>] [--tier <tier>] [--native on\|off] [--exe] [--prepared] [sandbox flags]` | Записывает образы `.fvm` в `out-dir` (`--profile debug\|release`), встраивая проверенные компоненты `[package] vm-plugin` в `dev`, с флагом `--prepared` добавляет к каждому [подготовленный образ](#подготовленные-образы-fvb), а с флагом `--exe` упаковывает каждый вход приложения в самодостаточный исполняемый файл Quickbin `flick-<entry>` (`flick-<entry>.exe` на Windows). |
 | `flick doctor --target vm` | Сообщает о доступности встроенной ВМ и уровне по умолчанию без проверки Node.js или Go. |
 | `flick repl [--runtime <name>] [--vm-tier reference]` | Запускает интерактивную сессию на встроенной ВМ (на Эталоне, единственном уровне REPL) либо подключается к работающему процессу ВМ через `--attach [addr]`. |
 
@@ -57,6 +57,22 @@ flick run --target vm --store ../pins --program 01010f01…
 flick build --target vm --store ../pins      # Main.answer 01010501…:0
 flick run --target vm --store ../pins --code 01010501…:0 -- 41
 ```
+
+### Очистка хранилища
+
+Хранилище держит каждую закреплённую программу, пока вы от неё не откажетесь. `flick store gc --store <dir>` удаляет то, что не нужно ни одной закреплённой программе, например объекты прерванной сборки, и печатает строку `<root> <Module>` для каждой оставшейся. `--unpin <root>` сначала снимает закрепление с программы: её объекты удаляются, если их не разделяет другая программа, а вместе с ними и её образы. Когда закреплённый код общий у двух программ, `--code` работает, пока остаётся хотя бы одна из них.
+
+```sh
+flick store gc --store ../pins --unpin 01010f01…
+# 01010f01… Main
+# kept 412 objects, 1830211 bytes; removed 9 objects, 40112 bytes
+```
+
+`--max-size <bytes>` задаёт предел для того, что остаётся. Ради него закреплённая программа не удаляется никогда: команда удаляет остальное, сообщает, сколько занимают программы, и завершается с кодом 1.
+
+Пока хранилищем пользуется другой процесс, ничего не удаляется. Сборка с `--store` удерживает хранилище от первого объекта до последней записи, а запуск — пока программа не загружена. В этом случае команда сообщает, что хранилище занято, и сразу завершается с кодом 1. Если процесс упал или убит, удержание снимает операционная система, поэтому ничего не нужно чистить руками и нет срока ожидания. У уже запущенной программы всё находится в памяти.
+
+Ничего не удаляется и тогда, когда закреплённая программа читается не целиком или в хранилище есть файлы другой версии Flick. Ошибка `FLICK-P012` называет программу: соберите её снова с `--store` или откажитесь от неё. Очищайте хранилище, только если все Flick, которые им пользуются, новее 0.5.0: более старые его не удерживают. Хранилищу на сетевой файловой системе нужны блокировки файлов между машинами.
 
 ### Выбор рантайма
 
@@ -142,6 +158,7 @@ runtime = "dev"
 tier = "engine"
 native = true
 exe = false
+prepared = false
 capabilities = "all"
 allow-capability = []
 deny-capability = []
@@ -158,6 +175,7 @@ deny-capability = []
 | `tier` | `--tier` (`build`, `run`, `test`), `--vm-tier` (`run`, `test`, `repl`) | `"reference"`, `"engine"` | `"engine"` (`"reference"` в `repl`) |
 | `native` | `--native on\|off` (`build`, `run`, `test`) | логическое значение; только для Движка, Эталон его не учитывает | `false` в `mobile`, для остальных вариантов `true` с `native-regions` и `false` без неё |
 | `exe` | `--exe` (`build`) | логическое значение | `false` |
+| `prepared` | `--prepared` (`build`) | логическое значение; с `exe` не действует | `false` |
 | `capabilities` | `--capabilities` (`build`, `run`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
 | `allow-capability` | `--allow-capability` (`build`, `run`, повторяемый) | список из `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input` | `[]` |
 | `deny-capability` | `--deny-capability` (`build`, `run`, повторяемый) | список имён возможностей выше | `[]` |
@@ -199,7 +217,7 @@ flick run --project examples/vm-triangle --runtime client
 
 - `memory`, `file path` и `layer config` открывают соединение, а конец их `provide` его закрывает. `config path` открывает базу на чтение и запись, создаёт недостающий файл и не задаёт таймаута; `":memory:"` — отдельная база в памяти.
 - `query sql params` возвращает имена столбцов и строки одной инструкции, а `execute sql params` — сколько строк она вставила, изменила или удалила. Параметры позиционные (`?`, `?NNN`). Значения — `Null`, `Integer Int64`, `Real Float`, `Text String` и `Blob Bytes`, как их хранит SQLite. Инструкция подготавливается, выполняется и финализируется внутри вызова, так что ничего от неё не переживает вызов.
-- `fetch query` и `apply query` выполняют проверенные запросы и инструкции `Sql.Query Sql.Sqlite r` в проекте с `[sql] dialect = "sqlite"`, декодируют каждую строку по выведенным типам результатов и сообщают о несоответствиях через `Sql.EncodeError` или `Sql.DecodeError` (см. [SQLite](../sql/#sqlite)).
+- `fetch query`, `fetch_read query` и `apply query` выполняют проверенные запросы и инструкции `Sql.Query Sql.Sqlite c r` в проекте с `[sql] dialect = "sqlite"` (`fetch` для `HasRows`, `fetch_read` для `Read` + `HasRows`, `apply` для `Write`), декодируют каждую строку по выведенным типам результатов и сообщают о несоответствиях через `Sql.EncodeError` или `Sql.DecodeError` (см. [SQLite](../sql/#sqlite)).
 - `transaction body` фиксируется, когда `body` завершается успешно, и откатывается, когда он падает или прерывается. Внутри другой транзакции это точка сохранения: её ошибка отменяет только её собственные записи. Инструкции, которые другие файберы выполняют на том же соединении, ждут конца транзакции.
 - Ошибка — `SqliteError { reason, code, message }`: `reason` — это `Unavailable`, `AccessDenied`, `Interrupted`, `Busy`, `Constraint` или `Failed`, а `code` — расширенный код результата SQLite или `0`, если хост отказал до запуска SQLite.
 - Файлу базы нужна возможность `fs`, и хост проверяет её до того, как SQLite что-либо откроет или создаст; базе в памяти не нужно ничего. Инструкция не может открыть другой файл: `ATTACH` файла, `VACUUM INTO`, прагмы `temp_store_directory` и `data_store_directory` и `load_extension` завершаются с `AccessDenied` раньше, чем SQLite коснётся файла. `ATTACH ':memory:'` и обычный `VACUUM` работают.
@@ -261,25 +279,26 @@ let main () =
 
 ### Крейты рабочего пространства
 
-`flick-vm` выступает фасадом, реэкспортирующим публичный API ВМ и пробрасывающим все перечисленные Cargo-фичи поверх шести внутренних крейтов рабочего пространства с ациклическими границами, проверяемыми Cargo:
+`flick-vm` выступает фасадом, реэкспортирующим публичный API ВМ и пробрасывающим все перечисленные Cargo-фичи поверх семи внутренних крейтов рабочего пространства с ациклическими границами, проверяемыми Cargo:
 
 | Крейт | Путь | Ответственность и граница безопасности |
 | - | - | - |
+| `flick-vm-heap` | `vm/heap/` | Буфер слов кучи Движка, который можно закрепить по фиксированному адресу и отдать экземплярам WebAssembly как их память (`unsafe` изолирован в `vm/heap/src/reserve.rs`; без закрепления совместим с `wasm32`). |
 | `flick-vm-core` | `vm/core/` | Общие значения, куча с подсчётом ссылок `Heap`, плоские NaN-boxed значения `FlatVal` (`<= 8` Б) и куча `FlatHeap` Движка (`vm/core/src/flat/`), интернированные теги/поля/формы, причины ошибок, формы записей, снимки кучи, состояние отладчика и типы возможностей/лимитов песочницы (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
 | `flick-vm-stdlib` | `vm/stdlib/` | Уровнево-нейтральные хуки, чистые примитивы, движок CLI, кооперативные помощники рантайма, безопасные типы ABI для FFI и чистые/детерминированные швы хоста (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
 | `flick-vm-kernel` | `vm/kernel/` | Общее семантическое ядро рантайма (файберы, группы, обработчики, продолжения, слои, области/арены, генераторы, координаторы, восстановление, раскрутка, ленивые ячейки, ресурсы, планировщик, очистка, отладчик, песочница и вызовы FFI/плагинов), параметризованное трейтами представлений уровней (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
 | `flick-vm-reference` | `vm/reference/` | Интерпретатор Эталона по AST/CFG и трассировка правил Lean; зависит только от `flick-vm-core`, `flick-vm-stdlib` и `flick-vm-kernel` (`#![forbid(unsafe_code)]`, совместим с `wasm32`). |
-| `flick-vm-engine` | `vm/engine/` | Компилятор регистрового байткода Движка, проходы подготовки, верификатор, регистровая машина и эмиттер/бэкенд Cranelift `native/`; зависит только от `flick-vm-core`, `flick-vm-stdlib` и `flick-vm-kernel` (`#![forbid(unsafe_code)]`, совместим с `wasm32` под `wasm-region-emit`). |
-| `flick-vm-host` | `vm/host/` | Нативные сервисы ОС (`http`, `graphics`, `window`, `sqlite`, ФС/процессы/часы/окружение/случайные числа, Node `HostBridge`), HTTP-воркер ВМ и C FFI (исключён на `wasm32`; единственный Rust-крейт ВМ с разрешённым `unsafe`, изолированным в `vm/host/src/ffi/raw.rs`). |
+| `flick-vm-engine` | `vm/engine/` | Компилятор регистрового байткода Движка, проходы подготовки, верификатор, регистровая машина и эмиттер/бэкенд Cranelift `native/`; зависит только от `flick-vm-core`, `flick-vm-stdlib` и `flick-vm-kernel`, а с `native-regions` ещё от `flick-vm-heap` (`#![forbid(unsafe_code)]`, совместим с `wasm32` под `wasm-region-emit`). |
+| `flick-vm-host` | `vm/host/` | Нативные сервисы ОС (`http`, `graphics`, `window`, `sqlite`, ФС/процессы/часы/окружение/случайные числа, Node `HostBridge`), HTTP-воркер ВМ и C FFI (исключён на `wasm32`; `unsafe` изолирован в `vm/host/src/ffi/raw.rs`). |
 | `flick-vm` | `vm/flick-vm/` | Публичный фасад, `VmSession`, кодек и верификатор образов `.fvm`, `--attach`, `embed`, `repl_host`, `plugins`, упаковка Quickbin и автономный бинарник `flick-vm` (`#![forbid(unsafe_code)]`). |
 
 ### Нативный и браузерный (`wasm32`) рантаймы
 
 | Аспект | Нативный (`flick-vm` / `flick`) | Браузер и Node `wasm32` (`flick-vm-wasm`) |
 | - | - | - |
-| Нативный код | `wasmtime` + Cranelift (`native-regions`), компиляция при подготовке программы, валидация `wasmparser` | `wasm-region-emit` + `RegionBackend`, синхронные `WebAssembly.Module`/`Instance` хоста (`native: true` по умолчанию) |
-| Порог компиляции и лимит стека нативного кода | Компилирует подходящие циклы и чистые регионы при подготовке | Отложенные пороги компиляции: `8` вызовов для чистого региона, диапазон `64` или `4` входа для цикла; бюджет стека кадров ограничен `512` (`MAX_BROWSER_STACK_BUDGET`) |
-| Откат нативного кода | Переигрывание в интерпретаторе Движка с исходными входами без утечек | Идентичный прозрачный откат в интерпретатор Движка при провале гарда, ловушке, лимите арены 64 МиБ или бюджета стека |
+| Нативный код | `wasmtime` + Cranelift (`native-regions`), валидация `wasmparser` | `wasm-region-emit` + `RegionBackend`, синхронные `WebAssembly.Module`/`Instance` хоста (`native: true` по умолчанию) |
+| Порог компиляции и лимит стека нативного кода | `flick run`, `flick test` и `flick-vm run` без ограничений и без `--stats-json`: циклы при подготовке, функции — когда интерпретатор выполнил по `4` вызова или оборота циклов с вызовами на каждую инструкцию программы. Другие запуски: всё при подготовке | Функции — после того же числа вызовов, циклы — от диапазона `64` или `4` входов; бюджет стека кадров ограничен `512` (`MAX_BROWSER_STACK_BUDGET`) |
+| Откат нативного кода | Интерпретатор Движка продолжает с того места, где остановился нативный код; после ловушки или переполнения стека он выполняет вызов заново с исходными входами. Утечек нет в обоих случаях | То же самое |
 | Лимит реального времени | `SystemWallClock` (`std::time::Instant`) | Монотонные часы JS `performance.now()` |
 | Сервисы ОС (`http`, `graphics`, `window`, `ffi`, `fs`, `process`, `wasmtime`) | Доступны при включении соответствующих фич | Отсутствуют (сборка `wasm32` не тянет зависимостей ОС и Cranelift); хост передаёт JS-колбэки `HostCallbacks` (консоль, часы, случайные числа, окружение и `fetch` под `Capability::Net`) |
 
@@ -292,8 +311,8 @@ let main () =
 | Уровень | Механизм | Гарантии и границы |
 | - | - | - |
 | **Эталон** (`vm/reference/src/`) | Пошаговый интерпретатор AST/CFG с подсчётом ссылок, напрямую исполняющий `flick_ir::memory::Program` (`dup`/`drop`/`reuse`, закрытие областей C0–C6, LIFO-финализаторы, кооперативные файберы) над `Heap`/`Value` | Исполняемая спецификация: его правила один к одному соответствуют машине памяти в Lean. Используется по умолчанию в `flick repl` и служит оракулом для дифференциальных тестов и сертификатов трасс Lean (`just model-certs`). |
-| **Движок** (`vm/engine/src/`) | Плоская регистровая байткод-ВМ над непрерывным стеком 8-байтовых NaN-boxed регистров `FlatVal` (включая неупакованные нульарные конструкторы через `FlatVal::nominal`), кучей `FlatHeap` с компактными встроенными заголовками/слотами и интернированными таблицами `TagId`/`FieldId`/`ShapeId` (ноль строковых аллокаций при конструировании, сопоставлении и доступе к полям; проверка поколений только в debug-сборке), встроенными побитовыми/сдвиговыми инструкциями `IntBit` (`Int` и `Int64`, без кадра вызова и аллокаций в куче для побитовых операций `Int`), пакетным внутренним циклом (`run_fast_batch`), включая `MatchBranch`, `MatchFlag`, `SwitchTag` и `UnpackOwned`, и облегчёнными окнами `Frame`: базовая трансляция `prepare_base`, семнадцать проходов подготовки (пул замкнутых словарей `LoadPool`, специализация замыканий по захватам и словарям `ClosureSpec`, прямые многоаргументные вызовы и хвостовые вызовы на месте `CallDirect`/`TailCallDirect`, включая замыкания из пула, скаляризованная передача и возврат агрегатов в нескольких регистрах `ReturnMulti` (включая двухтеговый возврат сумм `Option`/`Result` через прямые вызовы `opt_tagged_return`), встраивание коротких чистых применений `GuardInlined` и проброс хвостовых вызовов, устранение owned projection `UnpackOwned` с перетегированием `Reuse`, регистровые скалярные целочисленные обработчики `OpClass::Tail` `PerformScalar`, слияние вызовов под `try` `TryCall` и мемоизация чистых `Unit`-веток `PerformUnitMemo`, внутрикадровое сплайсирование join-вызовов `join_calls` для неускользающих веток-помощников, слияние цепочек комбинаторов `Option` и `Result` `adt_fuse` (встраивание стандартных `Option.{map,filter,bind,with_default,is_some,is_none}` и `Result.map`, свёртка конструирования и сопоставления, повышение `Project`+`Drop` до `ProjectOwned`, встраивание колбэков с одним определением и свёртка константных булевых ветвлений), слияние `List.get` (включая `List.head` и `List.last`) и `String.{char_code_at, code_point_at, char_at, at}` с `match` по `Option` / `Option.with_default` в `ListGetBranch` / `StringCharCodeAtBranch` (без материализации одноэлементной строки при проверке наличия `Some _`), слияние шага итератора списка и сопоставления шаблона `SeqNextBranch` с откатом для генераторов, специализация рекурсивных воркеров по словарям из пула и свёртка пробросных заглушек `dict_spec`, распаковка сопоставлений конструкторов и слияние трёхпутевого `PrimitiveCompare` + `Ordering` в `CompareOrdBranch` для поиска `OrderedMap.get` без лишних аллокаций, слияние канонического поиска `HashMap.get` по примитивным ключам с немедленным потребителем `Option` в `HamtGetBranch` с откатом для пользовательских свидетельств, а также O(1) индексная диспетчеризация конструкторов по тегам `SwitchTag`) и внутриблочное слияние инструкций (включая операнды `Literal`/`ReadCell` в `IntBit`) | Никогда не откатывается скрыто на Эталон: любая достижимая неподдерживаемая операция завершает `engine::prepare` заранее с `FLICK-P012` и спаном исходника. Любой провал гарда оптимизации чисто откатывается к неспециализированному байткоду. С `--native off` Движок только интерпретирует этот байткод. |
-| **Движок, нативный код** (`vm/engine/src/native/`) | Компилирует только проверенные `verify_bytecode` подходящие 32-битные целочисленные циклы байткода (включая побитовые операции и сдвиги `Int`, структурированные прямые ветвления `if`/`match` с обновлением изменяемых слотов, развёртка периода `2..=8`, точная `numeric-policy`) и подходящие чистые регионы — включая арифметику, отрицание, побитовые операции/сдвиги и сравнения для `Int` и `Int64` (`IntBit`), распакованные пути `i64`, встроенную распаковку/сравнения `OBJ_I64`/`OBJ_U64`, встроенные чтения с проверкой границ `ListGetBranch` над `$list` и `OBJ_LIST_SLICE`, встроенные чтения с проверкой границ `StringCharCodeAtBranch` для кодовых единиц UTF-16, кодовых точек (включая суррогатные пары) и одноэлементных строк (`char_code_at`, `code_point_at`, `char_at`, `at` с отрицательными индексами) над ASCII `OBJ_STRING` и `OBJ_UTF16` (без аллокации строки на проверках наличия, с откатом к хосту для не-ASCII UTF-8 без аллокаций), встроенный шаг итератора списка `SeqNextBranch` над `OBJ_LIST_ITER` (с проверкой гарда до сдвига), встроенное трёхпутевое ветвление `CompareOrdBranch` (быстрый путь для `Int` с откатом к `PrimitiveCompare`), O(1) `BrTable`-диспетчеризацию `SwitchTag` над конструкторами `TAG_NOMINAL` и `OBJ_TAGGED` и преобразования/побитовые операции фиксированной ширины (`ToInt8`..`ToUInt64`, `ToFloat32`, `ToFloat64`, `Int64Bit*`, `Int64Shift*`) по точной `numeric-policy` — в core WebAssembly с импортами только из `"flick_vm"`, линейной ареной до 64 МиБ (`NATIVE_REGION_ARENA_LIMIT`) и компактизацией циклов и хвостовой рекурсии по отметке | Включён по умолчанию в `flick run`, `flick test`, `flick build --target vm --exe`, `flick-vm run` (сборки с `native-regions`) и `flick-vm-wasm` (`native: true`). Нативно работает на `wasmtime` + Cranelift, в `wasm32` — на движке `WebAssembly` хоста. При провале гарда, ловушке, лимите арены, стека или топлива либо при активном планировщике чисто откатывается в интерпретатор Движка без утечек и переигрывает вызов с неизменёнными входами; входы регионов, которые повторяют откаты, превышают лимит граничных узлов (`HEAVY_BOUNDARY_NODES = 64`) или копируют больше граничных данных, чем окупает их работа, отключаются на остаток запуска. |
+| **Движок** (`vm/engine/src/`) | Плоская регистровая байткод-ВМ над непрерывным стеком 8-байтовых NaN-boxed регистров `FlatVal` (включая неупакованные нульарные конструкторы через `FlatVal::nominal`), кучей `FlatHeap` с компактными встроенными заголовками/слотами и интернированными таблицами `TagId`/`FieldId`/`ShapeId` (ноль строковых аллокаций при конструировании, сопоставлении и доступе к полям; проверка поколений только в debug-сборке), списками, которые хранят подряд поля записей, кортежей и значений с одним конструктором (до 8 полей у элемента), встроенными побитовыми/сдвиговыми инструкциями `IntBit` (`Int` и `Int64`, без кадра вызова и аллокаций в куче для побитовых операций `Int`), пакетным внутренним циклом (`run_fast_batch`), включая `MatchBranch`, `MatchFlag`, `SwitchTag` и `UnpackOwned`, и облегчёнными окнами `Frame`: базовая трансляция `prepare_base`, семнадцать проходов подготовки (пул замкнутых словарей `LoadPool`, специализация замыканий по захватам и словарям `ClosureSpec`, прямые многоаргументные вызовы и хвостовые вызовы на месте `CallDirect`/`TailCallDirect`, включая замыкания из пула, скаляризованная передача и возврат агрегатов в нескольких регистрах `ReturnMulti` (включая двухтеговый возврат сумм `Option`/`Result` через прямые вызовы `opt_tagged_return`), встраивание коротких чистых применений `GuardInlined` и проброс хвостовых вызовов, устранение owned projection `UnpackOwned` с перетегированием `Reuse`, регистровые скалярные целочисленные обработчики `OpClass::Tail` `PerformScalar`, слияние вызовов под `try` `TryCall` и мемоизация чистых `Unit`-веток `PerformUnitMemo`, внутрикадровое сплайсирование join-вызовов `join_calls` для неускользающих веток-помощников, слияние цепочек комбинаторов `Option` и `Result` `adt_fuse` (встраивание стандартных `Option.{map,filter,bind,with_default,is_some,is_none}` и `Result.map`, свёртка конструирования и сопоставления, повышение `Project`+`Drop` до `ProjectOwned`, встраивание колбэков с одним определением и свёртка константных булевых ветвлений), слияние `List.at` (включая `List.head` и `List.last`) и `String.{char_code_at, code_point_at, char_at, at}` с `match` по `Option` / `Option.with_default` в `ListGetBranch` / `StringCharCodeAtBranch` (без материализации одноэлементной строки при проверке наличия `Some _`), слияние шага итератора списка и сопоставления шаблона `SeqNextBranch` с откатом для генераторов, специализация рекурсивных воркеров по словарям из пула и свёртка пробросных заглушек `dict_spec`, распаковка сопоставлений конструкторов и слияние трёхпутевого `PrimitiveCompare` + `Ordering` в `CompareOrdBranch` для поиска `OrderedMap.get` без лишних аллокаций, слияние канонического поиска `HashMap.lookup` по примитивным ключам с немедленным потребителем `Option` в `HamtGetBranch` с откатом для пользовательских свидетельств, а также O(1) индексная диспетчеризация конструкторов по тегам `SwitchTag`) и внутриблочное слияние инструкций (включая операнды `Literal`/`ReadCell` в `IntBit`) | Никогда не откатывается скрыто на Эталон: любая достижимая неподдерживаемая операция завершает `engine::prepare` заранее с `FLICK-P012` и спаном исходника. Любой провал гарда оптимизации чисто откатывается к неспециализированному байткоду. С `--native off` Движок только интерпретирует этот байткод. |
+| **Движок, нативный код** (`vm/engine/src/native/`) | Компилирует только проверенные `verify_bytecode` подходящие 32-битные целочисленные циклы байткода (включая побитовые операции и сдвиги `Int`, структурированные прямые ветвления `if`/`match` с обновлением изменяемых слотов, развёртка периода `2..=8`, точная `numeric-policy`) и подходящие чистые регионы — включая арифметику, отрицание, побитовые операции/сдвиги и сравнения для `Int` и `Int64` (`IntBit`), распакованные пути `i64`, встроенную распаковку/сравнения `OBJ_I64`/`OBJ_U64`, встроенные чтения с проверкой границ `ListGetBranch` над `$list` и `OBJ_LIST_SLICE`, встроенные чтения с проверкой границ `StringCharCodeAtBranch` для кодовых единиц UTF-16, кодовых точек (включая суррогатные пары) и одноэлементных строк (`char_code_at`, `code_point_at`, `char_at`, `at` с отрицательными индексами) над ASCII `OBJ_STRING` и `OBJ_UTF16` (без аллокации строки на проверках наличия, с откатом к хосту для не-ASCII UTF-8 без аллокаций), встроенный шаг итератора списка `SeqNextBranch` над `OBJ_LIST_ITER` (с проверкой гарда до сдвига), встроенное трёхпутевое ветвление `CompareOrdBranch` (быстрый путь для `Int` с откатом к `PrimitiveCompare`), O(1) `BrTable`-диспетчеризацию `SwitchTag` над конструкторами `TAG_NOMINAL` и `OBJ_TAGGED` и преобразования/побитовые операции фиксированной ширины (`ToInt8`..`ToUInt64`, `ToFloat32`, `ToFloat64`, `Int64Bit*`, `Int64Shift*`) по точной `numeric-policy` — в core WebAssembly с импортами только из `"flick_vm"`. Регионы работают прямо над кучей VM: читают её объекты на месте и создают там новые, которые куча принимает, когда вызов вернулся или прерван, поэтому ничего не копируется. Они также считают в `BigInt`, поднимают типизированные ошибки, ловят их через `try`, читают и пишут переменные и `Ref`; если вызов приходится выполнять заново, прежние ячейки получают назад то, что в них было. С ошибкой, которая вышла из региона, дальше работает Движок. Цикл функции, которая сама не нативна, выполняется в отдельном регионе. В `wasm32` они делят память с VM. | Включён по умолчанию в `flick run`, `flick test`, `flick build --target vm --exe`, `flick-vm run` (сборки с `native-regions`) и `flick-vm-wasm` (`native: true`). Нативно работает на `wasmtime` + Cranelift, в `wasm32` — на движке `WebAssembly` хоста. Запуск начинается в интерпретаторе, который считает вызовы; когда их достаточно для размера программы, Движок компилирует её целиком: в другом потоке, а в `wasm32` на месте. Запуск с лимитами или `--stats-json` компилирует её до старта. При провале гарда или на границе топлива интерпретатор Движка продолжает с того же места; после ловушки или на лимите стека он выполняет вызов заново с исходными входами. Утечек нет в обоих случаях. Пока ждут другие файберы или таймеры, вызов идёт нативно порциями короче миллисекунды; с виртуальными часами, как в тестах и браузере, он в это время остаётся в интерпретаторе. Входы регионов, которые повторяют откаты или делают слишком мало работы за вызов, отключаются на остаток запуска. |
 
 ### Функции без выделения памяти
 
@@ -311,8 +330,8 @@ let main () =
 | - | - |
 | `Int`, узкие целые, `Float`, `Float32`, `Bool`, конструкторы без полей | подтверждается |
 | чтение полей, частей кортежей и конструкторов, в том числе через `match` | подтверждается |
-| `List.length` и `List.get_proven`, `Bytes.length` и `Bytes.get_proven`, `Buffer.Local.length` и `set`, `Ref.get` и `Ref.set` | подтверждается |
-| `match List.get i xs with` с ветвями для `Some x` и `None`: сам `Some` не создаётся | подтверждается |
+| `List.length` и `List.get`, `Bytes.length` и `Bytes.get`, `Buffer.Local.length` и `set`, `Ref.get` и `Ref.set` | подтверждается |
+| `match List.at i xs with` с ветвями для `Some x` и `None`: сам `Some` не создаётся | подтверждается |
 | вызовы известных функций с не более чем восемью аргументами, рекурсия последним шагом | подтверждается |
 | сравнение с литералом текста, `BigInt` или 64-битного целого в образце или через `==` | подтверждается |
 | запись, кортеж, список, замыкание, `Some x` и другой конструктор с полями | отклоняется |
@@ -323,12 +342,17 @@ let main () =
 | образец списка или альтернативы, которые дают имена | отклоняется |
 | рекурсия не последним шагом | отклоняется: её стек не ограничен |
 | функция-значение, частичное применение, метод экземпляра, неизвестного в этом месте | отклоняется |
+| арена или пул буферов, в том числе `acquire`, `release` и доступ к арендованному слоту | отклоняется: аренда приходит в отдельном объекте, а чтение элемента может его создать |
 | другие эффекты, функции хоста, плагины и функции на C | отклоняется |
 | значение верхнего уровня, которое вычисляется при первом чтении | отклоняется, если вычисление выделяет память |
 
 Требование не охватывает дефект, исчерпание топлива или другого лимита,
 отладчик и профилировщик. Вызов, который релизная сборка вычислила при
 компиляции, ничего не выполняет и поэтому ничего не требует.
+
+Список записей может хранить их поля подряд, а не объект на каждую запись, и
+тогда элемент, взятый целиком, требует нового объекта. Поэтому, если помеченная
+функция берёт элементы через `List.at`, все списки программы хранят объекты.
 
 Эталон — исполняемая спецификация и выделяет память свободно, поэтому вызывать
 помеченную функцию он отказывается: `flick run --vm-tier reference`,
@@ -342,7 +366,7 @@ let main () =
 Для каждой гарантии ниже указан её точный статус подтверждения:
 
 - **Доказано в Lean** — механизировано в [`formal/`](https://github.com/bondiano/flick-lang/blob/main/formal/README.md) (`just lean`, без `sorry`, только стандартные аксиомы Lean `propext`, `Classical.choice`, `Quot.sound`, зафиксировано в [`Formal/Axioms.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms.lean)). **Теорема Lean доказывает свойство формальной математической модели, но не реализацию компилятора на Rust (`flick-core`), виртуальной машины (`flick-vm` / `flick-vm-wasm`) или сред выполнения JS и Go.**
-- **Доказано с Anneal** — сам код на Rust верифицирован [Anneal](https://github.com/google/anneal) (alpha, `just anneal`, необязательная CI-джоба `Anneal`) против спецификаций на Lean, которые импортируют `formal/`; квитанция перечисляет допущения Anneal (точный захват закреплённым компилятором, его экспериментальная семантика MIR, ядро Lean).
+- **Доказано с Aeneas** — [Aeneas](https://github.com/AeneasVerif/aeneas) переводит сам код на Rust в Lean, где каждая его функция доказана против спецификаций, которые импортируют `formal/` (`just aeneas`, CI-джоба `Aeneas`). Переводу и его моделям библиотеки Rust мы доверяем.
 - **Дифференциально** — исполнение Rust-ВМ сверяется с Эталоном, `flick-model`, по-программными сертификатами Lean (`just model-certs`) или другими таргетами; не является доказательством реализации.
 - **Протестировано** — подтверждено модульными, интеграционными, CLI-, браузерными E2E-, фаззинг- или бюджетными тестами производительности.
 
@@ -351,7 +375,7 @@ let main () =
 | Детерминизм IR памяти Эталона, прогресс валидированных программ, LIFO-финализация C0–C6, дефект/отмена однократных продолжений, полнота правил операций и корректность проверки трасс | **Доказано в Lean** | [`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md), [`formal/Formal/MemoryMachine.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/MemoryMachine.lean), [`formal/Formal/Axioms/Memory.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms/Memory.lean) |
 | Базовая трансляция байткода Движка (`translate_correct`), семнадцать моделируемых проходов подготовки (`optimizeAll_sim`, `optimizeAll_translate_correct`) и уточнение плоской кучи `FlatHeap` (`flatBytecode_run_refines`) | **Доказано в Lean** | [`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md), [`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md), [`formal/Formal/Bytecode.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Bytecode.lean), [`formal/Formal/Bytecode/Opt/Pipeline.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Bytecode/Opt/Pipeline.lean), [`formal/Formal/FlatHeap.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/FlatHeap.lean), [`formal/Formal/Axioms/Bytecode.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms/Bytecode.lean), [`formal/Formal/Axioms/Memory.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms/Memory.lean) |
 | Поглощение схем при горячей замене (`SchemeSubsumes`), сохранение типизации двухверсионных кадров, прогресс и атомарный откат миграций | **Доказано в Lean** | [`docs/formal/hot-swap.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/hot-swap.md), [`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md), [`formal/Formal/HotSwap.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/HotSwap.lean), [`formal/Formal/Axioms.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms.lean) |
-| `+`, `-`, `*`, `/`, `%` для `Int` (`wrap 32`, `safeDiv` и `safeRem` числовой политики) и NaN-упакованное слово значения (`flick-scalar`: теги, полезная нагрузка, упаковка номинальных значений), которым пользуются плоская куча и нативные регионы | **Доказано с Anneal** | [`docs/formal/anneal.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/anneal.md), [`flick-scalar/proof/Spec.lean`](https://github.com/bondiano/flick-lang/blob/main/flick-scalar/proof/Spec.lean), [`formal/Formal/NumericPolicy.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/NumericPolicy.lean) (`just anneal`) |
+| `+`, `-`, `*`, `/`, `%` для `Int` (`wrap 32`, `safeDiv` и `safeRem` числовой политики), NaN-упакованное слово значения (теги, полезная нагрузка, упаковка номинальных значений), слова заголовка и размеры блоков объектов кучи (`flick-scalar`), которыми пользуются плоская куча и нативные регионы | **Доказано с Aeneas** | [`docs/formal/aeneas.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/aeneas.md), [`flick-scalar/proof/Spec.lean`](https://github.com/bondiano/flick-lang/blob/main/flick-scalar/proof/Spec.lean), [`formal/Formal/NumericPolicy.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/NumericPolicy.lean) (`just aeneas`) |
 | Сертификация трасс Rust-Эталона в Lean и исчерпывающее соответствие операций IR правилам | **Дифференциально** | [`flick-model/tests/memory_certs.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/memory_certs.rs), [`vm/flick-vm/tests/lean_rules_coverage.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/lean_rules_coverage.rs) (`just model-certs`) |
 | Движок против Эталона, сертификаты базовой трансляции, откаты гардов проходов подготовки и соответствие `flick-model` / ядру примитивов | **Дифференциально** | [`flick-model/tests/bytecode_certs.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/bytecode_certs.rs), [`vm/engine/src/lean_cert_tests.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/engine/src/lean_cert_tests.rs), [`flick-model/tests/model/memory_tier1_diff.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/memory_tier1_diff.rs), [`flick-model/tests/model/memory_tier1_diff_gen.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/memory_tier1_diff_gen.rs), [`vm/flick-vm/tests/engine_opt_benches.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_opt_benches.rs), [`vm/flick-vm/tests/engine_numeric.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_numeric.rs), [`vm/flick-vm/tests/engine_effects.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_effects.rs), [`vm/flick-vm/tests/list_sort_native.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_sort_native.rs), [`vm/flick-vm/tests/list_sort_effects.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_sort_effects.rs), [`vm/flick-vm/tests/list_ops_native.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_ops_native.rs), [`vm/flick-vm/tests/list_ops_effects.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_ops_effects.rs), [`vm/flick-vm/tests/list_get_fused.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_get_fused.rs), [`vm/flick-vm/tests/ordered_map_lookup.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/ordered_map_lookup.rs), [`vm/flick-vm/tests/tagged_sum_returns.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/tagged_sum_returns.rs), [`vm/flick-vm/tests/option_chain_fused.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/option_chain_fused.rs), [`vm/flick-vm/tests/result_map_fused.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/result_map_fused.rs), [`vm/flick-vm/tests/hamt_get_fused.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hamt_get_fused.rs), [`vm/flick-vm/tests/engine_async_scopes.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_async_scopes.rs), [`vm/flick-vm/tests/engine_unwinding.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_unwinding.rs), [`vm/flick-vm/tests/engine_generators_layers.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_generators_layers.rs), [`vm/flick-vm/tests/engine_race_timeout.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_race_timeout.rs), [`vm/flick-vm/tests/kernel_primitives.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/kernel_primitives.rs) (`just language-vm`, `just vm-cases`, `just kernel`) |
 | Нативные циклы и чистые регионы Cranelift Движка против Эталона и `flick-model` (включая границы `Int64` по `numeric-policy`, принудительные и естественные откаты, адаптивный backoff и отсутствие утечек кучи) | **Дифференциально** | [`vm/flick-vm/tests/native_loops.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_loops.rs), [`vm/flick-vm/tests/native_regions.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_regions.rs), [`vm/flick-vm/tests/native_region_backoff.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_region_backoff.rs), [`flick-model/tests/model/int64_native_diff.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/int64_native_diff.rs), [`flick/tests/cli/vm_native.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_native.rs) |
@@ -361,7 +385,7 @@ let main () =
 | `Vm.Sqlite`: параметры, базы в памяти и в файле, которые читает новый процесс `flick-vm` и Quickbin, транзакции, прерывание и таймауты, политика файлов, проверенные запросы (`fetch`/`apply`) и рантайм без фичи | **Протестировано** | [`vm/flick-vm/tests/sqlite.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/sqlite.rs) |
 | HTTP-сервер, лимиты соединений и таймаутов, сертификация воркеров, плавное завершение и перепривязка keep-alive при горячей замене | **Протестировано** | [`vm/flick-vm/tests/http_server.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/http_server.rs), [`vm/flick-vm/tests/http_limits.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/http_limits.rs), [`flick/tests/cli/vm_http.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_http.rs), [`flick/tests/cli/vm_http_hot_reload_guide/mod.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_http_hot_reload_guide/mod.rs) |
 | Исполнение тёплых образов `.fvm` на Эталоне и Движке, с нативным кодом и без него, и загрузка образов через CLI | **Протестировано** | [`vm/flick-vm/tests/warm_image_tiers.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/warm_image_tiers.rs), [`flick/tests/cli/vm_image.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_image.rs) |
-| Инвалидация кэшей при горячей замене, двухверсионное исполнение, атомарный откат миграций и команды REPL `:redef` / `:migrate` | **Протестировано** | [`vm/flick-vm/tests/hot_swap.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap.rs), [`vm/flick-vm/tests/hot_swap_migrations.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_migrations.rs), [`vm/flick-vm/tests/hot_swap_invalidation.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_invalidation.rs), [`vm/flick-vm/tests/hot_swap_handlers.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_handlers.rs), [`vm/flick-vm/tests/hot_swap_edge_cases.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_edge_cases.rs), [`flick/tests/cli/repl_redef.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/repl_redef.rs) |
+| Инвалидация кэшей при горячей замене, двухверсионное исполнение, атомарный откат миграций и команды REPL `:redef` / `:migrate` | **Протестировано** | [`vm/flick-vm/tests/hot_swap.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap.rs), [`vm/flick-vm/tests/native_pauses.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_pauses.rs), [`vm/flick-vm/tests/hot_swap_migrations.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_migrations.rs), [`vm/flick-vm/tests/hot_swap_invalidation.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_invalidation.rs), [`vm/flick-vm/tests/hot_swap_handlers.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_handlers.rs), [`vm/flick-vm/tests/hot_swap_edge_cases.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/hot_swap_edge_cases.rs), [`flick/tests/cli/repl_redef.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/repl_redef.rs) |
 | Протокол подключения (`flick-attach/0.1`), проверка UID / токена, лимит топлива attach, `saveImage` и изоляция `Ctrl-C` | **Протестировано** | [`vm/flick-vm/src/attach/tests_eval.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/src/attach/tests_eval.rs), [`flick/tests/cli/repl_attach.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/repl_attach.rs) |
 | Возможности песочницы, лимиты ресурсов, ограничения верификаторов CBOR/образов/байткода и фаззер повреждённых входов | **Протестировано** | [`vm/flick-vm/tests/sandbox.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/sandbox.rs), [`vm/flick-vm/tests/sandbox_limits.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/sandbox_limits.rs), [`vm/flick-vm/tests/engine_sandbox.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_sandbox.rs), [`vm/flick-vm/tests/fuzz_vm.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/fuzz_vm.rs) |
 | Автономный рантайм `flick-vm` и упаковка Quickbin (`--exe` / `FLKQ`) с проверкой политики | **Протестировано** | [`vm/flick-vm/src/quickbin_tests.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/src/quickbin_tests.rs), [`flick/tests/cli/vm_exe.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_exe.rs), [`flick/tests/cli/vm_exe/policy.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_exe/policy.rs) |
@@ -369,7 +393,7 @@ let main () =
 | API встраивания Rust и C99, хост-планировщик, защита `catch_unwind` и счётчики утечек дескрипторов | **Протестировано** | [`vm/flick-vm/tests/embed_rust.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/embed_rust.rs), [`vm/flick-vm/tests/embed_scheduler.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/embed_scheduler.rs), [`vm/c/tests/header_and_abi.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/c/tests/header_and_abi.rs) |
 | Кооперативное пошаговое исполнение на `wasm32` и отсутствие зависимостей ОС | **Протестировано** | [`vm/flick-vm/tests/cooperative_step.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/cooperative_step.rs), [`vm/flick-vm/tests/wasm_deps.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/wasm_deps.rs) |
 | Детерминизм плагинов ВМ, двукратная проверка проходов и горячие интринсики нативного кода | **Протестировано** | [`vm/flick-vm/tests/vm_plugins.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/vm_plugins.rs) (`just vm-wasm-plugins`) |
-| Отладчик ВМ: точки останова, шаги и инспекция кадров на всех уровнях | **Протестировано** | [`vm/flick-vm/tests/debugger.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/debugger.rs) |
+| Отладчик ВМ: точки останова, шаги и инспекция кадров на всех уровнях | **Протестировано** | [`vm/flick-vm/tests/debugger.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/debugger.rs), [`vm/flick-vm/tests/native_pauses.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_pauses.rs) |
 | Размер бинарника ВМ, пропускная способность диспетчеризации/HTTP и детерминированные бюджеты `--stats-json` | **Протестировано** | [`vm/flick-vm/tests/stats_json.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/stats_json.rs), [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json), [`vm/bench/perf/vm-benches.mjs`](https://github.com/bondiano/flick-lang/blob/main/vm/bench/perf/vm-benches.mjs), [`tools/perf/index.test.mjs`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/index.test.mjs), [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) |
 
 ## Образы (`.fvm`)
@@ -394,7 +418,7 @@ let main () =
 | `1` | `manifest` | Необязательный вход и корневой слой сервисов, упорядоченный список модулей, отпечатки внешних импортов и владение `CodeId`. |
 | `2` | `interfaces` | Замкнутые записи `Interface`, отпечатки импортов и приватные `foreign_schemes` модулей (валидируемые как замкнутые интерфейсы для проверки приватных привязок `from "host"` во встраиваемых хостах). |
 | `3` | `memory-ir` | Проверенная `flick_ir::memory::Program`. |
-| `4` | `prepared` (опционально) | Метаданные подготовки Движка, привязанные по SHA-256 к точным байтам секции `memory-ir`. |
+| `4` | `memory-ir-digest` | SHA-256 секции `memory-ir`: `32` байта, не CBOR. Образ, код которого не совпал с этой суммой, не загружается. |
 | `5` | `globals` | Инициализаторы глобалов и необязательные предвычисленные значения для тёплых снимков. |
 | `6` | `heap-snapshot` | Снимок кучи с сохранением разделяемых DAG и циклов (замыкания, частичные применения, АТД, канонические и shape-записи, циклы `Ref` и ячейки `Lazy` с точными счётчиками ссылок). |
 | `7` | `repl-meta` (опционально) | Метаданные фраз сессии для команд REPL `:image save\|load`. |
@@ -409,6 +433,57 @@ let main () =
 - **Помодульная линковка и `unload_module`:** `load_image_into_session` проверяет, что каждый внешний импорт уже загружен с идентичным отпечатком интерфейса, после чего монотонно переназначает таблицы `CodeId` и `ObjectId` (с атомарным откатом при ошибке). `unload_module` удаляет экспортированные имена и глобалы модуля, перечисляет загруженных зависимых, сохраняет код и объекты кучи, на которые ссылаются живые замыкания, через подсчёт ссылок и освобождает вышедшие из употребления ячейки, ленивые значения и мёртвые `CodeId` до нуля живых слотов после удаления последнего замыкания.
 - **Исполнение тёплых `.fvm` на всех уровнях:** образы с предвычисленными глобалами и живыми объектами кучи (например, с мигрированными ячейками `Ref`, сохранёнными через `:image save`) запускаются напрямую на Эталоне и на Движке, с нативным кодом и без него. Подготовка Движка отключает сворачивание предвычисленных глобалов на этапе компиляции и оставляет тёплые HTTP-обработчики на ВМ-владельце, чтобы восстановленное состояние всегда наблюдалось.
 - **Ресурсы хоста никогда не сериализуются:** живые ресурсы ОС — TCP-слушатели (`Http.Server.listener`), принятые клиентские сокеты, открытые файлы (`$vm_file`, `$vm_fs_file`), дочерние процессы (`$vm_process`), таймеры, нативные/внешние дескрипторы, а также временные файберы, продолжения, арены, переменные кадров и итераторы последовательностей — принадлежат таблице процессов ядра и не могут быть записаны в `.fvm`. Сохранение глобала, достижимого до такого ресурса, завершается с `ImageError::UnserializableHostResource { global, path, kind }`, указывая корневой глобал и точный путь по полям/индексам (а `:image save` в REPL и `--attach` пропускает активные ресурсы хоста, перечисляет их в сводке сохранения и переоткрывает их при запуске `main` после перезапуска).
+
+### Подготовленные образы (`.fvb`)
+
+При каждом запуске образа `.fvm` ВМ проверяет IR владения и готовит из него байткод Движка. `flick build --target vm --prepared` делает это один раз, на машине сборки, и записывает результат в `<entry>.fvb` рядом с `<entry>.fvm`:
+
+```sh
+flick build --target vm --prepared
+flick-vm run dist/main.fvb
+```
+
+Программа работает так же, как из образа `.fvm`: тот же вывод, код выхода, расход топлива и число выделений. В файле нет ни IR, ни интерфейсов, ни состояния, поэтому он меньше, а при запуске ВМ не готовит код, а читает и проверяет его. Такой файл запускает только `flick-vm run`, на Движке с нативным кодом или без него.
+
+Подготовленный образ есть у программы, которая начинается с `main` и целиком исполняется на Движке. Для библиотеки, программы с плагинами ВМ, функциями или структурами C и программы, которая вызывает JavaScript, сборка завершается с `FLICK-P012`. `--vm-tier reference` и `--entry` с другим входом — ошибки: первому нужен IR, второму — своя подготовка.
+
+С `--lazy-code` код остаётся в файле, пока не понадобится вызову:
+
+```sh
+flick-vm run --lazy-code dist/main.fvb
+```
+
+При запуске ВМ по-прежнему проверяет весь код, но по одной функции и ничего из него не хранит. Функция читается, когда программа впервые её вызывает, и с этого момента остаётся в памяти. Функции с `@no_alloc` читаются при запуске, потому что их вызовы не имеют права выделять память. Сервер из 867 функций начинает работу с 0,4 МБ кода и таблиц вместо 1,7 МБ, а запускается за 8 мс вместо 2. Программа делает то же, что и без опции. Нативному коду нужен весь код в памяти, поэтому он выключен, а `--native on` — ошибка.
+
+ВМ держит файл открытым и сверяет каждую прочитанную функцию с тем, что проверила. `flick build` и переименование ставят на его место другой файл, и работающей программы это не касается. Запись в сам файл или его усечение касается: на следующей функции, которую нужно прочитать, программа завершится с ошибкой, и перехватить её она не может. Хост-приложение на Rust передаёт в `PreparedImage::open` файл `ImageFile` или свой `ImageSource`.
+
+Подготовленный образ подходит только той версии Flick, которая его собрала, зато на любом процессоре и с указателями любой ширины. Целые в заголовке, каталоге и секции `functions` беззнаковые, шириной 32 бита, little-endian:
+
+| Смещение | Значение | Назначение |
+| - | - | - |
+| `0..4` | `b"FLKB"` | Начало такого файла |
+| `4..8` | `1` | Версия разметки из этих таблиц |
+| `8..12` | `1` | Версия содержимого секций |
+| `12..16` | длина файла | |
+| `16..20` | `5` | Число секций |
+| `20..32` | нули | |
+| `32..64` | `compiler_hash` | Как в образе `.fvm` |
+| `64..96` | SHA-256 всего, что дальше | Файл с повреждённым байтом отклоняется. Как и остальные хеши, это не подпись |
+| `96..176` | 5 записей по 16 байт | Тег, смещение в файле, длина и выравнивание (`8`) каждой секции |
+
+| Тег | Секция | Содержимое |
+| - | - | - |
+| `1` | `manifest` | Вход, нужные ему возможности и сервисы, для каждого первое место в коде, и размеры статических областей |
+| `2` | `tables` | Регистры каждой функции, глобалы, теги, имена полей и операций, постоянные словари |
+| `3` | `functions` | По 20 байт на функцию: смещение и длина её кода в `code`, то же для `positions` и число инструкций |
+| `4` | `code` | Инструкции |
+| `5` | `positions` | Места в исходном коде для сообщений об ошибках, одно на несколько инструкций подряд с тем же местом |
+
+Секции идут в этом порядке, каждая с первого выровненного смещения после предыдущей, между ними нули. Функции следуют друг за другом так же. Поэтому у файла один вид: ничто не перекрывается, и ни один байт не остаётся непрочитанным. Все секции только для чтения. То, что меняет запуск, лежит в куче, кадрах и регистрах ВМ.
+
+Файл может быть откуда угодно, поэтому ВМ ничему в нём не верит. До `main` загрузчик проверяет заголовок, границы каждой секции, функции и инструкции и применяет `verify_bytecode` ко всему коду. То, что следует из кода, в файл не входит и выводится заново: длины блоков, таблицы поиска, объекты, которые исчезают вместе с кадром, а также стек и доказательство каждой функции [`@no_alloc`](#функции-без-выделения-памяти). По манифесту хост рано отказывает программе из-за её возможностей и сервисов. Если код использует то, чего в манифесте нет, образ повреждён. В файле может быть не больше 64 МиБ, 2 000 000 значений и 4096 функций с `@no_alloc`, вложенность значений — до 256, а регистров у функции — до 8 на байт её кода.
+
+`flick_vm::image::image_parts` даёт секции образа любого вида с их размерами, их же показывает [`--memory-report`](../cli/#профиль-и-отчёт-о-памяти).
 
 ## Горячая замена и миграции
 
@@ -427,7 +502,7 @@ let migrate_state s = { visits = s.visits; label = "warm" }
 
 - **Безопасные точки и двухверсионное исполнение:** замена фиксируется только в безопасной точке ВМ после проверки нового байткода через `verify_bytecode`. Активные кадры стека, приостановленные продолжения, припаркованные файберы и существующие замыкания сохраняют свой `CodeId` (`v_old`), а домиграционные ячейки `Ref` остаются типизированными как `Old` для выполняющихся кадров; новые обращения к глобалам и мигрированным ячейкам видят `v_new` / `New`.
 - **Десертификация HTTP-воркеров и перепривязка keep-alive:** при фиксации замены на сервере с `Http.Server.serve` функция `relink_http_handlers` десертифицирует рабочие ВМ, переводя последующие запросы на ВМ-владелец, и обновляет слот активного обработчика на слушателе. Открытые соединения HTTP/1.1 keep-alive не разрываются и обслуживают следующий запрос уже новым обработчиком.
-- **Инвалидация кэшей Движка:** замены, откаты и выгрузка модулей сбрасывают затронутые кэши слитого байткода и пулы словарей Движка и уведомляют хуки `RegionInvalidator` (`NativeRegionCache` в нативных сборках и освобождение JS-дескрипторов в `flick-vm-wasm`), вытесняя все скомпилированные нативные регионы, транзитивно ссылающиеся на изменённую привязку.
+- **Инвалидация кэшей Движка:** замены, откаты и выгрузка модулей сбрасывают затронутые кэши слитого байткода и пулы словарей Движка и уведомляют хуки `RegionInvalidator` (`NativeRegionCache` в нативных сборках и освобождение JS-дескрипторов в `flick-vm-wasm`), вытесняя все скомпилированные нативные регионы, транзитивно ссылающиеся на изменённую привязку. Приостановленная задача сохраняет старые кадры и получает нативный код новых определений, когда снова становится горячей.
 
 Подробности работы в REPL см. в разделе [Проекты, живая перезагрузка, горячая замена, сохранение и профилирование](../repl/#проекты-живая-перезагрузка-горячая-замена-сохранение-и-профилирование), а рабочий сквозной пример HTTP-сервера — в [`examples/http-hot-reload`](https://github.com/bondiano/flick-lang/tree/main/examples/http-hot-reload) (пошаговый разбор приведён в руководстве [Горячая перезагрузка HTTP-сервера на ВМ](../../handbook/hot-reload-http/)).
 
@@ -438,7 +513,8 @@ let migrate_state s = { visits = s.visits; label = "warm" }
 Подключение к работающему процессу ВМ **включается только явно и выключено по умолчанию** как в debug-, так и в release-сборках; автономный рантайм `flick-vm run` и бинарники Quickbin (`--exe`) вообще не содержат слушателя attach. Запустите процесс с `flick run --target vm --attach [addr]` и подключитесь через `flick repl --attach [addr]`:
 
 - **Аутентификация:** по умолчанию `--attach` создаёт Unix-сокет с правами `0600` только для владельца в пользовательском runtime-каталоге и проверяет UID клиента на уровне ядра для каждого подключения. При передаче явного TCP-адреса (`127.0.0.1:<port>` или `tcp://host:port`) при запуске генерируется 256-битный случайный токен в файл с правами `0600` (`--attach-token-file <path>`), проверяемый за постоянное время до обработки любого запроса. Одновременно активна только одна attach-сессия; параллельные подключения отклоняются.
-- **Протокол (`flick-attach/0.1`):** JSON-RPC-сообщения с фреймингом `Content-Length` и CBOR-данными в Base64 по семи методам: `describe`, `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage` и `interrupt`.
+- **Протокол (`flick-attach/0.1`):** JSON-RPC-сообщения с фреймингом `Content-Length` и CBOR-данными в Base64 для методов `describe`, `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage` и `interrupt`, а также `debug/claim`, `debug/command`, `debug/state` и `debug/release` для управления программой.
+- **Управление:** подключённый клиент может [останавливать программу](../repl/#остановка-работающей-программы) в точках останова, и это приостанавливает её целиком. Программа продолжает работу сама, когда клиент отключается или пять минут не присылает команд. Хост на Rust задаёт этот предел через `AttachConfig::with_pause_limit` и отказывает в управлении через `AttachConfig::with_control(false)`; переключатель из `AttachServer::control_switch` позже разрешает или отзывает его, а `AttachConfig::with_sources` даёт строки для точек останова и отчётов.
 - **Изоляция и логирование:** клиент REPL компилирует фразы локально по интерфейсам из `describe`; процесс проверяет бюджеты CBOR, возможности песочницы и `verify_bytecode` перед исполнением в безопасной точке ВМ с ограниченным бюджетом топлива (`DEFAULT_ATTACH_FUEL = 5_000_000` шагов). Нажатие `Ctrl-C` в подключённом REPL отправляет `interrupt`, отменяя только задачу attach и никогда сам хост-процесс. Серверные логи `[flick-attach]` фиксируют подключения, отказы и имена заменённых привязок, никогда не записывая токены или значения времени выполнения.
 
 ### Возможности песочницы, лимиты ресурсов и ограничения верификатора
@@ -468,6 +544,18 @@ let migrate_state s = { visits = s.visits; label = "warm" }
 | `wall-time` | `wall_time_ms` | `5_000 мс` | `LimitKind::WallTime` (`"wall_time"`) |
 | `max-stack-depth` | `max_stack_depth` | `512` кадров | `LimitKind::StackDepth` (`"stack_depth"`) |
 
+`heap-bytes` считает живые объекты и то, что они хранят. Это число одинаково в
+каждом запуске программы, поэтому оно не включает память, которую берёт у системы
+сама ВМ. Её показывают `EmbeddedVm::storage` и поле `storage` в `--stats-json`:
+наибольшее значение для каждой части.
+
+| Часть | Что это |
+| - | - |
+| `objects` | Блоки объектов, занятые и свободные. Байты, строки и массивы лежат отдельно, а у Эталона — всё содержимое объекта |
+| `metadata` | Таблицы, по которым находят объекты |
+| `backing` | Память, которую резервируют арены, пулы буферов и статические области. Диапазон, представление или второй дескриптор ничего не добавляют |
+| `machine` | Буферы Движка: `frames`, `registers`, `arguments` и `scratch`, а в `fibers` — те же четыре буфера всех ожидающих файберов. У Эталона `null` |
+
 Недоверенные образы `.fvm` и байткод Движка проходят структурную верификацию до загрузки и исполнения с фиксированными верхними пределами:
 
 | Ограничение верификатора | Константа | Предел |
@@ -476,10 +564,11 @@ let migrate_state s = { visits = s.visits; label = "warm" }
 | Максимальное число секций контейнера | `MAX_SECTIONS` | `16` |
 | Максимальная глубина вложенности CBOR | `MAX_CBOR_DEPTH` | `96` |
 | Максимальное число элементов CBOR в секции | `MAX_CBOR_ITEMS` | `2_000_000` |
-| Максимальная линейная арена нативного кода | `NATIVE_REGION_ARENA_LIMIT` | `64 МиБ` (`67_108_864` байт) |
 | Максимум аргументов хвостового вызова / синтезированных функций Движка | `MAX_TAIL_ARGS` / `MAX_SYNTH_FUNCTIONS` | `8` / `1_024` |
 
 `verify_bytecode` проверяет все таблицы функций, границы слотов/регистров, цели переходов, терминаторы, индексы констант/глобалов/циклов, арности вызовов и инварианты кадров обработчиков до исполнения Движком и до компиляции в нативный код.
+
+При загрузке образа проверяется его IR памяти, байткод не готовится. Каждый запуск готовит байткод своей точки входа и проверяет его до первой инструкции, поэтому негодный байткод даёт ошибку запуска, а не загрузки.
 
 Нарушения возвращают типизированные результаты без паник: `SandboxError::CapabilityDenied { capability, binding, span }`, `SandboxError::ImageVerification(ImageVerifyError)`, `SandboxError::BytecodeVerification(BytecodeVerifyError)`, `EvalOutcome::CapabilityDenied`, `EvalOutcome::LimitExceeded { kind: LimitKind, .. }` и во встраивании `CallOutcome::CapabilityDenied` / `CallOutcome::LimitExceeded(LimitKind)`. Достижение любого лимита ресурсов чисто раскручивает открытые области с LIFO-финализаторами без утечек кучи, оставляя сессию работоспособной.
 
@@ -490,14 +579,61 @@ let migrate_state s = { visits = s.visits; label = "warm" }
 Релизные дистрибутивы поставляют `flick-vm` рядом с `flick` без компилятора, парсера, чекера и компонентов бэкендов:
 
 ```sh
-flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module>] [--deny <cap>] [--stats-json <PATH|->] <app.fvm> [-- <args>...]
+flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--lazy-code] [--entry <Module>] [--deny <cap>] [--stats-json <PATH|->] <app.fvm|app.fvb> [-- <args>...]
 ```
 
 - Исполняет проверенные образы `.fvm` (холодные и тёплые) с теми же `Platform.args ()`, окружением, потоковым вводом-выводом и кодами выхода, что `flick run --target vm`, отклоняя несовпадающие хеши с выводом обоих 64-символьных хешей в stderr.
-- `--stats-json <PATH|->` записывает детерминированные счётчики `RunStats` в JSON-файл или stderr (`-`): `tier` (`"reference"` или `"engine"`), `native` (исполнял ли Движок нативный код), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts` и `guard_fallbacks`.
-- Отслеживаемые бюджеты производительности и детерминированных счётчиков с нулевым допуском хранятся в [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `vm.plugin.call` — микросекунды вызова плагина ВМ из программы на Движке, где пример байтов меняет 1 КиБ на месте, — `load.json.vm.*` и `vm.bench.{numeric,validation,mtl}` вместе с их `.dispatches`, `.allocations`, `.frames` и `.native_calls`) и проверяются в CI через [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
+- `--stats-json <PATH|->` записывает детерминированные счётчики `RunStats` в JSON-файл или stderr (`-`): `tier` (`"reference"` или `"engine"`), `native` (исполнял ли Движок нативный код), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`, `guard_fallbacks` и [`storage`](#возможности-песочницы-лимиты-ресурсов-и-ограничения-верификатора).
+- Отслеживаемые бюджеты производительности и детерминированных счётчиков с нулевым допуском хранятся в [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `vm.plugin.call` — микросекунды вызова плагина ВМ из программы на Движке, где пример байтов меняет 1 КиБ на месте, — `load.json.vm.*` и `vm.bench.{numeric,validation,mtl,rows}` вместе с их `.dispatches`, `.allocations`, `.frames` и `.native_calls`) и проверяются в CI через [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
 - Корпус [flick-bench](https://github.com/bondiano/flick-bench), закреплённый в [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), добавляет `bench.vm.ns_per_instr` (наносекунды на интерпретируемую инструкцию по наклону между шкалами `small` и `small2`), `bench.{vm.interp,vm.native,go,js}.ratio` (средние геометрические отношения процессорного времени Flick к рукописному Rust) и детерминированный `bench.vm.dispatches`. Корпус также измеряет Go, JavaScript, Java, OCaml, Erlang, Python и Lua на раннерах GitHub и публикует результаты на [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
 - `just profile-vm <image.fvm> [tier] [native]` (по умолчанию `engine off`) собирает `flick-vm` в Cargo-профиле `profiling` (символы, указатели кадров) и записывает профиль CPU образа через `perf`.
+
+### Сколько взял запуск
+
+`flick-vm run` и исполняемый файл, собранный с `--exe`, записывают, сколько
+памяти взял запуск, в файл из переменной `FLICK_MEMORY`. Для
+[`flick build --memory-report`](../cli/#профиль-и-отчёт-о-памяти) этот файл
+называет `flick.toml`:
+
+```sh
+flick build --target vm
+FLICK_MEMORY=run.json flick-vm run dist/main.fvm
+```
+
+```toml
+[target.vm.memory]
+version = 1
+measured = "run.json"
+```
+
+| В отчёте | Что это |
+| - | - |
+| `heap at most` | блоки объектов и таблицы, по которым их находят |
+| `buffers at most` | память, которую резервируют арены, пулы буферов и статические области, вместе с таблицей, которую ВМ ведёт для каждой из них. Поэтому число больше, чем `static` образа, где только бюджеты |
+| `frames`, `registers`, `arguments`, `scratch` | буферы Движка |
+| `scheduler` | те же буферы всех ожидающих файберов |
+| `bytecode` | раскодированный образ и подготовленный из него код |
+| `verifier` | сколько сверх этого взяли чтение, проверка и подготовка образа. К началу программы эта память возвращена |
+| `allocator at most` | сколько памяти весь процесс самое большее держал у системного аллокатора |
+| `heap after the run` | сколько у него оставалось после запуска |
+
+Наибольшие значения частей относятся к разным моментам, поэтому их сумма — не
+пик процесса. С нативным кодом страницы кучи и скомпилированного кода
+отображаются мимо аллокатора, и в его число они не входят.
+
+То, что не измерено, отчёт показывает как неизвестное и называет причину: стек
+потока, страницы нативного кода, а у Эталона ещё кадры и регистры, которых у
+него нет. `flick run dist/main.fvm` тоже пишет журнал, но в том же процессе
+работает компилятор, поэтому `allocator`, `bytecode` и `verifier` остаются
+неизвестными. Хост-приложение получает журнал из `EmbeddedVm::memory_log`. У
+запуска из исходников нет собранного файла, поэтому журнала он не пишет.
+
+С `--lazy-code` в `bytecode` входит то, что осталось в памяти после запуска, а
+функции, прочитанные позже, учитывает только `allocator at most`.
+
+Журнал относится к одному файлу, заданному его SHA-256, и называет уровень
+исполнения. Пока `FLICK_MEMORY` не задана, ничего не считается. Запуск, который
+завершил сигнал, журнала не пишет.
 
 ### Исполняемые файлы Quickbin (`--exe` / `FLKQ`)
 
@@ -535,9 +671,11 @@ let apply_turn turn = turn.score + turn.points + turn_bonus ()
 
 Доступен на не-`wasm32` платформах под `#[forbid(unsafe_code)]` (см. [`examples/embed-rust`](https://github.com/bondiano/flick-lang/tree/main/examples/embed-rust)):
 
-- **Основные типы:** `EmbeddedVm`, `ExportedFunction`, `EmbedValue`, `HostCallContext`, `HostTaskId`, `HostCallOutcome` (`Ready`, `TypedError`, `Suspend`, `Fault`), `CallHandle`, `CallOutcome` (`Returned`, `TypedError`, `LimitExceeded`, `CapabilityDenied`, `Fault`), `EmbedStepOutcome` (`Yielded`, `Idle`, `Completed`) и `EmbedError`.
+- **Основные типы:** `EmbeddedVm`, `ExportedFunction`, `EmbedValue`, `HostCallContext`, `HostTaskId`, `HostCallOutcome` (`Ready`, `TypedError`, `Suspend`, `Fault`), `CallHandle`, `CallOutcome` (`Returned`, `TypedError`, `LimitExceeded`, `CapabilityDenied`, `Fault`), `EmbedStepOutcome` (`Yielded`, `Idle`, `Completed`), `HostLease` и `EmbedError`.
 - **Синхронное и неблокирующее исполнение:** создание через `EmbeddedVm::new(SandboxConfig)` или `with_host_mode`, регистрация колбэков через `register_host_fn(from, name, signature, callback)`, загрузка образов через `load_image` / `load_image_bytes` / `load_image_file`, поиск экспортов через `lookup_export(module, name)`, синхронный вызов через `call` либо кооперативное исполнение без блокировки потоков хоста через `start_call`, `step(fuel)`, `run_until_idle`, `pending_host_tasks`, `wake_host_task`, `fail_host_task`, `abandon_call` и `shutdown`.
 - **Сервисы платы:** в `flick_vm::embed::device` лежат функции пакета `device` и манифест сервисов и памяти, которые предлагает хост; см. [Устройства](../devices/).
+- **Аренды из пула буферов:** функция хоста может принять `BufferPool.Lease`, если она объявлена с `retention call` и `reviewed "<fingerprint>"`. Аренда приходит как `EmbedValue::Lease` с копией байтов слота. Если функция приостановила вызов, слот принадлежит операции хоста до `complete_lease(&lease, received)`, который записывает `received` в начало слота. До этого ответить на задачу нельзя. Если программа перестала ждать, вернула аренду или закрыла арену, слот остаётся занятым, а его память учтённой до `complete_lease`, и полученные байты отбрасываются. Вызывайте его, только когда устройство точно остановилось. Повторный вызов, вызов для прежней операции и аренда, полученная до сброса, возвращают `EmbedError::StaleLease` и ничего не меняют. Аренда внутри другого значения отклоняется, а C API аренд не принимает.
+- **Следующее приложение:** у каждой ВМ своя память, и ничего из неё не видно в другой. Загрузите следующее приложение во вторую ВМ, дайте ему запросить память и останавливайте первую ВМ, только когда память получена.
 - **Ограниченная работа освобождения на кадр:** `set_drop_budget(Some(n))` (`None` сохраняет немедленное освобождение) ограничивает число узлов, освобождаемых за один `drop`, складывая оставшееся освобождение простой памяти в LIFO-очередь без пауз кадра. Между кадрами хост разбирает очередь через `drain_drops(budget)` и проверяет остаток через `pending_drop_count()`. Живые продолжения и внешние дескрипторы всегда освобождаются немедленно, сохраняя порядок финализаторов LIFO (C0–C6); перед срабатыванием лимита памяти кучи очередь разбирается по требованию, а `shutdown()` полностью очищает её перед проверкой на отсутствие утечек.
 
 ```rust
@@ -636,7 +774,8 @@ flick_vm_free(vm);
 `flick-vm-wasm` предоставляет `VmSession` и `ReplVmSession` через `wasm-bindgen` (`#[forbid(unsafe_code)]`, `flick-vm` с фичами `record-shapes` и `wasm-region-emit`):
 
 - **Конфигурация и регионы:** `new VmSession(configJson)` по умолчанию использует пресет песочницы `untrusted` и `native: true`. Нативный код Движка (браузерные WebAssembly-регионы) переключается через `set_native_enabled(bool)` / `native_enabled()`, счётчики и состояние кэша читаются через `region_stats()` и функцию модуля `active_region_handles()`, а горячая замена живых определений выполняется через `swap_definitions_from_image(bytes, targetsJson)`.
-- **Образы, колбэки хоста и шаги:** `load_image(bytes)`, `save_image(entryModule?, entryName?)`, `unload_module(module)`, `set_host_callbacks(callbacks)`, `host_fetch(requestJson)` (требует `"net"`), `start_eval(module, name, mainProtocol)`, `step(fuel)`, `abandon()`, `run_loaded_test_suite(...)` и `shutdown()`.
+- **Образы, CBOR-программы, колбэки хоста и шаги:** `load_image(bytes)`, `load_program_cbor(cbor, rootModule?, rootName?)`, `save_image(entryModule?, entryName?)`, `unload_module(module)`, `set_host_callbacks(callbacks)`, `host_fetch(requestJson)` (требует `"net"`), `start_eval(module, name, mainProtocol)`, `step(fuel)`, `abandon()`, `run_loaded_test_suite(module, name, seed, fuelPerTest, skipGroupsJson?, filter?)` и `shutdown()`.
+- **Запуск целых программ на ВМ в песочнице:** браузерная [песочница](../../play/) позволяет переключать движок выполнения между **JS** и **VM** без загрузки LLVM и без вызова JS-компонента бэкенда. В режиме **VM** `flick-wasm` понижает модуль напрямую в CBOR IR памяти (`Session.build_vm` + `take_prepared_vm_blob`), а отдельный воркер (`vm-runner.worker.ts`) лениво загружает `flick_vm_wasm.js` при первом запуске ВМ, сбрасывает кучу, таймеры, вывод и возможности перед каждым запуском и исполняет код кооперативными квантами топлива, чтобы кнопка **Остановить** чисто раскручивала области. Программы с импортом DOM/UI-модулей или JS-привязок `foreign` явно отклоняются до запуска с понятным сообщением (переключите движок на **JS** для интерактивного UI-предпросмотра), а ссылки с кодом никогда не запускаются автоматически ни на одном из движков.
 
 ```ts
 import init, { VmSession, active_region_handles } from "./flick_vm_wasm.js";

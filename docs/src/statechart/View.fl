@@ -1,0 +1,264 @@
+/// The whole view: the choice of a machine and the search, the picture, what
+/// is picked, and all the rules as a list.
+module View exposing (view)
+
+import Act exposing (Handle)
+import Bits exposing (box, button, given, say, select, toggle)
+import Chart exposing (Chart, Reading, outcomes, rules_of)
+import Debugger exposing (controls, debugger)
+import Graph exposing (Drawing, Rule, State)
+import Model exposing (Model, Picked(..), Status(..))
+import Panel exposing (panel)
+import Picture exposing (picture)
+import Ui exposing (Ui(..), plugin ui)
+import Ui.Node as Node
+import Words exposing (channel_word, describe, tr, went)
+
+name_of : Drawing -> String
+let name_of one =
+  match one.source with
+  | Some _ -> Graph.title one
+  | None -> "\{Graph.title one} · \{one.module_name}"
+
+/// A machine of the file, or of a module that it imports.
+chooser : Handle -> Model -> Ui
+let chooser handle m =
+  match m.machines with
+  | [] -> Ui.empty
+  | [one] ->
+    Ui.with_host
+      { ...Ui.host; class_name = Some "fc-only" }
+      (Ui.span { class_name = "" } [Ui.text (name_of one)])
+  | all ->
+    select
+      { id = ""; class_name = "fc-select"; label = tr m.ru "Machine" "Автомат"; wrong = false }
+      (List.map (fun one -> (Model.key one, name_of one)) all)
+      m.chosen
+      (Act.set_machine handle)
+
+toolbar : Handle -> Model -> Ui
+let toolbar handle m =
+  let empty = Option.is_none m.chart
+  let ru = m.ru
+  box "fc-bar" [
+    chooser handle m,
+    Ui.with_host
+      {
+        ...Ui.host
+        class_name = Some "fc-search"
+        aria_label = Some (tr ru "Find a state or a rule" "Найти состояние или правило")
+      }
+      (Ui.input {
+        value = m.query
+        placeholder = tr ru "Find…" "Найти…"
+        on_input = (Act.set_query handle _.value)
+      }),
+    toggle (tr ru "Simulate" "Симуляция") m.sim.on (Act.simulate handle (not m.sim.on)),
+    toggle (tr ru "Debug" "Отладка") m.control.on (Act.debug handle (not m.control.on)),
+    toggle (tr ru "Neighbours" "Соседи") m.near (Act.set_near handle (not m.near)),
+    button (tr ru "Zoom out" "Уменьшить") "−" empty (Act.zoom_by handle 0.8),
+    button (tr ru "Fit the chart" "Показать целиком") "⤢" empty (Act.fit handle),
+    button (tr ru "Zoom in" "Увеличить") "+" empty (Act.zoom_by handle 1.25),
+  ]
+
+/// Why there is no picture, or why it may not be of this text.
+notice : Model -> Ui
+let notice m =
+  let ru = m.ru
+  let wrong english russian = say "fc-notice is-wrong" (tr ru english russian)
+  match (m.status, m.machines == [], m.errors) with
+  | (Broken why, _, _) ->
+    wrong "The machines could not be read: \{why}" "Не удалось прочитать автоматы: \{why}"
+  | (Waiting, _, _) -> say "fc-notice" (tr ru "Reading the machines…" "Чтение автоматов…")
+  | (Answered, true, true) ->
+    if m.elsewhere then
+      wrong
+        "Another file of the project has errors: fix them to see the machines."
+        "Ошибки в другом файле проекта: исправьте их, чтобы увидеть автоматы."
+    else
+      wrong
+        "The source has errors: fix them to see its machines."
+        "В коде есть ошибки: исправьте их, чтобы увидеть автоматы."
+  | (Answered, true, false) ->
+    say "fc-notice" (tr ru "This file has no state machine." "В этом файле нет автомата.")
+  | (Answered, false, true) ->
+    if m.elsewhere then
+      wrong
+        "Another file of the project has errors. This is the last chart without them."
+        "Ошибки в другом файле проекта. Показана последняя схема без них."
+    else
+      wrong
+        "The source has errors. This is the last chart without them."
+        "В коде есть ошибки. Показана последняя схема без них."
+  | (Answered, false, false) ->
+    drawing_problem m
+    |> Option.map (fun what ->
+      wrong
+        "No tool can describe this machine whole: \{what}"
+        "Автомат нельзя описать полностью: \{what}"
+    )
+    |> Option.with_default (say "fc-notice is-quiet" "")
+
+drawing_problem : Model -> Option String
+let drawing_problem m = Model.drawing m |> Option.bind .unsupported |> Option.map .what
+
+/// A rule as a line that picks it.
+rule_line : Handle -> Model -> Reading -> Rule -> Ui
+let rule_line handle m reading rule =
+  let picked = AtRule rule.id
+  let wrong = Model.troubles m picked
+  let base = if m.picked == picked then "fc-line-button is-picked" else "fc-line-button"
+  Ui.item [
+    Ui.with_host
+      { ...Ui.host; class_name = Some base; aria_pressed = Some (m.picked == picked) }
+      (Ui.button { disabled = false; on_click = fun _ -> Act.select handle picked } [
+        Ui.span { class_name = "fc-kind is-\{rule.channel}" } [],
+        Ui.text (describe m.ru reading rule),
+      ]),
+    Ui.each wrong (fun one -> Ui.paragraph [Ui.span { class_name = "fc-wrong" } [Ui.text one]]),
+  ]
+
+/// All the rules by their states: the chart for who does not see it.
+outline : Handle -> Model -> Reading -> Ui
+let outline handle m reading =
+  let rules = rules_of reading.graph
+  let entry state =
+    let own = List.filter (_.state == state.name) rules
+    let found =
+      List.filter (fun rule -> Model.matching m rule.id || Model.matching m rule.input) own
+    let whole = Model.matching m state.name
+    if not whole && found == [] then
+      None
+    else
+      Some
+        (Ui.keyed
+          state.name
+          (Ui.item [
+            Ui.with_host
+              {
+                ...Ui.host
+                class_name =
+                  Some
+                    (
+                      if m.picked == InState state.name then
+                        "fc-line-button is-state is-picked"
+                      else
+                        "fc-line-button is-state"
+                    )
+                aria_pressed = Some (m.picked == InState state.name)
+              }
+              (Ui.button
+                { disabled = false; on_click = fun _ -> Act.select handle (InState state.name) }
+                [Ui.text (title m state)]),
+            Ui.list (List.map (rule_line handle m reading) (if whole then own else found)),
+          ]))
+  let entries = List.filter_map entry reading.graph.states
+  Ui.with_host
+    { ...Ui.host; aria_label = Some (tr m.ru "Rules" "Правила") }
+    (box "fc-outline" [
+      if entries == [] then
+        Ui.paragraph [Ui.text (tr m.ru "Nothing found." "Ничего не найдено.")]
+      else Ui.list entries,
+    ])
+
+title : Model -> State -> String
+let title m state =
+  let tags =
+    List.filter_map (fun (holds, word) -> if holds then Some word else None) [
+      (state.initial, tr m.ru "initial" "начальное"),
+      (state.terminal, tr m.ru "terminal" "конечное"),
+    ]
+  if tags == [] then state.name else "\{state.name} (\{String.join ", " tags})"
+
+/// What is known of the picked state or rule.
+details : Handle -> Model -> Reading -> Ui
+let details handle m reading =
+  let ru = m.ru
+  let graph = reading.graph
+  let rules = rules_of graph
+  let head text = Ui.heading_at Ui.H3 [Ui.text text]
+  let results rule =
+    let one transition =
+      let parts = went ru transition
+      Ui.item [Ui.text "\{transition.leaves}: \{String.join "; " parts}"]
+    match outcomes graph rule with
+    | [] -> Ui.empty
+    | all ->
+      Ui.fragment [
+        Ui.paragraph [Ui.text (tr ru "In each state:" "В каждом состоянии:")],
+        Ui.list (List.map one all),
+      ]
+  let body =
+    match m.picked with
+    | InState name ->
+      let outer = Chart.around name
+      let own = List.filter (_.state == name) rules
+      let heard = List.map .input own
+      let inherited = List.filter (List.contains _.state outer) rules
+      let lines all = Ui.list (List.map (rule_line handle m reading) all)
+      Some [
+        head name,
+        if own == [] then Ui.empty else lines own,
+        if inherited == [] then
+          Ui.empty
+        else Ui.fragment [
+            Ui.paragraph [Ui.text (tr ru "From the states around it:" "От внешних состояний:")],
+            lines inherited,
+          ],
+        if List.any (List.contains _.input heard) inherited then
+          Ui.paragraph [
+            Ui.text
+              (tr
+                ru
+                "An inner rule comes first; an outer one gets the input when the condition does not hold."
+                "Сначала действует внутреннее правило; внешнее получает вход, если условие не выполнено."),
+          ]
+        else Ui.empty,
+      ]
+    | AtRule id ->
+      List.find (_.id == id) rules
+      |> Option.map (fun rule -> [
+        head id,
+        Ui.paragraph [Ui.text (describe ru reading rule)],
+        results rule,
+      ])
+    | Nobody -> None
+  match body with
+  | Some parts -> Ui.with_host { ...Ui.host; aria_live = Some Ui.Polite } (box "fc-details" parts)
+  | None -> Ui.empty
+
+/// What the shapes mean.
+legend : Model -> Reading -> Ui
+let legend m reading =
+  let used = List.dedupe (List.map .channel (rules_of reading.graph))
+  let one channel =
+    Ui.span { class_name = "fc-key" } [
+      Ui.span { class_name = "fc-kind is-\{channel}" } [],
+      Ui.text (channel_word m.ru channel),
+    ]
+  box "fc-legend" (List.map one used)
+
+view : Handle -> Model -> Ui
+let view handle m =
+  let base = if Model.stale m then "fc is-stale" else "fc"
+  let stage =
+    match (m.chart, Model.reading m) with
+    | (Some chart, Some reading) -> [
+      box "fc-stage" [picture handle m reading chart, legend m reading],
+      box
+        "fc-side"
+        (
+          if m.control.on then
+            [debugger handle m]
+          else if m.sim.on then
+            [panel handle m reading]
+          else
+            [details handle m reading, outline handle m reading]
+        ),
+    ]
+    | _ -> [
+      box "fc-stage" [],
+      // a program that waits is not left alone for want of a picture
+      given (m.control.on && controls m) (box "fc-side" [debugger handle m]),
+    ]
+  box base [toolbar handle m, notice m, box "fc-body" stage]

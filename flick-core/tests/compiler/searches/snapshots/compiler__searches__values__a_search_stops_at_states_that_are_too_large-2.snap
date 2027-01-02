@@ -1,0 +1,7 @@
+---
+source: flick-core/tests/compiler/searches/values.rs
+expression: found
+---
+any: unsupported: a value of too many parts inside each other
+  at `on Kept + Add -> stay { log = Entry 1 data.log }`
+1 inputs, 34 states, 33 steps, 33 deep, Finished

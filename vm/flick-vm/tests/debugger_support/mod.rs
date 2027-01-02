@@ -1,21 +1,26 @@
 //! Compiles one `Main` module with spans and debugger names, and drives a
 //! debugged call of one of its functions through `VmSession`.
 
-use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::{fs, io};
 
 use flick_core::diagnostics::Severity;
+use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::ir::ItemKind;
 use flick_core::ir::memory::{MemorySpan, Name, Program};
 use flick_core::opt::perceus;
+use flick_core::plugin::{Expander, Native};
 use flick_core::source::SourceMap;
 use flick_core::{build, project};
+use flick_plugin_machine::MachinePlugin;
 use flick_vm::debug::{BreakpointSpec, DebugFrame, DebugValue, StepMode, StopReason};
 use flick_vm::reference::HostMode;
 use flick_vm::session::{
     DebugOutcome, DebugSnapshot, EvalOutcome, ExecutionTier, StepTaskId, VmSession,
 };
 
+/// `/Main.fl` in memory, over the package `machine` on disk.
 struct MemHost<'a>(&'a str);
 
 impl project::Host for MemHost<'_> {
@@ -23,12 +28,33 @@ impl project::Host for MemHost<'_> {
         if p == Path::new("/Main.fl") {
             Ok(self.0.as_bytes().to_vec())
         } else {
-            Err(io::ErrorKind::NotFound.into())
+            fs::read(p)
         }
     }
 
     fn display(&self, p: &Path) -> String {
         p.display().to_string()
+    }
+
+    fn packages(&self) -> Option<&'static [&'static str]> {
+        Some(IMPLICIT_PACKAGES)
+    }
+
+    fn plugin(&self, _: &str, _: Option<&Path>) -> Result<Arc<dyn Expander>, String> {
+        Ok(Arc::new(Native::new("machine", MachinePlugin)))
+    }
+
+    fn plugin_candidates(&self) -> Vec<(String, Option<PathBuf>)> {
+        vec![("machine".to_owned(), None)]
+    }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        let machine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/machine/src");
+        vec![("machine".to_owned(), machine)]
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        package == "machine"
     }
 }
 
@@ -78,7 +104,7 @@ pub fn compile(src: &str) -> Compiled {
     let decls: Vec<_> = (comp.modules.iter().map(|m| m.declarations.as_ref()))
         .chain(build::builtin_declarations().iter().map(AsRef::as_ref))
         .collect();
-    let names: Vec<Name> = (comp.modules.iter())
+    let mut names: Vec<Name> = (comp.modules.iter())
         .filter(|m| m.ir.name == "Main")
         .flat_map(|m| m.ir.items.iter())
         .filter_map(|item| match &item.kind {
@@ -86,6 +112,9 @@ pub fn compile(src: &str) -> Compiled {
             _ => None,
         })
         .collect();
+    if src.contains("Host.Console") {
+        names.push(Name::new("Host", "live"));
+    }
     let roots: Vec<&Name> = names.iter().collect();
     let program = perceus::lower_roots_with_declarations(modules.iter(), decls, &roots)
         .expect("perceus lower");

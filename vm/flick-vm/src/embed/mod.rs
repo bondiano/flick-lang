@@ -12,21 +12,29 @@ pub mod device;
 mod error;
 mod host;
 pub mod int_columns;
+mod lease;
 mod marshal;
 pub mod memory;
 #[cfg(feature = "dist-mobile")]
 mod mobile;
 mod signature;
+#[cfg(feature = "dist-mobile")]
+mod ui;
 mod value;
 mod vm;
 mod vm_call;
 
+pub use crate::memory_log::MemoryLog;
 pub use error::{
     CallHandle, CallOutcome, EmbedError, EmbedStepOutcome, ExportedFunction, HostCallContext,
     HostCallOutcome, HostTaskId,
 };
+pub use flick_vm_core::{MachineBytes, StorageBytes};
+pub use lease::HostLease;
 #[cfg(feature = "dist-mobile")]
 pub use mobile::{MobileApp, PointerPhase, PointerResult};
 pub use signature::same_signature;
+#[cfg(feature = "dist-mobile")]
+pub use ui::UiApp;
 pub use value::EmbedValue;
 pub use vm::EmbeddedVm;

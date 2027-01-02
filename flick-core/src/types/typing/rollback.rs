@@ -13,17 +13,17 @@ pub(in crate::types) struct TypingMark {
     pending_wire: usize,
     pending_types: usize,
     pending_values: usize,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pending_ir_values: usize,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pending_coercion_targets: usize,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pending_data_lift_targets: usize,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pending_type_args: usize,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pending_con_uses: usize,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pending_ir_local_schemes: usize,
     #[cfg(feature = "ide")]
     pending_fields: usize,
@@ -42,7 +42,7 @@ pub(in crate::types) struct TypingMark {
     pending_owners: usize,
     owner_stack: usize,
     pending_dicts: usize,
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pending_local_schemes: usize,
 }
 
@@ -67,17 +67,17 @@ impl Typing {
             pending_wire: self.pending_wire.len(),
             pending_types: self.pending_types.len(),
             pending_values: self.pending_values.len(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             pending_ir_values: self.pending_ir_values.len(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             pending_coercion_targets: self.pending_coercion_targets.len(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             pending_data_lift_targets: self.pending_data_lift_targets.len(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             pending_type_args: self.pending_type_args.len(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             pending_con_uses: self.pending_con_uses.len(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             pending_ir_local_schemes: self.pending_ir_local_schemes.len(),
             #[cfg(feature = "ide")]
             pending_fields: self.pending_fields.len(),
@@ -96,7 +96,7 @@ impl Typing {
             pending_owners: self.pending_owners.len(),
             owner_stack: self.owner_stack.len(),
             pending_dicts: self.pending_dicts.len(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             pending_local_schemes: self.pending_local_schemes.len(),
         }
     }
@@ -111,7 +111,7 @@ impl Typing {
         self.pending_wire.truncate(mark.pending_wire);
         self.pending_types.truncate(mark.pending_types);
         self.pending_values.truncate(mark.pending_values);
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         {
             self.pending_ir_values.truncate(mark.pending_ir_values);
             self.pending_coercion_targets
@@ -163,6 +163,7 @@ impl Typing {
         self.storage_helpers.retain(|r, _| drop_range(r));
         self.storage_at_once.retain(drop_range);
         self.storage_borrows.retain(|r, _| drop_range(r));
+        self.stack_buffers.retain(|r, _| drop_range(r));
         self.packs.retain(|r, _| drop_range(r));
         self.binders.retain(|r, _| drop_range(r));
         self.runtime.retain(drop_range);
@@ -217,7 +218,7 @@ impl Typing {
         self.type_names.retain(|r, _| drop_range(r));
         self.values.retain(|r, _| drop_range(r));
         self.owners.retain(|r, _| drop_range(r));
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         self.local_schemes.retain(|r, _| drop_range(r));
         self.owner_entries
             .retain(|k| !in_ranges(stage_range(*k), ranges));

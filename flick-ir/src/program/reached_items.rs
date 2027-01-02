@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::reached::reached_with_flags;
-use super::{Program, ProgramView};
+use super::{ModuleRef, Program, ProgramView};
 use crate::{Expr, ExprKind, Item, ItemKind, Module};
 
 impl Program {
@@ -32,7 +32,8 @@ impl Program {
         item_roots: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Vec<Vec<bool>> {
         let builtin: Vec<bool> = modules.iter().map(|m| m.builtin).collect();
-        reached_items_with_flags(modules, &builtin, module_roots, item_roots)
+        let modules: Vec<ModuleRef<'_>> = modules.iter().map(|&m| m.into()).collect();
+        reached_items_with_flags(&modules, &builtin, module_roots, item_roots)
     }
 }
 
@@ -43,14 +44,14 @@ impl ProgramView<'_> {
         module_roots: impl IntoIterator<Item = &'a str>,
         item_roots: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Vec<Vec<bool>> {
-        let modules: Vec<&Module> = self.modules.iter().map(|m| m.module).collect();
+        let modules: Vec<ModuleRef<'_>> = self.modules.iter().map(|m| m.module).collect();
         let builtin: Vec<bool> = self.modules.iter().map(|m| m.builtin).collect();
         reached_items_with_flags(&modules, &builtin, module_roots, item_roots)
     }
 }
 
 fn reached_items_with_flags<'a>(
-    modules: &[&Module],
+    modules: &[ModuleRef<'_>],
     builtin: &[bool],
     module_roots: impl IntoIterator<Item = &'a str>,
     item_roots: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -67,9 +68,21 @@ fn reached_items_with_flags<'a>(
     let index: HashMap<&str, usize> = modules
         .iter()
         .enumerate()
-        .map(|(i, m)| (m.name.as_str(), i))
+        .map(|(i, m)| (m.name(), i))
         .collect();
-    let names: Vec<HashMap<&str, usize>> = modules.iter().map(|m| item_names(m)).collect();
+    let whole: Vec<bool> = (modules.iter().zip(builtin))
+        .map(|(module, builtin)| !builtin || module_roots.contains(&module.name()))
+        .collect();
+    // all of a module that runs whole counts already, whatever names its items
+    let names: Vec<HashMap<&str, usize>> = (modules.iter().zip(&whole))
+        .map(|(module, whole)| {
+            if *whole {
+                HashMap::new()
+            } else {
+                item_names(module.read())
+            }
+        })
+        .collect();
     let resolve = |module: &str, name: &str| {
         let m = *index.get(module)?;
         // `<instance>#<method>` and `<instance>^<super>` stand on the instance
@@ -77,7 +90,12 @@ fn reached_items_with_flags<'a>(
         let i = names[m].get(name).or_else(|| names[m].get(head))?;
         Some((m, *i))
     };
-    let mut reached: Vec<Vec<bool>> = modules.iter().map(|m| vec![false; m.items.len()]).collect();
+    let mut reached: Vec<Vec<bool>> = (modules.iter().zip(&whole))
+        .map(|(module, whole)| match module.facts() {
+            Some(facts) if *whole => vec![true; facts.items],
+            _ => vec![*whole; module.read().items.len()],
+        })
+        .collect();
     let mut pending = Vec::new();
     let mut mark = |(m, i): (usize, usize), pending: &mut Vec<(usize, usize)>| {
         if live[m] && !reached[m][i] {
@@ -86,10 +104,25 @@ fn reached_items_with_flags<'a>(
         }
     };
     for (m, module) in modules.iter().enumerate() {
-        let whole = !builtin[m] || module_roots.contains(&module.name.as_str());
-        for (i, item) in module.items.iter().enumerate() {
-            if whole || runs_at_initialization(item) {
-                mark((m, i), &mut pending);
+        if !whole[m] {
+            for (i, item) in module.read().items.iter().enumerate() {
+                if runs_at_initialization(item) {
+                    mark((m, i), &mut pending);
+                }
+            }
+            continue;
+        }
+        let mut stands_on = |module: &str, name: &str| {
+            if let Some(at) = resolve(module, name) {
+                mark(at, &mut pending);
+            }
+        };
+        match module.facts() {
+            Some(facts) => (facts.globals.iter()).for_each(|(m, name)| stands_on(m, name)),
+            None => {
+                for item in &module.read().items {
+                    item_globals(item, &mut stands_on);
+                }
             }
         }
     }
@@ -99,7 +132,7 @@ fn reached_items_with_flags<'a>(
         }
     }
     while let Some((m, i)) = pending.pop() {
-        item_globals(&modules[m].items[i], &mut |module, name| {
+        item_globals(&modules[m].read().items[i], &mut |module, name| {
             if let Some(at) = resolve(module, name) {
                 mark(at, &mut pending);
             }
@@ -151,7 +184,7 @@ fn runs_at_initialization(item: &Item) -> bool {
 }
 
 /// Each top-level name an item's code stands on, as its module and name.
-fn item_globals(item: &Item, f: &mut dyn FnMut(&str, &str)) {
+pub(super) fn item_globals(item: &Item, f: &mut dyn FnMut(&str, &str)) {
     item.each_body(&mut |body| expr_globals(body, f));
     if let ItemKind::Instance { info, .. } = &item.kind {
         let derived = info.derived.iter().flat_map(|(dicts, _)| dicts);
@@ -183,10 +216,12 @@ fn expr_globals(root: &Expr, f: &mut dyn FnMut(&str, &str)) {
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
+    use super::{reached_items_with_flags, reached_with_flags};
     use crate::{
-        Expr, ExprKind, FileId, Item, ItemKind, LangItem, Lit, Module, Namespace, Program, Span,
-        StorageExpr, StorageOp,
+        Exports, Expr, ExprKind, FileId, Item, ItemKind, LangItem, LazyModule, Lit, Module,
+        ModuleFacts, ModuleRef, Namespace, Program, Span, StorageExpr, StorageOp,
     };
 
     fn at(kind: ExprKind) -> Expr {
@@ -225,6 +260,7 @@ mod tests {
                 dict_constraints: Vec::new(),
                 ty: None,
                 inline: None,
+                optimize: None,
                 body,
             },
             span: Span::new(FileId::new(0), 0, 0),
@@ -317,5 +353,64 @@ mod tests {
         });
         assert_eq!(p.reached_items()[1], [false, true]);
         assert_eq!(p.storage_requirements(), BTreeSet::from(["storage.local"]));
+    }
+
+    /// A module that knows its facts and tells whether its code was read.
+    #[derive(Debug)]
+    struct Kept(Module, ModuleFacts, AtomicBool);
+
+    impl LazyModule for Kept {
+        fn name(&self) -> &str {
+            &self.0.name
+        }
+
+        fn package(&self) -> Option<&str> {
+            self.0.package.as_deref()
+        }
+
+        fn exports(&self) -> &Exports {
+            &self.0.exports
+        }
+
+        fn facts(&self) -> &ModuleFacts {
+            &self.1
+        }
+
+        fn module(&self) -> &Module {
+            self.2.store(true, Ordering::Relaxed);
+            &self.0
+        }
+
+        fn digest(&self) -> Option<&[u8; 32]> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_module_that_runs_whole_is_not_read_for_what_it_reaches() {
+        let main = [
+            global("Codec", "plain"),
+            global("Codec", "transform"),
+            global("Codec", "table"),
+            at(ExprKind::Lit(Lit::Unit)),
+        ];
+        for body in main {
+            let program = program(body, Some(storage()));
+            let kept: Vec<Kept> = (program.modules.iter())
+                .map(|module| Kept(module.clone(), ModuleFacts::of(module), false.into()))
+                .collect();
+            let modules: Vec<_> = kept.iter().map(|kept| ModuleRef::Lazy(kept)).collect();
+            let builtin = [false, true];
+            assert_eq!(
+                reached_with_flags(&modules, &builtin, []),
+                program.reached_modules()
+            );
+            assert!(kept.iter().all(|kept| !kept.2.load(Ordering::Relaxed)));
+            assert_eq!(
+                reached_items_with_flags(&modules, &builtin, [], []),
+                program.reached_items()
+            );
+            assert!(!kept[0].2.load(Ordering::Relaxed), "`Main` runs whole");
+        }
     }
 }

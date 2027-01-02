@@ -45,6 +45,8 @@ UInt64
 Float32
 Bytes
 Buffer
+Buffer.Range.Core
+Buffer.Range
 Buffer.Local
 Memory.Layout
 Memory.Placement
@@ -77,6 +79,8 @@ Log
 File
 Resource
 Arena
+Buffer.Frame
+Buffer.Stack
 BufferPool
 Static
 Events
@@ -92,6 +96,9 @@ Codec.Derive
 Json
 Sql
 Sql.Derive
+Sql.Derive.Ext
+Sql.Scope
+Sql.Order
 Database
 Database.Migrate
 Test

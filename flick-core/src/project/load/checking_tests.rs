@@ -7,23 +7,27 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "ide")]
 use std::sync::Arc;
 
+#[cfg(feature = "ide")]
+use super::checking::Shown;
 use super::checking::levels;
 #[cfg(feature = "ide")]
 use super::{Mode, ModuleCache, analyze, analyze_with, run};
-#[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ide", not(slim)))]
 use crate::build::target_preflight;
 #[cfg(feature = "ide")]
 use crate::iface::{Interface, Namespace};
 #[cfg(feature = "ide")]
 use crate::implicit_packages::IMPLICIT_PACKAGES;
-#[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ide", not(slim)))]
 use crate::project::config::BackendEnvironment;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+use crate::project::config::TestConfig;
 #[cfg(feature = "ide")]
 use crate::project::config::{Build, Config, Kind};
 #[cfg(feature = "ide")]
 use crate::project::config::{Dependency, Source};
 #[cfg(feature = "ide")]
-use crate::project::{Host, Project};
+use crate::project::{Host, ModuleIr, Project};
 #[cfg(feature = "ide")]
 use crate::source::SourceMap;
 #[cfg(feature = "ide")]
@@ -67,7 +71,7 @@ impl Host for Memory {
         )
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn handles_service(
         &self,
         _project: &Project,
@@ -187,6 +191,8 @@ fn library(sources: &mut SourceMap) -> Project {
             plugins: BTreeMap::new(),
             #[cfg(feature = "native-project")]
             tools: BTreeMap::new(),
+            #[cfg(feature = "native-project")]
+            test: TestConfig::default(),
         },
     }
 }
@@ -355,13 +361,52 @@ include!("checking_tests_ported_package.rs");
 #[cfg(feature = "ide")]
 include!("checking_tests_support.rs");
 
+#[cfg(all(feature = "contracts", feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_evidence.rs"]
+mod evidence;
+
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_histories.rs"]
 mod histories;
 
 #[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_clean_runs.rs"]
+mod clean_runs;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_line_edits.rs"]
+mod line_edits;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_names.rs"]
+mod names;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_clear.rs"]
+mod clear;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_deps.rs"]
+mod deps;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_kept_code.rs"]
+mod kept_code;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_package_order.rs"]
+mod package_order;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_report.rs"]
+mod report;
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_restart.rs"]
+mod restart;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_std.rs"]
 mod std_prelude;
+
+#[cfg(all(feature = "ide", feature = "native-project"))]
+#[path = "checking_tests_unwritten.rs"]
+mod unwritten;
 
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_declared.rs"]

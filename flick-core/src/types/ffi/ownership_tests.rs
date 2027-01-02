@@ -118,7 +118,7 @@ foreign take_owned from "./host.mjs" "takeOwned"
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[test]
 fn direct_go_and_vm_value_abi_refuse_borrowed_and_owned_storage_handles() {
     let source = r#"module Probe exposing (..)

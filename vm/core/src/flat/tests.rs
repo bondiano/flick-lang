@@ -1,6 +1,7 @@
 use std::mem::size_of;
 
 use super::*;
+use crate::LimitKind;
 use crate::heap::{Error, Heap, Value};
 
 #[test]
@@ -232,9 +233,7 @@ fn queue_marshal_roundtrip_preserves_flat_identity() {
     let mut cold = Heap::new();
     let mut out_st = MarshalOutState::default();
     let cold_q = export_value(&flat, &mut cold, q, &mut out_st).expect("export");
-    let mut in_st = MarshalInState {
-        seen: mem::take(&mut out_st.reverse_seen),
-    };
+    let mut in_st = MarshalInState::new(mem::take(&mut out_st.reverse_seen));
     let back = import_value(&cold, &mut flat, &cold_q, &mut in_st).expect("import");
     assert_eq!(back.raw(), q.raw());
     flat.drop_values(vec![q, back]).expect("drop flat");
@@ -265,14 +264,7 @@ fn inspect_seq_preserves_list_slice_bounds() {
     assert_eq!(off, 1);
     assert_eq!(len, 1);
     let backing_copy = flat.dup_id(b).expect("dup");
-    let (_, iter) = flat.alloc_iter(
-        1,
-        super::cold::FlatIteratorState::List {
-            backing: backing_copy,
-            next: off,
-            end: off + len,
-        },
-    );
+    let (_, iter) = flat.alloc_list_iter(1, backing_copy, off, off + len);
     assert_eq!(
         match flat.advance_iter(1, iter).expect("next 0") {
             FlatSeqNext::Element(v) => v.as_int(),
@@ -464,4 +456,82 @@ fn large_closure_high_execution_marshal_roundtrips() {
     cold.drop_value(exported).expect("drop cold");
     out_st.drain_owned(&mut cold).expect("drain");
     cold.finish().expect("cold finish");
+}
+
+#[test]
+fn the_largest_objects_do_not_run_into_the_next() {
+    for count in 65_532..=65_535_i32 {
+        let mut flat = FlatHeap::new();
+        let items: Vec<_> = (0..count).map(FlatVal::from_int).collect();
+        let list = flat.construct_tagged_boxed(TAG_LIST, items.len(), &items);
+        let closure = flat.alloc_closure(0, 0, &items);
+        let aggregate = flat.alloc_aggregate(TAG_LIST, items.len(), &items);
+        let next = flat.construct_tagged_boxed(TAG_SOME, 1, &[FlatVal::from_int(7)]);
+
+        for object in [list, aggregate] {
+            let item = flat.project(object, items.len() - 1).expect("an item");
+            assert_eq!(item.as_int(), Some(count - 1), "{count}");
+        }
+        assert_eq!(flat.project(next, 0).expect("a field").as_int(), Some(7));
+        flat.drop_values(vec![list, closure, aggregate, next])
+            .expect("drop");
+        flat.finish().expect("no leaks");
+    }
+}
+
+#[test]
+fn lists_are_equal_by_their_items() {
+    let mut flat = FlatHeap::new();
+    let items = [1, 2, 3].map(FlatVal::from_int);
+    let list = flat.alloc_list(&items);
+    let same = flat.alloc_list(&items);
+    let shorter = flat.alloc_list(&items[..2]);
+    let backing = flat.alloc_list(&[0, 1, 2, 3].map(FlatVal::from_int));
+    let slice = flat.alloc_list_slice(backing, 1, 3);
+    let tuple = flat.construct_tagged(TAG_TUPLE, 3, &items);
+
+    for (other, expected) in [
+        (same, true),
+        (slice, true),
+        (shorter, false),
+        (tuple, false),
+    ] {
+        for (left, right) in [(list, other), (other, list)] {
+            assert_eq!(flat.structural_equal(left, right), Ok(expected));
+        }
+    }
+    flat.drop_values(vec![list, same, shorter, slice, tuple])
+        .expect("drop");
+    flat.finish().expect("no leaks");
+}
+
+#[test]
+fn a_long_list_gives_its_block_to_nothing_smaller() {
+    let mut heap = FlatHeap::new();
+    let items: Vec<_> = (0..100_000).map(|n| heap.from_int64(n)).collect();
+    let list = heap.construct_tagged(TAG_LIST, items.len(), &items);
+    heap.set_drop_budget(Some(1_000));
+    assert!(heap.drop_reuse(list).expect("drop").is_reuse_null());
+    // the items go in slices, the last ones too
+    let mut freed = 0;
+    loop {
+        let now = heap.stats().frees;
+        assert!(now - freed <= 1_000, "{} at once", now - freed);
+        freed = now;
+        if !heap.has_pending_drops() {
+            break;
+        }
+        heap.drain_drops(1_000).expect("drain");
+    }
+    heap.finish().expect("no leaks");
+}
+
+#[test]
+fn a_list_that_no_memory_is_left_for_is_an_error() {
+    let mut heap = FlatHeap::new();
+    let error = heap
+        .reserve_growth_bytes(usize::MAX - 7)
+        .expect_err("too much");
+    assert!(matches!(error, Error::LimitExceeded(LimitKind::HeapMemory)));
+    assert!(heap.reserve_growth_bytes(1 << 20).is_ok());
 }

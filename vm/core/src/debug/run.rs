@@ -1,12 +1,20 @@
 //! The decision to stop before an instruction or on a raised failure.
 
+mod marks;
+mod stepping;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{CodeId, MemorySpan};
+use flick_core::repl::PrintableValue;
 
-use super::{BreakpointId, StepMode, StopReason};
+use marks::Marks;
+use stepping::Stepping;
+
+use super::machine::Steps;
+use super::{BreakpointId, FrameValue, MachineCode, StepMode, StopReason};
 use crate::heap::ObjectId;
 
 /// Line starts (byte offsets, ascending, the first `0`) of each source file.
@@ -32,6 +40,11 @@ pub enum Armed {
         effect: String,
         op: String,
     },
+    Machine {
+        id: BreakpointId,
+        code: MachineCode,
+        refused: bool,
+    },
 }
 
 /// A source line, or a span start where the session knows no lines.
@@ -44,28 +57,16 @@ pub struct Site<'a> {
     pub helper: bool,
     /// The function's first instruction.
     pub entry: bool,
+    /// The instruction returns from the function.
+    pub returning: bool,
     pub span: Option<MemorySpan>,
     /// The span of the function's prologue, which is no place to stop.
     pub prologue: Option<MemorySpan>,
-    /// The number of frames, the top one included.
+    pub fiber: usize,
+    /// The number of frames of the fiber, the top one included.
     pub depth: usize,
     /// The effect and operation of a `perform`.
     pub operation: Option<(&'a str, &'a str)>,
-}
-
-/// What the run knows of one frame, by depth.
-#[derive(Debug, Clone, Copy)]
-struct FrameMark {
-    /// The line it last executed. Entering another line stops on a
-    /// breakpoint of that line.
-    line: Option<Line>,
-    /// Whether it is a function of its own rather than a helper its
-    /// caller called, which stepping treats as part of the caller.
-    counted: bool,
-    /// The prologue span of the function it runs, a helper's included.
-    prologue: Option<MemorySpan>,
-    /// The code it runs.
-    code: CodeId,
 }
 
 /// The debugger state of one paused or running evaluation.
@@ -74,19 +75,30 @@ pub struct DebugRun {
     breakpoints: Vec<Armed>,
     break_on_failure: bool,
     lines: Arc<SourceLines>,
-    mode: StepMode,
-    /// The number of counted frames where the current step began.
-    origin: usize,
-    frames: Vec<FrameMark>,
+    steps: Steps,
+    stepping: Stepping,
+    marks: Marks,
     /// The run continues before the instruction it stopped before.
     resume: bool,
     /// The cause of the failure it last stopped on, or saw elected: unwinding
     /// can put a failure back unelected, and it stops once.
     failure_seen: Option<ObjectId>,
     stop: Option<StopReason>,
-    stop_depth: Option<usize>,
-    /// What the frame a `StepMode::Out` leaves returned.
+    /// The instruction it runs next returns from the frame that a
+    /// `StepMode::Out` leaves.
+    leaves: bool,
+    /// What that frame returned.
     returned: Option<String>,
+}
+
+fn line_of(lines: &SourceLines, span: MemorySpan) -> Line {
+    match lines.get(&span.file) {
+        Some(starts) => (
+            span.file,
+            u32::try_from(starts.partition_point(|&start| start <= span.start)).unwrap_or(0),
+        ),
+        None => (span.file, span.start),
+    }
 }
 
 impl DebugRun {
@@ -97,6 +109,14 @@ impl DebugRun {
         break_on_failure: bool,
         lines: Arc<SourceLines>,
     ) {
+        self.steps.retain(&breakpoints);
+        let library = breakpoints.iter().find_map(|armed| match armed {
+            Armed::Machine { code, .. } => Some(code.library()),
+            _ => None,
+        });
+        if let Some(library) = library {
+            self.stepping.library = Arc::clone(library);
+        }
         self.breakpoints = breakpoints;
         self.break_on_failure = break_on_failure;
         self.lines = lines;
@@ -104,12 +124,15 @@ impl DebugRun {
 
     /// Continues after the last stop in `mode`.
     pub fn resume(&mut self, mode: StepMode) {
+        let stop = self.stop.take();
+        if stop.is_none() && self.stepping.goes_on(mode) {
+            return;
+        }
         self.returned = None;
-        self.mode = mode;
-        self.origin = self.stop_depth.unwrap_or(usize::MAX);
+        (self.stepping).begin(mode, self.marks.position(), stop.as_ref());
         self.resume = matches!(
-            self.stop.take(),
-            Some(StopReason::Breakpoint(_) | StopReason::Step)
+            stop,
+            Some(StopReason::Breakpoint(_) | StopReason::Step | StopReason::Machine { .. })
         );
     }
 
@@ -123,10 +146,10 @@ impl DebugRun {
         mem::take(&mut self.resume)
     }
 
-    /// Whether a return should be recorded: stepping out reports the value
-    /// the frame it leaves returns, the last return before the stop.
-    pub fn wants_return(&self) -> bool {
-        self.mode == StepMode::Out
+    /// Whether the return that [`Self::before`] was asked of last is of the
+    /// frame that the step leaves, whose value it reports.
+    pub const fn wants_return(&self) -> bool {
+        self.leaves
     }
 
     pub fn set_returned(&mut self, text: Option<String>) {
@@ -149,110 +172,46 @@ impl DebugRun {
     // a region whose code has one; compute the codes each region reaches when
     // debugging native code needs its speed.
     pub fn blocks_native(&self) -> bool {
-        self.mode != StepMode::Continue || !self.breakpoints.is_empty()
-    }
-
-    fn line_of(&self, span: MemorySpan) -> Line {
-        match self.lines.get(&span.file) {
-            Some(starts) => (
-                span.file,
-                u32::try_from(starts.partition_point(|&start| start <= span.start)).unwrap_or(0),
-            ),
-            None => (span.file, span.start),
-        }
-    }
-
-    fn depth(&self) -> usize {
-        self.frames.iter().filter(|frame| frame.counted).count()
+        self.stepping.mode() != StepMode::Continue || !self.breakpoints.is_empty()
     }
 
     fn halt(&mut self, reason: StopReason) -> bool {
         self.stop = Some(reason);
-        self.stop_depth = Some(self.depth());
         true
     }
 
-    /// Brings the frame marks to the stack of `site`. `helper` tells whether
-    /// the frame at a depth the run has not seen runs a generated helper.
-    fn track(&mut self, site: &Site<'_>, helper: impl Fn(usize) -> bool) {
-        let depth = site.depth;
-        let seen = self.frames.len();
-        self.frames.truncate(depth);
-        while self.frames.len() + 1 < depth {
-            let counted = !helper(self.frames.len());
-            self.frames.push(FrameMark {
-                line: None,
-                counted,
-                prologue: None,
-                code: site.code,
-            });
-        }
-        let own = FrameMark {
-            line: None,
-            counted: !site.helper,
-            prologue: site.prologue,
-            code: site.code,
-        };
-        if site.entry {
-            // A frame seen at this depth before was replaced by a tail call;
-            // otherwise this one was called by the frame below.
-            let replaced = (seen >= depth).then(|| self.frames.pop()).flatten();
-            let caller = self.frames.last().copied();
-            let mark = match (site.helper, replaced, caller) {
-                (false, _, _) | (true, None, None) => own,
-                // Another turn of a loop enters its lines again.
-                (true, Some(replaced), _) if replaced.code == site.code => FrameMark {
-                    line: None,
-                    ..replaced
-                },
-                (true, Some(replaced), _) => FrameMark {
-                    code: site.code,
-                    ..replaced
-                },
-                (true, None, Some(caller)) => FrameMark {
-                    counted: false,
-                    code: site.code,
-                    ..caller
-                },
-            };
-            self.frames.push(mark);
-        } else if self.frames.len() < depth {
-            self.frames.push(own);
-        }
-    }
-
-    /// Decides whether to stop before the instruction at `site`.
-    pub fn before(&mut self, site: &Site<'_>, helper: impl Fn(usize) -> bool) -> bool {
-        self.track(site, helper);
-        let top = *self.frames.last().expect("a running frame");
+    /// Decides whether to stop before the instruction at `site`. `read` views
+    /// a value of its frame.
+    pub fn before(
+        &mut self,
+        site: &Site<'_>,
+        helper: impl Fn(usize) -> bool,
+        read: impl Fn(FrameValue) -> Option<PrintableValue>,
+    ) -> bool {
+        let top = self.marks.track(site, helper);
         // Generated code of a function or of its helpers carries the
         // function's own span; only its expressions are places to stop.
+        let prologue = top.prologue;
         let span =
-            (site.span).filter(|&span| Some(span) != site.prologue && Some(span) != top.prologue);
-        let line = span.map(|span| self.line_of(span));
-        let entering = line.is_some_and(|line| {
-            let mark = &mut self.frames.last_mut().expect("a running frame").line;
-            let entering = *mark != Some(line);
-            *mark = Some(line);
-            entering
-        });
-        if let Some(id) = self.breakpoint_at(site, span, entering) {
+            (site.span).filter(|&span| Some(span) != site.prologue && Some(span) != prologue);
+        let line = span.map(|span| line_of(&self.lines, span));
+        // A frame seen first in the middle may stand at the start of its line
+        // as well: a breakpoint does not miss that, and a step goes on.
+        let midway = line.is_some() && mem::take(&mut top.midway);
+        let enters = line.map(|line| top.line.replace(line) != Some(line));
+        let depth = self.marks.position().map_or(0, |at| at.depth);
+        self.leaves = self.stepping.leaves(site, depth);
+        if self.stepping.stays(site.fiber, depth) {
+            self.returned = None;
+        }
+        if let Some(stop) = self.steps.before(&self.breakpoints, site, span, read) {
+            return self.halt(stop);
+        }
+        if let Some(id) = self.breakpoint_at(site, span, enters == Some(true)) {
             return self.halt(StopReason::Breakpoint(id));
         }
-        let step = match self.mode {
-            StepMode::Continue => false,
-            StepMode::Into => entering,
-            StepMode::Over => entering && self.depth() <= self.origin,
-            StepMode::Out => line.is_some() && self.depth() < self.origin,
-        };
-        if step {
-            return self.halt(StopReason::Step);
-        }
-        if site.operation.is_some() && self.mode == StepMode::Over && self.depth() <= self.origin {
-            // The handler arm runs the operation the stepped line performs.
-            self.mode = StepMode::Into;
-        }
-        false
+        let enters = enters.map(|enters| enters && !midway);
+        self.stepping.ends(site, depth, enters) && self.halt(StopReason::Step)
     }
 
     fn breakpoint_at(
@@ -284,22 +243,34 @@ impl DebugRun {
                             .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
                 })
                 .then_some(*id),
+            Armed::Machine { .. } => None,
         })
     }
 
-    /// Decides whether to stop on a failure raised since the last check,
-    /// before any frame unwinds for it.
-    pub fn on_failure(&mut self, cause: ObjectId, defect: bool) -> bool {
+    /// Decides whether to stop on a failure raised in `fiber` since the last
+    /// check, before any frame unwinds for it.
+    pub fn on_failure(&mut self, cause: ObjectId, defect: bool, fiber: usize) -> bool {
         if !self.break_on_failure || self.failure_seen == Some(cause) {
             return false;
         }
         self.failure_seen = Some(cause);
+        self.marks.switch(fiber);
         self.halt(StopReason::Failure { defect })
     }
 
-    /// Records the cause a failure was elected to, which it already saw.
-    pub fn saw_failure(&mut self, cause: ObjectId) {
+    /// Records the cause a failure of `fiber` was elected to, which it
+    /// already saw.
+    pub fn saw_failure(&mut self, cause: ObjectId, fiber: usize) {
         self.failure_seen = Some(cause);
+        self.steps.unwound(fiber);
+        self.stepping.failed(fiber);
+    }
+
+    /// `fiber` returned, failed or was interrupted, and runs no more.
+    pub fn fiber_ended(&mut self, fiber: usize) {
+        self.steps.fiber_ended(fiber);
+        self.marks.fiber_ended(fiber);
+        self.stepping.fiber_ended(fiber);
     }
 }
 
@@ -320,8 +291,10 @@ mod tests {
             code,
             helper: false,
             entry,
+            returning: false,
             span: Some(span(start)),
             prologue: None,
+            fiber: 1,
             depth,
             operation: None,
         }
@@ -329,6 +302,22 @@ mod tests {
 
     fn lines() -> Arc<SourceLines> {
         Arc::new(BTreeMap::from([(0, Arc::from([0, 10, 20]))]))
+    }
+
+    #[test]
+    fn a_step_that_begins_within_a_line_ends_at_the_next_one() {
+        let mut run = DebugRun::default();
+        run.arm(Vec::new(), false, lines());
+        run.resume(StepMode::Into);
+        assert!(!run.before(&site(7, false, 12, 1), |_| false, |_| None));
+        assert!(!run.before(&site(7, false, 14, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, false, 20, 1), |_| false, |_| None));
+        // another turn of a loop on one line enters it
+        let mut run = DebugRun::default();
+        run.arm(Vec::new(), false, lines());
+        run.resume(StepMode::Into);
+        assert!(!run.before(&site(7, false, 12, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, true, 10, 1), |_| false, |_| None));
     }
 
     #[test]
@@ -342,24 +331,41 @@ mod tests {
             end: 20,
         };
         run.arm(vec![line], false, lines());
-        assert!(!run.before(&site(7, true, 2, 1), |_| false));
-        assert!(run.before(&site(7, false, 11, 1), |_| false));
+        assert!(!run.before(&site(7, true, 2, 1), |_| false, |_| None));
+        assert!(run.before(&site(7, false, 11, 1), |_| false, |_| None));
         run.resume(StepMode::Continue);
         assert!(run.take_resume(), "the stopped instruction runs unchecked");
         assert!(
-            !run.before(&site(7, false, 15, 1), |_| false),
+            !run.before(&site(7, false, 15, 1), |_| false, |_| None),
             "the same line goes on"
         );
         assert!(
-            run.before(&site(7, false, 12, 2), |_| false),
+            run.before(&site(7, false, 12, 2), |_| false, |_| None),
             "a recursive call enters it"
         );
         run.resume(StepMode::Continue);
         assert!(run.take_resume());
         assert!(
-            !run.before(&site(7, false, 16, 1), |_| false),
+            !run.before(&site(7, false, 16, 1), |_| false, |_| None),
             "the caller is still on it"
         );
+    }
+
+    #[test]
+    fn a_line_breakpoint_set_in_a_running_frame_does_not_miss_its_line() {
+        let mut run = DebugRun::default();
+        let line = Armed::Line {
+            id: 1,
+            codes: BTreeSet::from([7]),
+            file: 0,
+            start: 10,
+            end: 20,
+        };
+        run.arm(vec![line], false, lines());
+        assert!(run.before(&site(7, false, 10, 1), |_| false, |_| None));
+        run.resume(StepMode::Continue);
+        assert!(run.take_resume());
+        assert!(!run.before(&site(7, false, 14, 1), |_| false, |_| None));
     }
 
     #[test]
@@ -367,24 +373,90 @@ mod tests {
         let mut run = DebugRun::default();
         run.arm(vec![], false, lines());
         run.resume(StepMode::Into);
-        assert!(run.before(&site(1, true, 1, 1), |_| false));
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
         run.resume(StepMode::Over);
         assert!(run.take_resume());
         assert!(
-            !run.before(&site(2, true, 1, 2), |_| false),
+            !run.before(&site(2, true, 1, 2), |_| false, |_| None),
             "a callee's line is skipped"
         );
-        assert!(run.before(&site(1, false, 11, 1), |_| false));
+        assert!(run.before(&site(1, false, 11, 1), |_| false, |_| None));
         run.resume(StepMode::Into);
         assert!(run.take_resume());
         assert!(
-            run.before(&site(3, true, 21, 2), |_| false),
+            run.before(&site(3, true, 21, 2), |_| false, |_| None),
             "into enters the callee"
         );
         run.resume(StepMode::Out);
         assert!(run.take_resume());
-        assert!(!run.before(&site(3, false, 22, 2), |_| false));
-        assert!(run.before(&site(1, false, 12, 1), |_| false));
+        assert!(!run.before(&site(3, false, 22, 2), |_| false, |_| None));
+        assert!(run.before(&site(1, false, 12, 1), |_| false, |_| None));
+    }
+
+    #[test]
+    fn a_step_stays_in_its_fiber_until_that_ends() {
+        let mut run = DebugRun::default();
+        run.arm(vec![], false, lines());
+        let stops = |run: &mut DebugRun, fiber, start| {
+            let site = Site {
+                fiber,
+                ..site(1, false, start, 1)
+            };
+            run.before(&site, |_| false, |_| None)
+        };
+        run.resume(StepMode::Into);
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
+        run.resume(StepMode::Over);
+        assert!(run.take_resume());
+        assert!(!stops(&mut run, 2, 1), "another fiber");
+        run.resume(StepMode::Over);
+        assert!(!stops(&mut run, 2, 11), "nor in the next batch");
+        run.saw_failure(ObjectId::for_tests(1), 1);
+        assert!(!stops(&mut run, 2, 1), "it may catch the failure");
+        run.fiber_ended(1);
+        assert!(stops(&mut run, 2, 21), "the fiber ended");
+    }
+
+    #[test]
+    fn a_step_asked_for_between_batches_begins_where_the_run_is() {
+        let mut run = DebugRun::default();
+        run.arm(vec![], false, lines());
+        let stops = |run: &mut DebugRun, fiber, start| {
+            let site = Site {
+                fiber,
+                ..site(1, false, start, 1)
+            };
+            run.before(&site, |_| false, |_| None)
+        };
+        run.resume(StepMode::Into);
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
+        run.resume(StepMode::Continue);
+        assert!(run.take_resume());
+        assert!(!stops(&mut run, 2, 1));
+        run.resume(StepMode::Over);
+        assert!(!stops(&mut run, 1, 11), "the fiber of the last stop");
+        assert!(stops(&mut run, 2, 11));
+    }
+
+    #[test]
+    fn a_step_over_a_perform_stays_in_its_fiber() {
+        let mut run = DebugRun::default();
+        run.arm(vec![], false, lines());
+        run.resume(StepMode::Into);
+        assert!(run.before(&site(1, true, 1, 1), |_| false, |_| None));
+        run.resume(StepMode::Over);
+        let perform = Site {
+            operation: Some(("Ask", "ask")),
+            ..site(1, false, 2, 1)
+        };
+        assert!(!run.before(&perform, |_| false, |_| None));
+        let other = Site {
+            fiber: 2,
+            ..site(3, true, 1, 1)
+        };
+        assert!(!run.before(&other, |_| false, |_| None), "another fiber");
+        let arm = site(2, true, 11, 2);
+        assert!(run.before(&arm, |_| false, |_| None), "the handler arm");
     }
 
     #[test]
@@ -392,14 +464,17 @@ mod tests {
         let mut run = DebugRun::default();
         run.arm(vec![], true, lines());
         let (first, second) = (ObjectId::for_tests(1), ObjectId::for_tests(2));
-        assert!(run.on_failure(first, false));
+        assert!(run.on_failure(first, false, 1));
         assert_eq!(run.stop(), Some(&StopReason::Failure { defect: false }));
         run.resume(StepMode::Continue);
-        assert!(!run.on_failure(first, false), "the same failure stops once");
-        run.saw_failure(second);
-        assert!(!run.on_failure(second, false), "nor once elected");
         assert!(
-            run.on_failure(ObjectId::for_tests(3), true),
+            !run.on_failure(first, false, 1),
+            "the same failure stops once"
+        );
+        run.saw_failure(second, 1);
+        assert!(!run.on_failure(second, false, 1), "nor once elected");
+        assert!(
+            run.on_failure(ObjectId::for_tests(3), true, 1),
             "a later failure stops"
         );
     }

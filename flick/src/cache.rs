@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 use flick_core::iface::IFACE_VERSION;
+use flick_core::parallel::parallel;
 use flick_core::plugin::reach::{SNAPSHOTS, hash};
 use flick_core::project::cache::{self, Key, Manifest};
 use flick_core::project::lock::{LOCK_FILE, Lock};
@@ -26,13 +27,18 @@ use crate::publish;
 use crate::saved;
 use crate::toolchain;
 
+mod builds;
 mod cleanup;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod go_templates;
+mod said;
 mod signed;
+#[cfg(feature = "wasm-backends")]
+pub(crate) mod step_cache;
 pub(crate) mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 
+pub use said::Said;
 pub use signed::{Signed, missed, path as inputs_path};
 
 /// Files under `dir`, recursively, in a stable order.
@@ -98,7 +104,7 @@ pub fn key_from(
         "compiler-binary",
         toolchain::fingerprint().unwrap_or_default(),
     );
-    // a variable a plugin may read, by its SHA-256: the key's hash is weak
+    // a variable a plugin may read
     for name in project.config.plugins.values().flat_map(|g| &g.env) {
         let value = env::var(name).ok();
         key.add(
@@ -248,6 +254,12 @@ fn input_files_for(
     files.extend(libraries);
     // what plugins read: the files the project grants them, and snapshots
     files_under(&project.root.join(SNAPSHOTS), &mut files);
+    let frozen = project
+        .config
+        .plugins
+        .values()
+        .filter_map(|g| g.frozen.as_ref());
+    files.extend(frozen.map(|p| project.root.join(p)));
     let granted = project.config.plugins.values().flat_map(|g| &g.fs_read);
     for path in granted.map(|p| project.root.join(p)) {
         if path.is_dir() {
@@ -333,28 +345,19 @@ fn entry_path(root: &Path, key: &str) -> PathBuf {
         .join(format!("{key}.entry"))
 }
 
-const BUILD_ARTIFACTS: &str = "build-artifacts-cbor-v1";
+/// What a build wrote and the warnings it gave.
+pub type Built = (Vec<Artifact>, Said);
 
-/// The artifacts cached under `key`.
-pub fn load(root: &Path, key: &str) -> Option<Vec<Artifact>> {
-    let path = entry_path(root, key);
-    let bytes = verified::read(
-        &path,
-        BUILD_ARTIFACTS,
-        key,
-        artifact::EXECUTABLE_CACHE_BYTES,
-    )?;
-    let files: Vec<Artifact> = ciborium::from_reader(bytes.as_slice()).ok()?;
-    artifact::validate(&files).ok()?;
-    Some(files)
+/// The build cached under `key`.
+pub fn load(root: &Path, key: &str) -> Option<Built> {
+    builds::read(&entry_path(root, key), key)
 }
 
 /// How many files of builds a project keeps: each state of its inputs
 /// leaves a whole copy of what it built.
 const KEPT: usize = 16;
 
-/// Caches `artifacts` under `key` when the build read the inputs the key is
-/// of: `before` is the key from before it ran, and `read` the roots, the
+/// Caches `built` under `key` when the build read the inputs the key is of: `before` is the key from before it ran, and `read` the roots, the
 /// working directory and the sources it compiled. Says whether it did.
 pub fn store_built(
     project: &Project,
@@ -362,28 +365,24 @@ pub fn store_built(
     target_override: Option<&str>,
     before: &Signed,
     key: &Signed,
-    artifacts: &[Artifact],
+    built: (&[Artifact], &Said),
 ) -> bool {
     let (roots, cwd, sources) = read;
     let current = before == key && read_unchanged(project, roots, cwd, sources, target_override);
     if current {
-        store(&project.root, key, artifacts);
+        store(&project.root, key, built);
     }
     current
 }
 
-/// Caches `artifacts` under `key`; a cache that cannot be written is only
+/// Caches `built` under `key`; a cache that cannot be written is only
 /// slower.
-pub fn store(root: &Path, key: &Signed, artifacts: &[Artifact]) {
-    if artifact::validate(artifacts).is_err() {
+pub fn store(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
+    if artifact::validate(built.0).is_err() {
         return;
     }
     let path = entry_path(root, key);
-    let mut bytes = Vec::new();
-    if ciborium::into_writer(artifacts, &mut bytes).is_ok()
-        && bytes.len() <= artifact::EXECUTABLE_CACHE_BYTES
-        && verified::write(&path, BUILD_ARTIFACTS, key, bytes).is_ok()
-    {
+    if builds::write(&path, key, built).is_some() {
         signed::save(root, key);
         if let Some(dir) = path.parent() {
             saved::keep_newest(dir, KEPT);
@@ -393,10 +392,13 @@ pub fn store(root: &Path, key: &Signed, artifacts: &[Artifact]) {
 
 /// Whether all cached files still have the bytes we published.
 pub fn artifacts_current(out_dir: &Path, artifacts: &[Artifact]) -> bool {
+    let all: Vec<usize> = (0..artifacts.len()).collect();
     artifact::validate_destination(out_dir, artifacts).is_ok()
-        && artifacts
-            .iter()
-            .all(|artifact| artifact.current(&out_dir.join(&artifact.path)))
+        && parallel(&all, |i| {
+            artifacts[i].current(&out_dir.join(&artifacts[i].path))
+        })
+        .into_iter()
+        .all(|current| current)
 }
 
 /// The obsolete build-owned files of `out_dir`, and the project manifest

@@ -3,6 +3,7 @@
 //! local `let rec` uncurrying, partial applications, evaluation order, and
 //! REPL hot-swap deoptimization.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -121,6 +122,7 @@ fn run_guard_fail(prepared: &Prepared, args: Vec<Value>) -> (String, EngineMetri
 const DIRECT_SRC: &str = r#"
 module Direct exposing (
   run_count,
+  run_steps,
   run_fib_and_mutual,
   run_arity34_and_partial,
   run_local_let_rec,
@@ -132,24 +134,31 @@ import Int
 import Ref
 
 count : Int -> Int -> Int
-let rec count i acc =
+let count i acc =
   if i == 0 then acc else count (i - 1) (acc + i % 7)
 
 run_count : Int -> Int
 let run_count n = count n 0
 
+// the last argument has an `if`, and one in that
+steps : Int -> Int -> Int
+let steps i acc =
+  if i == 0 then acc
+  else steps (i - 1) (acc + (if i % 2 == 0 then 1 else if acc > 50 then 0 - i else i))
+
+run_steps : Int -> Int
+let run_steps n = steps n 0
+
 fib : Int -> Int
-let rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+let fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
-rec {
-  even_acc : Int -> Int -> Int
-  let even_acc n acc =
-    if n == 0 then acc else odd_acc (n - 1) (acc + 1)
+even_acc : Int -> Int -> Int
+let even_acc n acc =
+  if n == 0 then acc else odd_acc (n - 1) (acc + 1)
 
-  odd_acc : Int -> Int -> Int
-  let odd_acc n acc =
-    if n == 0 then 0 - acc else even_acc (n - 1) (acc + 2)
-}
+odd_acc : Int -> Int -> Int
+let odd_acc n acc =
+  if n == 0 then 0 - acc else even_acc (n - 1) (acc + 2)
 
 run_fib_and_mutual : Int -> Int
 let run_fib_and_mutual n = fib 14 + even_acc n 0 + odd_acc (n + 1) 0
@@ -173,12 +182,12 @@ let run_arity34_and_partial x =
 run_local_let_rec : Int -> Int
 let run_local_let_rec n =
   plain : Int -> Int -> Int
-  let rec plain i acc =
+  let plain i acc =
     if i == 0 then acc else plain (i - 1) (acc + i % 5)
   let tag = show n ++ "-cap"
   let step = 3
   capped : Int -> Int -> Int
-  let rec capped i acc =
+  let capped i acc =
     if i == n then acc + (if tag == "" then 0 else 1)
     else capped (i + 1) (acc + step)
   plain n 0 + capped 0 0
@@ -240,6 +249,65 @@ fn count_tail_loop_allocates_zero_closures_and_reuses_frame() {
 }
 
 #[test]
+fn an_if_between_the_arguments_makes_no_closures() {
+    let entry = Name::new("Direct", "run_steps");
+    let prog = lower(DIRECT_SRC, &[&entry]);
+    let prep = engine::prepare(&prog, &entry).expect("prepare");
+    let [few, many] = [100, 5_000].map(|n| {
+        let args = || vec![Value::Int(n)];
+        let expected = run_ref(&prog, &entry, args());
+        assert_eq!(run_guard_fail(&prep, args()).0, expected);
+        let (out, stats, _) = run_engine(&prep, args());
+        assert_eq!(out, expected);
+        stats.allocations
+    });
+    assert_eq!(few, many);
+}
+
+const SHARED_SRC: &str = r"
+module Direct exposing (run_shared)
+
+import List
+
+mix : Int -> Int -> Int
+let rec mix sum x =
+  if x > 1000 then sum else if x % 2 == 0 then mix (sum * 3 % 1009) (x + 1001) else (sum + x) % 1009
+
+type alias Pair = { x : Int; y : Int }
+
+walk : Int -> List Pair -> Int -> Int
+let rec walk at items sum =
+  match List.at at items with
+  | None -> sum
+  | Some pair -> walk (at + 1) items (mix sum (pair.x + pair.y))
+
+run_shared : Int -> Int
+let run_shared n =
+  let numbers = List.range 0 n
+  List.fold_left mix (mix n 1) numbers + walk 0 (List.map (fun x -> { x; y = n }) numbers) 1
+";
+
+#[test]
+fn a_function_has_one_direct_version() {
+    let entry = Name::new("Direct", "run_shared");
+    let prog = lower(SHARED_SRC, &[&entry]);
+    let prep = engine::prepare(&prog, &entry).expect("prepare");
+    let text = engine::disassemble(&prep, "Direct", engine::DisasmScope::All);
+    let mut bodies = BTreeSet::new();
+    for function in text.split("\n\n") {
+        let (_, body) = function.split_once('\n').expect("a header and a body");
+        // others can have the same few instructions
+        assert!(body.lines().count() < 4 || bodies.insert(body), "{text}");
+    }
+    // the item that `walk` finds goes to its arm without an `Option`
+    assert!(prep.stats().list_get_branch >= 1, "{:?}", prep.stats());
+    for n in [0, 1, 7, 40] {
+        let expected = run_ref(&prog, &entry, vec![Value::Int(n)]);
+        assert_eq!(run_engine(&prep, vec![Value::Int(n)]).0, expected);
+    }
+}
+
+#[test]
 fn fib_and_mutual_recursion_direct_calls_match_reference() {
     let entry = Name::new("Direct", "run_fib_and_mutual");
     let prog = lower(DIRECT_SRC, &[&entry]);
@@ -284,7 +352,7 @@ fn local_let_rec_captureless_and_capturing_zero_loop_allocations() {
     let prep = engine::prepare(&prog, &entry).expect("prepare");
     assert!(
         prep.stats().tail_call_direct >= 2,
-        "expected TailCallDirect inside both local let rec loops: {:?}",
+        "expected TailCallDirect inside both local recursive loops: {:?}",
         prep.stats()
     );
 
@@ -299,10 +367,10 @@ fn local_let_rec_captureless_and_capturing_zero_loop_allocations() {
     assert_eq!(ff_b, ref_b);
     assert_eq!(m_b.guard_fallbacks, 0);
     assert!(m_ff.guard_fallbacks >= 2);
-    // Both captureless and heap-capturing `let rec` loops allocate 0 objects per iteration!
+    // Both captureless and heap-capturing recursive loops allocate 0 objects per iteration!
     assert_eq!(
         stats_b.allocations, stats_s.allocations,
-        "local let rec loops must allocate 0 objects per iteration: small={stats_s:?} big={stats_b:?}"
+        "local recursive loops must allocate 0 objects per iteration: small={stats_s:?} big={stats_b:?}"
     );
     assert_eq!(m_b.frames, m_s.frames);
 }
@@ -361,7 +429,7 @@ fn repl_hotswap_deoptimizes_direct_calls_cleanly() {
     let src_v1 = r"
 module Direct exposing (add_pair, run)
 add_pair : Int -> Int -> Int
-let rec add_pair a b = if a == 0 then b else add_pair (a - 1) (b + 1)
+let add_pair a b = if a == 0 then b else add_pair (a - 1) (b + 1)
 run : Int
 let run =
   let x = 1 + 2 + 3
@@ -370,7 +438,7 @@ let run =
     let src_v2 = r"
 module Direct exposing (add_pair, run)
 add_pair : Int -> Int -> Int
-let rec add_pair a b = if a == 0 then b * 2 else add_pair (a - 1) (b + 1)
+let add_pair a b = if a == 0 then b * 2 else add_pair (a - 1) (b + 1)
 run : Int
 let run = add_pair 6 10
 ";

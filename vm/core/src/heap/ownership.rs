@@ -513,6 +513,7 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
         }
         Data::CliSpec(spec) => spec.drain_values(pending),
         Data::Queue(queue) => queue.drain_all_values(pending),
+        Data::TransientSession(session) => session.drain_all_values(pending),
         Data::HamtLeaf { entries, .. } => pending.extend(
             entries
                 .into_iter()

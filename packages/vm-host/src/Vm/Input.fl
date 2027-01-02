@@ -34,7 +34,7 @@ foreign effect raw_wait from "flick:vm/Host" "wait"
 
 /// Waits for the next event while other fibers keep running.
 next : Window^c ->{Async; GraphicsError} Event
-let rec next window =
+let next window =
   match poll window with
   | Some event -> event
   | None ->

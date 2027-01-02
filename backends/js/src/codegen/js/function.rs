@@ -10,8 +10,12 @@ use super::doc::{
     After, Before, Head, Js, MULTILINE, Stmt, YIELDS, block, block_js, call, stmt_flags, text_flags,
 };
 use super::kernel::StageLift;
+#[cfg(feature = "release-opt")]
+use super::layout::LAYOUT;
 use super::{Gen, Tail, names, view};
-use crate::codegen::tail::{Target, binds, has_tail_call, jumpable, passed_on, self_call};
+use crate::codegen::tail::{
+    Target, binds, has_tail_call, in_region, jumpable, passed_on, self_call,
+};
 use crate::ir::{BinOp, Expr, ExprKind, Lit, Param, Pat, Stage};
 
 impl<'d> Gen<'_, 'd> {
@@ -74,6 +78,7 @@ impl<'d> Gen<'_, 'd> {
         uncurried: bool,
     ) -> Js<'d> {
         let a = self.a;
+        let body = in_region(body);
         let saved = (
             mem::take(&mut self.buf),
             self.generator,
@@ -95,7 +100,7 @@ impl<'d> Gen<'_, 'd> {
                     format!("$_{i}")
                 }
                 // release keeps the generator's name for a parameter nobody reads
-                Pat::Wild | Pat::Lit(Lit::Unit) if self.options.release => "$_".to_owned(),
+                Pat::Wild | Pat::Lit(Lit::Unit) if self.optimize_body() => "$_".to_owned(),
                 Pat::Wild | Pat::Lit(Lit::Unit) => "_".to_owned(),
                 pat => {
                     let t = self.temp();
@@ -143,6 +148,10 @@ impl<'d> Gen<'_, 'd> {
             all_heads.extend(dict_heads.iter().cloned());
         }
         all_heads.extend(heads.iter().cloned());
+        #[cfg(feature = "release-opt")]
+        if uncurried && self.fn_depth == 0 && self.layout.is_some() {
+            all_heads.push(LAYOUT.to_owned());
+        }
         if self.kernel && last_runtime {
             let lift = (!had_owner && !is_grouped && dict_heads.is_empty()).then_some(StageLift {
                 params,
@@ -419,7 +428,7 @@ impl<'d> Gen<'_, 'd> {
     /// a generator.
     fn generator_of(&mut self, stmts: &[Stmt<'d>]) -> Js<'d> {
         let a = self.a;
-        if self.options.release
+        if self.optimize_body()
             && let [only] = stmts
             && let Some((marks, value)) = only.ret
             && let Some((effect, flags)) = value.effect

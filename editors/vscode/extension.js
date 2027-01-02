@@ -3,6 +3,7 @@ const vscode = require("vscode");
 const { LanguageClient, State, CloseAction, ErrorAction } = require("vscode-languageclient/node");
 const { createProofView } = require("./proof-view.js");
 const { createProofSearch } = require("./proof-search.js");
+const { createStatechartView } = require("./statechart-view.js");
 const { createReplClient } = require("./repl-client.js");
 
 const DEFAULT_START_TIMEOUT_MS = 15_000;
@@ -14,6 +15,7 @@ let stateDisposable;
 let proofStateDisposable;
 let proofView;
 let proofSearch;
+let statechartView;
 let replClient;
 let extensionDisposables = [];
 let fileWatchers = [];
@@ -89,9 +91,10 @@ function logError(message) {
   }
 }
 
-function proofConnectionChanged() {
+function connectionChanged() {
   proofView?.connectionChanged();
   proofSearch?.connectionChanged();
+  statechartView?.connectionChanged();
 }
 
 function updateStatus(kind, detail) {
@@ -175,7 +178,7 @@ async function stopCurrentClient() {
   const active = client;
   client = undefined;
   activeState = State.Stopped;
-  proofConnectionChanged();
+  connectionChanged();
 
   if (!active) {
     disposeWatchers();
@@ -333,7 +336,7 @@ async function startNewClient(expectedGeneration) {
             updateStatus("stopped");
           }
         }
-        proofConnectionChanged();
+        connectionChanged();
       });
     }
 
@@ -405,7 +408,7 @@ async function startNewClient(expectedGeneration) {
     if (activeState === State.Starting) {
       activeState = State.Running;
       updateStatus(inFlightRequests > 0 ? "busy" : "ready");
-      proofConnectionChanged();
+      connectionChanged();
     }
   } catch (err) {
     if (err instanceof StartAbortedError) {
@@ -416,7 +419,7 @@ async function startNewClient(expectedGeneration) {
         proofStateDisposable = undefined;
         client = undefined;
         activeState = State.Stopped;
-        proofConnectionChanged();
+        connectionChanged();
         disposeWatchers();
       }
       return;
@@ -430,7 +433,7 @@ async function startNewClient(expectedGeneration) {
       hasStartError = true;
       activeState = State.StartFailed;
       updateStatus("error", `Flick language server (${command}) failed: ${message}. Click to restart.`);
-      proofConnectionChanged();
+      connectionChanged();
     }
   }
 }
@@ -466,6 +469,11 @@ function activate(context) {
   const readyClient = () => activeState === State.Running ? client : undefined;
   proofView = createProofView(vscode, readyClient, logError);
   proofSearch = createProofSearch(vscode, readyClient, logError);
+  statechartView = createStatechartView(vscode, {
+    getClient: readyClient,
+    logError,
+    extensionUri: context?.extensionUri,
+  });
   replClient = createReplClient(vscode, () => readConfig().command);
 
   const restartCommand = vscode.commands.registerCommand("flick.restartServer", () => restartServer());
@@ -473,6 +481,8 @@ function activate(context) {
     outputChannel?.show?.(true);
   });
   const searchProofCommand = vscode.commands.registerCommand("flick.searchProof", proofSearch.run);
+  const showStatechartCommand = vscode.commands.registerCommand("flick.showStatechart", statechartView.show);
+  const openResultCommand = vscode.commands.registerCommand("flick.openResult", statechartView.open);
   const replStartCommand = vscode.commands.registerCommand("flick.repl.start", () => replClient?.start());
   const replSendPhraseCommand = vscode.commands.registerCommand("flick.repl.sendPhrase", () => replClient?.sendPhrase());
   const replSendSelectionCommand = vscode.commands.registerCommand("flick.repl.sendSelection", () => replClient?.sendSelection());
@@ -497,6 +507,8 @@ function activate(context) {
     restartCommand,
     showOutputCommand,
     searchProofCommand,
+    showStatechartCommand,
+    openResultCommand,
     replStartCommand,
     replSendPhraseCommand,
     replSendSelectionCommand,
@@ -512,6 +524,8 @@ function activate(context) {
       restartCommand,
       showOutputCommand,
       searchProofCommand,
+      showStatechartCommand,
+      openResultCommand,
       replStartCommand,
       replSendPhraseCommand,
       replSendSelectionCommand,
@@ -521,6 +535,7 @@ function activate(context) {
       configListener,
       proofView,
       proofSearch,
+      statechartView,
       replClient,
     );
   }
@@ -537,6 +552,8 @@ function deactivate() {
   proofView = undefined;
   proofSearch?.dispose();
   proofSearch = undefined;
+  statechartView?.dispose();
+  statechartView = undefined;
   const activeRepl = replClient;
   replClient = undefined;
   return enqueue(async () => {

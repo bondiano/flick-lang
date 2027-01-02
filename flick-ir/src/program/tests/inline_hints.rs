@@ -64,3 +64,22 @@ fn the_argument_of_the_attribute_names_the_hint() {
     assert_eq!(InlineHint::from_argument("never"), Some(InlineHint::Never));
     assert_eq!(InlineHint::from_argument("sometimes"), None);
 }
+
+#[test]
+fn optimization_goal_is_optional_and_round_trips_independently_of_inline() {
+    let absent = hinted(None).to_json();
+    assert!(!absent.contains("\"optimize\""));
+    let with_mode = |mode: &str| {
+        absent.replace(
+            "\"Value\":{",
+            &format!("\"Value\":{{\"optimize\":\"{mode}\","),
+        )
+    };
+    for mode in ["speed", "size", "none"] {
+        let p = Program::from_json(&with_mode(mode)).expect("valid goal");
+        assert!(p.to_json().contains(&format!("\"optimize\":\"{mode}\"")));
+        #[cfg(feature = "cbor")]
+        assert_eq!(Program::from_cbor(&p.to_cbor()), Ok(p));
+    }
+    assert!(Program::from_json(&with_mode("fast")).is_err());
+}

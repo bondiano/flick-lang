@@ -38,16 +38,15 @@ fn minimal_compilation(tag: &str) -> (Compilation, SourceMap) {
 }
 
 fn selected_names(
-    builtins: &'static BuiltinModules,
     interfaces: &[Interface],
     compilation: &Compilation,
     reachability: &Reachability<'_>,
 ) -> HashSet<&'static str> {
-    let edges = builtin_edges_of(false);
-    select_builtins((builtins, edges), interfaces, compilation, reachability)
+    let sources = types::builtin_sources();
+    select_builtins(false, interfaces, compilation, reachability)
         .into_iter()
         .enumerate()
-        .filter_map(|(i, chosen)| chosen.map(|_| builtins.modules[i].name.as_str()))
+        .filter_map(|(i, chosen)| chosen.map(|_| sources[i].0))
         .collect()
 }
 
@@ -55,13 +54,12 @@ fn selected_names(
 #[allow(clippy::too_many_lines)]
 fn closure_reaches_builtins_via_entry_runner_test_root_root_handler_and_lang_item() {
     let (compilation, mut sources) = minimal_compilation("closure");
-    let builtins = build::builtin_bundle_of(false);
+    let builtin_names: Vec<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
     let interfaces = types::builtins_of(false);
     let base_lang = ir::lang_items_of(["Main"]);
 
     // Baseline: minimal Main with no extra roots or root handlers.
     let base = selected_names(
-        builtins,
         interfaces,
         &compilation,
         &Reachability {
@@ -86,9 +84,13 @@ fn closure_reaches_builtins_via_entry_runner_test_root_root_handler_and_lang_ite
         unreached_service,
         unreached_handler,
         lang_owner_mod,
+        "Server",
+        "HttpApi.Derive",
+        "Stream.Core",
+        "HashMap",
     ] {
         assert!(
-            builtins.modules.iter().any(|m| m.name == candidate),
+            builtin_names.contains(&candidate),
             "expected built-in `{candidate}` to exist"
         );
         assert!(
@@ -128,7 +130,6 @@ fn closure_reaches_builtins_via_entry_runner_test_root_root_handler_and_lang_ite
         platform: "node".into(),
     };
     let via_runner = selected_names(
-        builtins,
         interfaces,
         &compilation,
         &Reachability::for_request(
@@ -147,7 +148,6 @@ fn closure_reaches_builtins_via_entry_runner_test_root_root_handler_and_lang_ite
 
     // 2. Test root reaches `test_root_mod`.
     let via_test_root = selected_names(
-        builtins,
         interfaces,
         &compilation,
         &Reachability {
@@ -166,7 +166,6 @@ fn closure_reaches_builtins_via_entry_runner_test_root_root_handler_and_lang_ite
     // 3. Root handler reaches `handler_mod` ONLY when its service module is in the set;
     // a handler for an unreached service (`unreached_service`) stays excluded.
     let via_root_handler = selected_names(
-        builtins,
         interfaces,
         &compilation,
         &Reachability {
@@ -199,7 +198,6 @@ fn closure_reaches_builtins_via_entry_runner_test_root_root_handler_and_lang_ite
         package: None,
     });
     let via_lang = selected_names(
-        builtins,
         interfaces,
         &compilation,
         &Reachability {

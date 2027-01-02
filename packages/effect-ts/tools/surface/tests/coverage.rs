@@ -49,6 +49,18 @@ impl Host for Fs {
     fn packages(&self) -> Option<&'static [&'static str]> {
         Some(IMPLICIT_PACKAGES)
     }
+
+    fn virtual_package_sources(&self) -> Vec<(String, PathBuf)> {
+        let packages = project::normalize(&repo().join("packages"));
+        let dir = |package: &str| packages.join(package).join("src");
+        (OFFICIAL_SOURCE_PACKAGES.iter())
+            .map(|package| ((*package).to_owned(), dir(package)))
+            .collect()
+    }
+
+    fn virtual_package_trusted(&self, package: &str) -> bool {
+        OFFICIAL_SOURCE_PACKAGES.contains(&package)
+    }
 }
 
 fn repo() -> PathBuf {
@@ -121,7 +133,7 @@ fn official_interfaces() -> &'static [Interface] {
             let (_, compilation) = project::compile(&Fs, &mut sources, None, &roots);
             for compiled in compilation.modules {
                 if !all.iter().any(|i| i.module == compiled.name) {
-                    all.push(compiled.interface);
+                    all.push(compiled.interface.into_owned());
                 }
             }
         }

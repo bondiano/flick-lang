@@ -1,0 +1,6 @@
+snapshot rows=["first", "second"] total=2n tags=["fp", "sql"]
+writer committed
+after rows=["first", "second", "third"]
+read_only_write 25006
+nested same=3 plain=3 iso=25001 rw=25001
+plain_nested rc_ro_ok 25001

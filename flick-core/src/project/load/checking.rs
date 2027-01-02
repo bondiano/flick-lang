@@ -1,31 +1,30 @@
-//! Checking the loaded modules: each after the modules it imports, those
-//! of one level of the import graph in parallel, reusing what a
-//! [`ModuleCache`] kept of earlier runs.
+//! Checking the loaded modules: each once those it imports are done, as many
+//! at once as there are cores, reusing what a [`ModuleCache`] kept of earlier
+//! runs.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
-#[cfg(feature = "native-project")]
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::ptr;
 use std::slice;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[cfg(feature = "native-project")]
 use flick_backend_go::{foreign_meta as go_foreign_meta, inline as go_inline};
 #[cfg(feature = "native-js")]
 use flick_backend_js::{foreign_meta as js_foreign_meta, inline as js_inline};
-#[cfg(feature = "native-project")]
-use serde::{Deserialize, Serialize};
 use tracing::debug;
 
 #[cfg(feature = "ide")]
 use super::Analyzed;
-use super::Lowered;
+#[cfg(feature = "native-project")]
+use super::outlines::Outlines;
 use super::plugins::{Projecting, Watching};
 use super::precompiled::Precompiled;
+use super::shared::Shared;
+use super::tree::Tree;
 use super::{
-    BindingOrigin, CalleeOrigin, Loaded, Loader, Root, StaticArgument, StaticCapture, Virtual,
+    BindingOrigin, CalleeOrigin, LexicalScope, Loaded, Root, StaticArgument, StaticCapture,
+    StaticMember, Virtual,
 };
 use crate::clock::{micros, timed};
 #[cfg(any(feature = "native-js", feature = "native-project"))]
@@ -36,15 +35,15 @@ use crate::iface::{Decl, Namespace, certificates, closed};
 use crate::iface::{IFACE_VERSION, ModuleTemplate};
 use crate::implicit_packages::{STD, moved_to};
 use crate::ir;
-use crate::parallel::parallel;
 use crate::plugin::calls as plugin_calls;
 use crate::plugin::expansion::Expansion;
 use crate::plugin::{first_party, metadata as plugin_metadata};
 use crate::project::builtins::builtin_modules_of;
+use crate::project::config::Checked;
+use crate::project::{COMPANIONS, Project, ReplSchemes, companion_of};
 #[cfg(feature = "native-project")]
-use crate::project::cache::Key as Hashed;
-use crate::project::config::{Checked, Config};
-use crate::project::{COMPANIONS, Project, companion_of};
+use crate::query::Values;
+use crate::query::{Gave, Graph, Ran};
 use crate::resolve::{self, Interface, ModuleSyntax};
 use crate::resolve::{Header, Import, Item, ItemKind};
 use crate::sort::{sort_str_pairs, sort_strings, sort_unstable_dyn};
@@ -56,33 +55,64 @@ use crate::types;
 
 include!("checking_file.rs");
 
+#[cfg(feature = "native-project")]
+mod clear;
 #[cfg(test)]
 mod declaration_reference_tests;
+#[cfg(feature = "native-project")]
+mod deps;
+mod facts;
 mod graph;
-mod proof_reads;
+mod look;
+mod order;
+mod queries;
 mod reads;
-use proof_reads::ProofReads;
-mod trace;
-use trace::{Observation, Recorder, Trace, View};
+#[cfg(feature = "native-project")]
+mod report;
+mod run;
+mod schedule;
+#[cfg(feature = "native-project")]
+mod shared_packages;
+#[cfg(feature = "native-project")]
+mod stored;
+mod world;
 
+#[cfg(feature = "native-project")]
+pub use deps::{Asked, Dependencies, dependencies};
+#[cfg(feature = "native-project")]
+pub(super) use facts::exported_digest;
 pub(super) use graph::levels;
+use look::{Known, Look, Plain};
+use queries::Kept;
+#[cfg(feature = "native-project")]
+pub use report::{CheckReport, InterfaceChange, QueryCount, Question, Renewed};
+use run::Whole;
+#[cfg(feature = "native-project")]
+pub use shared_packages::PACKAGE_GRAPH;
+#[cfg(all(test, feature = "native-project"))]
+pub(super) use stored::Saved;
+#[cfg(feature = "native-project")]
+pub use stored::{ModuleStore, graphs_of};
 
 /// The output of checking each module in earlier runs, reused while the
 /// module's text, the interfaces of its imports and the configuration stay
 /// the same.
 #[derive(Default)]
 pub struct ModuleCache {
-    #[cfg(not(target_arch = "wasm32"))]
+    /// The live imports of each synthetic phrase during a REPL check.
+    pub(crate) repl_imports: BTreeMap<String, ReplSchemes>,
+    #[cfg(not(slim))]
     proof_search: Option<(PathBuf, types::ProofSearchRequest)>,
-    entries: HashMap<PathBuf, (Key, Output, MemoryReads)>,
-    /// One comparison key per package module, shared by its importers and
-    /// by additional lookups (e.g. the modules re-exported by Std.Prelude).
-    package_keys: BTreeMap<String, Arc<Interface>>,
+    /// What earlier runs found of each module, with what they read for it.
+    graph: Graph,
     /// What plugins gave in earlier runs: decoded call results, hole scans, and built expansions.
     #[cfg(feature = "native-project")]
     pub(super) plugins: super::plugins::PluginCache,
     /// The parse of each module, its file, text, and active head catalog.
     parses: HashMap<PathBuf, (FileId, String, Arc<HeadCatalog>, Parsed)>,
+    /// The outlines of the store, under their name, once a run asked for one.
+    #[cfg(feature = "native-project")]
+    outlines: Option<(String, Outlines)>,
     /// Where a host keeps modules between processes. A cache with one
     /// serves a single run and keeps nothing in memory: no later run of
     /// the process reads it.
@@ -92,18 +122,36 @@ pub struct ModuleCache {
     /// explain: comparing a whole key again on each miss is no work an
     /// editor's run should do for nothing.
     reasons: Vec<(String, Reason)>,
+    #[cfg(feature = "native-project")]
+    report: Option<CheckReport>,
     explain: bool,
-    /// Whether editor runs keep lowered IR in `entries` for a subsequent
+    /// Set while a run works, it ends that run early.
+    stop: Option<Arc<AtomicBool>>,
+    /// Whether editor runs keep lowered IR for a subsequent
     /// `analyze_rt_with` on the same revision.
     pub(super) keep_ir: bool,
-    /// A mutation for tests: reuse a module whose own text is unchanged,
-    /// whatever its imports became, which a replay against a run without
-    /// a cache must catch.
     #[cfg(test)]
-    pub(super) stale: bool,
+    pub(super) shown: Shown,
+    /// Sets `stop` when a run comes to check this module.
+    #[cfg(test)]
+    pub(super) stops_at: Option<PathBuf>,
 }
 
-type Parsed = (Arc<Parse>, Arc<ModuleSyntax>);
+/// What a test has the checks see of other modules.
+#[cfg(test)]
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Shown {
+    #[default]
+    All,
+    /// All, but unrecorded: a module is reused whatever its imports became,
+    /// which a comparison with a run without a cache must catch.
+    Unrecorded,
+    /// Of the values only those a module names, which is what it depends on:
+    /// it must check as if it saw them all.
+    Named,
+}
+
+type Parsed = (Arc<Tree>, Arc<ModuleSyntax>);
 type ContractView = (
     BTreeMap<String, Interface>,
     Vec<(types::Type, types::Dict)>,
@@ -112,7 +160,7 @@ type ContractView = (
 
 impl ModuleCache {
     /// A private analysis cache for one explicitly requested proof search.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     pub fn for_proof_search(path: PathBuf, request: types::ProofSearchRequest) -> Self {
         Self {
             proof_search: Some((path, request)),
@@ -120,7 +168,7 @@ impl ModuleCache {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     fn proof_search(&self, path: &Path) -> Option<&types::ProofSearchRequest> {
         let (target, request) = self.proof_search.as_ref()?;
         (target == path
@@ -140,66 +188,118 @@ impl ModuleCache {
         }
     }
 
+    /// Whether its runs ask what any other asks: not for one proof search.
+    #[cfg_attr(slim, allow(clippy::unused_self))]
+    fn asks_as_others(&self) -> bool {
+        #[cfg(not(slim))]
+        return self.proof_search.is_none();
+        #[cfg(slim)]
+        true
+    }
+
+    #[cfg_attr(not(feature = "native-project"), allow(clippy::unused_self))]
+    fn stores(&self) -> bool {
+        #[cfg(feature = "native-project")]
+        return self.store.is_some();
+        #[cfg(not(feature = "native-project"))]
+        false
+    }
+
+    /// Later runs end soon after `stop` is set, at the next module or the next
+    /// question about one. What such a run gives is for nobody, yet the
+    /// checks it finished serve the runs after it.
+    pub fn stop_by(&mut self, stop: Option<Arc<AtomicBool>>) {
+        self.stop = stop;
+    }
+
     /// Whether later runs keep lowered IR in memory so a following
     /// [`super::analyze_rt_with`] reuses it without re-checking or re-lowering.
     pub fn keep_ir(&mut self, keep: bool) {
         self.keep_ir = keep;
     }
 
-    /// Drops the modules a run no longer loaded.
+    #[cfg(not(slim))]
+    pub fn keeps_ir(&self) -> bool {
+        self.keep_ir
+    }
+
+    /// Drops the modules a run no longer loaded, and gives the store what the
+    /// run found in the texts of the others.
     pub(super) fn retain_loaded(&mut self, modules: &[Loaded]) {
         let paths: HashSet<&Path> = modules.iter().map(|m| m.path.as_path()).collect();
-        self.entries
-            .retain(|path, _| paths.contains(path.as_path()));
+        let keys: HashSet<String> = modules.iter().map(look::path_key).collect();
+        self.graph
+            .retain(|query, key| !queries::by_path(query) || keys.contains(key));
         self.parses.retain(|path, _| paths.contains(path.as_path()));
         #[cfg(feature = "native-project")]
         self.plugins.retain_loaded(&paths);
+        #[cfg(feature = "native-project")]
+        if let (Some(store), Some((name, outlines))) = (&self.store, &self.outlines)
+            && let Some(outlines) = outlines.save()
+        {
+            (store.save)(name, &outlines);
+        }
     }
 
     #[cfg(all(test, feature = "ide"))]
-    pub(super) fn cached_paths(&self) -> (HashSet<&Path>, HashSet<&Path>) {
+    pub(super) fn cached_paths(&self) -> (HashSet<PathBuf>, HashSet<PathBuf>) {
+        let checked = self.graph.keys_of(queries::CHECKED);
         (
-            self.entries.keys().map(PathBuf::as_path).collect(),
-            self.parses.keys().map(PathBuf::as_path).collect(),
+            checked.into_iter().map(PathBuf::from).collect(),
+            self.parses.keys().cloned().collect(),
         )
     }
 
-    /// The parse kept of `path`, if it is of this file, text, and head catalog.
+    /// The modules whose interfaces the last check of the module at `path`
+    /// read, in order.
+    #[cfg(all(test, feature = "ide"))]
+    pub(super) fn interfaces_read(&self, path: &str) -> Vec<String> {
+        let reads = self
+            .graph
+            .reads_of(queries::CHECKED, path)
+            .expect("a checked module");
+        (reads.into_iter())
+            .filter(|(query, _)| query == "exported" || query == "named")
+            .map(|(_, key)| key.rsplit(facts::SEP).next().unwrap_or(&key).to_owned())
+            .collect()
+    }
+
+    /// The parse kept for the module at `path`.
+    #[cfg(all(test, feature = "ide", feature = "native-project"))]
+    pub(super) fn parse_of(&self, path: &str) -> Option<Arc<Tree>> {
+        let (.., (tree, _)) = self.parses.get(Path::new(path))?;
+        Some(Arc::clone(tree))
+    }
+
+    /// The parse kept of `path`, if it is of this file, text, and head
+    /// catalog; of a store, the outline that the project at `root` has of the
+    /// text.
+    #[cfg_attr(not(feature = "native-project"), expect(unused_variables))]
     pub(super) fn parsed(
-        &self,
+        &mut self,
         path: &Path,
         file: FileId,
         text: &str,
-        catalog: &HeadCatalog,
+        catalog: &Arc<HeadCatalog>,
+        root: Option<&Path>,
     ) -> Option<Parsed> {
+        #[cfg(feature = "native-project")]
+        if let Some(store) = &self.store {
+            let root = root?.to_string_lossy();
+            let (_, outlines) = self.outlines.get_or_insert_with(|| {
+                let name = Outlines::name(&store.salt, &root, catalog);
+                let saved = (store.load)(&name).map_or_default(|saved| Outlines::restore(&saved));
+                (name, saved)
+            });
+            let (tree, syntax) = outlines.take(text, file, catalog)?;
+            return Some((Arc::new(tree), Arc::new(syntax)));
+        }
         self.parses
             .get(path)
             .filter(|(kept, kept_text, kept_catalog, _)| {
-                *kept == file && kept_text == text && kept_catalog.as_ref() == catalog
+                *kept == file && kept_text == text && kept_catalog == catalog
             })
             .map(|(_, _, _, parsed)| parsed.clone())
-    }
-
-    /// Applies `edit` to `ir`, the run's IR of the module at `path`. When
-    /// `cache` keeps that same IR, it is edited in place, not copied, and
-    /// the cache keeps the edited one; `edit` must then leave IR it already
-    /// edited as it is, so a later run that reuses it sees the same IR.
-    pub(super) fn edit_ir(
-        cache: Option<&mut Self>,
-        path: &Path,
-        ir: &mut Arc<ir::Module>,
-        edit: impl FnOnce(&mut ir::Module),
-    ) {
-        let kept = (cache.and_then(|cache| cache.entries.get_mut(path)))
-            .map(|(_, output, _)| &mut output.ir)
-            .filter(|kept| kept.as_ref().is_some_and(|kept| Arc::ptr_eq(kept, ir)));
-        let Some(kept) = kept else {
-            return edit(Arc::make_mut(ir));
-        };
-        // the cache's reference goes first, so `make_mut` finds `ir` unshared
-        *kept = None;
-        edit(Arc::make_mut(ir));
-        *kept = Some(Arc::clone(ir));
     }
 
     pub(super) fn keep_parsed(
@@ -212,6 +312,9 @@ impl ModuleCache {
     ) {
         #[cfg(feature = "native-project")]
         if self.store.is_some() {
+            if let Some((_, outlines)) = &mut self.outlines {
+                outlines.add(text, &parsed.0, &parsed.1);
+            }
             return;
         }
         let entry = (file, text.to_owned(), catalog, parsed);
@@ -219,214 +322,59 @@ impl ModuleCache {
     }
 }
 
-#[derive(PartialEq)]
-struct Key {
-    file: FileId,
-    text: String,
-    /// The effective configuration, including programmatically supplied values.
-    config: Option<Config>,
-    /// The official packages whose built-in modules it sees.
-    packages: Option<Vec<&'static str>>,
-    /// The digest of the world's implicit packages: the providers and the
-    /// role table the module is checked against, which a host serving
-    /// projects of several worlds tells apart.
-    world: Option<u64>,
-    #[cfg(not(target_arch = "wasm32"))]
-    foreign_backend: types::ForeignBackendSpec,
-    #[cfg(not(target_arch = "wasm32"))]
-    validate_foreign_metadata: bool,
-    #[cfg(not(target_arch = "wasm32"))]
-    native_overrides: types::NativeOverrideEnv,
-    lower: bool,
-    stages_by_class: bool,
-    /// An editor's entry, without the IR, is none a build reads.
-    cached_ir: CachedIr,
-    /// Each import's interface, without where its names are declared and
-    /// their docs, which checking does not read, and whether it is a module
-    /// of the project.
-    imports: Vec<(Option<Arc<Interface>>, bool)>,
-    virtual_contracts: Vec<Option<Arc<Interface>>>,
-    virtual_capture: Option<StaticCapture>,
-    /// What tells the watching plugins apart: a module without blocks is
-    /// checked again when one of them changes.
-    watching: Vec<String>,
-    /// What tells the projecting plugins apart (plugin id + declared schemas).
-    projecting: Vec<(String, Vec<String>)>,
-    /// Active validated plugin-declared custom `@attributes`.
-    plugin_attributes: Arc<[types::PluginAttribute]>,
-}
-
-impl Loader<'_> {
-    /// Resolves every module after the modules it imports; an import that
-    /// closes a cycle sees no interface. Without cycles, the modules of one
-    /// level of the import graph are checked in parallel.
-    pub(super) fn resolve_all(&mut self, edges: &[Vec<usize>]) -> Vec<Option<Interface>> {
-        let mut known = Known {
-            interfaces: vec![None; self.modules.len()],
-            comparable: vec![None; self.modules.len()],
-            digests: vec![None; self.modules.len()],
-        };
-        if let Some(cache) = &mut self.cache {
-            cache.reasons.clear();
-            cache.refresh_package_keys(&self.from_packages);
-        }
-        let Some(levels) = levels(edges) else {
-            let mut visiting = vec![false; self.modules.len()];
-            for i in 0..self.modules.len() {
-                self.resolve_one(i, edges, &mut known, &mut visiting);
-            }
-            return known.interfaces;
-        };
-        for level in levels {
-            let checking = self.checking();
-            let outputs = parallel(&level, |i| {
-                checking.module(i, &known.interfaces, &known.comparable, &known.digests)
-            });
-            for (i, output) in level.into_iter().zip(outputs) {
-                self.apply(i, output, &mut known);
-            }
-        }
-        known.interfaces
+impl<'a> Checking<'a> {
+    fn repl_imports(&self, loaded: &Loaded) -> Option<&'a ReplSchemes> {
+        self.cache?.repl_imports.get(&loaded.name)
     }
 
-    fn resolve_one(
-        &mut self,
-        i: usize,
-        edges: &[Vec<usize>],
-        known: &mut Known,
-        visiting: &mut Vec<bool>,
-    ) {
-        if known.interfaces[i].is_some() || visiting[i] {
-            return;
-        }
-        visiting[i] = true;
-        for &j in &edges[i] {
-            self.resolve_one(j, edges, known, visiting);
-        }
-        let output =
-            self.checking()
-                .module(i, &known.interfaces, &known.comparable, &known.digests);
-        self.apply(i, output, known);
-        visiting[i] = false;
-    }
-
-    fn checking(&self) -> Checking<'_> {
-        Checking {
-            modules: &self.modules,
-            sources: self.sources,
-            by_name: &self.by_name,
-            from_packages: &self.from_packages,
-            project: self.project,
-            watching: &self.watchers.plugins,
-            watched: &self.watchers.watched,
-            projecting: &self.projectors,
-            plugin_attributes: &self.plugin_attributes,
-            stages_by_class: self.stages_by_class,
-            env_ctx: self.env_ctx,
-            #[cfg(not(target_arch = "wasm32"))]
-            package_when: self.package_when,
-            #[cfg(not(target_arch = "wasm32"))]
-            own_package_when: self.own_package_when,
-            lowered: self.lowered.as_deref().unwrap_or(&[]),
-            #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
-            observe_proofs: self.ide.is_some(),
-            proving: self.modules.iter().any(Loaded::has_proofs) || self.has_selected_contracts(),
-            prove_contracts: self.prove_contracts,
-            selected: self.prove_contracts.then_some(&self.selected_roots),
-            all_contracted: &self.all_contracted,
-            verified_contracts: &self.verified_contracts,
-            // a failed import leaves names unresolved, and the build fails anyway;
-            // during proving, clean helper modules still lower so one failed
-            // contract does not cascade spurious `T082` into unrelated modules
-            lower: self.lowered.is_some()
-                && (self.prove_contracts
-                    || self.modules.iter().any(Loaded::has_proofs)
-                    || !self
-                        .diagnostics
-                        .iter()
-                        .any(|d| d.severity == Severity::Error)),
-            // an editor's run drops IR unless a selected target/environment needs
-            // it for reachable-use preflight (which needs no IR types); a check
-            // or build keeps full typed IR
-            #[cfg(feature = "ide")]
-            cached_ir: if self.ide.is_some() {
-                if self.cache.as_ref().is_some_and(|c| c.keep_ir) {
-                    CachedIr::Kept
-                } else if self.project.is_none_or(|p| !p.config.has_selected_target()) {
-                    CachedIr::Dropped
-                } else {
-                    CachedIr::Untyped
+    /// Only the importer sees the replacement. Keep the defining module's
+    /// source, IR, and the types captured by earlier phrases intact.
+    fn imported_interface(&self, loaded: &Loaded, source: &Interface) -> Interface {
+        let mut interface = source.clone();
+        if let Some(schemes) = self
+            .repl_imports(loaded)
+            .and_then(|imports| imports.get(&source.module))
+        {
+            for export in &mut interface.exports {
+                if export.entity.namespace == Namespace::Value
+                    && let Some(scheme) = schemes.get(&export.entity.name)
+                {
+                    export.scheme = Some(scheme.clone());
                 }
-            } else {
-                CachedIr::Kept
-            },
-            #[cfg(not(feature = "ide"))]
-            cached_ir: CachedIr::Kept,
-            lower_packages_only: self.lower_packages_only,
-            precompiled: &self.precompiled,
-            cache: self.cache.as_deref(),
-            privates: &self.privates,
-            repl_private_access: &self.repl_private_access,
+            }
         }
+        interface
     }
 
-    fn apply(&mut self, i: usize, (mut output, key, digest, reason): Outcome, known: &mut Known) {
+    /// Resolves, checks and, when asked and clean, lowers `loaded` with what
+    /// `look` shows of the modules around it.
+    fn module(&self, loaded: &Loaded, look: &dyn Look) -> Output {
+        let lookup = |name: &str| {
+            let view = self.visible(loaded, look, name)?;
+            Some(self.imported_interface(loaded, &view))
+        };
+        let contracts = |name: &str| look.exported(name).map(|raw| (*raw).clone());
+        let lowering = self.lowers(loaded);
+        let mut output = self.timed(loaded, look, &lookup, &contracts);
+        if loaded.scope_of.is_some() {
+            output = lexical_scope_output(output);
+        }
+        output
+            .diagnostics
+            .extend(self.namespace_import_errors(loaded, look));
         // the package of a module is where the run found it, not its source
-        let digest = if let Root::Package(package) = &self.modules[i].root {
-            output.exported.package = Some(package.clone());
-            output.interface.package = Some(package.clone());
-            #[cfg(feature = "native-project")]
-            {
-                digest.and_then(|_| exported_digest(&output.exported))
+        if let Root::Package(package) = &loaded.root {
+            let shared = Arc::ptr_eq(&output.interface, &output.exported);
+            Arc::make_mut(&mut output.interface).package = Some(package.clone());
+            if shared {
+                output.exported = Arc::clone(&output.interface);
+            } else {
+                Arc::make_mut(&mut output.exported).package = Some(package.clone());
             }
-            #[cfg(not(feature = "native-project"))]
-            {
-                digest
-            }
-        } else {
-            digest
-        };
-        known.digests[i] = digest;
-        self.keep_private_view(i, &output);
-        if let Some(cache) = &mut self.cache
-            && cache.explain
-            && self.modules[i].scope_of.is_none()
-        {
-            cache.reasons.push((self.modules[i].name.clone(), reason));
         }
-        if let (Some(cache), Some((key, reads))) = (&mut self.cache, key) {
-            known.comparable[i] = Some(comparable_copy(&output.exported));
-            cache
-                .entries
-                .insert(self.modules[i].path.clone(), (key, output.clone(), reads));
-        }
-        self.packaged_qualifiers(i, &mut output.diagnostics);
-        // a derive of an undeclared package said it first, of the class's module
-        let said = |d: &Diagnostic| {
-            d.code == codes::R021
-                && (self.diagnostics.iter()).any(|e| e.code == d.code && e.span == d.span)
-        };
-        output.diagnostics.retain(|d| !said(d));
-        self.provider_rules(i, &mut output.diagnostics);
-        self.diagnostics.extend(output.diagnostics);
-        if i < self.verified_contracts.len() {
-            self.verified_contracts[i] = output.contracts;
-        }
-        if let (Some(lowered), Some(ir)) = (&mut self.lowered, output.ir) {
-            lowered[i] = Some((ir, output.declarations, output.proofs, output.projections));
-        }
-        #[cfg(feature = "ide")]
-        if let Some(ide) = &mut self.ide
-            && self.modules[i].scope_of.is_none()
-        {
-            ide.push(Analyzed::new(
-                &self.modules[i],
-                output.typing,
-                output.interface,
-            ));
-            ide.extend(output.inline_ide);
-        }
-        known.interfaces[i] = Some(output.exported);
+        output.kept = Kept::new(output.ir.take().map(|ir| Arc::unwrap_or_clone(ir).into()));
+        output.lowering = lowering;
+        output
     }
 }
 
@@ -440,23 +388,6 @@ enum CachedIr {
     Dropped,
 }
 
-/// What the modules checked so far show their importers.
-struct Known {
-    interfaces: Vec<Option<Interface>>,
-    /// Each one as a cache key compares it, one copy for all its importers;
-    /// only with a cache.
-    comparable: Vec<Option<Arc<Interface>>>,
-    /// The digest of each one that importers' keys in a store take; only
-    /// with a store.
-    digests: Vec<Option<String>>,
-}
-
-/// A module's output, the key to keep it by in memory, the digest its
-/// importers' keys in a store take, and why it was checked or reused.
-type MemoryReads = Trace<Observation<Arc<Interface>>>;
-type Outcome = (Output, Option<(Key, MemoryReads)>, Option<String>, Reason);
-
-include!("checking_cache.rs");
 include!("checking_core.rs");
 include!("checking_reasons.rs");
 include!("checking_contracts.rs");
@@ -467,7 +398,5 @@ include!("checking_inline.rs");
 include!("checking_relocate.rs");
 include!("checking_relocate_types.rs");
 include!("checking_relocate_decls.rs");
-#[cfg(feature = "native-project")]
-include!("checking_stored.rs");
 include!("checking_companions.rs");
 include!("checking_output.rs");

@@ -13,7 +13,7 @@ impl<'d> Gen<'_, 'd> {
     /// Release (`--runtime rt`): compiles static `Schema.unsafe_record [Schema.field ...]`
     /// definitions into direct property-access fast codecs passed to `schemaRecordOf`.
     pub(super) fn emit_static_schema_record(&mut self, fields_expr: &Expr) -> Option<Js<'d>> {
-        if !self.kernel || !self.options.release || self.options.typescript() {
+        if !self.kernel || !self.expand_loops() || self.options.typescript() {
             return None;
         }
         let ExprKind::List(items) = &fields_expr.kind else {

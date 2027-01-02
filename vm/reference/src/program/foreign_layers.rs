@@ -340,7 +340,7 @@ impl Machine<'_, '_> {
             .foreign
             .cells
             .get(&cell_id)
-            .map(|c| CellHandle::from_raw(c.id(), c.execution()))
+            .cloned()
         else {
             self.send_sync_cb_err(req_id, "unknown cell id");
             return Ok(());
@@ -385,7 +385,7 @@ impl Machine<'_, '_> {
             .foreign
             .cells
             .get(&cell_id)
-            .map(|c| CellHandle::from_raw(c.id(), c.execution()))
+            .cloned()
         else {
             self.send_sync_cb_err(req_id, "unknown cell id");
             return Ok(());

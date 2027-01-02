@@ -125,7 +125,7 @@ effect PairOps =
 type error Boom = Boom String
 
 deep_count : Int ->{Step} Int
-let rec deep_count n =
+let deep_count n =
   if n == 0 then 0 else deep_count (Step.step n)
 
 run_tail : Unit ->{} Int
@@ -300,7 +300,7 @@ fn a_child_that_never_waits_is_interrupted_after_its_first_turn() {
 import Fiber
 
 spin : Int ->{Async} Int
-let rec spin n = spin (n + 1)
+let spin n = spin (n + 1)
 
 main : Unit ->{Async} String
 let main () = scope s {
@@ -310,4 +310,171 @@ let main () = scope s {
 }
 ";
     assert_source_returns_string_matching_reference(src, "\"interrupted\"", 1_000_000);
+}
+
+/// Both branches of an `if` number their locals from the same one, so what one
+/// of them binds says nothing about the other.
+/// The interruption waits for the acquisition, and then for the promise to
+/// release: `acquire_release` and `bracket` release what they have acquired.
+#[test]
+fn a_resource_acquired_as_its_fiber_is_interrupted_is_released() {
+    let src = "module App.Main exposing (main)
+
+import Deferred
+import Fiber
+import Resource
+
+type alias Flag = Deferred.Deferred none Unit
+
+flag : Unit ->{State} Flag
+let flag () = Deferred.make ()
+
+set : Flag ->{State} Unit
+let set one = ignore (Deferred.succeed () one)
+
+/// Interrupts the child while it acquires, and says whether it then used and
+/// released what it got.
+told : Bool ->{State, Async} String
+let told bracketed =
+  let begun = flag ()
+  let go = flag ()
+  let used = flag ()
+  let released = flag ()
+  scope owner {
+    let child =
+      Fiber.spawn
+        owner
+        (fun _ -> ())
+        (task {
+          let acquire = task {
+            set begun
+            Deferred.await_ go
+          }
+          if bracketed then
+            Resource.bracket acquire (fun _ -> set used) (fun _ -> set released)
+          else
+            Resource.acquire_release acquire (fun _ -> set released)
+            set used
+        })
+    Deferred.await_ begun
+    let _ = Fiber.spawn owner (fun _ -> ()) (task { set go })
+    Fiber.interrupt child
+  }
+  show (Deferred.is_done used, Deferred.is_done released)
+
+main : Unit ->{State, Async} String
+let main () = told true ++ told false
+";
+    assert_source_returns_string_matching_reference(
+        src,
+        "\"(false, true)(false, true)\"",
+        1_000_000,
+    );
+}
+
+#[test]
+fn the_operations_of_two_branches_have_their_own_arms() {
+    let source = "\
+module App.Main exposing (main)
+
+service Left =
+  left : Int ->{} Int
+
+service Right =
+  right : Int ->{} Int
+  far : Int ->{} Int
+
+effect Stop =
+  abort stop : forall a. Int ->{} a
+
+services : Int -> Int
+let services n =
+  try if n == 3 then Left.left n else Right.right n with
+  | Left.left q -> q + 1000
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+operations : Int -> Int
+let operations n =
+  try (if n == 3 then Right.far n else Right.right n) + 1 with
+  | Right.far q -> q + 1000
+  | Right.right q -> q + 10
+
+ended : Int -> Int
+let ended n =
+  try (if n == 3 then Stop.stop n else Right.right n) + 1 with
+  | Stop.stop q -> q + 1000
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+given : (Int -> Int) -> Int -> Int
+let given next n =
+  try (if n == 3 then next n else Right.right n) + 1 with
+  | Right.right q -> q + 10
+  | Right.far q -> q
+
+main : Unit -> String
+let main () =
+  let all = fun n -> \"\\{services n} \\{operations n} \\{ended n} \\{given (+ 1000) n}\"
+  \"\\{all 3}, \\{all 4}\"
+";
+    let expected = "\"1003 1004 1003 1004, 14 15 15 15\"";
+    assert_source_returns_string_matching_reference(source, expected, 100_000);
+}
+
+/// A closure that leaves the place that calls it may also run under the
+/// handler of whoever got it.
+#[test]
+fn a_closure_that_is_passed_on_has_the_arms_of_who_runs_it() {
+    let source = "\
+module App.Main exposing (main)
+
+service Port =
+  pick : Int ->{} Int
+
+run : Int -> (Int ->{Port} Int)^c ->{Port} Int
+let rec run n f = if n == 0 then f 1 else run (n - 1) f
+
+given : Int -> Int
+let given n =
+  try
+    let f = fun x -> Port.pick (x + n) * 2 + 1
+    let inner = try run n f with | Port.pick q -> q + 1000
+    f 1 + inner
+  with
+  | Port.pick q -> q + 10
+
+captured : Int -> Int
+let captured n =
+  try
+    let f = fun x -> Port.pick (x + n) * 2 + 1
+    let inner = try f 2 + f 3 with | Port.pick q -> q + 1000
+    f 1 + inner
+  with
+  | Port.pick q -> q + 10
+
+own : Int -> Int
+let own n =
+  try
+    let rec go x =
+      if x > 3 then Port.pick (x + n) + 1
+      else go (x + 1) + (try go (x + 2) with | Port.pick q -> q + 1000)
+    go 1
+  with
+  | Port.pick q -> q + 10
+
+chosen : Int -> Int
+let chosen n =
+  try
+    let f = fun x -> Port.pick (x + n) * 2 + 1
+    let g = if n > 1 then f else (fun x -> Port.pick x + 5)
+    f 1 + (try g 1 with | Port.pick q -> q + 1000)
+  with
+  | Port.pick q -> q + 10
+
+main : Unit -> String
+let main () = \"\\{given 1} \\{captured 1} \\{own 1} \\{chosen 1} \\{chosen 3}\"
+";
+    let expected = "\"2030 4041 4042 1031 2038\"";
+    assert_source_returns_string_matching_reference(source, expected, 100_000);
 }

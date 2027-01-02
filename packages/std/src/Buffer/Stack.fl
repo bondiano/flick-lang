@@ -1,0 +1,121 @@
+/// Fixed-capacity scalar buffers placed on the physical host task stack
+/// (`Memory.Placement.HostStack`, `#2038`).
+///
+/// Unlike `Buffer` (managed heap) and `Buffer.Frame` (portable bounded VM frame
+/// storage), every `Buffer.Stack` request requires:
+/// - a constant scalar `Arena.Element` and power-of-two alignment (at least the
+///   element width, at most 4,096 bytes);
+/// - a statically known `Nat` capacity (never dynamic `Buffer.with_size`);
+/// - a proven byte budget covering backing bytes, alignment padding, nested
+///   call frames and 4,096 bytes of cleanup headroom (without recursion);
+/// - a target that certifies `memory.host-stack` (`linux-x86_64`, `linux-aarch64`).
+///
+/// Unsupported targets (JS, Go, Wasm, VM), dynamic capacities, unproven bounds
+/// and escaping handles are refused with `FLICK-T150` without silent heap
+/// promotion. Ordinary `Buffer`, `Buffer.Local` and `Buffer.Frame` remain legal
+/// on every target.
+module Buffer.Stack exposing (
+  StackBuffer,
+  make,
+  with_buffer,
+  with_budget,
+  length,
+  capacity,
+  read,
+  write,
+  get,
+  set,
+  copy_out,
+  backing_address,
+)
+
+import Arena exposing (Layout)
+import Buffer exposing (Fin)
+
+@lang stack_buffer
+/// Fixed-capacity scalar buffer backed by physical host stack bytes in region `s`.
+type StackBuffer (s : Region) (n : Nat) a
+
+@lang stack_buffer_make
+/// Allocate a host stack buffer inside the current `mut s` region.
+make : Layout a n -> a ->{mut s} StackBuffer s n a
+let make _ _ = Flick.Defect.defect "Buffer.Stack.make requires a statically checked host stack site"
+
+@lang stack_buffer_with
+/// Run `body` with a host stack buffer scoped to region `s` under the default
+/// frame budget (64 KiB, or 16 KiB inside concurrent fibers, including 4 KiB
+/// cleanup headroom).
+with_buffer : Layout a n -> a -> (forall (s : Region). StackBuffer s n a ->{mut s; e} b)^c ->{; e} b
+let with_buffer layout fill body = mut {
+  let b = make layout fill
+  body b
+}
+
+@lang stack_buffer_with_budget
+/// Like `with_buffer`, enforcing an explicit constant byte budget (which must
+/// cover backing bytes, alignment padding, nested call frames and 4 KiB cleanup
+/// headroom).
+with_budget :
+  Int -> Layout a n -> a -> (forall (s : Region). StackBuffer s n a ->{mut s; e} b)^c ->{; e} b
+let with_budget _ layout fill body = mut {
+  let b = make layout fill
+  body b
+}
+
+raw_length : StackBuffer s n a ->{mut s} Int
+foreign raw_length from "flick:storage" "stackBufferLength"
+  retention call
+
+raw_load : StackBuffer s n a -> Int ->{mut s} a
+foreign raw_load from "flick:storage" "stackBufferLoad"
+  retention call
+
+raw_store : StackBuffer s n a -> Int -> a ->{mut s} Unit
+foreign raw_store from "flick:storage" "stackBufferStore"
+  retention call
+
+raw_copy_out : StackBuffer s n a ->{mut s} List a
+foreign raw_copy_out from "flick:storage" "stackBufferCopyOut"
+  retention call
+
+raw_addr : StackBuffer s n a ->{mut s} Int64
+foreign raw_addr from "flick:storage" "stackBufferAddr"
+  retention call
+
+/// The constant element count of the host stack buffer.
+length : StackBuffer s n a ->{mut s} Int
+let length b = raw_length b
+
+/// The capacity in elements (equal to `length`).
+capacity : StackBuffer s n a ->{mut s} Int
+let capacity b = raw_length b
+
+/// Read the element at a statically bounded index without heap allocation.
+read : StackBuffer s n a -> Fin n ->{mut s} a
+let read b i = raw_load b (Buffer.index i)
+
+/// Write the element at a statically bounded index in place without heap allocation.
+write : StackBuffer s n a -> Fin n -> a ->{mut s} Unit
+let write b i x = raw_store b (Buffer.index i) x
+
+/// Checked read by a dynamic index.
+get : StackBuffer s n a -> Int ->{mut s} Option a
+let get b i = if i >= 0 && i < raw_length b then Some (raw_load b i) else None
+
+/// Checked write by a dynamic index. Returns `false` when out of bounds.
+set : StackBuffer s n a -> Int -> a ->{mut s} Bool
+let set b i x =
+  if i >= 0 && i < raw_length b then
+    raw_store b i x
+    true
+  else
+    false
+
+/// Explicitly copy the stack buffer's elements into an ordinary managed `List`.
+copy_out : StackBuffer s n a ->{mut s} List a
+let copy_out b = raw_copy_out b
+
+/// Physical byte address of slot 0 on the host stack, for layout and alignment
+/// instrumentation on native targets.
+backing_address : StackBuffer s n a ->{mut s} Int64
+let backing_address b = raw_addr b

@@ -16,6 +16,10 @@ type Slice (s : Region) a
 @capability DeepImmutable
 type BackingId
 
+/// A range nothing writes to until its one owner thaws it. The value is the
+/// proof that nobody else holds the storage.
+affine type FrozenArray a = FrozenArray (OwnedArray a)
+
 /// Out-of-bounds index failure on `OwnedArray` or `Slice`.
 type BoundsError =
   | SplitOutOfBounds { index : Int; length : Int }
@@ -84,6 +88,18 @@ foreign pure raw_join from "flick:rt" "ownedArrayJoin"
 
 raw_into_list : forall (affine a). OwnedArray a ->{State} List a
 foreign raw_into_list from "flick:rt" "ownedArrayIntoList"
+  arity 1
+  owned 0
+
+// How many slots the whole storage has, beyond the range of this owner too.
+raw_storage_length : forall (affine a). OwnedArray a -> (Int, OwnedArray a)
+foreign pure raw_storage_length from "flick:rt" "ownedArrayStorageLength"
+  arity 1
+  owned 0
+
+// The storage itself as a list. Only a target with `storage.reuse` has it.
+raw_share : OwnedArray a ->{State} List a
+foreign raw_share from "flick:rt" "ownedArrayShare"
   arity 1
   owned 0
 
@@ -167,13 +183,13 @@ from_owned_list : Send (Owned r) => List (Owned r) ->{Alloc} OwnedArray (Owned r
 let from_owned_list xs = raw_from_list xs
 
 reverse_linear : forall (linear a). List a -> List a -> List a
-let rec reverse_linear xs acc =
+let reverse_linear xs acc =
   match xs with
   | [] -> acc
   | [x, ...rest] -> reverse_linear rest ([x] ++ acc)
 
 build_owned : Int -> Int -> (Int ->{Alloc} Owned r)^c -> List (Owned r) ->{Alloc} List (Owned r)
-let rec build_owned i n f acc =
+let build_owned i n f acc =
   if i >= n then
     reverse_linear acc []
   else
@@ -270,7 +286,76 @@ let join left right =
   else
     Err (NonAdjacent, a, b)
 
-/// Consumes `arr` and returns its elements in `[start, end)` order.
+/// The elements `arr` has now, which nothing changes any more, and the handle.
+/// The list is a copy.
+snapshot : DeepImmutable a => OwnedArray a ->{State} (List a, OwnedArray a)
+let snapshot arr = borrow arr raw_slice_to_list
+
+/// Another array with the elements of `arr`, with storage and an owner of its
+/// own, and the handle. An array of `Owned` elements has no clone: each of them
+/// has one owner.
+clone : DeepImmutable a => OwnedArray a ->{State} (OwnedArray a, OwnedArray a)
+let clone arr =
+  let (xs, arr) = snapshot arr
+  (raw_from_list xs, arr)
+
+/// Consumes `arr` and returns its elements in `[start, end)` order as contents
+/// nothing changes any more: the owner is gone and the elements are immutable.
+/// It says nothing about whether the storage is copied.
+freeze : DeepImmutable a => OwnedArray a ->{State} List a
+let freeze arr = raw_into_list arr
+
+/// An array with the elements of `xs` and storage of its own, so no write to it
+/// reaches `xs`.
+thaw : DeepImmutable a => List a ->{Alloc} OwnedArray a
+let thaw xs = raw_from_list xs
+
+/// Consumes `arr` and gives its range as contents that stay as they are until
+/// `thaw_unique`. No element is copied.
+freeze_unique : DeepImmutable a => OwnedArray a -> FrozenArray a
+let freeze_unique arr = FrozenArray arr
+
+/// Consumes `frozen` and gives the array back with the storage it had, ready to
+/// be written again. No element is copied.
+thaw_unique : FrozenArray a -> OwnedArray a
+let thaw_unique (FrozenArray arr) = arr
+
+/// Returns the number of elements and the frozen range.
+frozen_length : FrozenArray a -> (Int, FrozenArray a)
+let frozen_length (FrozenArray arr) =
+  let (len, arr) = raw_length arr
+  (len, FrozenArray arr)
+
+/// Reads the element at `index` in place and returns it with the frozen range.
+frozen_get : DeepImmutable a => Int -> FrozenArray a ->{State} (Result BoundsError a, FrozenArray a)
+let frozen_get index (FrozenArray arr) =
+  let (item, arr) = get index arr
+  (item, FrozenArray arr)
+
+hand_over : OwnedArray a ->{State} Result (OwnedArray a) (List a)
+let hand_over arr =
+  let (len, arr) = raw_length arr
+  let (slots, arr) = raw_storage_length arr
+  if len == slots then Ok (raw_share arr) else Err arr
+
+/// Consumes `frozen` and makes its storage an ordinary list, without a copy. A
+/// list may have any number of holders, so there is no way back to the owner:
+/// `thaw` of the list copies. A part of a split array is no storage of its own
+/// and comes back in `Err`. A target that keeps lists apart from arrays refuses
+/// the call at build time.
+share : DeepImmutable a => FrozenArray a ->{State} Result (FrozenArray a) (List a)
+let share (FrozenArray arr) =
+  match hand_over arr with
+  | Ok xs -> Ok xs
+  | Err arr -> Err (FrozenArray arr)
+
+/// `freeze` that promises to reuse the storage: `freeze_unique` and `share` in
+/// one step, with the same refusals. It never copies.
+freeze_zero_copy : DeepImmutable a => OwnedArray a ->{State} Result (OwnedArray a) (List a)
+let freeze_zero_copy arr = hand_over arr
+
+/// Consumes `arr` and returns its elements in `[start, end)` order. The list may
+/// hold `Owned` elements, which `freeze` does not admit.
 into_list : forall (affine a). OwnedArray a ->{State} List a
 let into_list arr = raw_into_list arr
 

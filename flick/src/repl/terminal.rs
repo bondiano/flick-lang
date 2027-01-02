@@ -2,21 +2,19 @@
 
 use std::env;
 use std::io::{self, IsTerminal as _, Stdout, Write};
-use std::thread;
-use std::time::{Duration, Instant};
 
 use crossterm::cursor::Show;
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, size,
 };
+use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span, Text};
-use ratatui::{Terminal, TerminalOptions, Viewport};
-use tachyonfx::{EffectRenderer as _, Interpolation, fx};
+use ratatui::text::{Line, Span};
 
 use super::engine::ReplEngine;
+use super::hangup::or_hangup;
 use super::output::current_terminal_width;
 
 pub(super) fn available() -> bool {
@@ -33,7 +31,7 @@ pub(super) fn with_terminal<T>(run: impl FnOnce(&mut Screen) -> io::Result<T>) -
     let mut guard = AlternateScreen { active: true };
     let result = execute!(io::stdout(), EnterAlternateScreen)
         .and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())))
-        .and_then(|mut terminal| run(&mut terminal));
+        .and_then(|mut terminal| or_hangup(|| run(&mut terminal)));
     let restored = guard.restore();
     result.and_then(|value| restored.map(|()| value))
 }
@@ -73,10 +71,6 @@ pub(super) fn write_welcome(
         .filter(|&(columns, _)| columns > 0)
         .map_or_else(current_terminal_width, |(columns, _)| usize::from(columns));
     let lines = welcome_lines(engine.backend_name(), color, width);
-    // the banner settles in while the standard library loads behind it
-    if color && animate_welcome(&lines).is_ok() {
-        return Ok(());
-    }
     write_lines(stdout, &lines)?;
     stdout.flush()
 }
@@ -84,9 +78,6 @@ pub(super) fn write_welcome(
 const VIOLET: (u8, u8, u8) = (183, 165, 255);
 const AMBER: Color = Color::Rgb(255, 194, 14);
 const COBALT: (u8, u8, u8) = (91, 157, 255);
-/// How long the banner takes to settle, and the pause between its frames.
-const SETTLE_MS: u32 = 200;
-const FRAME: Duration = Duration::from_millis(16);
 
 /// The welcome banner: the wordmark, the session's backend, and a rail of
 /// what to try first. Without color it is plain text.
@@ -182,70 +173,60 @@ fn gradient(from: (u8, u8, u8), to: (u8, u8, u8), step: usize, steps: usize) -> 
 fn write_lines(stdout: &mut impl Write, lines: &[Line<'_>]) -> io::Result<()> {
     for line in lines {
         for span in &line.spans {
-            stdout.write_all(span.content.as_bytes())?;
+            write_styled_span(stdout, span)?;
         }
         writeln!(stdout)?;
     }
     Ok(())
 }
 
-/// Draws the banner below the cursor as it settles, then leaves it in the
-/// scrollback with the cursor on the line after it. Keys typed meanwhile
-/// stay unread for the prompt; raw mode keeps them from echoing.
-fn animate_welcome(lines: &[Line<'static>]) -> io::Result<()> {
-    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
-    let options = TerminalOptions {
-        viewport: Viewport::Inline(height),
+fn write_styled_span(stdout: &mut impl Write, span: &Span<'_>) -> io::Result<()> {
+    let style = span.style;
+    let bold = style.add_modifier.contains(Modifier::BOLD);
+    let dim = style.add_modifier.contains(Modifier::DIM);
+    let fg = match style.fg {
+        Some(Color::Rgb(r, g, b)) => Some((r, g, b)),
+        _ => None,
     };
-    enable_raw_mode()?;
-    let shown = Terminal::with_options(CrosstermBackend::new(io::stdout()), options)
-        .and_then(|mut terminal| settle(&mut terminal, lines));
-    let raw = disable_raw_mode();
-    shown.and(raw)
-}
-
-fn settle(
-    terminal: &mut Terminal<CrosstermBackend<Stdout>>,
-    lines: &[Line<'static>],
-) -> io::Result<()> {
-    let text = Text::from(lines.to_vec());
-    let mut effect = fx::coalesce((SETTLE_MS, Interpolation::QuadOut));
-    let mut last = Instant::now();
-    loop {
-        let now = Instant::now();
-        let elapsed = now.saturating_duration_since(last);
-        last = now;
-        terminal.draw(|frame| {
-            let area = frame.area();
-            frame.render_widget(&text, area);
-            frame.render_effect(&mut effect, area, elapsed);
-        })?;
-        if effect.done() {
-            break;
-        }
-        thread::sleep(FRAME);
+    if !bold && !dim && fg.is_none() {
+        return stdout.write_all(span.content.as_bytes());
     }
-    let bottom = terminal.get_frame().area().bottom();
-    terminal.set_cursor_position((0, bottom.saturating_sub(1)))?;
-    terminal.show_cursor()?;
-    let mut out = io::stdout();
-    write!(out, "\r\n")?;
-    out.flush()
+    stdout.write_all(b"\x1b[")?;
+    let mut sep = false;
+    if bold {
+        stdout.write_all(b"1")?;
+        sep = true;
+    }
+    if dim {
+        if sep {
+            stdout.write_all(b";")?;
+        }
+        stdout.write_all(b"2")?;
+        sep = true;
+    }
+    if let Some((r, g, b)) = fg {
+        if sep {
+            stdout.write_all(b";")?;
+        }
+        write!(stdout, "38;2;{r};{g};{b}")?;
+    }
+    write!(stdout, "m{}\x1b[0m", span.content)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{welcome_lines, write_lines};
 
-    fn welcome(width: usize) -> String {
+    fn welcome(width: usize, color: bool) -> String {
         let mut output = Vec::new();
-        write_lines(&mut output, &welcome_lines("vm", false, width)).expect("render welcome");
+        write_lines(&mut output, &welcome_lines("vm", color, width)).expect("render welcome");
         String::from_utf8(output).expect("UTF-8 welcome")
     }
 
     #[test]
     fn welcome_aligns_the_junction_stations_labels_and_keys() {
-        let output = welcome(80);
+        let output = welcome(80, false);
+        assert!(!output.contains('\x1b'));
         for (junction, label, key) in [
             ('╭', "Explore", ":ls"),
             ('┼', "Run", "Enter"),
@@ -267,11 +248,19 @@ mod tests {
     #[test]
     fn welcome_keeps_shortcut_rows_inside_narrow_terminals() {
         for width in [20, 23, 31, 32] {
-            let output = welcome(width);
+            let output = welcome(width, false);
             assert!(output.lines().all(|line| line.chars().count() <= width));
             for shortcut in [":ls", ":doc", "Enter", ":bc", ":tui", ":?", ":q"] {
                 assert!(output.contains(shortcut));
             }
         }
+    }
+
+    #[test]
+    fn colored_welcome_writes_gradient_ansi_directly() {
+        let output = welcome(80, true);
+        assert!(output.contains("\x1b[1;38;2;183;165;255mF\x1b[0m"));
+        assert!(output.contains("\x1b[1;38;2;91;157;255mK\x1b[0m"));
+        assert!(output.contains("\x1b[38;2;255;194;14mvm\x1b[0m"));
     }
 }

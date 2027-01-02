@@ -4,7 +4,7 @@ import Fail
 import List
 
 pile : Int -> List Int -> List Int
-let rec pile n xs = if n == 0 then xs else pile (n - 1) ([n] ++ xs)
+let pile n xs = if n == 0 then xs else pile (n - 1) ([n] ++ xs)
 
 // nothing here allocates, but `pile` makes a list
 @no_alloc

@@ -1,6 +1,7 @@
 //! Entry point and block-level preparation from `flick-ir::memory::Program` to Engine bytecode.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::ForeignCallSpec;
@@ -17,8 +18,10 @@ use super::opcode::{
     CompiledFunction, FunctionDebug, Instr, PrepareError, PrepareOpts, Prepared, PreparedOp,
 };
 use super::opt_adt_fuse::{fold_bool_branches, optimize_adt_fuse};
+use super::opt_auto_arena::{VmArenaReport, optimize_auto_arenas};
 use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
+use super::opt_defunc::optimize_defunc_closures;
 use super::opt_dict_spec::optimize_dict_specs;
 use super::opt_direct_call::optimize_direct_calls;
 use super::opt_hamt_get::optimize_hamt_get;
@@ -32,6 +35,7 @@ use super::opt_scalar_pass::optimize_scalar_handlers;
 use super::opt_scalarize_call::optimize_scalarized_calls;
 use super::opt_seq_next::optimize_seq_next;
 use super::opt_short_apply::optimize_short_applies;
+use super::opt_suspension::optimize_shared_suspension;
 use super::opt_switch_tag::optimize_switch_tag;
 use super::opt_synth::MAX_SYNTH_FUNCTIONS;
 use super::opt_tagged_return::optimize_tagged_sum_returns;
@@ -138,8 +142,7 @@ pub(super) struct Lowering<'a> {
     pub(super) operations: Interner<(String, String)>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) native_calls: Vec<ForeignCallSpec>,
-    /// Whether `prepare_function` runs the peephole fusion pass.
-    pub(super) fuse: bool,
+    pub(super) opts: PrepareOpts,
     /// Whether plugins are linked, so their calls become bytecode.
     #[cfg_attr(
         not(feature = "vm-plugins"),
@@ -231,6 +234,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     if opts.join_calls {
         optimize_join_calls(prepared, session_mode);
     }
+    if opts.defunc_closures {
+        optimize_defunc_closures(prepared);
+    }
     if opts.adt_fuse {
         optimize_adt_fuse(prepared, session_mode);
     }
@@ -261,6 +267,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     if opts.switch_tag {
         optimize_switch_tag(prepared);
     }
+    if opts.auto_arenas {
+        optimize_auto_arenas(prepared);
+    }
     renumber_field_sites(prepared);
     prepared.recompute_block_lengths();
     prepared.rebuild_flat_tables();
@@ -271,8 +280,21 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     );
 }
 
+/// The initializer of each global of `program`.
+pub(super) fn initializers(program: &Program) -> BTreeMap<Name, CodeId> {
+    // `collect` sorts first, and each type has a sort of its own in the browser module
+    let mut initializers = BTreeMap::new();
+    let globals = program.globals.iter();
+    initializers.extend(globals.map(|global| (global.name.clone(), global.initializer)));
+    initializers
+}
+
 /// Prepares `entry` under `opts`, with plugin calls when `plugins` are linked
 /// and native C FFI calls when `native_ffi` is enabled.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single end-to-end Engine preparation driver coordinating validation, suspension opt, lowering, and bytecode opts"
+)]
 pub(super) fn prepare_inner(
     program: &Program,
     entry: &Name,
@@ -282,11 +304,13 @@ pub(super) fn prepare_inner(
     native_ffi: bool,
 ) -> Result<Prepared, PrepareError> {
     memory::validate_program(program).map_err(PrepareError::Invalid)?;
-    let initializers: BTreeMap<_, _> = program
-        .globals
-        .iter()
-        .map(|global| (global.name.clone(), global.initializer))
-        .collect();
+    let effective_program = if opts.shared_tail_resume {
+        optimize_shared_suspension(program, entry, root)
+    } else {
+        Cow::Borrowed(program)
+    };
+    let program = effective_program.as_ref();
+    let initializers = initializers(program);
     if !initializers.contains_key(entry) {
         return Err(PrepareError::UnknownEntry(entry.clone()));
     }
@@ -309,7 +333,7 @@ pub(super) fn prepare_inner(
         operations: Interner::default(),
         #[cfg(not(target_arch = "wasm32"))]
         native_calls: Vec::new(),
-        fuse: opts.fuse,
+        opts,
         plugins,
         #[cfg(not(target_arch = "wasm32"))]
         native_ffi,
@@ -320,10 +344,8 @@ pub(super) fn prepare_inner(
     while let Some(&code) = lowering.codes.values.get(functions.len()) {
         functions.push(lowering.prepare_function(code, &program.functions[&code])?);
     }
-    let globals: Vec<usize> = lowering
-        .globals
-        .values
-        .iter()
+    let names = lowering.globals.values.iter();
+    let globals = names
         .map(|name| lowering.codes.entries[&lowering.initializers[name]])
         .collect();
     let operations = lowering
@@ -349,16 +371,15 @@ pub(super) fn prepare_inner(
         })
         .collect();
     let dictionary_fields = lowering.dictionary_fields.values;
-    let dictionary_label_ids = dictionary_fields
-        .iter()
-        .map(|s| DictLabelId::intern(s))
-        .collect();
+    let labels = dictionary_fields.iter();
+    let dictionary_label_ids = labels.map(|s| DictLabelId::intern(s)).collect();
     let mut prepared = Prepared {
-        functions,
+        functions: functions.into(),
         record_read_sites: lowering.record_read_sites.count,
         ir_codes: lowering.codes.values,
         code_indices: lowering.codes.entries,
         globals,
+        held: BTreeSet::new(),
         global_names: lowering.globals.values,
         entry: entry_id,
         root: root_id,
@@ -377,6 +398,9 @@ pub(super) fn prepare_inner(
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: program.c_structs.clone(),
+        sole_tags: program.sole_tags.clone(),
+        arena_plans: BTreeMap::new(),
+        arena_report: VmArenaReport::default(),
         flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, false);
@@ -435,7 +459,7 @@ impl Lowering<'_> {
             &mut instructions,
             &mut spans,
         )?;
-        let (instructions, spans) = if self.fuse {
+        let (instructions, spans) = if self.opts.fuse {
             prepare_fuse::fuse(instructions, spans)
         } else {
             (instructions, spans)
@@ -450,8 +474,10 @@ impl Lowering<'_> {
             block_len,
             debug: {
                 let function = self.program.debug.functions.get(&code);
+                let helper = self.program.debug.is_helper(code);
                 FunctionDebug {
-                    helper: self.program.debug.is_helper(code),
+                    helper,
+                    joins_caller: helper || (function.is_none() && self.opts.nameless_helpers),
                     prologue: function.and_then(|function| function.span),
                     slots: slots.named,
                 }

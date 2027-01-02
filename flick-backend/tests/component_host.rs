@@ -7,6 +7,10 @@ mod modes;
 mod preparation;
 #[path = "component_host/session.rs"]
 mod session;
+#[path = "component_host/spans.rs"]
+mod spans;
+#[path = "component_host/units.rs"]
+mod units;
 
 use std::num::NonZeroU64;
 use std::path::PathBuf;
@@ -78,6 +82,7 @@ fn compile(backend: &dyn Backend, request: &BuildRequest) -> Result<Generated, F
 #[test]
 fn the_default_memory_budget_holds_the_inputs_and_output() {
     let budget = Budget::default();
+    assert_eq!(budget.fuel, 50_000_000_000);
     assert!(budget.memory >= budget.inputs && budget.memory >= budget.output);
     assert!(
         budget.memory >= 4 * (64 << 20),

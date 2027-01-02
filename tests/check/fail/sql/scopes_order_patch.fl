@@ -1,0 +1,198 @@
+// Rejected scopes, dynamic ORDER BY footguns, partial UPDATE errors, and strict is_null.
+module App.ScopesOrderPatchFail exposing (..)
+
+import Sql exposing (Pg, Sqlite)
+import Sql.Scope
+
+sql table Users "users" {
+  id : bigint primary key generated always as BigInt
+  name : text not null as String
+  email : text as String
+}
+
+sql table Articles "articles" {
+  id : bigint primary key generated always as BigInt
+  author_id : bigint not null as BigInt
+  title : text not null as String
+  summary : text as String
+}
+
+// 1. Strict is_null / is_not_null reject Sql.NonNull columns and non-Option captures.
+non_null_is_null : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let non_null_is_null = sql {
+  from u in Users
+  where is_null u.name
+//              ^^^^^^ std/Q015 `u.name` is `NonNull` and cannot be SQL `NULL`
+  select u.id
+}
+
+non_null_is_not_null : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let non_null_is_not_null = sql {
+  from u in Users
+  where is_not_null u.name
+//                  ^^^^^^ std/Q015 `u.name` is `NonNull` and cannot be SQL `NULL`
+  select u.id
+}
+
+non_option_capture_is_null : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let non_option_capture_is_null s = sql {
+  from u in Users
+  where is_null $s
+//              ^^ FLICK-T003 expected `Option _`, found `String`
+  select u.id
+}
+
+non_null_filter : Sql.Filter String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let non_null_filter f = sql {
+  from u in Users
+  where_filter u.name, $f
+//             ^^^^^^ std/Q015 `u.name` is `NonNull`
+  select u.id
+}
+
+wrong_filter_type : Sql.Filter Int -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let wrong_filter_type f = sql {
+  from u in Users
+  where_filter u.email, $f
+//                      ^^ FLICK-T003 expected `Filter String`, found `Filter Int`
+  select u.id
+}
+
+wrong_when_type : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let wrong_when_type s = sql {
+  from u in Users
+  where_when $s, u.name == "Ada"
+//           ^^ FLICK-T003 expected `Bool`, found `String`
+  select u.id
+}
+
+// 2. Bare order_by $param / params.col / literal / desc $col are rejected with std/Q016.
+bare_order_capture : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let bare_order_capture col = sql {
+  from u in Users
+  order_by $col
+//         ^^^^ std/Q016 a parameter, bare capture, or literal in `order_by`
+  select u.id
+}
+
+bare_order_param : Sql.Template Pg Sql.ReadOnly { col : String } { id : BigInt }
+let bare_order_param = sql p {
+  from u in Users
+  order_by p.col
+//         ^^^^^ std/Q016 a parameter, bare capture, or literal in `order_by`
+  select u.id
+}
+
+bare_order_desc_capture : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let bare_order_desc_capture col = sql {
+  from u in Users
+  order_by desc $col
+//         ^^^^^^^^^ std/Q016 a parameter, capture, or literal in `order_by`
+  select u.id
+}
+
+bare_order_literal : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let bare_order_literal = sql {
+  from u in Users
+  order_by "name"
+//         ^^^^^^ std/Q016 a parameter, bare capture, or literal in `order_by`
+  select u.id
+}
+
+non_order_splice : String -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let non_order_splice col = sql {
+  from u in Users
+  order_by $(col)
+//~ FLICK-C001 @105:12-105:18 no instance for `OrderSplice IsPlain Pg
+  select u.id
+}
+
+// 3. Partial UPDATE rejects NonNull in set_patch, Generated in set_some/set_patch, and duplicates.
+patch_non_null : Sql.Patch String -> Sql.Template Pg Sql.WriteOnly {} {}
+let patch_non_null p = sql {
+  update Users
+  set { email = "a@b" }
+  set_patch { name = $p }
+//            ^^^^^^^^^ std/Q015 `name` is `NonNull`; `set_patch` requires a `Sql.Nullable` column
+  where Users.id == 1n
+}
+
+set_some_generated : Option BigInt -> Option (Sql.Template Pg Sql.WriteOnly {} {})
+let set_some_generated id = sql {
+  update Users
+  set_some { id = $id }
+//           ^^^^^^^^ std/Q008 the database generates `id`
+  where Users.name == "Ada"
+}
+
+dup_set_and_set_some : Option String -> Sql.Template Pg Sql.WriteOnly {} {}
+let dup_set_and_set_some name = sql {
+  update Users
+  set { name = "Ada" }
+  set_some { name = $name }
+//           ^^^^^^^^^^^^ std/Q004 `name` is given twice
+  where Users.id == 1n
+}
+
+// 4. Scope composition safety: JoinScope rejected in Sql.Scope.any and in update/delete_from.
+author_join : Option String -> Sql.JoinScope Pg {} { a : Articles }
+let author_join author = sql scope (a in Articles) {
+  join_some u in Users, $author on u.id == a.author_id && u.name == $author
+}
+
+join_in_any : Option String -> Sql.Scope Pg {} { a : Articles }
+let join_in_any author = Sql.Scope.any [author_join author]
+//                                      ^^^^^^^^^^^^^^^^^^ FLICK-T003
+
+poly_author_join :
+  Option String -> Sql.JoinScope Pg {} { author_id : Sql.Column BigInt Sql.NonNull w }
+let poly_author_join author = sql scope on row {
+  join_some u in Users, $author on u.id == row.author_id && u.name == $author
+}
+
+join_in_update : Option String -> Sql.Template Pg Sql.WriteOnly {} {}
+let join_in_update author = sql {
+  update Articles
+  set { title = "x" }
+  use $(poly_author_join author)
+//^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-T003
+  where Articles.id == 1n
+}
+
+// 5. Missing alias, wrong column type/nullability, and wrong dialect rejected at `use`.
+needs_user : Sql.Scope Pg {} { a : Articles; u : Users }
+let needs_user = sql scope {
+  where u.name == "Ada" && a.author_id == u.id
+}
+
+missing_alias : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let missing_alias = sql {
+  from a in Articles
+  use $(needs_user)
+//^^^^^^^^^^^^^^^^^ FLICK-C001
+  select a.id
+}
+
+needs_nullable_col : Sql.Scope Pg {} { title : Sql.Column String Sql.Nullable w }
+let needs_nullable_col = sql scope on row {
+  where is_null row.title
+}
+
+non_null_poly_target : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let non_null_poly_target = sql {
+  from a in Articles
+  use $(needs_nullable_col)
+//^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-C001
+  select a.id
+}
+
+sqlite_scope : Sql.Scope Sqlite {} { a : Articles }
+let sqlite_scope = Sql.Scope.empty
+
+wrong_dialect_scope : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+let wrong_dialect_scope = sql {
+  from a in Articles
+  use $(sqlite_scope)
+//^^^^^^^^^^^^^^^^^^^ FLICK-T003
+  select a.id
+}

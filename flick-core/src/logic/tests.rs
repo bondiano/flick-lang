@@ -12,7 +12,7 @@ use super::{
 };
 use crate::source::{SourceMap, Span};
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod search;
 
 /// A program without definitions.
@@ -211,6 +211,31 @@ fn functions_are_equal_by_their_values() {
         code(&prove(&at_bool, &funext, &data(), &Nothing, &[])),
         "T083"
     );
+}
+
+/// A base type such as `String` is declared without constructors, and has
+/// values.
+#[test]
+fn a_split_without_cases_proves_nothing() {
+    let mut data = data();
+    let base = DataDecl {
+        params: vec![],
+        constructors: vec![],
+        recursive: false,
+    };
+    data.insert(("M".into(), "Text".into()), base);
+    let text = Ty::Data {
+        module: "M".into(),
+        name: "Text".into(),
+        args: vec![],
+    };
+    let vars = vec![("s", text.clone()), ("t", text.clone())];
+    let goal = equal(vars, text, var("s"), var("t"));
+    let split = |arms| cert(Rule::Case("s".into(), arms));
+    let none = prove(&goal, &split(vec![]), &data, &Nothing, &[]);
+    assert_eq!(code(&none), "T083");
+    let any = split(vec![(Pat::Wild, refl())]);
+    assert_eq!(code(&prove(&goal, &any, &data, &Nothing, &[])), "T081");
 }
 
 #[test]
@@ -552,6 +577,7 @@ fn a_qualified_suggestion_instantiates_and_checks_lemma_premises() {
     let lemma = super::Lemma {
         statement: proved.clone(),
         order: vec![("x".into(), false), ("y".into(), false), ("p".into(), true)],
+        own: false,
     };
     let aliases = super::LemmaAliases::from([("Module.earlier".into(), vec!["M.earlier".into()])]);
     let mut draft = proved;
@@ -599,6 +625,7 @@ fn a_checked_lemma_for_equal_definitions_keeps_its_exact_subject() {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(ExprKind::Lit(Lit::Bool(true)), span()),
         },
     });
@@ -622,6 +649,7 @@ fn a_checked_lemma_for_equal_definitions_keeps_its_exact_subject() {
     let lemmas = [super::Lemma {
         statement: earlier,
         order: Vec::new(),
+        own: false,
     }];
     let aliases = super::LemmaAliases::new();
     assert_eq!(

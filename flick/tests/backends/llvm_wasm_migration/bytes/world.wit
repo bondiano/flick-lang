@@ -1,0 +1,18 @@
+package example:bounds;
+
+world bounds {
+    import host: interface {
+        see: func(bytes: list<u8>, depth: s32) -> s32;
+        given: func(count: s32) -> list<u8>;
+        keep: func(bytes: list<u8>) -> s32;
+    }
+
+    export filled: func(count: s32) -> list<u8>;
+    export short: func(count: s32) -> list<u8>;
+    export tail: func(bytes: list<u8>) -> list<u8>;
+    export relay: func(count: s32) -> list<u8>;
+    export shown: func(bytes: list<u8>, depth: s32) -> s32;
+    export taken: func(count: s32) -> s32;
+    export sent: func(count: s32) -> s32;
+    export sum: func(bytes: list<u8>) -> s32;
+}

@@ -88,6 +88,7 @@ pub fn companions(ty: &str, constructors: &[Constructor], span: Span) -> Vec<Ite
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body,
         },
         span,

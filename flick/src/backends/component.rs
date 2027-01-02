@@ -2,7 +2,9 @@
 
 mod lazy;
 mod outputs;
+mod packs;
 mod support;
+mod units;
 
 pub(crate) use lazy::{Lazy, Source};
 
@@ -16,26 +18,29 @@ use std::time::{Duration, Instant};
 use flick_backend::host::WasmBackend;
 use flick_backend::{
     Backend, BackendId, BackendPin, Descriptor, Failure, Generated, LAUNCH_RUNTIME_PLATFORM,
-    Limits, OptionValue, Policy, RuntimeDependency,
+    Limits, OptionValue, Policy, RuntimeDependency, cache_key,
 };
-use flick_core::build;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::parallel::drop_apart;
 use flick_core::project::config::BackendPackage;
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::world::{current_world, enter_world};
 
-use super::request::{self, Prepared, record_sizes};
+use super::request::{Prepared, record_sizes};
 use super::tools::{self, Tool};
 use super::{failure, launch, runtimes};
-use crate::apart::drop_apart;
 use crate::artifact::Artifact;
+use crate::builtins;
 use crate::commands::build::Purpose;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::component;
 use crate::sources::FsHost;
+use crate::static_areas::StaticAreas;
 use crate::timings;
-use support::{host_preflight, record_stage_timings, reserved_outputs, standalone_files};
+use support::{
+    host_preflight, record_generation, record_stage_timings, reserved_outputs, standalone_files,
+};
 
 pub(crate) struct Package {
     pin: BackendPin,
@@ -132,9 +137,7 @@ impl Package {
             .name("built-in modules".into())
             .spawn(move || {
                 enter_world(world);
-                build::builtin_bundle_of(stages_by_class);
-                build::builtin_preflight_of(stages_by_class);
-                request::builtin_edges_of(stages_by_class);
+                builtins::warm_index(stages_by_class);
             });
     }
 
@@ -147,7 +150,9 @@ impl Package {
     }
 
     /// Legacy descriptors require every launch runtime. A multi-platform backend
-    /// can identify the subset needed for one platform without granting new tools.
+    /// can identify the subset needed for one platform without granting new tools;
+    /// once a backend declares platform-scoped launch runtimes, platforms with no
+    /// matching capability need zero external launch runtimes (e.g. native ELF).
     fn missing_runtime<'a>(&self, descriptor: &'a Descriptor, platform: &str) -> Option<&'a str> {
         let prefix = format!("{LAUNCH_RUNTIME_PLATFORM}{platform}.");
         let selected = || {
@@ -157,7 +162,10 @@ impl Package {
                 .filter(|c| c.version == "0.1.0")
                 .filter_map(|c| c.name.strip_prefix(&prefix))
         };
-        let scoped = selected().next().is_some();
+        let scoped = descriptor
+            .capabilities
+            .iter()
+            .any(|c| c.version == "0.1.0" && c.name.starts_with(LAUNCH_RUNTIME_PLATFORM));
         descriptor
             .launch_runtimes
             .iter()
@@ -259,10 +267,6 @@ impl Package {
         let environment = tools::settable();
         component::cancel_on_signals();
         let generation = prepared.with_optional_go_templates(|prepared| {
-            let backend = self
-                .backend
-                .generator(output.options.backend_fuel)
-                .map_err(Failure::Rejected)?;
             let toolchains = prepared.request.toolchains.clone();
             let policy = Policy {
                 toolchains: &toolchains,
@@ -272,6 +276,16 @@ impl Package {
                 authorize_step: &tools::authorize,
                 authorize_launch: &tools::authorize_launch,
             };
+            let started = Instant::now();
+            let in_units = self.units(prepared, output, &policy)?;
+            attributed = attributed.saturating_add(started.elapsed());
+            if let Some(generated) = in_units {
+                return Ok(generated);
+            }
+            let backend = self
+                .backend
+                .generator(output.options.backend_fuel)
+                .map_err(Failure::Rejected)?;
             let view = prepared.program.as_view();
             let bytes = &prepared.bytes;
             if timing {
@@ -285,6 +299,13 @@ impl Package {
                 ) {
                     Ok((generated, stages)) => {
                         attributed = attributed.saturating_add(record_stage_timings(&stages));
+                        let named = Instant::now();
+                        record_generation(
+                            &cache_key(&prepared.request),
+                            stages.total,
+                            stages.operations(),
+                        );
+                        attributed = attributed.saturating_add(named.elapsed());
                         record_sizes(
                             u64::try_from(prepared.request.program.len()).unwrap_or(u64::MAX),
                             &prepared.request.inputs,
@@ -427,6 +448,15 @@ impl Package {
 
     pub(super) fn run_paths(&self, files: &[Artifact]) -> Vec<(String, String)> {
         launch::run_paths(files, &self.pin)
+    }
+
+    /// The static areas each entry of a build reserves.
+    pub(crate) fn static_areas(&self, files: &[Artifact]) -> StaticAreas {
+        launch::static_areas(files, &self.pin)
+    }
+
+    pub(crate) fn runtime(&self, files: &[Artifact]) -> Vec<RuntimeDependency> {
+        launch::runtime(files, &self.pin)
     }
 
     pub(super) fn cache_identity(&self, options: &[OptionValue]) -> String {

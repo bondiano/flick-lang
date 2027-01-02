@@ -257,7 +257,7 @@ test("ReplSessionHost switches :backend js/vm, transfers plain-data let!, report
   const jsReplayed: Array<string> = [];
   let vmSpawns = 0;
   let jsSpawns = 0;
-  let vmHangNext = false;
+  const hung = Promise.withResolvers<void>();
 
   const makeVmWorker = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> => {
     vmSpawns++;
@@ -306,9 +306,13 @@ test("ReplSessionHost switches :backend js/vm, transfers plain-data let!, report
           return reply(out);
         }
         if (req.action === "submit") {
-          if (vmHangNext && req.input === "spin ()") {
-            // Intentionally never reply to test grace-period termination + restart!
-            vmHangNext = false;
+          if (req.input === "spin ()") {
+            // Signal that the request arrived, then leave it unanswered.
+            hung.resolve();
+            return;
+          }
+          if (req.input === "crash ()") {
+            port.onerror?.({ message: "worker crashed" } as ErrorEvent);
             return;
           }
           vmReplayed.push(`[vm#${spawnId}] ${req.input}`);
@@ -445,17 +449,59 @@ test("ReplSessionHost switches :backend js/vm, transfers plain-data let!, report
 
   // Switch back to VM and simulate an unresponsive phrase past grace period -> VM restarts and replays!
   await host.switchBackend("vm");
-  vmHangNext = true;
-  const hungPromise = host.submit("spin ()").catch(() => null);
-  await new Promise((r) => setTimeout(r, 5));
-  const vmInterrupt = await host.interrupt();
-  await hungPromise;
+  const phrase = host.submit("spin ()").then((outcome) => {
+    // The prompt accepts input again as soon as the phrase finishes.
+    assert.ok(vmReplayed.includes("[vm#2] let inc x = x + 1"));
+    assert.ok(vmReplayed.includes("[vm#2] let clock = 1700000000000.0"));
+    return outcome;
+  });
+  await hung.promise;
+  const [outcome, vmInterrupt] = await Promise.all([phrase, host.interrupt()]);
+  assert.equal(outcome.kind, "interrupted");
   assert.equal(vmInterrupt.restarted, true);
   assert.equal(vmSpawns, 2);
   assert.deepEqual(vmInterrupt.lostLetBang, ["mk"]);
-  assert.ok(vmReplayed.includes("[vm#2] let inc x = x + 1"));
-  assert.ok(vmReplayed.includes("[vm#2] let clock = 1700000000000.0"));
+  await assert.rejects(host.submit("crash ()"), /worker crashed/);
 
+  host.dispose();
+});
+
+test("an interrupt waits for the phrase it stops, not for the one sent right after it", async () => {
+  let spawns = 0;
+  let stopPhrase = (): void => {};
+  const makeVmWorker = (): WorkerPort<VmWorkerRequest, VmWorkerEvent> => {
+    spawns++;
+    const port: WorkerPort<VmWorkerRequest, VmWorkerEvent> = {
+      onmessage: null,
+      onerror: null,
+      terminate() {},
+      postMessage(req: VmWorkerRequest) {
+        const reply = (result: unknown): void => {
+          port.onmessage?.({ data: { id: req.id, ok: true, result } } as MessageEvent<VmWorkerEvent>);
+        };
+        if (req.action === "submit") {
+          stopPhrase = () => reply({ outcome: { kind: "interrupted", stdout: "", stderr: "" }, warnings: [] });
+          return;
+        }
+        if (req.action === "interrupt") stopPhrase();
+        queueMicrotask(() => reply({ ready: true }));
+      },
+    };
+    return port;
+  };
+  const host = new ReplSessionHost({ interruptGraceMs: 60, createVmWorker: makeVmWorker });
+  await host.ready();
+
+  const first = host.submit("spin ()");
+  await new Promise((r) => setTimeout(r, 5));
+  const stopping = host.interrupt();
+  assert.equal((await first).kind, "interrupted");
+  const second = host.submit("spin ()");
+  assert.equal((await stopping).restarted, false);
+  assert.equal(spawns, 1);
+
+  await host.interrupt();
+  assert.equal((await second).kind, "interrupted");
   host.dispose();
 });
 

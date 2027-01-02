@@ -28,7 +28,7 @@ type Vec (n : Nat) a =
   | VCons a (Vec m a) : Vec (Succ m) a
 
 replicate : forall n a. SNat n -> a -> Vec n a
-let rec replicate count item =
+let replicate count item =
   match count with
   | SZero -> VNil
   | SSucc rest -> VCons item (replicate rest item)

@@ -36,6 +36,7 @@ fn val(name: &str, params: &[&str], body: Expr) -> Item {
             dict_constraints: Vec::new(),
             ty: None,
             inline: None,
+            optimize: None,
             body,
         },
         span: Span::new(FileId::new(0), 0, 1),

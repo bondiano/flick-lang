@@ -1,6 +1,6 @@
 //! Tier-neutral continuation state machine for `Intrinsic::ListSortBy`.
 //!
-//! Uses index-based stable binary insertion sort for small runs (`RUN = 16`)
+//! Uses index-based stable binary insertion sort for small runs ([`SORT_RUN`] items)
 //! followed by bottom-up index merge sort over a pair of `usize` buffers so the
 //! backing list elements are never duplicated while comparing and equal-key input
 //! order is always preserved.
@@ -14,7 +14,8 @@ use flick_vm_core::flat::FlatHeap;
 use super::list_vm_heap::ListVmHeap;
 use super::{Error, Fuel, Heap, charge};
 
-const RUN: usize = 16;
+/// The items that an insertion sort orders before the merges.
+pub const SORT_RUN: usize = 16;
 
 /// Next control action requested of the driving VM tier while sorting a list.
 #[derive(Debug)]
@@ -222,6 +223,7 @@ pub fn start_sort_by_on<H: ListVmHeap>(
         let _ = heap.drop_vals(vec![cmp, list]);
         return Err(err);
     }
+    let list = heap.list_of_objects(list)?;
     let reps = match heap.slice_reps(&list) {
         Ok(reps) => reps,
         Err(err) => {
@@ -268,7 +270,7 @@ pub fn start_sort_by_on<H: ListVmHeap>(
         buf_b,
         stage: Stage::Insertion {
             lo: 0,
-            run_end: RUN.min(n),
+            run_end: SORT_RUN.min(n),
             i: 1,
             bounds: None,
         },
@@ -531,13 +533,13 @@ fn advance_insertion<H: ListVmHeap>(
         }
         lo = run_end;
         if lo + 1 < n {
-            run_end = (lo + RUN).min(n);
+            run_end = (lo + SORT_RUN).min(n);
             i = lo + 1;
             continue;
         }
         break;
     }
-    advance_merge_pass(state, heap, RUN, 0, true)
+    advance_merge_pass(state, heap, SORT_RUN, 0, true)
 }
 
 fn advance_merge_pass<H: ListVmHeap>(

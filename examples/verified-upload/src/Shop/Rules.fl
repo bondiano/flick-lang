@@ -1,0 +1,51 @@
+/// What must hold of an upload whatever arrives, and in whatever order.
+module Shop.Rules exposing (FaultyClient, SilentStore, UploadSafety)
+
+import Machine.Spec exposing (plugin spec)
+import Shop.Client as Client
+import Shop.Upload as Upload
+
+spec UploadSafety for Upload {
+  adapter Client.volatile
+
+  scenario "a repeated refusal is of the first attempt" {
+    start
+    send Publish
+    expect commands [Sent 1]
+    send Reject
+    send Publish
+    send RepeatFirst
+    expect commands [Stale 1]
+    expect phase Publishing
+    send Publish expect rejected Unhandled
+    expect state.recipient.pending_count == 1
+  }
+
+  invariant "one outstanding commit" on state = state.recipient.pending_count <= 1
+
+  temporal "resolution" =
+    phase Uncertain leads_to (phase Sealed or phase Published)
+
+  // someone looks what became of the attempt, and the answer arrives
+  fairness weak Create
+  fairness weak Deliver
+}
+
+/// Without the first promise the client may wait for ever: an answer that is
+/// never written does not arrive.
+spec SilentStore for Upload {
+  adapter Client.volatile
+
+  temporal "resolution" =
+    phase Uncertain leads_to (phase Sealed or phase Published)
+
+  fairness weak Deliver
+}
+
+/// The rule for a client that does not look at which attempt an answer is
+/// of. It does not hold.
+spec FaultyClient for Upload {
+  adapter Client.faulty
+
+  invariant "one outstanding commit" on state = state.recipient.pending_count <= 1
+}

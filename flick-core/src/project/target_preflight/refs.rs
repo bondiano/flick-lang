@@ -75,98 +75,104 @@ pub(super) fn collect_expr_references(
     gated: Option<&GatedTable>,
     out: &mut Vec<Reference>,
 ) {
-    let at = span_for(expr.span);
-    match &expr.kind {
-        ExprKind::Global { module, name, .. } => {
-            out.push(Reference::Value {
-                key: (module.clone(), name.clone()),
-                span: at,
-                covered,
-            });
-        }
-        ExprKind::Method { dict, .. } => {
-            let mut keys = Vec::new();
-            reach::dict_uses(dict, &mut keys);
-            for key in keys {
+    // a loop, as an expression nests as deep as its chain of operators is long
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        let at = span_for(expr.span);
+        match &expr.kind {
+            ExprKind::Global { module, name, .. } => {
                 out.push(Reference::Value {
-                    key,
+                    key: (module.clone(), name.clone()),
                     span: at,
                     covered,
                 });
             }
-        }
-        ExprKind::Dicts(_, dicts) => {
-            let mut keys = Vec::new();
-            for dict in dicts {
+            ExprKind::Method { dict, .. } => {
+                let mut keys = Vec::new();
                 reach::dict_uses(dict, &mut keys);
-            }
-            for key in keys {
-                out.push(Reference::Value {
-                    key,
-                    span: at,
-                    covered,
-                });
-            }
-        }
-        ExprKind::Con(con) if !con.module.is_empty() => {
-            out.push(Reference::ModuleOnly {
-                module: con.module.clone(),
-                symbol: format!("{}.{}", con.module, con.name),
-                span: at,
-            });
-        }
-        ExprKind::Perform { effect, op, .. } => {
-            if let Some((module, service)) = split_service(effect) {
-                out.push(Reference::ModuleOnly {
-                    module: module.to_owned(),
-                    symbol: format!("{module}.{service}.{op}"),
-                    span: at,
-                });
-            }
-        }
-        ExprKind::ServiceTag(service) => {
-            if let Some((module, name)) = split_service(service) {
-                out.push(Reference::ModuleOnly {
-                    module: module.to_owned(),
-                    symbol: format!("{module}.{name}"),
-                    span: at,
-                });
-            }
-        }
-        ExprKind::Handle(handler) => {
-            collect_handle_references(handler, at, span_for, covered, gated, out);
-            return;
-        }
-        ExprKind::Match(_, arms) => {
-            for arm in arms {
-                collect_pat_references(&arm.pat, at, out);
-            }
-        }
-        ExprKind::Lambda { params, .. } => {
-            for p in params {
-                collect_pat_references(&p.pat, at, out);
-            }
-        }
-        ExprKind::Block(stmts, result) => {
-            let active = reachable_block_stmts(stmts, result);
-            for (stmt, is_active) in stmts.iter().zip(active) {
-                if !is_active {
-                    continue;
+                for key in keys {
+                    out.push(Reference::Value {
+                        key,
+                        span: at,
+                        covered,
+                    });
                 }
-                if let Stmt::Let { pat, .. } = stmt {
-                    collect_pat_references(pat, at, out);
-                }
-                collect_expr_references(stmt_expr(stmt), span_for, covered, gated, out);
             }
-            collect_expr_references(result, span_for, covered, gated, out);
-            return;
+            ExprKind::Dicts(_, dicts) => {
+                let mut keys = Vec::new();
+                for dict in dicts {
+                    reach::dict_uses(dict, &mut keys);
+                }
+                for key in keys {
+                    out.push(Reference::Value {
+                        key,
+                        span: at,
+                        covered,
+                    });
+                }
+            }
+            ExprKind::Con(con) if !con.module.is_empty() => {
+                out.push(Reference::ModuleOnly {
+                    module: con.module.clone(),
+                    symbol: format!("{}.{}", con.module, con.name),
+                    span: at,
+                });
+            }
+            ExprKind::Perform { effect, op, .. } => {
+                if let Some((module, service)) = split_service(effect) {
+                    out.push(Reference::ModuleOnly {
+                        module: module.to_owned(),
+                        symbol: format!("{module}.{service}.{op}"),
+                        span: at,
+                    });
+                }
+            }
+            ExprKind::ServiceTag(service) => {
+                if let Some((module, name)) = split_service(service) {
+                    out.push(Reference::ModuleOnly {
+                        module: module.to_owned(),
+                        symbol: format!("{module}.{name}"),
+                        span: at,
+                    });
+                }
+            }
+            ExprKind::Handle(handler) => {
+                collect_handle_references(handler, at, span_for, covered, gated, out);
+                continue;
+            }
+            ExprKind::Match(_, arms) => {
+                for arm in arms {
+                    collect_pat_references(&arm.pat, at, out);
+                }
+            }
+            ExprKind::Lambda { params, .. } => {
+                for p in params {
+                    collect_pat_references(&p.pat, at, out);
+                }
+            }
+            ExprKind::Block(stmts, result) => {
+                let active = reachable_block_stmts(stmts, result);
+                for (stmt, is_active) in stmts.iter().zip(active) {
+                    if !is_active {
+                        continue;
+                    }
+                    if let Stmt::Let { pat, .. } = stmt {
+                        collect_pat_references(pat, at, out);
+                    }
+                    collect_expr_references(stmt_expr(stmt), span_for, covered, gated, out);
+                }
+                collect_expr_references(result, span_for, covered, gated, out);
+                continue;
+            }
+            ExprKind::Each { pat, .. } => {
+                collect_pat_references(pat, at, out);
+            }
+            _ => {}
         }
-        ExprKind::Each { pat, .. } => {
-            collect_pat_references(pat, at, out);
-        }
-        _ => {}
+        let children = pending.len();
+        expr.each_child(&mut |child| pending.push(child));
+        pending[children..].reverse();
     }
-    expr.each_child(&mut |child| collect_expr_references(child, span_for, covered, gated, out));
 }
 
 fn collect_handle_references(
@@ -344,6 +350,7 @@ pub(super) fn module_reexports(
 ) -> Vec<(reach::Key, Vec<String>, Span)> {
     let reexports: Vec<_> = module
         .interface
+        .outline()
         .exports
         .iter()
         .filter(|export| {

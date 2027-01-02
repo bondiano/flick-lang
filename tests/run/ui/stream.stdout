@@ -3,6 +3,6 @@ server runs: 2
 count 5 waiting
 count 5 hello ada ada
 hydrated runs: 2
-supervisor: interrupt
 task runs: 3
+accepted after close: false
 complaints: []

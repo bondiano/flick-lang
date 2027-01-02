@@ -1,12 +1,14 @@
 //! Signature help, go to type definition and inlay hints: what the
 //! checker knows about types, shown where code is written.
 
+use std::borrow::Cow;
+
 use super::{Ide, Location, Symbol, tree};
 use crate::iface::{Entity, Namespace};
 use crate::source::FileId;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::{Type, right_application, show_signature, show_type};
+use crate::types::{self, Type, right_application, show_signature, show_type};
 
 /// The signature of the function a call at the cursor applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,7 +22,7 @@ pub struct Help {
 impl Ide<'_> {
     /// For a cursor among the arguments of a call `f a b`, or `f a <| b`.
     pub fn signature_help(&self, file: FileId, offset: u32) -> Option<Help> {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some(help) = self.proof_signature_help(file, offset) {
             return Some(help);
         }
@@ -61,13 +63,17 @@ impl Ide<'_> {
             } else {
                 show_type(param)
             };
-            params.push(piece);
+            params.push(types::written(&piece).into_owned());
             stage = strip(result);
         }
         if params.is_empty() {
             return None;
         }
-        let label = format!("{} : {}", head.text(text), show_signature(ty));
+        let label = format!(
+            "{} : {}",
+            head.text(text),
+            types::written(&show_signature(ty))
+        );
         let mut from = head.text(text).len() + 3;
         if let Some(arrow) = top_level_fat_arrow(&label[from..]) {
             from += arrow + 3;
@@ -157,6 +163,11 @@ impl Ide<'_> {
             _ => {}
         });
         out.sort();
+        for (_, label) in &mut out {
+            if let Cow::Owned(path) = types::written(label) {
+                *label = path;
+            }
+        }
         out
     }
 }

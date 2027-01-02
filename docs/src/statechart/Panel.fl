@@ -1,0 +1,401 @@
+/// The simulator beside the chart: what the machine is given next, what came
+/// of the last input and why, all the inputs of the run, and its scenario.
+module Panel exposing (panel)
+
+import Act exposing (Handle)
+import Bits exposing (box, button, given, idle, select, toggle)
+import Chart exposing (Reading, guard_text, rules_of)
+import Fill exposing (held_by)
+import Found exposing (opener, overview, record)
+import Model exposing (Model, Picked(..))
+import Running exposing (follower, now)
+import Run exposing (Inner, Looked, Moment, Part, Step, Stopped, Waits)
+import Sim exposing (Goal(..), Shown, Sim)
+import Told exposing (coded, head, held, line, short, told)
+import Ui exposing (Ui(..))
+import Words exposing (tr)
+
+/// The input that is filled in, and the button that gives it.
+next_input : Handle -> Model -> Ui
+let next_input handle m =
+  let ru = m.ru
+  let s = m.sim
+  let forms = Option.map .forms s.run
+  let events = Option.map .events forms |> Option.with_default []
+  let of = s.of |> Option.bind (fun of -> List.find (_.command == of) (waits s))
+  let title =
+    match of with
+    | Some one -> tr ru "Outcome of \{one.text}" "Исход команды \{one.text}"
+    | None -> tr ru "Next event" "Следующее событие"
+  let word =
+    if not (Sim.goes_on s) then
+      tr ru "Send in a new run" "Послать в новом прогоне"
+    else if Option.is_some of then
+      tr ru "Give the outcome" "Сообщить исход"
+    else
+      tr ru "Send" "Послать"
+  let which =
+    match of with
+    | Some _ -> line s.input
+    | None ->
+      select
+        { id = ""; class_name = "fc-select"; label = title; wrong = false }
+        (List.map (fun one -> (one.name, one.name)) events)
+        s.input
+        (fun name -> Act.lead handle (Sim.aim None name))
+  if events == [] && Option.is_none of then
+    line (tr ru "The machine has no events." "У автомата нет событий.")
+  else
+    Ui.tag "section" [("class", "fc-next"), ("aria-label", title)] [
+      head title,
+      which,
+      Sim.made s
+        |> Option.map (fun one -> held_by handle m one.name one)
+        |> Option.with_default Ui.empty,
+      match Sim.json s with
+      | Some choice ->
+        Ui.with_host
+          { ...Ui.host; class_name = Some "fc-button is-main" }
+          (Ui.button { disabled = Model.stale m; on_click = fun _ -> Act.give handle choice } [
+            Ui.text word,
+          ])
+      | None -> Ui.empty,
+    ]
+
+waits : Sim -> List Waits
+let waits s = Option.map .awaited s.run |> Option.with_default []
+
+/// The commands that wait for an outcome, and those that had one: one more
+/// for these never reaches the machine.
+outcomes : Handle -> Model -> Ui
+let outcomes handle m =
+  let ru = m.ru
+  let one (waits, late) =
+    let give name =
+      let chosen = Sim.aim (Some waits.command) name
+      let next = chosen m.sim
+      // one that holds nothing needs no form
+      let plain = Option.exists (_.fields == []) (Sim.made next)
+      let click =
+        match Sim.json next with
+        | Some choice when plain -> Act.give handle choice
+        | _ -> Act.lead handle chosen
+      Ui.item [
+        Ui.with_host
+          { ...Ui.host; class_name = Some "fc-button" }
+          (Ui.button { disabled = Model.stale m; on_click = fun _ -> click } [Ui.text name]),
+      ]
+    let note = if late then tr ru " (an outcome is late now)" " (исход уже опоздает)" else ""
+    Ui.item [
+      line "\{waits.text}\{note}",
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fc-choices" }
+        (Ui.list (List.map give waits.outcomes)),
+    ]
+  // a recorded run may ask for thousands
+  let all = Sim.commands m.sim
+  let earlier = List.length all - 20
+  match List.drop earlier all with
+  | [] -> Ui.empty
+  | last ->
+    Ui.fragment [
+      head (tr ru "Outcomes of commands" "Исходы команд"),
+      given
+        (earlier > 0)
+        (line
+          (tr
+            ru
+            "\{earlier} earlier ones are not listed."
+            "Ещё \{earlier}, более ранних, здесь нет.")),
+      Ui.list (List.map one last),
+    ]
+
+/// What one state made of an input.
+asked : Bool -> Reading -> Looked -> String
+let asked ru reading one =
+  let guard =
+    one.rule
+    |> Option.bind (fun id -> List.find (_.id == id) (rules_of reading.graph))
+    |> Option.bind (guard_text reading _)
+  let text =
+    match (one.answer, guard) with
+    | ("no-rule", _) -> tr ru "has no rule for it" "нет правила"
+    | ("other-value", _) -> tr ru "its rule is for other values" "правило для других значений"
+    | ("condition-failed", Some guard) -> tr ru "\{guard} does not hold" "\{guard} не выполнено"
+    | ("condition-failed", None) -> tr ru "its condition does not hold" "условие не выполнено"
+    | ("taken", Some guard) ->
+      tr ru "its rule runs, \{guard} holds" "правило сработало, \{guard} выполнено"
+    | ("taken", None) -> tr ru "its rule runs" "правило сработало"
+    | ("refused", _) -> tr ru "its rule refuses" "правило отказывает"
+    | _ -> tr ru "not asked, an inner state has answered" "не спрошено: ответило внутреннее"
+  "\{one.state}: \{text}"
+
+part_text : Bool -> Part -> String
+let part_text ru one =
+  let state = Option.with_default "" one.state
+  let what =
+    match one.of with
+    | "exit" -> tr ru "leaves \{state}" "выходит из \{state}"
+    | "entry" -> tr ru "enters \{state}" "входит в \{state}"
+    | _ -> tr ru "the rule itself" "само правило"
+  if one.commands == [] then what else "\{what}: \{String.join ", " one.commands}"
+
+/// The parts of a rule in their order, with the one that the reader looks at.
+parts : Bool -> Option Shown -> List Part -> Ui
+let parts ru at all =
+  let one part =
+    let now = Option.exists (_.part == Some part) at
+    let mark = if now then [("class", "is-now"), ("aria-current", "step")] else []
+    Ui.tag "li" mark [Ui.text (part_text ru part)]
+  given (all != []) (Ui.tag "ol" [] (List.map one all))
+
+/// One rule of a step, and which states were asked for it.
+inner : Bool -> Reading -> Option Shown -> (Int, Inner) -> Ui
+let inner ru reading at (i, one) =
+  let waiting = String.join ", " one.waiting
+  Ui.item [
+    // the first is the input itself, which the title names
+    given (i > 0) (line one.input),
+    Ui.list (List.map (fun looked -> Ui.item [Ui.text (asked ru reading looked)]) one.looked),
+    parts ru (Option.filter (_.inner == i) at) one.parts,
+    given (waiting != "") (line (tr ru "still waiting: \{waiting}" "ещё ждут: \{waiting}")),
+  ]
+
+/// The step that the reader looks at.
+result : Model -> Reading -> Step -> Option Moment -> Ui
+let result m reading step before =
+  let ru = m.ru
+  let title =
+    if step.channel == "start" then
+      tr ru "Start" "Начало"
+    else
+      "\{Int.to_string m.sim.at}. \{step.input}"
+  let now = Sim.state m.sim |> Option.with_default step.after
+  let hidden =
+    tr
+      ru
+      "Something changed that the machine does not show."
+      "Изменилось то, чего автомат не показывает."
+  let commands = String.join ", " step.commands
+  let rules =
+    List.map_indexed (fun i one -> inner ru reading (Sim.shown m.sim) (i, one)) step.inside
+  Ui.with_host
+    { ...Ui.host; aria_live = Some Ui.Polite }
+    (box "fc-result" [
+      head title,
+      line (told ru step.answer step.after.phase),
+      held ru now before,
+      given step.hidden (line hidden),
+      given (commands != "") (line (tr ru "Commands: \{commands}" "Команды: \{commands}")),
+      Ui.tag "ol" [("class", "fc-inside")] rules,
+    ])
+
+/// Goes through a run without a question to the compiler.
+playback : Handle -> Model -> Reading -> Ui
+let playback handle m reading =
+  let ru = m.ru
+  let s = m.sim
+  let count = Sim.steps_told s
+  let ended = s.at >= count
+  let go = Act.lead handle
+  let ends = List.filter .terminal reading.graph.states |> List.map .name
+  let on label goal ready = idle (ended || not ready) [] (go (Sim.run_on goal)) label
+  let rule =
+    match m.picked with
+    | AtRule id -> Some id
+    | InState _ | Nobody -> None
+  Ui.fragment [
+    box "fc-moves" [
+      button (tr ru "To the start" "К началу") "⏮" (s.at == 0) (go (Sim.look 0)),
+      button (tr ru "Back" "Назад") "◀" (s.at == 0 && Option.is_none s.part) (go Sim.back),
+      button
+        (tr ru "Into the step" "Внутрь шага")
+        "↳"
+        (ended && Option.is_none s.part)
+        (go Sim.into),
+      button (tr ru "Over the step" "Через шаг") "▶" ended (go Sim.forward),
+      button (tr ru "To the end" "К концу") "⏭" ended (go (Sim.look count)),
+    ],
+    given
+      (count > 0)
+      (box "fc-moves" [
+        Ui.span { class_name = "" } [Ui.text (tr ru "On to the next" "Дальше до")],
+        on (tr ru "refusal" "отказа") Refusal true,
+        on (tr ru "fault" "сбоя") Fault true,
+        on (tr ru "terminal state" "конечного состояния") (Within ends) (ends != []),
+        on
+          (tr ru "picked rule" "выбранного правила")
+          (Rule (Option.with_default "" rule))
+          (Option.is_some rule),
+      ]),
+  ]
+
+/// How many inputs are listed at a time: a file may have thousands.
+page : Int
+let page = 100
+
+/// The inputs of the run around the reader, to look at the state after any.
+history : Handle -> Model -> Ui
+let history handle m =
+  let ru = m.ru
+  let s = m.sim
+  let start = s.at / page * page
+  let count = Sim.steps_told s
+  let to = Int.min count (start + page - 1)
+  let other i = Option.bind (List.at i _.recorded) s.review |> Option.exists .differs
+  let one i text wrong =
+    let now = s.at == i
+    let base = if now then "fc-line-button is-picked" else "fc-line-button"
+    let mark = if other i then " ≠" else ""
+    Ui.item [
+      Ui.with_host
+        { ...Ui.host; id = Some (Act.input_id i); class_name = Some base; aria_pressed = Some now }
+        (Ui.button { disabled = false; on_click = fun _ -> Act.lead handle (Sim.look i) } [
+          Ui.span { class_name = if wrong || other i then "fc-wrong" else "" } [
+            Ui.text "\{i}. \{text}\{mark}",
+          ],
+        ]),
+    ]
+  let entry i =
+    match (Sim.after s i, Option.bind (List.at i _.recorded) s.review) with
+    | (Some step, _) when i == 0 -> one 0 "\{tr ru "start" "начало"} — \{step.after.phase}" false
+    | (Some step, _) ->
+      let accepted = step.answer.is == "accepted"
+      let note = if accepted then step.after.phase else told_shortly ru step
+      one i "\{step.input} — \{note}" (not accepted)
+    | (None, Some { input }) ->
+      let input = Option.with_default "?" input
+      one i "\{input} — \{tr ru "not run" "не выполнен"}" false
+    | (None, None) -> Ui.empty
+  let more text at there =
+    given
+      there
+      (Ui.with_host
+        { ...Ui.host; class_name = Some "fc-button" }
+        (Ui.button { disabled = false; on_click = fun _ -> Act.turn_to handle at } [Ui.text text]))
+  if Option.is_none s.run && Option.is_none s.review then
+    Ui.empty
+  else
+    Ui.fragment [
+      more (tr ru "\{start} inputs before" "Ещё \{start} до этого") (start - 1) (start > 0),
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fc-history" }
+        (Ui.list (List.map entry (List.range start (to + 1)))),
+      more
+        (tr ru "\{count - to} inputs after" "Ещё \{count - to} после этого")
+        (to + 1)
+        (to < count),
+    ]
+
+/// What an input that was not accepted came to. The details have the reason.
+told_shortly : Bool -> Step -> String
+let told_shortly ru step = short ru { ...step.answer; why = None }
+
+/// The runs, when there is more than one.
+runs : Handle -> Model -> Ui
+let runs handle m =
+  let one i line =
+    toggle
+      "\{tr m.ru "Run" "Прогон"} \{Int.to_string (i + 1)}\{if line.end == "" then "" else ": \{line.end}"}"
+      (i == m.sim.line)
+      (Act.switch handle i)
+  match m.sim.lines with
+  | [] | [_] -> Ui.empty
+  | all -> box "fc-moves" (List.map_indexed one all)
+
+/// Why the inputs after the last step were not given.
+stopped_text : Bool -> Stopped -> String
+let stopped_text ru one =
+  match one.is with
+  | "unfit" ->
+    tr
+      ru
+      "The machine does not take the next input any more."
+      "Автомат больше не принимает следующий вход."
+  | "no-command" ->
+    tr
+      ru
+      "No command waits for the next outcome any more."
+      "Следующего исхода больше не ждёт ни одна команда."
+  | "too-long" -> tr ru "A run may not be longer than this." "Длиннее этого прогон не бывает."
+  | _ ->
+    let what = Option.with_default "" one.what
+    tr ru "The rules cannot be followed here: \{what}" "Дальше правила проследить нельзя: \{what}"
+
+notes : Model -> Ui
+let notes m =
+  let ru = m.ru
+  let wrong text = Ui.tag "p" [("class", "fc-wrong"), ("role", "status")] (coded text)
+  let problem =
+    match m.sim.problem with
+    | Some "" ->
+      Some
+        (tr
+          ru
+          "There is no run: the program has errors, or this machine is no longer in it."
+          "Прогона нет: в программе ошибки, или этого автомата в ней больше нет.")
+    | Some why -> Some (tr ru "There is no run: \{why}" "Прогона нет: \{why}")
+    | None -> None
+  // a complaint about a field stands beside the field
+  let last = Option.filter (_.is != "unfit") m.sim.unfit
+  let rest = Option.bind .stopped m.sim.run
+  Ui.fragment [
+    problem |> Option.map wrong |> Option.with_default Ui.empty,
+    Option.or_else rest last
+      |> Option.map (fun one -> wrong (stopped_text ru one))
+      |> Option.with_default Ui.empty,
+  ]
+
+/// The run as a scenario that a developer keeps in a spec.
+scenario : Handle -> Model -> Ui
+let scenario handle m =
+  let ru = m.ru
+  match m.sim.run with
+  | Some run when run.scenario != "" ->
+    Ui.tag "details" [] [
+      Ui.tag "summary" [] [Ui.text (tr ru "Scenario for a spec" "Сценарий для spec")],
+      line
+        (tr
+          ru
+          "It says what the machine did. Put it in a spec block, and correct what it should do."
+          "Здесь записано, что сделал автомат. Вставьте в блок spec и исправьте на то, что он должен делать."),
+      Ui.tag "pre" [("tabindex", "0")] [Ui.text run.scenario],
+      Ui.with_host
+        { ...Ui.host; class_name = Some "fc-button" }
+        (Ui.button { disabled = false; on_click = fun _ -> Act.copy handle run.scenario } [
+          Ui.text (tr ru "Copy" "Скопировать"),
+        ]),
+    ]
+  | _ -> Ui.empty
+
+panel : Handle -> Model -> Reading -> Ui
+let panel handle m reading =
+  let ready = Option.is_some m.sim.run
+  let filed = Option.is_some m.sim.review
+  let by_hand = [given ready (next_input handle m), given ready (outcomes handle m)]
+  let gone_through = [
+    match Sim.stands m.sim with
+    | Some (step, before) -> result m reading step before
+    | None -> Ui.empty,
+    record m,
+    given (ready || filed) (playback handle m reading),
+    history handle m,
+  ]
+  // a file is opened to go through it
+  let body = if filed then List.append gone_through by_hand else List.append by_hand gone_through
+  Ui.with_host
+    { ...Ui.host; aria_label = Some (tr m.ru "Simulator" "Симулятор"); role = Some "region" }
+    (box
+      "fc-sim"
+      (List.concat [
+        [
+          box "fc-moves" [opener handle m, given (not m.follow.open_) (follower handle m)],
+          given m.follow.open_ (follower handle m),
+          runs handle m,
+          now handle m,
+          notes m,
+          overview handle m,
+        ],
+        body,
+        [scenario handle m],
+      ]))

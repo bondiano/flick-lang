@@ -7,7 +7,7 @@ use wasmtime::{Engine, Instance, Store, TypedFunc};
 use super::super::{CodegenError, check, emit};
 use super::{call, expr, lambda, parameter, program, span};
 
-fn named(module: &str, name: &str) -> TypeRef {
+pub(super) fn named(module: &str, name: &str) -> TypeRef {
     TypeRef::new(IrType::Named {
         module: module.into(),
         name: name.into(),
@@ -162,7 +162,7 @@ fn codec() -> (Store<()>, Instance) {
     (store, instance)
 }
 
-fn buffer(
+pub(super) fn buffer(
     store: &mut Store<()>,
     module: &Instance,
     alloc: &TypedFunc<(u32, u32, u32, u32), u32>,

@@ -5,6 +5,7 @@
 //! function of the program does.
 
 use super::Checker;
+use super::arith::ArithExpr;
 use super::formula::Value;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -19,6 +20,8 @@ pub(in crate::types) struct Bound {
     pub(super) value: Option<Value>,
     /// The collection the bound list has the length of.
     pub(super) counted: Option<Value>,
+    /// Bounded integer arithmetic expression defining the binding.
+    pub(super) arith: Option<ArithExpr>,
 }
 
 /// How many arguments a function takes, when its last is a list and its

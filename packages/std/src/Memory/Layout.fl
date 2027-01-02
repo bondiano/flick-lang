@@ -60,7 +60,7 @@ let size piece =
   | Number n _ -> n
 
 compile : Int -> List Part -> List Field -> Option Layout
-let rec compile offset parts fields =
+let compile offset parts fields =
   match fields with
   | [] -> Some (Layout offset (List.reverse parts))
   | [field, ...rest] ->
@@ -97,7 +97,7 @@ let shift order n i =
   | Big -> 8 * (n - 1 - i)
 
 pack : List Part -> List Value -> List (List Int) -> Option Bytes.Bytes
-let rec pack parts values chunks =
+let pack parts values chunks =
   match (parts, values) with
   | ([], []) ->
     match Bytes.from_list (List.concat (List.reverse chunks)) with
@@ -131,7 +131,7 @@ let number n word =
     V32 (UInt32.wrapping_from_int word)
 
 unpack : List Part -> List Int -> List Value -> Option (List Value)
-let rec unpack parts bytes acc =
+let unpack parts bytes acc =
   match parts with
   | [] -> Some (List.reverse acc)
   | [piece, ...rest] ->

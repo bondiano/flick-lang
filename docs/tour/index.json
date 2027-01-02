@@ -14,7 +14,7 @@
         { "id": "pipes", "expect": "run" },
         { "id": "composition", "expect": "run" },
         { "id": "sections", "expect": "run" },
-        { "id": "conditions", "expect": "run" },
+        { "id": "conditions", "expect": "run", "compiler": "main" },
         { "id": "loops", "expect": "run" },
         { "id": "fizzbuzz", "exercise": "basics/01" }
       ]
@@ -36,7 +36,7 @@
         { "id": "options", "example": "options" },
         { "id": "lists", "expect": "run" },
         { "id": "for-loops", "example": "stock-profit" },
-        { "id": "break", "example": "binary-search" },
+        { "id": "break", "example": "binary-search", "compiler": "main" },
         { "id": "labels", "expect": "run" },
         { "id": "coins", "exercise": "data/01" }
       ]
@@ -45,7 +45,7 @@
       "id": "types", "en": "Types and classes", "ru": "Типы и классы типов",
       "lessons": [
         { "id": "aliases", "expect": "run" },
-        { "id": "generics", "expect": "run" },
+        { "id": "generics", "expect": "run", "compiler": "main" },
         { "id": "deriving", "expect": "run" },
         { "id": "classes", "example": "classes" },
         { "id": "display", "expect": "run" },
@@ -54,7 +54,7 @@
         { "id": "implicit", "expect": "run" },
         { "id": "modules", "expect": "run" },
         { "id": "contracts", "expect": "run" },
-        { "id": "gadt", "example": "gadt" },
+        { "id": "gadt", "example": "gadt", "compiler": "main" },
         { "id": "show-size", "exercise": "types/01" }
       ]
     },
@@ -65,7 +65,7 @@
         { "id": "prove", "expect": "run" },
         { "id": "prove-fails", "expect": "fail FLICK-T077" },
         { "id": "invariants", "expect": "run" },
-        { "id": "fn-contracts", "expect": "run" },
+        { "id": "fn-contracts", "expect": "run", "compiler": "main", "local": {"command": "prove", "source": "src", "exit": 0, "contains": []} },
         { "id": "proofs", "expect": "run", "local": {"command": "prove", "exit": 0, "contains": []} },
         { "id": "laws", "expect": "run", "compiler": "main", "local": {"command": "prove", "exit": 0, "contains": []} },
         { "id": "guards", "exercise": "guarantees/01" }
@@ -134,7 +134,7 @@
       "lessons": [
         { "id": "schema", "expect": "run" },
         { "id": "config", "expect": "run", "packages": ["std", "rpc"] },
-        { "id": "bytes", "expect": "run" },
+        { "id": "bytes", "expect": "run", "compiler": "main" },
         { "id": "sql", "expect": "local", "local": {"adapter": true, "command": "run", "exit": 0, "contains": ["SELECT \"b\".\"title\" AS \"title\", \"b\".\"pages\" AS \"pages\" FROM \"books\" AS \"b\" WHERE (\"b\".\"pages\" > $1) ORDER BY \"b\".\"pages\" DESC", "parameters: 1"], "targets": ["js", "go"]} },
         { "id": "cli", "expect": "local", "local": {"adapter": true, "command": "test", "exit": 0, "contains": ["HELLO, ADA", "2 passed", "0 failed"], "targets": ["js", "go"]} },
         { "id": "http-api", "expect": "local", "local": {"adapter": true, "command": "test", "exit": 0, "contains": ["1 passed", "0 failed"], "targets": ["js", "go"]} },

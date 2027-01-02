@@ -179,13 +179,16 @@ impl WasmBackend {
                 first.input_digests,
                 first.request_size_checks,
             );
-            *self
+            (self
                 .last_call
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner) = first.parts;
+                .unwrap_or_else(PoisonError::into_inner))
+            .clone_from(&first.parts);
             return (first, None);
         }
-        let shared_inputs = first.state.inputs.clone();
+        // the replay is not timed, so it also proves that timing changes nothing
+        let mut shared_inputs = first.state.inputs.clone();
+        shared_inputs.timed = false;
         let (first, replay) = thread::scope(|scope| {
             let first = thread::Builder::new()
                 .stack_size(CALL_STACK)
@@ -213,10 +216,11 @@ impl WasmBackend {
             (first.join(), replay)
         });
         let first = first.unwrap_or_else(|panic| panic::resume_unwind(panic));
-        *self
+        (self
             .last_call
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = replay.parts;
+            .unwrap_or_else(PoisonError::into_inner))
+        .clone_from(&replay.parts);
         (first, Some(replay))
     }
 

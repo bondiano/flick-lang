@@ -28,7 +28,7 @@ let parse s =
   let negative = sign == Some 45
   let start = if negative || sign == Some 43 then 1 else 0
   digits : Int -> BigInt -> Option BigInt
-  let rec digits i n =
+  let digits i n =
     match String.char_code_at i text with
     | Some c -> if c >= 48 && c <= 57 then digits (i + 1) (n * 10n + into (c - 48)) else None
     | None -> Some (if negative then -n else n)
@@ -79,7 +79,7 @@ let decrement n = n - 1n
 gcd : BigInt -> BigInt -> BigInt
 let gcd that self =
   euclid : BigInt -> BigInt -> BigInt
-  let rec euclid a b = if b == 0n then a else euclid b (a % b)
+  let euclid a b = if b == 0n then a else euclid b (a % b)
   euclid (abs self) (abs that)
   @native "flick:BigInt" "flickGcd" when js || go
 
@@ -93,7 +93,7 @@ sqrt : BigInt -> Option BigInt
 let sqrt n =
   // Newton's steps down from n / 2, to the floor of the root
   down : BigInt -> BigInt
-  let rec down guess = if guess * guess > n then down ((guess + n / guess) / 2n) else guess
+  let down guess = if guess * guess > n then down ((guess + n / guess) / 2n) else guess
   if n < 0n then None else if n < 2n then Some n else Some (down (n / 2n))
   @native "flick:BigInt" "sqrt" when js || go
 
@@ -101,8 +101,8 @@ let sqrt n =
 sum_all : List BigInt -> BigInt
 let sum_all xs =
   total : BigInt -> Int -> BigInt
-  let rec total out i =
-    match List.get i xs with
+  let total out i =
+    match List.at i xs with
     | Some n -> total (out + n) (i + 1)
     | None -> out
   total 0n 0
@@ -112,8 +112,8 @@ let sum_all xs =
 multiply_all : List BigInt -> BigInt
 let multiply_all xs =
   product : BigInt -> Int -> BigInt
-  let rec product out i =
-    match List.get i xs with
+  let product out i =
+    match List.at i xs with
     | Some n -> product (out * n) (i + 1)
     | None -> out
   product 1n 0
@@ -199,7 +199,7 @@ let from_string text =
     else
       99
   value : BigInt -> Int -> Option BigInt
-  let rec value acc i =
+  let value acc i =
     match String.char_code_at i trimmed with
     | Some c ->
       let d = digit c

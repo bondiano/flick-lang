@@ -17,13 +17,13 @@ type alias Node = {
 type alias Head = { payload : Int; count : Int; major : Int }
 
 byte : Bytes.Bytes -> Int -> Int
-let byte bytes i = Option.with_default (-1) (Bytes.get i bytes)
+let byte bytes i = Option.with_default (-1) (Bytes.at i bytes)
 
 /// Lengths and indices must fit the nonnegative wasm32/Flick Int range.
 unsigned : Bytes.Bytes -> Int -> Int -> Int
 let unsigned bytes first width =
   step : Int -> Int -> Int
-  let rec step at acc =
+  let step at acc =
     if at == first + width then
       acc
     else
@@ -52,7 +52,7 @@ let header bytes at =
 /// Skip a subtree iteratively. The depth of nested IR expressions does not
 /// consume the guest call stack.
 skip : Bytes.Bytes -> Int -> Int -> Int
-let rec skip bytes at pending =
+let skip bytes at pending =
   if pending == 0 then
     at
   else
@@ -96,7 +96,7 @@ let integer bytes n =
 fold : (a -> Node -> a) -> a -> Bytes.Bytes -> Node -> a
 let fold f init bytes container =
   step : Int -> a -> a
-  let rec step at acc =
+  let step at acc =
     if at >= container.end_ then
       acc
     else
@@ -111,7 +111,7 @@ let fold f init bytes container =
 field : String -> Bytes.Bytes -> Node -> Option Node
 let field label bytes object =
   step : Int -> Option Node
-  let rec step at =
+  let step at =
     if at >= object.end_ then
       None
     else

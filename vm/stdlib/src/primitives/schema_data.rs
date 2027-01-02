@@ -11,7 +11,7 @@ use super::utf16_record::{
     UTF16_RECORD_TAG, alloc_utf16_record, drop_utf16_pairs, lookup_utf16_key_opt, put_js_key_utf16,
     record_utf16_pairs,
 };
-use super::{Data, Error, Fuel, Heap, Value, charge};
+use super::{Data, Error, Fuel, Heap, Value, all_parts, charge, construct_parts};
 
 pub(super) fn tag_of(heap: &mut Heap, val: &Value) -> Result<Value, Error> {
     let Value::Object(tok) = val else {
@@ -465,43 +465,18 @@ pub(super) fn differ_patch_ops(
         drop_ops(heap, ops)?;
         return Err(err);
     }
-    let mut out = Vec::with_capacity(ops.len());
-    for op in ops {
-        let op_name = heap.literal(&Lit::String(op.kind_name().to_owned()));
-        let path_val = heap.literal(&Lit::String(op.path().to_owned()));
-        let rec = match (op_name, path_val, op) {
-            (Ok(k), Ok(p), PatchOp::Remove { .. }) => {
-                heap.record(vec![("op".into(), k), ("path".into(), p)])
-            }
-            (Ok(k), Ok(p), PatchOp::Add { value, .. } | PatchOp::Replace { value, .. }) => heap
-                .record(vec![
-                    ("op".into(), k),
-                    ("path".into(), p),
-                    ("value".into(), value),
-                ]),
-            (a, b, op) => {
-                if let Ok(v) = a {
-                    heap.drop_value(v)?;
-                }
-                if let Ok(v) = b {
-                    heap.drop_value(v)?;
-                }
-                if let Some(v) = op.into_value() {
-                    heap.drop_value(v)?;
-                }
-                heap.drop_values(out)?;
-                return Err(Error::OutOfFuel);
-            }
-        };
-        match rec {
-            Ok(v) => out.push(v),
-            Err(err) => {
-                heap.drop_values(out)?;
-                return Err(err);
-            }
-        }
-    }
-    heap.construct("$list", out)
+    let records = ops.into_iter().map(|op| {
+        let mut parts = vec![
+            heap.literal(&Lit::String(op.kind_name().to_owned())),
+            heap.literal(&Lit::String(op.path().to_owned())),
+        ];
+        parts.extend(op.into_value().map(Ok));
+        let labels = ["op", "path", "value"].map(String::from);
+        let fields = labels.into_iter().zip(all_parts(heap, parts)?);
+        heap.record(fields.collect())
+    });
+    let records = records.collect();
+    construct_parts(heap, "$list", records)
 }
 
 pub(super) fn differ_apply_patch(

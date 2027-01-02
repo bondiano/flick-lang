@@ -19,6 +19,16 @@ pub enum LowerError {
         why: &'static str,
         span: Span,
     },
+    /// A `Buffer.Stack` physical host stack request that the VM cannot certify (`#2038`).
+    HostStack {
+        why: &'static str,
+        span: Span,
+    },
+    /// A storage capability the memory representation does not have.
+    Capability {
+        name: &'static str,
+        span: Span,
+    },
     UnboundLocal {
         name: String,
         span: Span,
@@ -38,6 +48,7 @@ pub enum LowerError {
         span: Span,
     },
     Program(memory::Error),
+    TypedProgram(memory::TypedMemoryError),
 }
 
 impl fmt::Display for LowerError {
@@ -50,6 +61,12 @@ impl fmt::Display for LowerError {
                 write!(f, "memory lowering does not yet support {form} at {span:?}")
             }
             Self::NoAlloc { why, .. } => write!(f, "cannot confirm `@no_alloc`: {why}"),
+            Self::HostStack { why, .. } => {
+                write!(f, "cannot certify physical host stack placement: {why}")
+            }
+            Self::Capability { name, .. } => {
+                write!(f, "backend lacks required capability `{name}`")
+            }
             Self::UnboundLocal { name, span } => {
                 write!(f, "unbound memory source local {name} at {span:?}")
             }
@@ -74,6 +91,7 @@ impl fmt::Display for LowerError {
                 write!(f, "invalid memory source pattern at {span:?}: {error}")
             }
             Self::Program(error) => error.fmt(f),
+            Self::TypedProgram(error) => error.fmt(f),
         }
     }
 }

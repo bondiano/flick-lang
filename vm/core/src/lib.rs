@@ -30,8 +30,11 @@ pub mod plugins_abi;
 pub mod plugins_buffers;
 pub mod plugins_host;
 pub mod record_shapes;
+pub mod ref_collection;
 pub mod region_invalidator;
 pub mod sandbox;
+pub mod shared_bytes;
+pub mod storage_bytes;
 
 pub use accounting::{
     Accounting, CountingHooks, Fuel, FuelCounter, Unmetered, charge, with_alloc_accounting,
@@ -50,9 +53,9 @@ pub use heap::{
     DictionaryValue, DurationData, Error, ExitData, GraphData, GraphEdge, GraphNode,
     GraphWalkerData, Heap, IteratorHandle, IteratorState, LayerData, LazyHandle, LazyState, Object,
     ObjectId, ObjectToken, OwnerHandle, QueueState, QueueStatus, QueueStrategy, RecordFields,
-    RecordShape, ReuseKind, SeqData, Stats, StringRef, StringUnits, TimeZoneData, VALUE_SLOT_BYTES,
-    Value, VarHandle, charge_fuel_u64, patterns, tag_eq_con_parts, tagged_boundary,
-    value_inline_bytes,
+    RecordShape, ReuseKind, SeqData, Stats, StringRef, StringUnits, TimeZoneData,
+    TransientSessionData, TrieChild, TrieSessNode, VALUE_SLOT_BYTES, Value, VarHandle,
+    charge_fuel_u64, patterns, tag_eq_con_parts, tagged_boundary, value_inline_bytes,
 };
 pub use keyed_slab::{IdMap, KeyedSlab, StringMap};
 #[cfg(not(target_arch = "wasm32"))]
@@ -67,3 +70,5 @@ pub use plugins_buffers::{Buffer, BufferHost, BufferView, ByteBuf};
 pub use plugins_host::{PluginHostBridge, PluginInputEvent, PluginWindowBridge, PluginWindowSize};
 pub use region_invalidator::RegionInvalidator;
 pub use sandbox::{Capability, LimitKind};
+pub use shared_bytes::SharedBytes;
+pub use storage_bytes::{MachineBytes, StorageBytes};

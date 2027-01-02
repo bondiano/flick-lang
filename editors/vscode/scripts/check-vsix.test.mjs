@@ -35,6 +35,8 @@ const vsix = ({ bundle = bundled, version = "0.1.0", grammar = "{}", icon = "<sv
     JSON.stringify({ name: "flick", version, main: "./dist/extension.js" }),
   );
   writeFileSync(path.join(extension, "dist", "extension.js"), bundle);
+  writeFileSync(path.join(extension, "dist", "statechart.js"), "(() => {})();");
+  writeFileSync(path.join(extension, "dist", "statechart.css"), ".fc {}");
   writeFileSync(path.join(extension, "syntaxes", "flick.tmLanguage.json"), grammar);
   writeFileSync(path.join(extension, "syntaxes", "fln.tmLanguage.json"), grammar);
   writeFileSync(path.join(extension, "language-configuration.json"), "{}");

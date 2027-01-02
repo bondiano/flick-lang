@@ -1,11 +1,12 @@
 impl Checking<'_> {
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn check_inline(
         &self,
         loaded: &Loaded,
         tree: &Node,
         index: usize,
         inline: &Node,
+        look: &dyn Look,
         lookup: &dyn Fn(&str) -> Option<Interface>,
         contracts: &dyn Fn(&str) -> Option<Interface>,
     ) -> Output {
@@ -13,8 +14,8 @@ impl Checking<'_> {
         let Some(units) = inline_units(loaded, tree, index, inline, text) else {
             return Self::module_template(loaded);
         };
-        let prefix_checking = Checking { prove_contracts: false, ..*self };
-        let prefix_output = prefix_checking.check(&units.prefix, lookup, contracts);
+        let prefix_checking = Checking { prove_contracts: false, keeps_verdicts: false, ..*self };
+        let prefix_output = prefix_checking.check(&units.prefix, look, lookup, contracts);
         let child = &units.child;
         let child_module = resolve::Module {
             name: &child.name,
@@ -50,30 +51,25 @@ impl Checking<'_> {
             lower: self.lower && !Self::is_module_template(loaded),
             ..*self
         };
-        let mut child_output = child_checking.check(child, &prefix_lookup, contracts);
+        let mut child_output = child_checking.check(child, look, &prefix_lookup, contracts);
         // The child sees its parent's prior instances, but importing the
         // child back must not import those instances a second time.
-        child_output
-            .interface
-            .instances
-            .retain(|i| i.module != loaded.name);
-        child_output
-            .exported
-            .instances
-            .retain(|i| i.module != loaded.name);
+        for interface in [&mut child_output.interface, &mut child_output.exported] {
+            (Arc::make_mut(interface).instances).retain(|i| i.module != loaded.name);
+        }
         let child_lookup = |module: &str| {
             if module == units.name {
-                Some(child_output.exported.clone())
+                Some((*child_output.exported).clone())
             } else {
                 lookup(module)
             }
         };
-        let mut output = self.check(&units.parent, &child_lookup, contracts);
+        let mut output = self.check(&units.parent, look, &child_lookup, contracts);
         #[cfg(feature = "ide")]
         merge_inline_ide(&mut output, &child_output, child);
         output
             .diagnostics
-            .extend(self.inline_name_errors(loaded, tree, index, text, &units));
+            .extend(self.inline_name_errors(loaded, tree, index, text, &units, look));
         output
             .diagnostics
             .extend(unsupported_inline_applications(inline, text, loaded.file));
@@ -109,6 +105,7 @@ impl Checking<'_> {
             .diagnostics
             .extend(resolve::import_warnings(&source_module, lookup));
         output.diagnostics.extend(child_output.diagnostics.clone());
+        output.refused.extend(child_output.refused.clone());
         output.contracts.extend(child_output.contracts.clone());
         merge_inline_lowering(&mut output, &mut child_output, loaded, &units);
         output
@@ -121,9 +118,10 @@ impl Checking<'_> {
         index: usize,
         text: &str,
         units: &InlineUnits,
+        look: &dyn Look,
     ) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
-        if let Some(&other) = self.by_name.get(&units.name)
+        if let Some(other) = look.loaded(&units.name)
             && self.modules[other].path != loaded.path
         {
             diagnostics.push(Diagnostic::error(

@@ -13,11 +13,11 @@ certificate assumes `GenSig S`; `GenSig.inhabited` gives a signature that has th
 namespace Flick.Cert
 
 def genCtor : Name → Option (Nat × List Ty × Name)
-  | "Fixture.Bad" => some (0, [(.base .string)], "Fixture.Bad")
-  | "Fixture.Leaked" => some (1, [(.tvar 0)], "Fixture.Leaked")
-  | "Fixture.Oops" => some (0, [(.base .int)], "Fixture.Oops")
-  | "Fixture.Sealed" => some (1, [(.arrow (.base .unit) (.rt .cnil .cnil) (.base .unit) (fun x => x = .v 0))], "Fixture.Sealed")
-  | "Fixture.Wrapper" => some (1, [(.tapp (.adt "Fixture.Handle") (.tvar 0))], "Fixture.Wrapper")
+  | "Fixtures.Bad" => some (0, [(.base .string)], "Fixtures.Bad")
+  | "Fixtures.Leaked" => some (1, [(.tvar 0)], "Fixtures.Leaked")
+  | "Fixtures.Oops" => some (0, [(.base .int)], "Fixtures.Oops")
+  | "Fixtures.Sealed" => some (1, [(.arrow (.base .unit) (.rt .cnil .cnil) (.base .unit) (fun x => x = .v 0))], "Fixtures.Sealed")
+  | "Fixtures.Wrapper" => some (1, [(.tapp (.adt "Fixtures.Handle") (.tvar 0))], "Fixtures.Wrapper")
   | "Prelude.Cons" => some (1, [(.tvar 0), (.tapp (.adt "Prelude.List") (.tvar 0))], "Prelude.List")
   | "Prelude.Nil" => some (1, [], "Prelude.List")
   | "Prelude.None" => some (1, [], "Prelude.Option")
@@ -32,11 +32,11 @@ def genRes (K : Name) : List Ty :=
 
 /-- The constructors of each type, with their arity. -/
 def genAdtCtors : Name → List (Name × Nat)
-  | "Fixture.Bad" => [("Fixture.Bad", 1)]
-  | "Fixture.Leaked" => [("Fixture.Leaked", 1)]
-  | "Fixture.Oops" => [("Fixture.Oops", 1)]
-  | "Fixture.Sealed" => [("Fixture.Sealed", 1)]
-  | "Fixture.Wrapper" => [("Fixture.Wrapper", 1)]
+  | "Fixtures.Bad" => [("Fixtures.Bad", 1)]
+  | "Fixtures.Leaked" => [("Fixtures.Leaked", 1)]
+  | "Fixtures.Oops" => [("Fixtures.Oops", 1)]
+  | "Fixtures.Sealed" => [("Fixtures.Sealed", 1)]
+  | "Fixtures.Wrapper" => [("Fixtures.Wrapper", 1)]
   | "Prelude.List" => [("Prelude.Cons", 2), ("Prelude.Nil", 0)]
   | "Prelude.Option" => [("Prelude.None", 0), ("Prelude.Some", 1)]
   | "Tuple" => [("Tuple", 2)]
@@ -51,77 +51,75 @@ def genGlob : Nat → Option Scheme
   | 2 => some ⟨0, Facts.none, (.arrow (.base .string) .pure (.arrow (.base .string) .pure (.base .string) Caps.none) Caps.none)⟩
   -- Prim("Lt")
   | 3 => some ⟨1, Facts.none, (.arrow (.tvar 0) .pure (.arrow (.tvar 0) .pure (.base .bool) Caps.none) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "$default_Describe_describe" })
+  -- Value(Path { module: "Fixtures", name: "$default_Describe_describe" })
   | 4 => some ⟨1, Facts.none, (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .string) Caps.none) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "$default_Rank_rank" })
+  -- Value(Path { module: "Fixtures", name: "$default_Rank_rank" })
   | 5 => some ⟨1, Facts.none, (.arrow (.dict 1 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .int) Caps.none) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "cleanup" })
-  | 6 => some ⟨4, Facts.single (fun x => x = .v 0) (.tvar 1), (.arrow (.arrow (.tvar 3) (.rt (.tvar 2) .cnil) (.base .unit) (fun x => x = .v 0 ∨ x = .o)) .pure (.arrow (.tvar 3) (.rtob (.run (.tvar 2) (.caps (fun x => x = .v 0 ∨ x = .v 1))) (.tvar 1) .cnil) (.tvar 3) Caps.none) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "close_conn" })
-  | 7 => some ⟨1, Facts.none, (.arrow (.adt "Fixture.Raw") (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "describe" })
-  | 8 => some ⟨1, Facts.none, (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .string) Caps.none) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "is_point" })
-  | 9 => some ⟨0, Facts.none, (.arrow (.adt "Prelude.JsValue") .pure (.base .bool) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "js_of" })
-  | 10 => some ⟨0, Facts.none, (.arrow (.base .string) .pure (.adt "Prelude.JsValue") Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "make_conn" })
-  | 11 => some ⟨0, Facts.none, (.arrow (.base .string) (.rt .cnil .cnil) (.adt "Fixture.Raw") Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "open_scoped" })
-  | 12 => some ⟨1, Facts.none, (.arrow (.base .string) (.rt (.caps (fun x => x = .v 0)) .cnil) (.tapp (.adt "Fixture.Handle") (.tvar 0)) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "rank" })
-  | 13 => some ⟨1, Facts.none, (.arrow (.dict 1 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .int) Caps.none) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "report" })
-  | 14 => some ⟨1, Facts.none, (.arrow (.tapp (.adt "Prelude.Failure") (.tvar 0)) .pure (.base .unit) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "shape_name" })
-  | 15 => some ⟨0, Facts.none, (.arrow (.adt "Fixture.Shape") (.rt .cnil .cnil) (.base .string) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "shape_of" })
-  | 16 => some ⟨0, Facts.none, (.arrow (.adt "Prelude.JsValue") .pure (.adt "Fixture.Shape") Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "touch" })
-  | 17 => some ⟨1, Facts.none, (.arrow (.base .unit) (.rt (.rnm "Fixture.Within" (.tapp (.adt "Fixture.Within") (.tvar 0))) .cnil) (.base .unit) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "use" })
-  | 18 => some ⟨1, Facts.none, (.arrow (.tapp (.adt "Fixture.Handle") (.tvar 0)) (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "use_conn" })
-  | 19 => some ⟨1, Facts.none, (.arrow (.adt "Fixture.Raw") (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none)⟩
-  -- Value(Path { module: "List.Core", name: "get" })
-  | 20 => some ⟨1, Facts.none, (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "close_conn" })
+  | 6 => some ⟨1, Facts.none, (.arrow (.adt "Fixtures.Raw") (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "describe" })
+  | 7 => some ⟨1, Facts.none, (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .string) Caps.none) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "is_point" })
+  | 8 => some ⟨0, Facts.none, (.arrow (.adt "Prelude.JsValue") .pure (.base .bool) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "js_of" })
+  | 9 => some ⟨0, Facts.none, (.arrow (.base .string) .pure (.adt "Prelude.JsValue") Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "make_conn" })
+  | 10 => some ⟨0, Facts.none, (.arrow (.base .string) (.rt .cnil .cnil) (.adt "Fixtures.Raw") Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "open_scoped" })
+  | 11 => some ⟨1, Facts.none, (.arrow (.base .string) (.rt (.caps (fun x => x = .v 0)) .cnil) (.tapp (.adt "Fixtures.Handle") (.tvar 0)) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "rank" })
+  | 12 => some ⟨1, Facts.none, (.arrow (.dict 1 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .int) Caps.none) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "report" })
+  | 13 => some ⟨1, Facts.none, (.arrow (.tapp (.adt "Prelude.Failure") (.tvar 0)) .pure (.base .unit) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "shape_name" })
+  | 14 => some ⟨0, Facts.none, (.arrow (.adt "Fixtures.Shape") (.rt .cnil .cnil) (.base .string) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "shape_of" })
+  | 15 => some ⟨0, Facts.none, (.arrow (.adt "Prelude.JsValue") .pure (.adt "Fixtures.Shape") Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "touch" })
+  | 16 => some ⟨1, Facts.none, (.arrow (.base .unit) (.rt (.rnm "Fixtures.Within" (.tapp (.adt "Fixtures.Within") (.tvar 0))) .cnil) (.base .unit) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "use" })
+  | 17 => some ⟨1, Facts.none, (.arrow (.tapp (.adt "Fixtures.Handle") (.tvar 0)) (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "use_conn" })
+  | 18 => some ⟨1, Facts.none, (.arrow (.adt "Fixtures.Raw") (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) Caps.none)⟩
+  -- Value(Path { module: "List.Core", name: "at" })
+  | 19 => some ⟨1, Facts.none, (.arrow (.base .int) .pure (.arrow (.tapp (.adt "Prelude.List") (.tvar 0)) .pure (.tapp (.adt "Prelude.Option") (.tvar 0)) Caps.none) Caps.none)⟩
   -- Value(Path { module: "Fiber", name: "spawn" })
-  | 21 => some ⟨5, Facts.single (fun x => x = .v 3) (.tvar 0), (.arrow (.owner (.tvar 0)) .pure (.arrow (.arrow (.tapp (.adt "Prelude.Failure") (.tvar 2)) (.rt (.run (.tvar 1) (.caps (fun x => x = .v 0))) .cnil) (.base .unit) (fun x => x = .v 3)) .pure (.arrow (.eff (.run (.tvar 1) (.caps (fun x => x = .v 0))) (.tvar 2) (.tvar 4) (fun x => x = .v 3)) (.rtob (.run (.tvar 1) (.caps (fun x => x = .v 0 ∨ x = .v 3))) (.tvar 0) .cnil) (.tapp (.tapp (.adt "Fiber.Fiber") (.tvar 2)) (.tvar 4)) Caps.none) Caps.none) Caps.none)⟩
+  | 20 => some ⟨5, Facts.single (fun x => x = .v 3) (.tvar 0), (.arrow (.owner (.tvar 0)) .pure (.arrow (.arrow (.tapp (.adt "Prelude.Failure") (.tvar 2)) (.rt (.run (.tvar 1) (.caps (fun x => x = .v 0))) .cnil) (.base .unit) (fun x => x = .v 3)) .pure (.arrow (.eff (.run (.tvar 1) (.caps (fun x => x = .v 0))) (.tvar 2) (.tvar 4) (fun x => x = .v 3)) (.rtob (.run (.tvar 1) (.caps (fun x => x = .v 0 ∨ x = .v 3))) (.tvar 0) .cnil) (.tapp (.tapp (.adt "Fiber.Fiber") (.tvar 2)) (.tvar 4)) Caps.none) Caps.none) Caps.none)⟩
   -- Value(Path { module: "Resource", name: "acquire_release" })
-  | 22 => some ⟨5, Facts.union (Facts.single (fun x => x = .v 3) (.tvar 4)) (Facts.bnd 2 (fun x => x = .v 4 ∨ x = .o)), (.arrow (.eff (.tvar 0) (.tvar 1) (.tvar 2) (fun x => x = .v 3 ∨ x = .o)) .pure (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) .cnil) (.base .unit) (fun x => x = .v 3 ∨ x = .o)) (.rtob (.run (.tvar 0) (.caps (fun x => x = .v 3 ∨ x = .v 4))) (.tvar 4) (.tvar 1)) (.tvar 2) Caps.none) Caps.none)⟩
+  | 21 => some ⟨5, Facts.union (Facts.single (fun x => x = .v 3) (.tvar 4)) (Facts.bnd 2 (fun x => x = .v 4 ∨ x = .o)), (.arrow (.eff (.tvar 0) (.tvar 1) (.tvar 2) (fun x => x = .v 3 ∨ x = .o)) .pure (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) .cnil) (.base .unit) (fun x => x = .v 3 ∨ x = .o)) (.rtob (.run (.tvar 0) (.caps (fun x => x = .v 3 ∨ x = .v 4))) (.tvar 4) (.tvar 1)) (.tvar 2) Caps.none) Caps.none)⟩
   -- Value(Path { module: "Scope", name: "add_finalizer" })
-  | 23 => some ⟨3, Facts.single (fun x => x = .v 2) (.tvar 0), (.arrow (.eff (.tvar 1) .cnil (.base .unit) (fun x => x = .v 2 ∨ x = .o)) (.rtob (.run (.tvar 1) (.caps (fun x => x = .v 2 ∨ x = .v 0))) (.tvar 0) .cnil) (.base .unit) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "instance Describe (Option a)" })
-  | 24 => some ⟨1, Facts.none, (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.dict 0 (Ty.spine [(.tapp (.adt "Prelude.Option") (.tvar 0))])) Caps.none)⟩
-  -- Value(Path { module: "Fixture", name: "instance Describe Bool" })
-  | 25 => some ⟨0, Facts.none, (.dict 0 (Ty.spine [(.base .bool)]))⟩
-  -- Value(Path { module: "Fixture", name: "instance Describe Int" })
-  | 26 => some ⟨0, Facts.none, (.dict 0 (Ty.spine [(.base .int)]))⟩
-  -- Value(Path { module: "Fixture", name: "instance Describe Oops" })
-  | 27 => some ⟨0, Facts.none, (.dict 0 (Ty.spine [(.adt "Fixture.Oops")]))⟩
-  -- Value(Path { module: "Fixture", name: "instance Rank Bool" })
-  | 28 => some ⟨0, Facts.none, (.dict 1 (Ty.spine [(.base .bool)]))⟩
-  -- Value(Path { module: "Fixture", name: "instance Rank Int" })
-  | 29 => some ⟨0, Facts.none, (.dict 1 (Ty.spine [(.base .int)]))⟩
+  | 22 => some ⟨3, Facts.single (fun x => x = .v 2) (.tvar 0), (.arrow (.eff (.tvar 1) .cnil (.base .unit) (fun x => x = .v 2 ∨ x = .o)) (.rtob (.run (.tvar 1) (.caps (fun x => x = .v 2 ∨ x = .v 0))) (.tvar 0) .cnil) (.base .unit) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "instance Describe (Option a)" })
+  | 23 => some ⟨1, Facts.none, (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.dict 0 (Ty.spine [(.tapp (.adt "Prelude.Option") (.tvar 0))])) Caps.none)⟩
+  -- Value(Path { module: "Fixtures", name: "instance Describe Bool" })
+  | 24 => some ⟨0, Facts.none, (.dict 0 (Ty.spine [(.base .bool)]))⟩
+  -- Value(Path { module: "Fixtures", name: "instance Describe Int" })
+  | 25 => some ⟨0, Facts.none, (.dict 0 (Ty.spine [(.base .int)]))⟩
+  -- Value(Path { module: "Fixtures", name: "instance Describe Oops" })
+  | 26 => some ⟨0, Facts.none, (.dict 0 (Ty.spine [(.adt "Fixtures.Oops")]))⟩
+  -- Value(Path { module: "Fixtures", name: "instance Rank Bool" })
+  | 27 => some ⟨0, Facts.none, (.dict 1 (Ty.spine [(.base .bool)]))⟩
+  -- Value(Path { module: "Fixtures", name: "instance Rank Int" })
+  | 28 => some ⟨0, Facts.none, (.dict 1 (Ty.spine [(.base .int)]))⟩
   | _ => none
 
 def genOps : Name → List Name
-  | "Fixture.Box" => ["take"]
-  | "Fixture.Counter" => ["next"]
-  | "Fixture.Log" => ["log"]
-  | "Fixture.Within" => ["get"]
+  | "Fixtures.Box" => ["take"]
+  | "Fixtures.Counter" => ["next"]
+  | "Fixtures.Log" => ["log"]
+  | "Fixtures.Within" => ["get"]
   | _ => []
 
 def genOp : Name → Name → Option (OpClass × Ty × Ty)
-  | "Fixture.Box", "take" => some (.tail, (.base .unit), (.tvar 0))
-  | "Fixture.Counter", "next" => some (.tail, (.base .unit), (.base .int))
-  | "Fixture.Log", "log" => some (.tail, (.base .string), (.base .unit))
-  | "Fixture.Within", "get" => some (.tail, (.base .unit), (.tapp (.adt "Fixture.Handle") (.tvar 0)))
+  | "Fixtures.Box", "take" => some (.tail, (.base .unit), (.tvar 0))
+  | "Fixtures.Counter", "next" => some (.tail, (.base .unit), (.base .int))
+  | "Fixtures.Log", "log" => some (.tail, (.base .string), (.base .unit))
+  | "Fixtures.Within", "get" => some (.tail, (.base .unit), (.tapp (.adt "Fixtures.Handle") (.tvar 0)))
   | _, _ => none
 
 def genArity : Name → Nat
-  | "Fixture.Box" => 1
-  | "Fixture.Within" => 1
+  | "Fixtures.Box" => 1
+  | "Fixtures.Within" => 1
   | _ => 0
 
 def genDict : Nat → Option (Nat × List (Label × Scheme))

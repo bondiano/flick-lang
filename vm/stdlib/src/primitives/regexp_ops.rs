@@ -195,8 +195,7 @@ fn match_all(
     charge(fuel, text.len())?;
     let mut out = Vec::new();
     for caps in re.captures_iter(&text) {
-        charge(fuel, 1)?;
-        match build_match(heap, &text, &caps) {
+        match charge(fuel, 1).and_then(|()| build_match(heap, &text, &caps)) {
             Ok(m) => out.push(m),
             Err(err) => {
                 heap.drop_values(out)?;

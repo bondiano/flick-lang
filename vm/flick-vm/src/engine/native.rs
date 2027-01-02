@@ -1,10 +1,6 @@
 //! Native Cranelift loop & pure region execution facade over `flick_vm_engine::native`.
 
-#[cfg(all(
-    feature = "vm-plugins",
-    feature = "native-regions",
-    not(target_arch = "wasm32")
-))]
+#[cfg(feature = "wasm-region-emit")]
 use std::sync::Arc;
 
 use flick_core::ir::memory::{Name, Program};
@@ -17,13 +13,15 @@ use flick_vm_engine::native as engine_native;
 ))]
 use flick_vm_engine::native::region::hot::HotFunction;
 
-#[cfg(feature = "wasm-region-emit")]
-pub use engine_native::backend;
 pub use engine_native::{
     BailoutHook, BailoutKind, ExecutionCounters, MAX_INPUTS, NativeExecutionReport,
     NativeRegionCache, Prepared, RegionBailoutHook, RegionBailoutKind, RegionId,
     is_native_regions_enabled, is_region_execution_available, region,
 };
+#[cfg(feature = "wasm-region-emit")]
+pub use engine_native::{backend, plan_descriptor};
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+pub use engine_native::{llvm_backend, llvm_loop_ir};
 
 use crate::engine::{
     DiscoveredTest, PrepareError, Prepared as EnginePrepared, RunStats, TestCaseResult,
@@ -54,11 +52,44 @@ pub fn compile_prepared(bytecode: EnginePrepared) -> Result<Prepared, PrepareErr
     engine_native::compile_prepared(bytecode)
 }
 
-/// Like [`compile_prepared`], but the program may start while its pure regions
-/// still compile; see [`engine_native::compile_prepared_in_background`].
-pub fn compile_prepared_in_background(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
+#[cfg(feature = "wasm-region-emit")]
+pub fn compile_prepared_with_backend(
+    bytecode: EnginePrepared,
+    backend: Arc<dyn backend::RegionBackend>,
+) -> Result<Prepared, PrepareError> {
     crate::ensure_host_installed();
-    engine_native::compile_prepared_in_background(bytecode)
+    engine_native::compile_prepared_with_backend(bytecode, backend)
+}
+
+#[cfg(feature = "wasm-region-emit")]
+pub fn compile_prepared_best_effort_with_backend(
+    bytecode: EnginePrepared,
+    backend: Arc<dyn backend::RegionBackend>,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::compile_prepared_best_effort_with_backend(bytecode, backend)
+}
+
+/// Like [`compile_prepared`], for a run that starts now; see
+/// [`engine_native::compile_to_run`].
+pub fn compile_to_run(
+    bytecode: EnginePrepared,
+    has_limits: bool,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::compile_to_run(bytecode, has_limits)
+}
+
+/// [`prepare`] or [`prepare_rooted`] for a run that starts now; see
+/// [`engine_native::compile_to_run`].
+pub fn prepare_to_run(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    has_limits: bool,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::prepare_to_run(program, entry, root, has_limits)
 }
 
 #[cfg(all(

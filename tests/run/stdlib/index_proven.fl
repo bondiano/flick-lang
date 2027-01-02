@@ -11,10 +11,10 @@ import Result
 read_or : Int -> List Int -> Int -> Int
 let read_or i xs fallback =
   let n = List.length xs
-  if i >= 0 && i < n then List.get_proven i xs else fallback
+  if i >= 0 && i < n then List.get i xs else fallback
 
 byte_or : Int -> Bytes.Bytes -> Int
-let byte_or i b = if i >= 0 && i < Bytes.length b then Bytes.get_proven i b else -1
+let byte_or i b = if i >= 0 && i < Bytes.length b then Bytes.get i b else -1
 
 around_ends : (Int -> Int) -> List Int
 let around_ends = List.map _ [-1, 0, 1, 2]

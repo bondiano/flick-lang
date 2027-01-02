@@ -1,7 +1,7 @@
 use flick_ir::{
-    Arith, BinOp, Exported, ExprKind, IrType, Lit, Num, OWNERSHIP_EVIDENCE_VERSION,
-    OwnershipEvidence, OwnershipFact, OwnershipSite, OwnershipSummary, ParamOwnership,
-    ParamRetention, Pat, ResultOwnership, Stmt, SubobjectPath, TypeRef,
+    Arith, BinOp, Exported, ExprKind, IrType, ItemKind, Lit, Num, OWNERSHIP_EVIDENCE_VERSION,
+    OptimizeMode, OwnershipEvidence, OwnershipFact, OwnershipSite, OwnershipSummary,
+    ParamOwnership, ParamRetention, Pat, ResultOwnership, Stmt, SubobjectPath, TypeRef,
 };
 use wasmtime::{Engine, Instance, Store};
 
@@ -203,7 +203,11 @@ fn read_only_loan_summary_runs_cleanly_and_corrupt_claim_fails_closed() {
 
 #[test]
 fn corrupt_ownership_claim_fails_closed_in_wasm_emit() {
-    let mut ir = program(vec![("run", expr(ExprKind::Lit(Lit::Int(1)), int()))]);
+    let one = expr(ExprKind::Lit(Lit::Int(1)), int());
+    let mut ir = program(vec![
+        ("run", one.clone()),
+        ("annotated", lambda(vec![parameter("x", int())], one)),
+    ]);
     ir.modules[0]
         .exports
         .ownership_evidence
@@ -222,5 +226,13 @@ fn corrupt_ownership_claim_fails_closed_in_wasm_emit() {
         });
     let err = emit(&ir, &[("Example".into(), "run".into())])
         .expect_err("corrupt ownership evidence must be rejected");
+    assert!(err.to_string().contains("ownership evidence"), "{err}");
+
+    let ItemKind::Value { optimize, .. } = &mut ir.modules[0].items[1].kind else {
+        unreachable!();
+    };
+    *optimize = Some(OptimizeMode::Speed);
+    let err = super::super::optimize(&mut ir)
+        .expect_err("reconciliation must not discard a corrupt input claim");
     assert!(err.to_string().contains("ownership evidence"), "{err}");
 }

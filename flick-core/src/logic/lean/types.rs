@@ -14,6 +14,7 @@ pub(super) enum T {
     Prod(Box<T>, Box<T>),
     Sum(Box<T>, Box<T>),
     Arrow(Box<T>, Box<T>),
+    List(Box<T>),
 }
 
 pub(super) fn arrow(a: T, b: T) -> T {
@@ -52,6 +53,11 @@ pub(super) enum N {
     Inr(T, Box<N>),
     Case(Box<N>, Rc<str>, Box<N>, Rc<str>, Box<N>),
     Let(Rc<str>, Box<N>, Box<N>),
+    /// The empty list of elements of a type.
+    Nil(T),
+    Cons(Box<N>, Box<N>),
+    /// The recursor of a list, its case of `[]` and its function of a cell.
+    Rec(Box<N>, Box<N>, Box<N>),
 }
 
 /// The value of constructor `i` of `ctors` with the payload `fields`.
@@ -110,6 +116,7 @@ pub(super) fn collect_metas(t: &T, out: &mut Vec<usize>) {
             collect_metas(a, out);
             collect_metas(b, out);
         }
+        T::List(a) => collect_metas(a, out),
     }
 }
 
@@ -126,5 +133,6 @@ pub(super) fn instantiate(t: &T, args: &[T]) -> T {
             Box::new(instantiate(b, args)),
         ),
         T::Arrow(a, b) => arrow(instantiate(a, args), instantiate(b, args)),
+        T::List(a) => T::List(Box::new(instantiate(a, args))),
     }
 }

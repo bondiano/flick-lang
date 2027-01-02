@@ -1,173 +1,10 @@
-//! The text of a phrase module and where the input stands in it, and the
-//! imports that give a phrase the newest definition of every earlier name.
+//! The text of a phrase module and where the input stands in it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
-
-use crate::iface::{Export, Namespace};
-use crate::resolve::{Import, ItemKind};
 use crate::source::{FileId, Span};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 
-/// An `exposing` list names values one way and types, constructors and
-/// classes another; a name of each kind is shadowed on its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Space {
-    Value,
-    Con,
-    /// A module a phrase declares; only phrases' own names use it.
-    Module,
-}
-
-impl Space {
-    pub(super) fn of(namespace: Namespace) -> Self {
-        match namespace {
-            Namespace::Value => Space::Value,
-            // shortcut: a type and a constructor of one name are shadowed
-            // together, as `exposing (T)` names both; separate them if a
-            // session ever needs the older one of the two unqualified
-            Namespace::Type | Namespace::Constructor => Space::Con,
-        }
-    }
-}
-
-pub(super) type Name = (Space, String);
-
-/// Where each name of the session comes from: the newest phrase that
-/// defined it, or the module a phrase imported it from.
-#[derive(Debug, Clone, Default)]
-pub(super) struct Scope {
-    /// The phrase that brought each name in and the module it is imported from.
-    pub(super) names: BTreeMap<Name, (usize, String)>,
-    /// Each module a phrase imported, with the newest alias given to it.
-    pub(super) modules: BTreeMap<String, Option<String>>,
-}
-
-impl Scope {
-    /// The imports of a new phrase: each earlier phrase, exposing the names
-    /// it still owns that the phrase does not define itself, then each
-    /// module an earlier phrase imported, unless the phrase imports it again.
-    /// Every name is exposed from one module only, so none is ambiguous.
-    pub(super) fn imports(
-        &self,
-        phrases: &[String],
-        own: &BTreeSet<Name>,
-        again: &[String],
-    ) -> String {
-        let mut live: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for (name, (_, module)) in &self.names {
-            if !own.contains(name) {
-                live.entry(module).or_default().push(&name.1);
-            }
-        }
-        let mut out = String::new();
-        // a phrase without live names is still imported, for its instances
-        for module in phrases {
-            line(&mut out, module, None, live.get(module.as_str()));
-        }
-        for (module, alias) in &self.modules {
-            let redefined = (alias.clone()).is_some_and(|a| own.contains(&(Space::Module, a)));
-            if !again.contains(module) && !redefined {
-                line(
-                    &mut out,
-                    module,
-                    alias.as_deref(),
-                    live.get(module.as_str()),
-                );
-            }
-        }
-        out
-    }
-}
-
-fn line(out: &mut String, module: &str, alias: Option<&str>, names: Option<&Vec<&str>>) {
-    let _ = write!(out, "import {module}");
-    if let Some(alias) = alias {
-        let _ = write!(out, " as {alias}");
-    }
-    if let Some(names) = names {
-        let _ = write!(out, " exposing ({})", names.join(", "));
-    }
-    out.push('\n');
-}
-
-/// The name of `export` in the session.
-pub(super) fn name_of(export: &Export) -> Name {
-    (
-        Space::of(export.entity.namespace),
-        export.entity.name.clone(),
-    )
-}
-
-/// The names `import` brings in, each with its export when `exports`, the
-/// interface of the imported module, has it.
-pub(super) fn imported<'e>(
-    import: &Import,
-    exports: &'e [Export],
-) -> Vec<(Name, Option<&'e Export>)> {
-    let found = |name: &str, space: Space| {
-        let export = (exports.iter())
-            .find(|e| e.entity.name == name && Space::of(e.entity.namespace) == space);
-        ((space, name.to_owned()), export)
-    };
-    let mut brought = Vec::new();
-    for item in &import.exposing {
-        let members: Vec<&Export> = match item.kind {
-            ItemKind::Value => {
-                brought.push(found(&item.name, Space::Value));
-                continue;
-            }
-            ItemKind::Con => {
-                brought.push(found(&item.name, Space::Con));
-                continue;
-            }
-            ItemKind::ConAll => {
-                brought.push(found(&item.name, Space::Con));
-                (exports.iter())
-                    .filter(|e| e.parent.as_deref() == Some(&item.name))
-                    .collect()
-            }
-            ItemKind::All => exports.iter().collect(),
-        };
-        brought.extend(members.into_iter().map(|e| (name_of(e), Some(e))));
-    }
-    brought
-}
-
-/// Whether `input` starts as a declaration does, so that it is checked as
-/// one even when it does not parse.
-pub(super) fn starts_declaration(input: &str, file: FileId) -> bool {
-    let (tokens, _) = lex(input, file);
-    let mut significant = tokens.iter().filter(|t| !t.kind.is_trivia());
-    let Some(first) = significant.next() else {
-        return false;
-    };
-    match first.kind {
-        K::ModuleKw
-        | K::ImportKw
-        | K::RecKw
-        | K::KindKw
-        | K::TypeKw
-        | K::OpaqueKw
-        | K::ServiceKw
-        | K::ClassKw
-        | K::InstanceKw
-        | K::DerivingKw
-        | K::ForeignKw
-        | K::At
-        | K::LetKw => true,
-        K::Ident => {
-            let next_kind = significant.next().map(|t| t.kind);
-            if next_kind == Some(K::Colon) {
-                return true;
-            }
-            let text = &input[first.start as usize..first.end as usize];
-            text == "effect" && next_kind == Some(K::Con)
-        }
-        _ => false,
-    }
-}
+pub(super) use super::scope::{Name, Scope, Space, imported, name_of, starts_declaration};
 
 fn mentions_it(input: &str) -> bool {
     let (tokens, _) = lex(input, FileId::new(0));
@@ -398,7 +235,7 @@ impl Layout {
         if is_task {
             layout.generated(&format!(
                 "{unwrap_name} : forall r e a. Eff r e a -> a\n\
-                 let rec {unwrap_name} __repl_t = {unwrap_name} __repl_t\n"
+                 let {unwrap_name} __repl_t = {unwrap_name} __repl_t\n"
             ));
         }
         layout.append_let_bang_rhs(

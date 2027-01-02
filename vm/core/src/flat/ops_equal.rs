@@ -6,12 +6,13 @@ use std::collections::BTreeSet;
 use crate::heap::{Data, DurationData, Error};
 
 use super::cold::{ColdObject, FlatStoredReason};
+use super::flat_items::ItemHeader;
 use super::heap::FlatHeap;
 use super::interners::{ShapeId, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_AGGREGATE, OBJ_BIGINT, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_BYTES, OBJ_COLD,
     OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64,
-    OBJ_UTF16, word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
+    OBJ_UTF16, is_list, word0_flags, word0_kind, word0_slot_count, word1_aux_id, word1_meta,
 };
 use super::val::FlatVal;
 
@@ -122,7 +123,10 @@ impl FlatHeap {
         let wb0 = self.word0(pb);
         let ka = word0_kind(wa0);
         let kb = word0_kind(wb0);
-        if ka == OBJ_LIST_SLICE || kb == OBJ_LIST_SLICE {
+        if [wa0, wb0]
+            .iter()
+            .any(|&w0| is_list(w0) || word0_kind(w0) == OBJ_LIST_SLICE)
+        {
             return self.equal_list_views(a, b, pending);
         }
         if ka != kb {
@@ -178,8 +182,9 @@ impl FlatHeap {
                 };
                 Ok(ba == bb || parse_bigint(ba) == parse_bigint(bb))
             }
-            OBJ_TAGGED | OBJ_AGGREGATE => self.equal_tagged(pa, pb, pending),
-            OBJ_RECORD => self.equal_records(pa, pb, pending),
+            OBJ_TAGGED | OBJ_AGGREGATE | OBJ_RECORD => {
+                self.equal_fields((pa, [wa0, wa1]), (pb, [wb0, wb1]), pending)
+            }
             OBJ_BOXED_AGG => {
                 let va = self.boxed_agg_inner(pa, wa1)?;
                 let vb = self.boxed_agg_inner(pb, wb1)?;
@@ -209,16 +214,44 @@ impl FlatHeap {
         let Some(bp) = self.check_id(bb).ok() else {
             return Ok(false);
         };
+        if self.items_header(ap).is_none() && self.items_header(bp).is_none() {
+            pending.extend((0..al).map(|i| (self.slot(ap, ao + i), self.slot(bp, bo + i))));
+            return Ok(true);
+        }
         for i in 0..al {
-            pending.push((self.tagged_slot(ap, ao + i)?, self.tagged_slot(bp, bo + i)?));
+            let (Some(a), Some(b)) = (self.item_object(ap, ao + i), self.item_object(bp, bo + i))
+            else {
+                return Ok(false);
+            };
+            if !self.equal_fields(a, b, pending)? {
+                return Ok(false);
+            }
         }
         Ok(true)
     }
 
+    /// Compares two constructors or records, each with its header, up to their
+    /// fields.
+    fn equal_fields(
+        &self,
+        a: (u32, ItemHeader),
+        b: (u32, ItemHeader),
+        pending: &mut Vec<(FlatVal, FlatVal)>,
+    ) -> Result<bool, Error> {
+        let kind = word0_kind(a.1[0]);
+        if kind != word0_kind(b.1[0]) {
+            Ok(false)
+        } else if kind == OBJ_RECORD {
+            self.equal_records(a, b, pending)
+        } else {
+            self.equal_tagged(a, b, pending)
+        }
+    }
+
     fn equal_tagged(
         &self,
-        pa: u32,
-        pb: u32,
+        pa: (u32, ItemHeader),
+        pb: (u32, ItemHeader),
         pending: &mut Vec<(FlatVal, FlatVal)>,
     ) -> Result<bool, Error> {
         let (ta, oa, fa) = self.tagged_parts(pa)?;
@@ -232,9 +265,10 @@ impl FlatHeap {
         Ok(true)
     }
 
-    fn tagged_parts(&self, ptr: u32) -> Result<(TagId, usize, Vec<FlatVal>), Error> {
-        let w0 = self.word0(ptr);
-        let w1 = self.word1(ptr);
+    fn tagged_parts(
+        &self,
+        (ptr, [w0, w1]): (u32, ItemHeader),
+    ) -> Result<(TagId, usize, Vec<FlatVal>), Error> {
         if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
             let count = word0_slot_count(w0) as usize;
             let base = ptr as usize + HEADER_WORDS;
@@ -248,18 +282,11 @@ impl FlatHeap {
             ));
         }
         match self.cold_get(word1_aux_id(w1)) {
-            Some(
-                ColdObject::LargeTagged {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                }
-                | ColdObject::LargeAggregate {
-                    tag,
-                    ordinary_fields,
-                    fields,
-                },
-            ) => Ok((*tag, *ordinary_fields, fields.clone())),
+            Some(ColdObject::LargeAggregate {
+                tag,
+                ordinary_fields,
+                fields,
+            }) => Ok((*tag, *ordinary_fields, fields.clone())),
             Some(ColdObject::CStruct(data)) => {
                 let tag = data.tag().ok_or(Error::ExpectedObject)?;
                 Ok((tag, data.len(), data.fields().ok_or(Error::ExpectedObject)?))
@@ -268,26 +295,10 @@ impl FlatHeap {
         }
     }
 
-    fn tagged_slot(&self, ptr: u32, idx: usize) -> Result<FlatVal, Error> {
-        let w0 = self.word0(ptr);
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-            return Ok(FlatVal::from_raw(
-                self.words[ptr as usize + HEADER_WORDS + idx],
-            ));
-        }
-        match self.cold_get(word1_aux_id(self.word1(ptr))) {
-            Some(
-                ColdObject::LargeTagged { fields, .. } | ColdObject::LargeAggregate { fields, .. },
-            ) => fields.get(idx).copied().ok_or(Error::ExpectedObject),
-            Some(ColdObject::CStruct(data)) => data.field(idx).ok_or(Error::ExpectedObject),
-            _ => Err(Error::ExpectedObject),
-        }
-    }
-
     fn equal_records(
         &self,
-        pa: u32,
-        pb: u32,
+        pa: (u32, ItemHeader),
+        pb: (u32, ItemHeader),
         pending: &mut Vec<(FlatVal, FlatVal)>,
     ) -> Result<bool, Error> {
         let (sa, va) = self.record_parts(pa)?;
@@ -307,9 +318,10 @@ impl FlatHeap {
         Ok(true)
     }
 
-    fn record_parts(&self, ptr: u32) -> Result<(super::FlatRecordShape, Vec<FlatVal>), Error> {
-        let w0 = self.word0(ptr);
-        let w1 = self.word1(ptr);
+    fn record_parts(
+        &self,
+        (ptr, [w0, w1]): (u32, ItemHeader),
+    ) -> Result<(super::FlatRecordShape, Vec<FlatVal>), Error> {
         if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
             let shape = ShapeId::from_raw(word1_aux_id(w1)).get();
             let base = ptr as usize + HEADER_WORDS;

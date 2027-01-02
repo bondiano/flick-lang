@@ -217,8 +217,8 @@ impl SessionProgram {
 
     /// Restores target global initializers saved by [`Self::apply_staged_initializers`].
     pub(crate) fn restore_staged_initializers(&mut self, saved: &[(Name, CodeId)]) {
-        let saved_map: BTreeMap<&Name, CodeId> =
-            saved.iter().map(|(name, code)| (name, *code)).collect();
+        let mut saved_map: BTreeMap<&Name, CodeId> = BTreeMap::new();
+        saved_map.extend(saved.iter().map(|(name, code)| (name, *code)));
         for global in &mut self.program.globals {
             if let Some(&old_init) = saved_map.get(&global.name) {
                 global.initializer = old_init;

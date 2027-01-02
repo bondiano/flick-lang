@@ -1,48 +1,10 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{CachedModule, ModuleStore, PackageCache};
+use super::checking::Saved;
+use super::{Fresh, PackageCache};
 use crate::diagnostics::Diagnostic;
 use crate::project::config::{TargetOption, TargetValue};
 use crate::source::Span;
-
-/// What a host keeps of the modules of a project between processes.
-type Saved = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
-
-/// A store as a host keeps one on disk: each module by its key, written as
-/// JSON, and the inputs of each path's last module under `inputs <path>`;
-/// `taken` counts the modules it gave back.
-fn memory_store(salt: &str, saved: &Saved, taken: &Arc<AtomicUsize>) -> ModuleStore {
-    let (reader, writer, taken) = (Arc::clone(saved), Arc::clone(saved), Arc::clone(taken));
-    let (inputs, keep) = (Arc::clone(saved), Arc::clone(saved));
-    ModuleStore {
-        inputs: Box::new(move |path| {
-            let bytes = inputs.lock().expect("the store").get(&format!("inputs {path}")).cloned()?;
-            Some(serde_json::from_slice(&bytes).expect("saved inputs"))
-        }),
-        keep_inputs: Box::new(move |path, parts| {
-            let bytes = serde_json::to_vec(parts).expect("inputs to save");
-            keep.lock().expect("the store").insert(format!("inputs {path}"), bytes);
-        }),
-        salt: salt.to_owned(),
-        load: Box::new(move |key| {
-            let bytes = reader.lock().expect("the store").get(key).cloned()?;
-            taken.fetch_add(1, Ordering::Relaxed);
-            Some(serde_json::from_slice(&bytes).expect("a saved module"))
-        }),
-        save: Box::new(move |key, module| {
-            let bytes = serde_json::to_vec(module).expect("a module to save");
-            writer
-                .lock()
-                .expect("the store")
-                .insert(key.to_owned(), bytes);
-        }),
-    }
-}
-
-fn stored_count(taken: &AtomicUsize) -> usize {
-    taken.load(Ordering::Relaxed)
-}
 
 /// How many modules a check of `roots` in a process of its own takes from
 /// `saved` under `salt`, with the project changed by `edit`.
@@ -53,8 +15,7 @@ fn taken_by(
     roots: &[&str],
     edit: impl Fn(&mut Project),
 ) -> usize {
-    let taken = Arc::default();
-    let mut cache = ModuleCache::stored(memory_store(salt, saved, &taken));
+    let mut cache = ModuleCache::of_process(salt, saved);
     let mut sources = SourceMap::default();
     let mut project = library(&mut sources);
     edit(&mut project);
@@ -69,7 +30,7 @@ fn taken_by(
         None,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
-    stored_count(&taken)
+    cache.taken()
 }
 
 fn three_modules() -> Memory {
@@ -86,6 +47,20 @@ fn three_modules() -> Memory {
     ]))
 }
 
+/// No later run could find what a run of files without a project saved.
+#[test]
+fn modules_without_a_project_are_not_saved() {
+    let host = three_modules();
+    let saved = Saved::default();
+    let roots: Vec<PathBuf> = host.0.keys().cloned().collect();
+    let mut cache = ModuleCache::of_process("one", &saved);
+    let mut sources = SourceMap::default();
+    let mode = Mode::Compile;
+    let output = run(&host, &mut sources, None, &roots, mode, Some(&mut cache), None);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    assert!(saved.lock().expect("the store").is_empty());
+}
+
 /// A module saved under one `[lint]` serves no run under another: there it
 /// says what a run without a store says.
 #[test]
@@ -95,21 +70,18 @@ fn a_saved_module_serves_only_the_configuration_it_was_checked_under() {
         "module A.Use exposing (first)\nfirst : List Float -> Float\nlet first xs =\n  let assert [x, ..._] = xs\n  x\n"
             .to_owned(),
     )]));
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     for strict in [false, true] {
         let edit = |p: &mut Project| p.config.no_let_assert = strict;
-        let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
+        let mut cache = ModuleCache::of_process("one", &saved);
         let stored = said_in(&host, Mode::Check, Some(&mut cache), 1, edit);
         let alone = said_in(&host, Mode::Check, None, 1, edit);
         assert_eq!(stored, alone);
         assert_eq!(stored.0.iter().any(|d| d.contains("T027")), strict);
+        assert_eq!(cache.taken(), 0, "checked under another `[lint]`");
     }
-    assert_eq!(
-        stored_count(&taken),
-        0,
-        "the module was saved once, unchecked by `[lint]`"
-    );
-    assert!(taken_by(&host, &saved, "one", &["/p/src/A/Use.fl"], |_| {}) > 0);
+    // the first configuration again, whose answer the graph still has
+    assert_eq!(taken_by(&host, &saved, "one", &["/p/src/A/Use.fl"], |_| {}), 1);
 }
 
 #[test]
@@ -118,9 +90,9 @@ fn changing_the_parameter_limit_rechecks_cached_bindings() {
         PathBuf::from("/p/src/A/Use.fl"),
         "module A.Use exposing (..)\npost : Int -> Int -> Int -> Int -> Int ->{IO} Unit\nforeign effect post from \"./post.js\" \"post\"\n".to_owned(),
     )]));
-    let (saved, taken) = (Saved::default(), Arc::default());
+    let saved = Saved::default();
     for limit in [5, 4, 3, 6] {
-        let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
+        let mut cache = ModuleCache::of_process("one", &saved);
         let (diagnostics, _) = said_in(&host, Mode::Check, Some(&mut cache), 0, |p| {
             p.config.thresholds.params = limit;
         });
@@ -139,9 +111,9 @@ fn changing_the_parameter_limit_rechecks_cached_bindings() {
 fn parameter_limit_for_one_export_is_part_of_the_cache_key() {
     let source = "module A.Use exposing (..)\npost : Int -> Int -> Int -> Int -> Int -> Int\nlet post a b c d e = a + b + c + d + e\n";
     let host = Memory(BTreeMap::from([(PathBuf::from("/p/src/A/Use.fl"), source.to_owned())]));
-    let (saved, taken) = (Saved::default(), Arc::default());
+    let saved = Saved::default();
     for (name, limit, warnings) in [("A.Use.post", 5, 0), ("A.Other.post", 5, 1), ("A.Use.post", 2, 1)] {
-        let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
+        let mut cache = ModuleCache::of_process("one", &saved);
         let (diagnostics, _) = said_in(&host, Mode::Check, Some(&mut cache), 0, |p| {
             p.config.max_params_by_function.push((name.to_owned(), limit));
         });
@@ -184,8 +156,7 @@ fn a_saved_importer_is_rechecked_when_its_import_stops_parsing() {
         ),
         (PathBuf::from("/p/src/A/Use.fl"), USE.to_owned()),
     ]));
-    let taken = Arc::default();
-    let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
+    let mut cache = ModuleCache::of_process("one", &saved);
     let stored = said(&broken, Mode::Check, Some(&mut cache));
     assert!(
         stored
@@ -197,12 +168,12 @@ fn a_saved_importer_is_rechecked_when_its_import_stops_parsing() {
     );
     let fresh = said(&broken, Mode::Check, None);
     assert_eq!(stored, fresh);
-    assert_eq!(stored_count(&taken), 0, "no changed module is taken back");
+    assert_eq!(cache.taken(), 0, "no changed module is taken back");
 }
 
 /// A module saved by one compiler, std or mode of the stages serves no run
-/// of another, and none where another module joins the run, which can
-/// change what is local to it.
+/// of another. One more module in the run is nothing to those that do not
+/// name it.
 #[test]
 fn a_saved_module_serves_only_the_run_it_was_checked_in() {
     let host = three_modules();
@@ -243,7 +214,7 @@ fn a_saved_module_serves_only_the_run_it_was_checked_in() {
     let both = ["/p/src/A/Use.fl", "/p/src/A/Other.fl"];
     assert_eq!(
         taken_by(&host, &saved, "one", &both, same),
-        0,
+        2,
         "one more module"
     );
     assert_eq!(taken_by(&host, &saved, "one", &both, same), 3);
@@ -304,7 +275,7 @@ fn a_saved_package_keeps_target_preflight_identical_to_a_cold_check() {
         );
         (output, sources)
     };
-    let identity = |_: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
+    let identity = |_: &str, _: &Path, _: Option<&str>| Some("immutable-package-v1".to_owned());
     let empty = PackageCache {
         salt: "target-preflight",
         identity: &identity,
@@ -312,17 +283,7 @@ fn a_saved_package_keeps_target_preflight_identical_to_a_cold_check() {
     };
     let (node, _) = check(Some("js/node"), Some(&empty));
     assert!(node.diagnostics.is_empty(), "{:?}", node.diagnostics);
-    let saved: BTreeMap<_, Vec<CachedModule>> = node
-        .fresh
-        .into_iter()
-        .map(|p| {
-            let bytes = serde_json::to_vec(&p.modules).expect("package serializes");
-            (
-                p.key,
-                serde_json::from_slice(&bytes).expect("package round trips"),
-            )
-        })
-        .collect();
+    let saved = Fresh::kept(node.fresh);
     assert_eq!(saved.values().flatten().count(), 1, "Lib.Db was saved");
     let taken = AtomicUsize::new(0);
     let load = |key: &str| {
@@ -336,7 +297,7 @@ fn a_saved_package_keeps_target_preflight_identical_to_a_cold_check() {
         saved: &load,
     };
     let (unselected, _) = check(None, Some(&cache));
-    assert_eq!(stored_count(&taken), 1, "the package cache was read");
+    assert_eq!(taken.load(Ordering::Relaxed), 1, "the package cache was read");
     assert!(
         unselected.diagnostics.is_empty(),
         "{:?}",
@@ -350,7 +311,7 @@ fn a_saved_package_keeps_target_preflight_identical_to_a_cold_check() {
     let (cold, cold_sources) = check(Some("js/browser"), None);
     let (warm, warm_sources) = check(Some("js/browser"), Some(&cache));
     assert_eq!(
-        stored_count(&taken),
+        taken.load(Ordering::Relaxed),
         2,
         "the same Node-warmed key was reused"
     );

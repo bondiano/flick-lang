@@ -142,6 +142,7 @@ fn typedef_alias_type_let_and_class_binders_alpha_canonicalize() {
             ),
             at,
             branches,
+            calls: Vec::new(),
         };
         TypeDef::of(
             Kind::Fun(Box::new(Kind::Type), Box::new(Kind::Type)),
@@ -358,6 +359,7 @@ fn domain_separation_and_index_term_forms() {
                     term,
                     at: None,
                     branches: Vec::new(),
+                    calls: Vec::new(),
                 })),
                 recursive: false,
             },

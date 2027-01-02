@@ -354,6 +354,7 @@ fn inline_declines_storage_borrow_bodies() {
             dict_constraints: vec![],
             ty: None,
             inline: None,
+            optimize: None,
             body: expr(ExprKind::Lambda {
                 params: vec![
                     flick_ir::Param {
@@ -378,7 +379,7 @@ fn inline_declines_storage_borrow_bodies() {
     let known = Known::of(&[]);
     let ctx = super::OptimizeContext::minimal(
         &|_| false,
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
         &known,
         &|_| false,

@@ -22,3 +22,8 @@ cbor4ii = { version = "1.2.4", features = ["serde1", "use_std", "half-f16"], opt
 ciborium = { version = "0.2.2", optional = true }
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 serde_json = { workspace = true, optional = true }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+# The wire-format assertions also run in an isolated build without feature unification.
+serde_json.workspace = true

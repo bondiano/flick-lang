@@ -4,7 +4,8 @@
 //! `flick` and `flick-core` and excludes only what another recipe owns: the
 //! cases of `tests/run`, on Flick's own runtime too (`just e2e-cases`,
 //! sharded), the `PostgreSQL` suite (`just e2e-postgres`), the Conduit API
-//! suite (`just conduit-api`) and the helpers that need an environment
+//! suite (`just conduit-api`), the questions to TLC (`just e2e-tlc`) and the
+//! helpers that need an environment
 //! variable or write the tree. The plugin
 //! tests are `#[cfg(feature = "wasm-plugins")]`, so `just wasm-plugins` is
 //! the recipe that builds and runs them; the reference model is `just model`
@@ -21,9 +22,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "ignored_tests/manual.rs"]
+mod manual;
 #[path = "ignored_tests/recipes.rs"]
 mod recipes;
 
+use manual::MANUAL;
 use recipes::{Term, exclusions, load_recipes};
 
 /// An ignore attribute, where it is, and the test it names.
@@ -63,54 +67,21 @@ enum Runner {
     Postgres,
     /// `just conduit-api`, which needs Docker and hurl.
     Conduit,
+    /// `just e2e-tlc`, which needs Java and the TLC that `FLICK_TLC` names.
+    Tlc,
     /// `just wasm-plugins`, which builds with the plugin feature.
     Plugins,
     /// `just wasm-backends`, which builds the guest and enables its host.
     Backends,
+    /// `just bench-native-codegen`, with LLVM tools and an AVX2 host.
+    NativeCodegen,
+    /// `just conformance-native`, with host `clang` and `llvm-ar`.
+    NativeConformance,
     /// `just model`, with `--include-ignored`.
     Model,
     /// No recipe: a probe or a generator, listed in `MANUAL` with its reason.
     Manual,
 }
-
-/// The ignored tests no recipe runs, and why; each must still exist.
-const MANUAL: &[(&str, &str, &str)] = &[
-    (
-        "flick",
-        "measure_typed_dsl_plugins",
-        "a release timing probe needing two built plugin components and a raw output path",
-    ),
-    (
-        "flick-core",
-        "dump",
-        "prints a tree for a file named by `DUMP`/`DUMP_FILE`",
-    ),
-    (
-        "flick-core",
-        "dump_explanations",
-        "prints what the examples of each explanation report, for triage",
-    ),
-    (
-        "flick-core",
-        "write_fixes_of_built_in_signatures",
-        "regenerates `packages/*/src`, a generator",
-    ),
-    (
-        "flick-pretty",
-        "printing_time_grows_linearly",
-        "a timing probe; run it in release with `--nocapture`",
-    ),
-    (
-        "flick-core",
-        "measure_large_adts",
-        "a CPU timing probe; run alone in the e2e profile with `--nocapture`",
-    ),
-    (
-        "flick-backend-support",
-        "measure_large_tagged_matches",
-        "a decision-graph timing probe; run alone in the e2e profile with `--nocapture`",
-    ),
-];
 
 /// The recipe that runs each kind, and what its body must contain to do so.
 const ANCHORS: &[(&str, &str)] = &[
@@ -118,6 +89,16 @@ const ANCHORS: &[(&str, &str)] = &[
     ("e2e-cases", "test(=rt::rt_cases)"),
     ("e2e-postgres", "--test sql_postgres"),
     ("conduit-api", "--test conduit"),
+    ("e2e-tlc", "--test cli tlc_"),
+    ("e2e-tlc", "--test compiler tlc_"),
+    (
+        "bench-native-codegen",
+        "cargo test -p flick-backend-native --lib -- --ignored --nocapture --test-threads=1 measure_",
+    ),
+    (
+        "conformance-native",
+        "runtime_archive_builds_with_host_clang_and_llvm_ar",
+    ),
     ("wasm-plugins", "wasm-plugin-tests"),
     ("wasm-plugins", "wasm-default-backend"),
     ("wasm-plugin-tests", "wasm-backend-tests"),
@@ -126,18 +107,26 @@ const ANCHORS: &[(&str, &str)] = &[
     ("e2e-tests", "backend-fixtures"),
     ("wasm-backends", "wasm-backend-tests"),
     ("wasm-backends", "wasm-default-backend"),
-    ("wasm-backend-tests", "backend-fixtures"),
+    ("wasm-backend-tests", "wasm-backend-host-tests"),
+    ("wasm-backend-tests", "wasm-backend-cli-tests"),
+    ("wasm-backend-host-tests", "backend-fixtures"),
+    ("wasm-backend-cli-tests", "backend-fixtures"),
     ("backend-fixtures", "js-component"),
     ("backend-fixtures", "-p flick-test-backend"),
     (
         "backend-fixtures",
         "--features guest --target wasm32-wasip2 --release",
     ),
-    ("wasm-backend-tests", "-p flick-backend"),
-    ("wasm-backend-tests", "--features host"),
-    ("wasm-backend-tests", "--test component_host"),
-    ("wasm-backend-tests", "--include-ignored"),
-    ("wasm-backend-tests", "--bin flick --test backends"),
+    ("wasm-backend-host-tests", "-p flick-backend"),
+    ("wasm-backend-host-tests", "--features host"),
+    (
+        "wasm-backend-host-tests",
+        "--test component_host -- --include-ignored",
+    ),
+    (
+        "wasm-backend-cli-tests",
+        "--bin flick --test backends -- --include-ignored",
+    ),
     (
         "wasm-default-backend",
         "--release --features wasm-plugins --test default_backend -- --include-ignored",
@@ -145,6 +134,8 @@ const ANCHORS: &[(&str, &str)] = &[
     ("model", "model-vm"),
     ("model", "model-reference"),
     ("model-vm", "cargo test -p flick-vm -- --include-ignored"),
+    ("model-vm", "--lib --bins -- --include-ignored"),
+    ("model-vm", "\"${tests[@]}\" -- --include-ignored"),
     (
         "model-reference",
         "cargo test --profile e2e -p flick-model -- --include-ignored",
@@ -164,7 +155,16 @@ fn runner(test: &Ignored) -> Runner {
         ("flick", "e2e", "run_cases") | ("flick", "rt", "rt_cases") => Runner::E2eCases,
         ("flick", "sql_postgres", _) => Runner::Postgres,
         ("flick", "conduit", _) => Runner::Conduit,
+        ("flick", "cli", name) | ("flick-core", "compiler", name) if name.starts_with("tlc_") => {
+            Runner::Tlc
+        }
         ("flick", "plugins", _) => Runner::Plugins,
+        ("flick-backend-native", "flick-backend-native", name) if name.starts_with("measure_") => {
+            Runner::NativeCodegen
+        }
+        ("flick", "flick", "runtime_archive_builds_with_host_clang_and_llvm_ar") => {
+            Runner::NativeConformance
+        }
         ("flick-backend", "component_host", _)
         | ("flick", "backends", _)
         | (
@@ -183,7 +183,16 @@ fn runner(test: &Ignored) -> Runner {
         )
         | ("flick", "flick", "measure_typed_dsl_plugins")
         | ("flick-pretty", _, "printing_time_grows_linearly")
-        | ("flick-backend-support", _, "measure_large_tagged_matches") => Runner::Manual,
+        | ("flick-backend-support", _, "measure_large_tagged_matches")
+        | (
+            "flick-backend-native",
+            _,
+            "measure_dense_simd_benchmarks"
+            | "measure_llvm_pipeline_fusion"
+            | "measure_native_transients_before_after"
+            | "measure_native_auto_arenas_before_after"
+            | "measure_native_defunc_before_after",
+        ) => Runner::Manual,
         _ => Runner::E2eTests,
     }
 }
@@ -409,14 +418,19 @@ fn assert_classification(tests: &[Ignored], terms: &[Term]) {
                     );
                 }
             }
-            Runner::E2eCases | Runner::Postgres | Runner::Conduit | Runner::Plugins => {
+            Runner::E2eCases
+            | Runner::Postgres
+            | Runner::Conduit
+            | Runner::Tlc
+            | Runner::Plugins
+            | Runner::NativeConformance => {
                 assert!(
                     excluded.is_some(),
                     "{}: owned by another recipe, and `e2e-tests` does not exclude it",
                     test.what()
                 );
             }
-            Runner::Model | Runner::Backends => assert!(
+            Runner::Model | Runner::Backends | Runner::NativeCodegen => assert!(
                 excluded.is_none(),
                 "{}: its separate recipe runs the ignored test, and `e2e-tests` excludes it anyway",
                 test.what()

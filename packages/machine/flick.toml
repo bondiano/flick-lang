@@ -1,0 +1,14 @@
+schema-version = 1
+
+[package]
+name = "machine"
+version = "0.5.0"
+flick = ">=0.5, <0.6"
+plugin = "plugin/component.wasm"
+plugin-sha256 = "fd042dd28f6dd19f5dcc31c1b0b437a567bc56c67612301feee59c292b2c785e"
+
+[project]
+kind = "lib"
+
+[dependencies]
+std = "0.5.0"

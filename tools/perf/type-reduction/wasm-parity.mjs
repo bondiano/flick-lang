@@ -76,6 +76,8 @@ assert.deepEqual(rep.stats, {
   symbol_bytes_allocated: 0,
   memo_hits: 0,
   memo_misses: 4,
+  memo_nodes: 0,
+  memo_symbol_bytes: 0,
 });
 const { steps, max_depth_seen, nodes_materialized } = rep.stats;
 
@@ -106,6 +108,8 @@ assert.deepEqual(join.stats, {
   symbol_bytes_allocated: 40,
   memo_hits: 0,
   memo_misses: 4,
+  memo_nodes: 0,
+  memo_symbol_bytes: 0,
 });
 
 const joinUnder = query(costSession, 'JoinMany 4 "abcd"', [100_000, 500, 250_000, 39, 128]);
@@ -137,6 +141,8 @@ assert.deepEqual(eqSmall.stats, {
   symbol_bytes_allocated: 2,
   memo_hits: 1,
   memo_misses: 2,
+  memo_nodes: 2,
+  memo_symbol_bytes: 2,
 });
 assert.deepEqual(eqLarge.stats, {
   steps: 57,
@@ -145,6 +151,8 @@ assert.deepEqual(eqLarge.stats, {
   symbol_bytes_allocated: 22,
   memo_hits: 1,
   memo_misses: 12,
+  memo_nodes: 12,
+  memo_symbol_bytes: 22,
 });
 
 const reused = query(costSession, "ReusePair 4");
@@ -156,6 +164,8 @@ assert.deepEqual(reused.stats, {
   symbol_bytes_allocated: 34,
   memo_hits: 1,
   memo_misses: 4,
+  memo_nodes: 1,
+  memo_symbol_bytes: 6,
 });
 
 // 6. Benchmark workload deterministic counters via WASM

@@ -24,7 +24,7 @@ use super::doc::{WIDTH, lines};
 use super::exports::sync_exports;
 use super::{Gen, Options, Output, adapter, group, items, kernel, names, relative};
 #[cfg(feature = "release-opt")]
-use super::{foreign, release, unbox_option};
+use super::{foreign, layout, release, unbox_option};
 use crate::codegen::exports::reexports;
 use crate::ir::{Item, ItemKind, Module};
 
@@ -247,11 +247,18 @@ impl<'a, 'd> Gen<'a, 'd> {
         let calls = kernel::calls(options.rt);
         let groups = group::groups(&module.name, &module.items, calls);
         let grouped = group::grouped(&module.name, &module.items, &groups, calls);
+        #[cfg(feature = "release-opt")]
+        let layouts = if options.release {
+            layout::of_module(module, options)
+        } else {
+            HashMap::new()
+        };
         Gen {
             a,
             module: &module.name,
             physical: &module.name,
             location: &|_, _| None,
+            optimize: None,
             options,
             #[cfg(feature = "component")]
             format,
@@ -303,10 +310,20 @@ impl<'a, 'd> Gen<'a, 'd> {
                         .worker(&module.name, name)
                         .map(|w| (w.dicts, w.arity))
                 };
-                release::workers(&module.name, &module.items, &exported, &exported_shape)
+                release::workers(
+                    &module.name,
+                    &module.items,
+                    &|name| layouts.contains_key(name),
+                    &exported,
+                    &exported_shape,
+                )
             } else {
                 HashMap::new()
             },
+            #[cfg(feature = "release-opt")]
+            layouts,
+            #[cfg(feature = "release-opt")]
+            layout: None,
             aliases: HashMap::new(),
             constructors: module
                 .items
@@ -457,7 +474,8 @@ pub(crate) fn runtime_exports(item: &Item) -> Vec<String> {
     let mut symbols = items::defined(item);
     #[cfg(feature = "release-opt")]
     {
-        if let Some((name, worker)) = release::exported_worker(item) {
+        // a symbol no module has is one nothing looks up
+        if let Some((name, worker)) = release::exported_worker(item, &|_| Some(0)) {
             let id = names::ident(name);
             symbols.push(format!("{id}${}", worker.total()));
             if worker.raw_callbacks.is_some() {

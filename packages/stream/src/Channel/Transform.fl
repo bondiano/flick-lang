@@ -43,15 +43,11 @@ import Channel.Core exposing (..)
 import Filter
 import NonEmpty
 
-map_pure : (o -> b) -> Channel r e i o d ie id -> Channel r e i b d ie id
-foreign pure map_pure from "flick:Channel" "map"
-  arity 1
-
-@pure_impl map_pure
 /// Each element mapped by `f`, one at a time.
 map : (o ->{r2; e2} b) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i b d ie id
 foreign pure map from "flick:Channel" "mapEffect"
   arity 1
+  @specialize pure "map"
 
 /// Deprecated alias for `Channel.map`.
 map_effect : (o ->{r2; e2} b) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i b d ie id
@@ -62,15 +58,11 @@ tap : (o ->{r2; e2} x) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i
 foreign pure tap from "flick:Channel" "tap"
   arity 1
 
-map_done_pure : (d -> d2) -> Channel r e i o d ie id -> Channel r e i o d2 ie id
-foreign pure map_done_pure from "flick:Channel" "mapDone"
-  arity 1
-
-@pure_impl map_done_pure
 /// The done value mapped by `f`.
 map_done : (d ->{r2; e2} d2) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d2 ie id
 foreign pure map_done from "flick:Channel" "mapDoneEffect"
   arity 1
+  @specialize pure "mapDone"
 
 /// Deprecated alias for `Channel.map_done`.
 map_done_effect :
@@ -161,21 +153,12 @@ foreign pure drain from "flick:Channel" "drain"
 forever : Channel r e i o d ie id -> Channel r e i o d2 ie id
 foreign pure forever from "flick:Channel" "forever"
 
-filter_pure : (o -> Bool) -> Channel r e i o d ie id -> Channel r e i o d ie id
-foreign pure filter_pure from "flick:Channel" "filter"
-  arity 1
-
-@pure_impl filter_pure
 /// The elements for which `f` holds.
 filter : (o ->{r2; e2} Bool) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i o d ie id
 foreign pure filter from "flick:Channel" "filterEffect"
   arity 1
+  @specialize pure "filter"
 
-filter_map_pure : Filter.Filter o b x -> Channel r e i o d ie id -> Channel r e i b d ie id
-foreign pure filter_map_pure from "flick:Channel" "filterMap"
-  arity 1
-
-@pure_impl filter_map_pure
 /// The elements the filter passes, as it maps them.
 filter_map :
   Filter.FilterEffect r2 e2 o b x ->
@@ -183,6 +166,7 @@ filter_map :
   Channel (r + r2) (e + e2) i b d ie id
 foreign pure filter_map from "flick:Channel" "filterMapEffect"
   arity 1
+  @specialize pure "filterMap"
 
 /// Deprecated alias for `Channel.filter`.
 filter_effect :
@@ -196,14 +180,6 @@ filter_map_effect :
   Channel (r + r2) (e + e2) i b d ie id
 let filter_map_effect = filter_map
 
-filter_array_pure :
-  (o -> Bool) ->
-  Channel r e i (NonEmpty.NonEmpty o) d ie id ->
-  Channel r e i (NonEmpty.NonEmpty o) d ie id
-foreign pure filter_array_pure from "flick:Channel" "filterArray"
-  arity 1
-
-@pure_impl filter_array_pure
 /// In each chunk, the elements for which `f` holds; empty chunks are
 /// dropped.
 filter_array :
@@ -212,15 +188,8 @@ filter_array :
   Channel (r + r2) (e + e2) i (NonEmpty.NonEmpty o) d ie id
 foreign pure filter_array from "flick:Channel" "filterArrayEffect"
   arity 1
+  @specialize pure "filterArray"
 
-filter_map_array_pure :
-  Filter.Filter o b x ->
-  Channel r e i (NonEmpty.NonEmpty o) d ie id ->
-  Channel r e i (NonEmpty.NonEmpty b) d ie id
-foreign pure filter_map_array_pure from "flick:Channel" "filterMapArray"
-  arity 1
-
-@pure_impl filter_map_array_pure
 /// In each chunk, the elements the filter passes, as it maps them.
 filter_map_array :
   Filter.FilterEffect r2 e2 o b x ->
@@ -228,6 +197,7 @@ filter_map_array :
   Channel (r + r2) (e + e2) i (NonEmpty.NonEmpty b) d ie id
 foreign pure filter_map_array from "flick:Channel" "filterMapArrayEffect"
   arity 1
+  @specialize pure "filterMapArray"
 
 /// Deprecated alias for `Channel.filter_array`.
 filter_array_effect :
@@ -253,16 +223,12 @@ map_accum :
 foreign pure map_accum from "flick:Channel" "mapAccum"
   arity 2
 
-scan_pure : s -> (s -> o -> s) -> Channel r e i o d ie id -> Channel r e i s d ie id
-foreign pure scan_pure from "flick:Channel" "scan"
-  arity 2
-
-@pure_impl scan_pure
 /// Emits `initial` and each state `f` folds from the elements.
 scan :
   s -> (s -> o ->{r2; e2} s) -> Channel r e i o d ie id -> Channel (r + r2) (e + e2) i s d ie id
 foreign pure scan from "flick:Channel" "scanEffect"
   arity 2
+  @specialize pure "scan"
 
 /// Deprecated alias for `Channel.scan`.
 scan_effect :

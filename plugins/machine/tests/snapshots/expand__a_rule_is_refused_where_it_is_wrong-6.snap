@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  on Closed + Push -> reject\"))"
+---
+refused `on`: expected a reason after `reject`: only `otherwise` rejects without one

@@ -16,16 +16,17 @@ use super::variance::Variance;
 use crate::iface::{Entity, Export, Interface, Invariant, Namespace, support as iface_support};
 use crate::resolve::{ItemKind, ModuleSyntax};
 
+mod flat_de;
 mod shared;
 mod support;
 mod witness;
 
-use crate::types::{absent_package_of, implicit_package_of, lang, official_modules_named};
+use crate::types::{absent_package_of, implicit_package_of, lang, official_modules_named, written};
 pub use shared::Builtins;
 use shared::learn_exports;
 
 /// Kind and definition of a named type constructor, as `.iface` stores it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TypeDef {
     /// For a `kind` declaration, the kind it names.
     pub kind: Kind,
@@ -113,7 +114,7 @@ fn all_unrestricted(items: &[Ownership]) -> bool {
     items.iter().all(Ownership::is_unrestricted)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "form", rename_all = "kebab-case")]
 pub enum Form {
     /// Equal only to itself: built-in, abstract, opaque or refined. An
@@ -197,9 +198,8 @@ pub enum Form {
         /// The checked body, which reduces a call in any module that
         /// imports the function; none while it is not checked, or has errors.
         #[serde(
-            default,
             skip_serializing_if = "Option::is_none",
-            with = "super::ty::body_option"
+            serialize_with = "super::ty::body_option::serialize"
         )]
         body: Option<Arc<Body>>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -209,7 +209,7 @@ pub enum Form {
 
 /// A member required by `type module`; the contract's type members bind
 /// names in the types of later requirements.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "member", rename_all = "kebab-case")]
 pub enum ModuleRequirement {
     /// A finite kind or a member retained by an inferred module signature.
@@ -263,7 +263,7 @@ pub enum ModuleRequirement {
 
 /// A checked static module signature. Module arrows are distinct from value
 /// arrows: their binders name static identities, not runtime arguments.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "signature", rename_all = "kebab-case")]
 pub enum ModuleSignature {
     Structure {
@@ -451,6 +451,31 @@ include!("env_impl.rs");
 impl<'b> Env<'b> {
     pub(super) fn builtins(&self) -> &'b Builtins {
         self.builtins
+    }
+
+    /// Finds the newest imported `Repl.P<n>` phrase module exporting a `proof`
+    /// named `name`, so cross-phrase REPL proofs can cite earlier lemmas
+    /// unqualified without changing non-REPL module scoping.
+    pub(super) fn repl_lemma(&self, name: &str) -> Option<(&str, Option<&Type>)> {
+        if !self.module.starts_with("Repl.") {
+            return None;
+        }
+        let mut best: Option<(usize, &str, Option<&Type>)> = None;
+        for (module, iface) in &self.interfaces {
+            let Some(n) = module
+                .strip_prefix("Repl.P")
+                .and_then(|rest| rest.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let Some(iface) = iface else {
+                continue;
+            };
+            if iface.proofs.iter().any(|p| p == name) && best.is_none_or(|(prev, ..)| n > prev) {
+                best = Some((n, module.as_str(), iface.lemmas.get(name)));
+            }
+        }
+        best.map(|(_, module, lemma)| (module, lemma))
     }
 
     /// Builds a standalone type environment from loaded module interfaces and

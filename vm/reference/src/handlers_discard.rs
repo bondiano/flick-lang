@@ -144,9 +144,9 @@ impl UnwindHost for Machine<'_, '_> {
             .drop_values(mem::take(&mut frame.locals).into_values_vec())?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
         self.restore_evidence();
-        self.complete_cutoff_destination(frame.destination)?;
+        let delivered = self.complete_cutoff_destination(frame.destination);
         self.queue_discard_frames(gen_frames);
-        Ok(())
+        delivered
     }
 }
 

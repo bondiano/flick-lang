@@ -3,8 +3,8 @@ title: "Collection type classes"
 ---
 
 Flick shares collection operations across two layers while keeping every
-qualified module API (`List.map`, `Chunk.get`, `HashMap.get`, `HashSet.member`,
-`Trie.get`, `Bytes.get`, `Seq.take`, `NonEmpty.head`) intact:
+qualified module API (`List.map`, `Chunk.at`, `HashMap.lookup`, `HashSet.member`,
+`Trie.get`, `Bytes.at`, `Seq.take`, `NonEmpty.head`) intact:
 
 - **The classes of the Prelude and `Std.Prelude`** ([classes](../classes/#classes))
   cover compatible mapping (`Functor`), left folding (`Foldable`), sequential
@@ -193,9 +193,13 @@ Laws:
 
 ### `Prelude.Index c k (r : ServiceRow) v | c -> k r v` and `IndexMut`
 
-Tight indexing `c[k]` resolves through `Index` and returns `Option v` in
+Tight indexing `c[k]` resolves through `Index` and defaults to `Option v` in
 service row `r` (`none` for immutable collections, `{mut s}` for
-`Local.Array.Array s a`). The functional dependency `c -> k r v` determines
+`Local.Array.Array s a`). On concrete proof-capable collections (`List`,
+`Bytes`, `Chunk`, `Buffer`, `HashMap`), `c[k]` is proof-adaptive: when the
+path or enclosing loop invariant proves the read and context does not demand
+`Option v`, `c[k]` infers `v` directly and lowers to the proven `get`;
+otherwise it falls back to `Option v`. The functional dependency `c -> k r v` determines
 key, service row, and element type from the container alone, preventing
 ambiguity between positional and keyed collections under coherence
 (`FLICK-C003`/`FLICK-C004`).
@@ -210,8 +214,8 @@ Shipped instances:
 
 - `Index` (`r = none`): `List a` (`Int -> a`), `NonEmpty a` (`Int -> a`),
   `Chunk a` (`Int -> a`), `NonEmptyChunk a` (`Int -> a`), `Bytes`
-  (`Int -> Int`), `HashMap w k v` (`k -> v`), `Ord k => OrderedMap k v`
-  (`k -> v`), `Trie v` (`String -> v`).
+  (`Int -> Int`), `Buffer m n a` (`Int -> a`), `HashMap w k v` (`k -> v`),
+  `Ord k => OrderedMap k v` (`k -> v`), `Trie v` (`String -> v`).
 - `Index` (`r = {mut s}`) and `IndexMut` (`r = {mut s}`, `e = {IndexError}`):
   `Local.Array.Array s a` (`Int -> a`).
 
@@ -220,8 +224,19 @@ dictionary dispatch on concrete types.
 
 ### Reads without an `Option`
 
-`get_proven` returns the element itself where the conditions around the call
-prove that the index is within the collection:
+Indexed collections expose three read shapes with distinct roles:
+
+- `List.at i values` (or unproved `values[i]`) returns `Option a`: use it when
+  the index is unchecked or an out-of-bounds read is an expected miss.
+- `values[i]?` propagates `None` out of an `Option`-returning function: useful
+  when absence is part of normal control flow, but it can hide a broken index
+  invariant as an ordinary miss.
+- Proved `values[i]` or explicit `List.get i values` returns the element `a`
+  itself where the path or loop invariant proves `i >= 0` and
+  `i < List.length values`, keeping an ordinary miss (such as an empty search
+  interval) separate from an invalid index. When context expects `Option a`
+  (`values[i] orelse d`, `match values[i] with | Some …`, `values[i]?`,
+  `values[i].?field`), `values[i]` stays `Option a` even under a proof:
 
 ```flick
 module App.Example exposing (..)
@@ -231,21 +246,63 @@ import List
 pick : Int -> List Int -> Int -> Int
 let pick i xs fallback =
   let n = List.length xs
-  if i >= 0 && i < n then List.get_proven i xs else fallback
+  if i >= 0 && i < n then xs[i] else fallback
 ```
 
-`List`, `Bytes`, `Chunk` and `Buffer` have it, each with its own length:
-`List.length`, `Bytes.length`, `Chunk.size` and the visible
+`List`, `Bytes`, `Chunk` and `Buffer` have proven `get`, each with its own
+length: `List.length`, `Bytes.length`, `Chunk.size` and the visible
 `Buffer.length`. Both `i >= 0` and `i < n` must hold on the path of the call,
-of that index and that collection; otherwise the call is `FLICK-T142`, which
-names the missing inequality. It must be applied to both arguments where it
-is written. `HashMap.get_proven key m` works the same way under
-`HashMap.has key m`, for a map with the canonical witness; a map after
-`insert` or `remove` needs its own test. The bounds are still checked when the
-program runs, so this is about the type of the result, not the speed. A release
-build makes one check of the two for a `List` whose guard is just
-`i >= 0 && i < List.length xs`, or the same with a name for the length. Use
-`get` for an index the code does not check.
+for that exact index and that exact collection; otherwise the call fails with
+`FLICK-T142`, naming the missing inequality. It must be applied to both
+arguments where it is written. `HashMap.get key m` works the same way
+under `HashMap.has key m`, for a map with the canonical witness; a map after
+`insert` or `remove` needs its own test.
+
+Inside structured `loop` and `while` loops over primitive signed 32-bit `Int`
+locals and immutable collections, the checker also tracks:
+
+- **Fallthrough past exiting branches:** after `if low >= high then break None`
+  (or an analogous `continue` guard), the remaining path carries `low < high`.
+- **Inductive loop invariants:** bounds on `let mut` `Int` locals proved at
+  loop entry and preserved on every back-edge (normal body fallthrough and
+  every reachable `continue`). Pass an immutable `let` binding (such as
+  `let middle = …` or a snapshot `let idx = i`) to `get`; passing a
+  `let mut` variable directly remains rejected with `FLICK-T142`.
+- **Overflow-safe signed 32-bit `Int` arithmetic:** `+`, `-`, and `/` by a
+  positive integer constant (`>= 1`) when every intermediate step is proved not
+  to wrap in `[-2147483648, 2147483647]`:
+
+```flick
+module App.LoopSearch exposing (..)
+
+import List
+
+binary_search : Int -> List Int -> Option Int
+let binary_search target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    let value = values[middle]
+    if value == target then break (Some middle)
+    if value < target then low = middle + 1 else high = middle
+  }
+```
+
+Wrapping expressions such as `(low + high) / 2`, division by variables or
+non-positive constants, overloaded `Numeric`/`Ord` operators, shadowed or
+different collections, unsupported loops (`for … do`), any back-edge that
+breaks an invariant, or an exhausted analysis budget leave the obligation open
+and report `FLICK-T142`; fall back to `List.at` / `values[i] orelse …` where no proof
+holds.
+
+Source proofs and runtime check elimination are distinct: `get` keeps
+its runtime bounds check in both debug and release builds, so a proof changes
+the result type from `Option a` to `a` rather than removing runtime checks in
+general. Separately, a release build collapses a direct `List` guard of the
+exact shape `i >= 0 && i < List.length xs` (or with a local name for the
+length) into one check.
 
 `List.map`, `List.reverse` and `List.sort` keep the length, so after
 `let ys = List.map f xs` a check against `List.length xs` also proves a read
@@ -334,9 +391,9 @@ tests and debugging.
 - Concrete collection traversals (`List.map`, `List.filter`, `List.filter_map`,
   `List.flat_map`, `List.fold_left`, `List.each`, `Seq.fold`, `Seq.each`,
   `Collections.fold`, `Collections.each`, `Chunk.each`) accept both pure and
-  effectful callbacks: pure calls dispatch directly to their `@pure_impl`
-  helpers with zero runtime overhead, while effectful calls run sequentially in
-  traversal order, preserve `{r; e}`, and short-circuit immediately on the
+  effectful callbacks. When ownership permits, a pure call uses a
+  [specialization](../syntax/#effect-specialization) without runtime wrappers.
+  Effectful calls run in traversal order, preserve `{r; e}`, and stop on the
   first typed failure. Deprecated `*_effect` aliases remain for migration.
 - Search helpers (`Collections.find`, `Collections.any`, `Collections.all`,
   `Collections.all_in`, and default `Member.member`) short-circuit at the

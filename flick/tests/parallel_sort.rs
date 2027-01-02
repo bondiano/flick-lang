@@ -30,7 +30,7 @@ import Platform
 type alias Tagged = { key : Int; orig : Int; tag : String }
 
 lcg_ints : Int -> Int -> List Int -> List Int
-let rec lcg_ints count seed acc =
+let lcg_ints count seed acc =
   if count <= 0 then
     List.reverse acc
   else
@@ -39,7 +39,7 @@ let rec lcg_ints count seed acc =
     lcg_ints (count - 1) next ([val] ++ acc)
 
 make_tagged : List Int -> Int -> List Tagged -> List Tagged
-let rec make_tagged keys idx acc =
+let make_tagged keys idx acc =
   match keys with
   | [] -> List.reverse acc
   | [k, ...rest] ->
@@ -47,7 +47,7 @@ let rec make_tagged keys idx acc =
     make_tagged rest (idx + 1) ([item] ++ acc)
 
 is_stably_sorted : List Tagged -> Bool
-let rec is_stably_sorted xs =
+let is_stably_sorted xs =
   match xs with
   | [] -> true
   | [_] -> true
@@ -134,7 +134,7 @@ let check_priority_lookup () =
   ]
   cmp : ((String, Int) -> (String, Int) -> Ordering)^{}
   let cmp (k1, _) (k2, _) =
-    compare (Option.with_default 99 (HashMap.get k1 prio)) (Option.with_default 99 (HashMap.get k2 prio))
+    compare (Option.with_default 99 (HashMap.lookup k1 prio)) (Option.with_default 99 (HashMap.lookup k2 prio))
   let exp = List.sort_by cmp items
   Parallel.sort_by (Parallel.sequential 2) cmp items == exp
     && Parallel.sort_by (Parallel.workers 2 2) cmp items == exp
@@ -225,4 +225,59 @@ fn parallel_sort_runs_on_vm_1309() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+}
+
+#[test]
+#[ignore = "runs Native LLVM execution at W=1 and W=4; run `just e2e-tests`"]
+fn parallel_sort_runs_on_native_2569() {
+    let manifest = APP.replace(
+        "[tools]\n",
+        "[tools]\n\"flick/native\" = [\"opt\", \"llc\", \"clang\"]\n",
+    );
+    let root = project(
+        "parallel_sort_2569_native",
+        &[
+            ("flick.toml", manifest.as_str()),
+            ("src/App/Main.fl", MAIN_FL),
+        ],
+    );
+    if !common::has_llvm_native_tools() {
+        let ir = flick_in(
+            &root,
+            &[
+                "build",
+                "--target",
+                "native",
+                "--ir-only",
+                "--out-dir",
+                "dist",
+            ],
+        );
+        assert!(
+            ir.status.success(),
+            "native --ir-only build failed:\n{}",
+            String::from_utf8_lossy(&ir.stderr)
+        );
+        return;
+    }
+    let build = flick_in(&root, &["build", "--target", "native", "--out-dir", "dist"]);
+    assert!(
+        build.status.success(),
+        "native build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    for workers in ["1", "4"] {
+        let run = Command::new(root.join("dist/flick-main"))
+            .env("FLICK_MAX_WORKERS", workers)
+            .current_dir(&root)
+            .output()
+            .expect("native binary executes");
+        assert!(
+            run.status.success(),
+            "native W={workers} failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout), EXPECTED_STDOUT);
+    }
 }

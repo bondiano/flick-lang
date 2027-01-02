@@ -1,0 +1,14 @@
+---
+source: flick/tests/cli/spec_chart.rs
+expression: "spec(&dir, &[\"test\"], 1)[0]"
+---
+Rules in App.Rules
+  FAIL  a refresh starts the work again
+        src/App/Rules.fl:14:5: expected the phase `Closed`, but it is `Open.Dirty`
+        1. Refresh: Open.Dirty -> Open.Dirty, emits [Stop, Flush, Start]
+        2. Close { force = false }: Open.Dirty -> Open.Dirty, emits [Saved, Notified]
+             Close { force = false }: Open.Dirty, waiting [Save, Notify]
+             Save: Open.Dirty, emits [Saved], waiting [Notify]
+             Notify: Open.Dirty, emits [Notified]
+
+0 passed, 1 failed

@@ -11,6 +11,8 @@ For `scan(start, end)`, the end is exclusive. The 64 bytes follow `(73 * i + 19)
 0, 7 and 28 such bytes. A rejected slice returns −1. Failure to pack or to read
 inside a valid slice fails the test. The host checks empty, offset, last-byte,
 reversed, negative and oversized ranges too.
+Direct Wasm also counts every prefix from 0 to 64 bytes: `scan` matches each
+`Bytes.at` at once, so all of them must take the same number of allocations.
 
 The `read(capacity, index)` queries create a size at run time, initialize
 `[19, 92, 165]` and take a two-element view at offset 1. One generic reader
@@ -48,6 +50,13 @@ prints ten lines, and each host's output is compared with `owners` in
   released neither. Both are free after its scope closes, and one is acquired
   and filled again.
 
+[Instances.fl](Instances.fl) claims a static area, counts its start in it and
+waits. [js.mjs](js.mjs) starts it in two workers of one Node process, stops the
+first while both hold the area and starts it again. Each of the three must find
+the area as the program reserved it. JavaScript needs this check because its
+runs can share a process; on the other hosts a run is a process or an instance
+of its own.
+
 [NoAlloc.fl](NoAlloc.fl) counts the same prefixes and writes to a buffer of four
 slots in functions marked `@no_alloc`. Direct Wasm and the Engine confirm them.
 The guest counter of direct Wasm is a separate check: each call must take as
@@ -58,13 +67,17 @@ allocates freely and refuses to run the program.
 | Host | `just memory-contract smoke` in CI | Full run |
 | --- | --- | --- |
 | Direct Wasm core on Node and WIT component on Wasmtime | debug | debug, release |
+| The same two of `native/wasm32`, with `opt`, `llc`, `clang` and `wasm-ld` | — | debug, release |
 | Compiled Go, JS RT, JS Effect | debug | debug, release |
 | VM Reference and Engine with native disabled | debug | debug, release |
 | VM Engine with native enabled | — | debug, release |
 
 Direct Wasm has no arena allocator, so `Owners.fl` runs on every host but
-those two. There the suite checks that the build is refused. `NoAlloc.fl` runs
-on direct Wasm core and on the Engine.
+those two. There the suite checks that the build is refused. On
+`native/wasm32` its pools and arenas build, but it also waits for a `Deferred`,
+which that target refuses with `FLICK-P012`. They have tests of their own in
+[storage.rs](../../flick/tests/backends/llvm_wasm_migration/storage.rs).
+`NoAlloc.fl` runs on Wasm core of both backends and on the Engine.
 
 The smoke run takes the first six queries from each table (24 total).
 Each command prints the path to
@@ -73,7 +86,9 @@ tool versions and components. The core runner checks live objects and bytes
 after every call. It counts guest allocations and linear memory growth
 separately. VM counts refer to the managed heap and include the console
 adapter. Allocations must balance frees. The Engine reports native loop
-and region calls separately from the requested mode.
+and region calls separately from the requested mode. The memory log of a VM run
+adds what its storage took, by part, and the peak of the allocator; it has to
+name the hash of the image and what nothing measured.
 
 `null` means unmeasured, including physical copies without instrumentation.
 Process time includes host startup. Core call time covers the calls and their
@@ -90,6 +105,7 @@ expression, and a file that was in the output directory stays as it was:
 | [Owners.fl](Owners.fl) lends a pool's slot | Wasm | `FLICK-P013`, no `storage.borrow` |
 | [HiddenAllocation.fl](HiddenAllocation.fl) calls a function that makes a list from a marked one | VM, Wasm | `FLICK-T145` at the call |
 | [HiddenAllocation.fl](HiddenAllocation.fl), any marked function | JS, Go | `FLICK-T145` at the attribute: the engine or the Go compiler decides what goes to the heap |
+| [HostStack.fl](HostStack.fl) asks for a buffer on the stack of the host | JS, Go, VM, Wasm | `FLICK-T150` at the buffer: linear memory, JavaScript locals, Go's escape analysis and VM frames do not say where it is. Only native programs for Linux do |
 
 The report stores the source span of each in `rejections`. The first row
 checks the static location boundary. Actual device permissions are
@@ -105,6 +121,92 @@ The board made of software runs the same readings by scripted events:
 [its scenarios](../../vm/embedded-test/scenarios) with the formula and the
 table here. A pool that is exhausted, a wait that is cancelled and a slot that
 is acquired again are in both.
+
+### What a turn over a pool takes
+
+Tests pin these exact counts for a pool that already exists, in debug and
+release alike. A turn is one round of a loop, and the round of an empty loop is
+subtracted. The slot is far larger than any other object, so a request of its
+size is a new block or a copy of the slot.
+
+| On the VM, 4,096-byte slots | Requests to the allocator, Reference | Engine, native off | VM objects, Reference | Engine | New blocks and copies |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `acquire`, `release` | 61 | 8 | 6 | 3 | 0 |
+| `acquire`, a loan that writes one element, `release` | 146 | 18 | 17 | 7 | 0 |
+| `acquire` answers `Exhausted` | 60 | 6 | 8 | 2 | 0 |
+
+| In a host that embeds the VM, 16,384-byte slots | Requests to the allocator | Copies of the slot |
+| --- | ---: | ---: |
+| a host function without a lease | 13 | 0 |
+| `acquire`, `release` | 66 | 0 |
+| a host function gets the lease and answers at once | 84 | 1 |
+| the host keeps the lease, waits and answers with `complete_lease` | 90 | 2 |
+| `Exhausted`, because the host still has the slot | 65 | 0 |
+
+A lease crosses to the host as one copy. The second is the test's: it clones the
+`HostLease` to keep it. `complete_lease` writes into the slot itself.
+
+The Go runtime allocates once for a slot it lends, the lease with the `Some`
+around it, and not at all for a refusal. A release build of a loop adds nothing
+to either. On JavaScript a pool lends each slot as a new lease over the one
+typed array of its block, and a refusal makes no object.
+Its engines count no single allocation, so how many small objects a turn makes
+there is not measured.
+
+`cargo test -p flick-vm-host --test pool_allocations`,
+`cargo test -p flick-vm-c --test lease_costs`, `go test ./flickrt -run BufferPool`
+in `runtime-go` and `node --test test/rt-arena.test.ts` in `runtime` repeat them.
+
+### What a pool costs on Go
+
+`go test ./flickrt -run '^$' -bench BufferPool` in `runtime-go` measures each
+phase on its own. These are the times of one machine (Linux x86-64, Go 1.27.5)
+for slots of 4,096 bytes and set no limits; the counts are exact. In a turn and
+in a close every other slot is lent to a scope of its own.
+
+| Phase | 2 slots | 1,024 slots | Allocations | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| reserve and fill the pool | 2.2 µs | 0.6 ms | 6 | the block, and 8 for each slot |
+| take a slot and return it | 71 ns | 67 ns | 1 | 112 |
+| `Exhausted` | 19 ns | 19 ns | 0 | 0 |
+| the close of a scope that holds a slot, with the scope | 166 ns | 630 ns | 4 | 352 |
+
+A lease is an object of 32 bytes of its own. One that was returned is refused
+by a second `release`, also when its slot is lent again. `BufferPool.slots`
+minus `BufferPool.free` is the number of leases that are out, and
+`Arena.offset` is how much of the block is taken. The block stays until the
+scope of the arena closes; then only Go's collector decides when the process
+gives the memory back.
+
+### What Go code takes from the heap
+
+[Allocations.fl](Allocations.fl) has a function for each way a program may or
+may not allocate. [go.mjs](go.mjs) runs every case twice with `FLICK_MEMORY`, for
+1,000 and for 2,000 rounds, and divides the difference of the counted objects.
+It fails when a case begins to allocate or stops. The counts are in
+[the documentation](../../docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go).
+
+[js.mjs](js.mjs) runs the same cases with both runtimes, with a Flick function in
+place of the one of Go. The runtime counts blocks, views, leases and copies, and
+only the leases of `lent` may grow with the rounds. The bytes come from V8, from
+runs whose young generation is so large that nothing is collected. For a release
+build on RT the check says which cases take any, because a counter that stands
+still does not show it. The program also keeps four bytes of a block of a
+megabyte: what the engine still holds at the end has to include all of it. The
+numbers are in
+[the documentation](../../docs/src/content/docs/reference/codegen.md#what-a-run-took).
+
+Beside each count `goHeap` in the report has the values that escape to the heap
+in the functions a round runs, as `go build -gcflags=-m` says of the emitted
+sources. The two are different evidence:
+
+| Case | Counted in a round | Escapes, by the compiler | Why they differ |
+| --- | ---: | ---: | --- |
+| `reserved`, a write and a read of a lent slot | 0 | 1 | the failure of a closed arena, a path no round takes |
+| `error`, `Err` of a text | 1 | 0 | the Flick runtime joins the text |
+
+Then the suite names the log as `measured` in `flick.toml`: the report of the
+same file shows it, that of the other profile does not.
 
 ### Full run with bounded buffers
 
@@ -214,8 +316,20 @@ the results.
   одной. Когда его область закрывается, свободны обе, и одну из них
   программа получает и заполняет заново.
 
+[Instances.fl](Instances.fl) занимает статическую область, отмечает в ней свой
+запуск и ждёт. [js.mjs](js.mjs) запускает её в двух воркерах одного процесса
+Node, останавливает первый, пока область держат оба, и запускает его снова.
+Каждый из трёх запусков должен увидеть область такой, какой её зарезервировала
+программа. Это проверяется для JavaScript, потому что там запуски могут делить
+процесс; на остальных хостах у каждого запуска свой процесс или экземпляр.
+
 В прямом Wasm нет аллокатора арен, поэтому там проверяется отказ сборки, а
-на остальных хостах программа выполняется.
+на остальных хостах программа выполняется. На `native/wasm32` пулы и арены
+этой программы собираются, но она ещё ждёт `Deferred`, а его там нет:
+`FLICK-P012`. Пулы и арены проверяет отдельный набор
+[storage.rs](../../flick/tests/backends/llvm_wasm_migration/storage.rs).
+Полный прогон собирает остальные программы и для `native/wasm32`, ядром и
+компонентом; ему нужны `opt`, `llc`, `clang` и `wasm-ld`.
 
 [NoAlloc.fl](NoAlloc.fl) считает те же префиксы и пишет в буфер из четырёх
 ячеек в функциях с пометкой `@no_alloc`. Прямой Wasm и Engine это
@@ -230,7 +344,9 @@ the results.
 проверяется возврат числа живых объектов и байтов к исходным значениям
 после каждого вызова. Рост линейной памяти учитывается отдельно.
 VM считает выделения и освобождения в управляемой куче, включая вывод
-результатов. Для Engine показаны вызовы нативных циклов и регионов.
+результатов. Для Engine показаны вызовы нативных циклов и регионов. Журнал
+памяти запуска VM добавляет, сколько взяла каждая часть её хранилища, и пик
+аллокатора; он должен называть хеш образа и то, что не измерено.
 `null` означает, что измерения нет. Время процесса включает запуск хоста,
 а время вызовов Wasm Core отсчитывается после создания экземпляра.
 Результаты настольной машины не описывают расход памяти платы.
@@ -246,6 +362,7 @@ VM считает выделения и освобождения в управл
 | [Owners.fl](Owners.fl) отдаёт ячейку пула | Wasm | `FLICK-P013`, нет `storage.borrow` |
 | [HiddenAllocation.fl](HiddenAllocation.fl) вызывает из помеченной функции другую, которая строит список | VM, Wasm | `FLICK-T145` на вызове |
 | [HiddenAllocation.fl](HiddenAllocation.fl), любая помеченная функция | JS, Go | `FLICK-T145` на атрибуте: что попадёт в кучу, решает движок или компилятор Go |
+| [HostStack.fl](HostStack.fl) просит буфер на стеке хоста | JS, Go, VM, Wasm | `FLICK-T150` на буфере: линейная память, локальные переменные JavaScript, escape-анализ Go и кадры VM не говорят, где он лежит. Это знают только нативные программы для Linux |
 
 Позиции ошибок записаны в поле `rejections` отчёта. Права на реальный
 диапазон отдельно проверяет хост в тестах
@@ -261,6 +378,71 @@ VM считает выделения и освобождения в управл
 [её сценариях](../../vm/embedded-test/scenarios) с формулой и с таблицей
 отсюда. Исчерпанный пул, отменённое ожидание и повторно взятая ячейка есть и
 там, и здесь.
+
+### Сколько берёт один круг по пулу
+
+Тесты закрепляют эти точные числа для уже созданного пула, одинаковые в debug и
+release. Круг — это один проход цикла, проход пустого цикла вычтен. Слот намного
+больше любого другого объекта, поэтому запрос такого размера — это новый блок
+или копия слота.
+
+| На VM, слоты по 4096 байтов | Запросы к аллокатору, Reference | Engine без native | Объекты VM, Reference | Engine | Новые блоки и копии |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `acquire`, `release` | 61 | 8 | 6 | 3 | 0 |
+| `acquire`, заём с записью одного элемента, `release` | 146 | 18 | 17 | 7 | 0 |
+| `acquire` отвечает `Exhausted` | 60 | 6 | 8 | 2 | 0 |
+
+| В программе, которая встраивает VM, слоты по 16 384 байта | Запросы к аллокатору | Копии слота |
+| --- | ---: | ---: |
+| функция хоста без аренды | 13 | 0 |
+| `acquire`, `release` | 66 | 0 |
+| функция хоста получает аренду и отвечает сразу | 84 | 1 |
+| хост оставляет аренду себе, ждёт и отвечает через `complete_lease` | 90 | 2 |
+| `Exhausted`, потому что слот ещё у хоста | 65 | 0 |
+
+К хосту аренда приходит одной копией. Вторую делает сам тест: он клонирует
+`HostLease`, чтобы оставить его себе. `complete_lease` пишет прямо в слот.
+
+Рантайм Go делает одно выделение на выданный слот, `Some` вокруг аренды, и ни
+одного на отказ. Цикл в сборке release ничего к этому не добавляет. В JavaScript
+пул отдаёт каждую ячейку новым объектом поверх одного типизированного массива
+своего блока, а отказ не создаёт объектов. Движки не считают отдельные
+выделения, поэтому число мелких объектов за круг там не измерено.
+
+Повторить измерения можно командами
+`cargo test -p flick-vm-host --test pool_allocations`,
+`cargo test -p flick-vm-c --test lease_costs`, `go test ./flickrt -run BufferPool`
+в `runtime-go` и `node --test test/rt-arena.test.ts` в `runtime`.
+
+### Что код на Go берёт из кучи
+
+В [Allocations.fl](Allocations.fl) на каждый способ взять или не взять память
+есть своя функция. [go.mjs](go.mjs) запускает каждый случай с `FLICK_MEMORY`
+дважды, на 1000 и на 2000 проходов, и делит разницу посчитанных объектов. Если
+случай начал или перестал выделять память, проверка падает. Сами числа —
+[в документации](../../docs/src/content/docs/ru/reference/codegen.md#что-известно-о-памяти-на-go).
+
+[js.mjs](js.mjs) запускает те же случаи с обеими средами выполнения; вместо
+функции Go там функция на Flick. Среда выполнения считает блоки, представления,
+заимствования слотов и копии, и с числом проходов могут расти только
+заимствования в `lent`. Байты сообщает V8: в этих запусках молодое поколение
+кучи так велико, что сборки мусора не бывает. Для релизной сборки с RT проверка
+знает, какие случаи берут память, потому что неподвижный счётчик этого не
+покажет. Программа также хранит четыре байта из блока в мегабайт: в конце движок
+должен удерживать его целиком. Числа —
+[в документации](../../docs/src/content/docs/ru/reference/codegen.md#сколько-взял-запуск).
+
+Рядом с каждым числом в `goHeap` отчёта указано, сколько значений уходит в кучу
+в функциях одного прохода, по словам `go build -gcflags=-m` о сгенерированном
+коде. Это разные свидетельства:
+
+| Случай | Посчитано за проход | Уходит в кучу, по словам компилятора | Почему расходятся |
+| --- | ---: | ---: | --- |
+| `reserved`, запись и чтение одолженного слота | 0 | 1 | ошибка закрытой арены, туда проходы не попадают |
+| `error`, `Err` с текстом | 1 | 0 | текст собирает среда выполнения Flick |
+
+Затем этот файл назван в `flick.toml` как `measured`: отчёт о том же файле его
+показывает, а отчёт о другом профиле — нет.
 
 ### Полный прогон с буферами
 

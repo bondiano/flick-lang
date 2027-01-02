@@ -109,7 +109,7 @@ impl Session {
                 module: module.clone(),
                 ..Interface::default()
             },
-            |m| m.interface.clone(),
+            |m| (*m.interface).clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
         let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
@@ -118,10 +118,12 @@ impl Session {
         }
         let log_module = module.clone();
         self.phrases.push(Phrase {
+            imports_at_entry: self.live_schemes.clone(),
             module,
             input: file,
             names: Vec::new(),
             interface,
+            sub_modules: Vec::new(),
             def_spans: BTreeMap::new(),
             deps,
             evidence,
@@ -182,7 +184,7 @@ impl Session {
                 module: module.clone(),
                 ..Interface::default()
             },
-            |m| m.interface.clone(),
+            |m| (*m.interface).clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
         let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
@@ -191,10 +193,12 @@ impl Session {
         }
         let log_module = module.clone();
         self.phrases.push(Phrase {
+            imports_at_entry: self.live_schemes.clone(),
             module,
             input: file,
             names: Vec::new(),
             interface,
+            sub_modules: Vec::new(),
             def_spans: BTreeMap::new(),
             deps,
             evidence,
@@ -260,7 +264,7 @@ impl Session {
                 module: module.clone(),
                 ..Interface::default()
             },
-            |m| m.interface.clone(),
+            |m| (*m.interface).clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
         let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
@@ -268,10 +272,12 @@ impl Session {
             self.focused_phrases.insert(module.clone(), focus);
         }
         self.phrases.push(Phrase {
+            imports_at_entry: self.live_schemes.clone(),
             module,
             input: file,
             names: Vec::new(),
             interface,
+            sub_modules: Vec::new(),
             def_spans: BTreeMap::new(),
             deps,
             evidence,

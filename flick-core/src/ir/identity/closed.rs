@@ -74,6 +74,8 @@ mod free_vars;
 mod model;
 mod scc;
 
+#[cfg(feature = "native-project")]
+pub(in crate::ir::identity) use extract::code_named_by;
 pub(in crate::ir::identity) use free_vars::collect_free_type_vars_for_value;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,18 +98,37 @@ use extract::{ExtractedGraph, LocalDef};
 /// A missing, unsupported or ambiguous definition withholds its own reference
 /// and that of every dependent. An independent complete component can be used.
 /// Code references describe immutable code, never the state of an initializer.
-pub fn closed_code(
-    modules: &[Module],
+pub fn closed_code<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
     origins: &BTreeMap<String, String>,
 ) -> BTreeMap<ValueId, CodeRef> {
     visit_code_groups(modules, origins, |_, _| {})
 }
 
+/// [`closed_code`] of code that may call functions of the host whose meaning
+/// the caller fixes, each by its package, module and name.
+pub fn closed_code_over<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    origins: &BTreeMap<String, String>,
+    host: impl IntoIterator<Item = [&'a str; 3]>,
+) -> BTreeMap<ValueId, CodeRef> {
+    let external = (host.into_iter())
+        .map(|[package, module, name]| {
+            // no frame of a code group starts so
+            let group = CodeHash::from_frame(format!("host {package} {module}.{name}").as_bytes());
+            let id = CodeMemberId::value(package, module, name);
+            (id, CodeRef { group, member: 0 })
+        })
+        .collect();
+    let extracted = extract::extract_from_modules_with_origins(modules, origins);
+    condense_extracted(extracted, &external, &mut |_, _| {}).value_refs()
+}
+
 /// Visits the canonical bytes of each complete group in dependency order and
 /// returns its source-value declaration-to-member mapping. A store can publish
 /// each group before publishing any group that refers to it.
-pub fn visit_code_groups(
-    modules: &[Module],
+pub fn visit_code_groups<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
     origins: &BTreeMap<String, String>,
     mut visit: impl FnMut(CodeHash, &[u8]),
 ) -> BTreeMap<ValueId, CodeRef> {

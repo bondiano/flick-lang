@@ -9,8 +9,20 @@ pub(crate) fn check_file(
     syntax: ModuleSyntax,
     expansion: Option<Expansion>,
     derived: Vec<Diagnostic>,
+    fixes: bool,
 ) -> Vec<Diagnostic> {
-    check_file_with(sources, file, parse, syntax, expansion, derived, false)
+    #[cfg(feature = "ide")]
+    let mode = if fixes {
+        super::Mode::Fix
+    } else {
+        super::Mode::Check
+    };
+    #[cfg(not(feature = "ide"))]
+    let mode = {
+        let _ = fixes;
+        super::Mode::Check
+    };
+    check_file_with(sources, file, parse, syntax, expansion, derived, mode)
 }
 
 /// [`check_file`], also proving any function contracts in `PureTotalV2`.
@@ -23,7 +35,7 @@ pub(crate) fn prove_file(
     expansion: Option<Expansion>,
     derived: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
-    check_file_with(sources, file, parse, syntax, expansion, derived, true)
+    check_file_with(sources, file, parse, syntax, expansion, derived, super::Mode::Prove)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -34,8 +46,9 @@ fn check_file_with(
     syntax: ModuleSyntax,
     expansion: Option<Expansion>,
     mut derived: Vec<Diagnostic>,
-    prove_contracts: bool,
+    mode: super::Mode,
 ) -> Vec<Diagnostic> {
+    let prove_contracts = mode == super::Mode::Prove;
     let name = syntax
         .header
         .as_ref()
@@ -52,11 +65,12 @@ fn check_file_with(
         Some(_) => super::loader::with_std_prelude(&syntax, file),
         None => Arc::new(syntax),
     };
+    let syntax = syntax.with_ids(&|path| types::official_module(path).map(str::to_owned));
     let loaded = Loaded {
         path: PathBuf::from(&sources.get(file).path),
         file,
         root: Root::Other(None),
-        parse: Arc::new(parse),
+        parse: Arc::new(parse.into()),
         syntax,
         name: name.clone(),
         expansion: expansion.map(Arc::new),
@@ -102,8 +116,22 @@ fn check_file_with(
     }
     let env_ctx = super::environment::EnvironmentContext::standalone();
     let plugin_attributes: Arc<[types::PluginAttribute]> = Arc::from([]);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let package_when = BTreeMap::new();
+    let visible = |name: &str| {
+        (types::builtins().iter()).chain(prelude).find(|i| {
+            i.module == name
+                && !i.private
+                && (types::implicit_package_of(name).is_none()
+                    || types::sees_module(Some(&seen), name))
+        })
+    };
+    let builtin = |name: &str| visible(name).cloned();
+    // names of a module it does not see are taken on trust, and no proof is
+    // about those
+    let sees_all = (modules[0].syntax.imports.iter()).all(|i| visible(&i.module).is_some());
+    let unloaded = (!sees_all).then_some(file).into_iter().collect();
+    let known = Known::new(&modules, &[vec![0]], unloaded, HashSet::new());
     let checking = Checking {
         modules: &modules,
         sources,
@@ -111,24 +139,28 @@ fn check_file_with(
         from_packages: &from_packages,
         project: None,
         stages_by_class: false,
+        own_package: None,
         env_ctx: &env_ctx,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         package_when: &package_when,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         own_package_when: None,
         lower: false,
-        lowered: &[],
-        #[cfg(all(feature = "ide", not(target_arch = "wasm32")))]
+        lower_failed: false,
+        whole: Whole::Proving,
+        #[cfg(all(feature = "ide", not(slim)))]
         observe_proofs: false,
         proving: prove_contracts,
         prove_contracts,
         selected: None,
         all_contracted: &all_contracted,
-        verified_contracts: &[],
+        keeps_verdicts: false,
         cached_ir: CachedIr::Dropped,
         lower_packages_only: false,
+        known: &known,
         precompiled: &precompiled,
         cache: None,
+        stop: None,
         watching: &watching,
         watched: &watched,
         projecting: &projecting,
@@ -136,18 +168,9 @@ fn check_file_with(
         privates: &BTreeMap::new(),
         repl_private_access: &BTreeMap::new(),
     };
-    let builtin = |name: &str| {
-        (types::builtins().iter())
-            .chain(prelude)
-            .find(|i| {
-                i.module == name
-                    && !i.private
-                    && (types::implicit_package_of(name).is_none()
-                        || types::sees_module(Some(&seen), name))
-            })
-            .cloned()
-    };
-    let mut diagnostics = checking.check(&modules[0], &builtin, &builtin).diagnostics;
+    let output = checking.check(&modules[0], &Plain(&checking), &builtin, &builtin);
+    let mut diagnostics = output.diagnostics;
+    diagnostics.extend(output.refused);
     super::unknown::official_qualifiers(
         &modules[0].parse.tree,
         file,
@@ -190,6 +213,14 @@ fn check_file_with(
                 ),
                 import.span,
             ));
+        }
+    }
+    #[cfg(feature = "ide")]
+    if mode == super::Mode::Fix {
+        Analyzed::new(&modules[0], output.typing, output.interface)
+            .add_recursion_fixes(sources, &mut diagnostics);
+        for module in output.inline_ide {
+            module.add_recursion_fixes(sources, &mut diagnostics);
         }
     }
     Diagnostic::sort_by_span(&mut diagnostics);

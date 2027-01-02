@@ -41,7 +41,7 @@ type Formula = Input | Number Int | Add Formula Formula | Times Formula Formula
 type error Boom = Boom
 
 eval : Formula -> Int -> Int
-let rec eval formula x =
+let eval formula x =
   match formula with
   | Input -> x
   | Number n -> n
@@ -58,7 +58,7 @@ let make_affine scale bias =
   fun x -> x * scale + shifted
 
 tri : Int -> Int
-let rec tri n = if n <= 0 then 0 else n + tri (n - 1)
+let tri n = if n <= 0 then 0 else n + tri (n - 1)
 
 main : Unit ->{State, Host.Console} Unit
 let main () =

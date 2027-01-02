@@ -36,18 +36,6 @@ pub(super) fn resolve_selected(
         &selected_backend,
     );
 
-    #[cfg_attr(not(feature = "native-project"), allow(unused_mut))]
-    let mut ui = target_override
-        .and_then(|o| o.ui.clone())
-        .or_else(|| target_override.and_then(|o| o.options.get("ui")?.last().cloned()));
-    #[cfg(feature = "native-project")]
-    if ui.is_none() {
-        ui = project.and_then(|p| match &p.config.targets.get("js")?.get("ui")?.value {
-            TargetValue::String(s) => Some(s.clone()),
-            _ => None,
-        });
-    }
-
     let target_overridden = target_override.is_some_and(|o| o.target_overridden);
     let override_env = target_override.and_then(|o| o.environment.as_ref());
     let explicit_env = if let Some(env) = override_env {
@@ -76,7 +64,6 @@ pub(super) fn resolve_selected(
             hosts,
             env,
             env_span,
-            ui,
             diagnostics,
         );
     }
@@ -98,7 +85,6 @@ pub(super) fn resolve_selected(
         host_package: None,
         tags,
         explicit_environment: target_overridden,
-        ui,
     })
 }
 
@@ -110,7 +96,6 @@ fn resolve_explicit_environment(
     hosts: &[(Option<String>, &HostConfig)],
     env: &BackendEnvironment,
     env_span: Option<Span>,
-    ui: Option<String>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<ResolvedEnvironment> {
     // 1. Check loaded `[host]` packages first.
@@ -160,7 +145,6 @@ fn resolve_explicit_environment(
             host_package,
             tags,
             explicit_environment: true,
-            ui,
         });
     }
 
@@ -179,7 +163,6 @@ fn resolve_explicit_environment(
             host_package: None,
             tags,
             explicit_environment: true,
-            ui,
         });
     }
 
@@ -312,7 +295,7 @@ fn select_backend(
             handled_services: Vec::new(),
             foreign_adapters: Vec::new(),
             type_form_attributes: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             value_abi: None,
         });
     }

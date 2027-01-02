@@ -107,13 +107,13 @@ Each submitted phrase is compiled incrementally as its own virtual module
   `service`, `type error`) enter session scope without producing a printed
   value. Re-declaring a name shadows the previous binding in later phrases while
   existing closures keep referencing the earlier definition.
-- **Modules** a phrase declares stay in scope under their own names: a
-  functor application (`module Wrapped = Make(Std.Base)`), a module alias
+- **Modules** a phrase declares stay in scope under their own names: an inline
+  module (`module Greeting exposing (greet) =` with its members indented below),
+  a functor application (`module Wrapped = Make(Std.Base)`), a module alias
   (`module L = List`) and a parameterized module
-  (`module Make(K : Identity) : Wrapper =` with its members indented below).
-  Declaring the name again replaces the module in later phrases. An inline
-  module (`module Inner exposing (x) =`) is private to its source file, and
-  each phrase is a file of its own, so only its phrase can use it.
+  (`module Make(K : Identity) : Wrapper =`). Non-exposed members of an inline
+  module remain private to it, and declaring the same name again replaces the
+  module in later phrases.
 - **Typed holes (`_`)** report `FLICK-T024` with the inferred hole type and
   type-directed candidate fits in scope. This applies even to a direct
   argument. Given `let tag l x r = l ++ x ++ r`, the phrase
@@ -251,7 +251,7 @@ in a terminal with bracketed paste support to keep its line breaks and indentati
 ```text
 flick> /// The product of the integers from 1 through n.
 .. fac : Int -> Int
-.. let rec fac = fun
+.. let fac = fun
 ..   | 0 -> 1
 ..   | n -> n * fac (n - 1)
 ..
@@ -365,8 +365,12 @@ entry point.
 - In a terminal at least 120 columns wide, a third pane details the selected
   instruction: what its family does, its operands, where Enter goes, and its
   frame.
-- With color, the inspector settles in briefly when it opens, changes view,
-  or follows a reference. `--color never` and `NO_COLOR` turn this off.
+- With color, interactive views open and switch tabs without screen-wide
+  transitions; targeted highlights mark followed references (`Enter` /
+  `Backspace`), function search hits (`/` / `n`), reference cycling (`[` / `]`),
+  profile/scope toggles (`r` / `a`), and notices, and pager search matches.
+  Long interactive evaluations and commands also show a delayed elapsed-time
+  spinner on `stderr`. `--color never` and `NO_COLOR` turn all of these off.
 
 `:debug <expr>` or `:tui <expr>` starts a paused VM evaluation with bytecode, stack frames,
 and registers. The debugger can read live session bindings. Its result
@@ -383,7 +387,11 @@ finished, or failed, and the line under it why it stopped, such as
 
 Each stack frame names the global its function belongs to, such as
 `Repl.P1.fact`. The Registers pane starts with the values of the selected
-frame under their source names and types, such as `n = 3 : Int`.
+frame under their source names and types, such as `n = 3 : Int`. With color,
+each step highlights the stopped instruction and mutated locals/registers,
+`Running` pulses while active, breakpoint/error/return stops flash, and
+completion flashes the Output border and status badge while keeping the result
+readable immediately.
 
 ## Breakpoints and stepping
 
@@ -392,7 +400,7 @@ reads input in the paused frame. The prompt shows where the phrase stopped,
 `flick[Repl.P1.fact:1]> `.
 
 ```text
-flick> let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+flick> let fact n = if n <= 1 then 1 else n * fact (n - 1)
 flick> :break fact
 breakpoint 1 at Repl.P1.fact
 flick> fact 3
@@ -417,6 +425,8 @@ flick[Repl.P1.fact:1]> n * 10
   over a `perform`, it stops in the handler arm. `:finish` runs until the
   function returns and prints what it returned with its type. `:continue`
   runs to the next stop or the end.
+- `:next` and `:finish` stay in the fiber where they began. When it ends, they
+  stop at the next line that runs in another.
 - `:stack` lists the frames, and `:stack --handlers` adds the operations each
   frame's handler handles. `:frame N` selects a frame and `:locals` prints its
   values with their types.
@@ -429,11 +439,88 @@ such as `:handle`, `:load`, `:reload`, `:time` or `:image`, answer
 `a phrase is paused`, and a phrase at a stop cannot read a value the paused
 phrase is still computing, such as its own `it`.
 
-A breakpoint stays across `:reload` while its function or line still exists,
-and the REPL names each breakpoint it drops, as well as those that loading
-an image, switching the backend or restarting drops. While no breakpoint is set,
-phrases run as before. The other backends answer these commands with
+A breakpoint stays across `:reload` while its function, line or machine still
+exists, and the REPL names each breakpoint it drops, as well as those that
+loading an image, switching the backend or restarting drops. While no breakpoint
+is set, phrases run as before. The other backends answer these commands with
 `debugging needs :backend vm` and never run past a breakpoint unannounced.
+
+### Steps of a machine
+
+`:break machine Shop.Upload` stops at each step of the
+[`machine` block](../machine/) in that module, before a rule decides it and
+once more when it is decided:
+
+```text
+flick> import Shop.Upload as Upload
+flick> :break machine Upload
+breakpoint 1 on steps of machine Shop.Upload
+flick> Upload.step Upload.initial (Upload.Append { count = 3 })
+stopped at breakpoint 1 before a step of Shop.Upload (src/Shop/Upload.fl:20)
+  event Append { count = 3 }
+  state Writing { bytes = 0 }
+flick[Shop.Upload.State$decide:20]> :next
+stopped at breakpoint 1 after a step of Shop.Upload (src/Shop/Upload.fl:20)
+  event Append { count = 3 }
+  state Writing { bytes = 0 }
+  accepted Writing { bytes = 3 }
+  by the rule at src/Shop/Upload.fl:36
+```
+
+- The first stop shows the state and what the machine got: an event, a
+  completion, or an internal event it raised itself. Each internal event is a
+  step of its own.
+- The second shows the decision: `accepted` with the new state, the commands and
+  the internal events it raised, or `refused` with the reason. Then comes the
+  line of the rule that decided, or of the last one whose condition failed. No
+  rule is shown when none was for the input.
+- From the first stop `:next` and `:finish` run to the second, and `:step` goes
+  into the rules. From the second each goes on in the code that asked for the
+  step. On the way `:step` stops in functions that the `Machine` module calls,
+  such as the one given to `Machine.map_command`.
+- `:break machine Shop.Upload refused` stops only when a step is refused.
+
+A module has at most one block, so its name, or its alias in the session, says
+which machine. The REPL refuses a module without the code of a block, and one
+whose code has no debug names, as after loading an image. The stops read the
+values of the paused frame and run no code: decisions, commands and output stay
+the same.
+
+### Stopping a running program
+
+In `flick repl --attach` the same commands stop the attached program instead of
+a phrase:
+
+```text
+flick> :break machine Shop.Upload
+this REPL now controls the program: a stop pauses all of it, and it runs on by itself after 300 s without a command
+breakpoint 1 on steps of machine Shop.Upload
+flick> :continue
+stopped at breakpoint 1 before a step of Shop.Upload (src/Shop/Upload.fl:20)
+  event Append { count = 3 }
+  state Writing { bytes = 0 }
+flick[Shop.Upload.step:20]> :next
+```
+
+- The first of these commands takes control of the program. From then on a stop
+  pauses all of it: no fiber runs and a server answers no request. The clock
+  goes on, so a sleep or a timeout may be over when the program runs again.
+- `:continue` lets the program run and waits for the next stop. A stop you have
+  not seen yet is shown first, not left. `Ctrl-C` ends the wait, and so does the
+  limit of `:set timeout`; the program runs on. `:pause` stops it before the next
+  line that it runs, or where it waits.
+- A phrase at a stop runs beside the program and does not see the values of the
+  paused frame; `:locals` prints them. `:redef` and `:migrate` work as in a
+  running program, and a function that you replaced has no lines to show.
+- The program runs on without breakpoints when the REPL leaves, when a pause
+  gets no command and no phrase for five minutes, and when the program is asked
+  to end. Your next command says so, and the one after it takes control again.
+- On the default VM tier, Engine, a program under control runs without the
+  shortcuts that a debugger cannot stop in. It decides and prints the same, but
+  it is slower: fibers that compute for long may take turns in another order,
+  and a fuel limit may be reached sooner.
+- `:abort` ends only phrases. A program started from an image has no line
+  breakpoints.
 
 ## Projects, live reload, hot-swap, persistence, and profiling
 
@@ -485,7 +572,8 @@ backends:
   it loaded, and those the tests read from disk.
 - **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
   existing definition in place (updating pre-existing closures and live `:bg`
-  tasks when the replacement scheme subsumes the old one); `:set redef-mode
+  tasks when the replacement scheme subsumes the old one and has the same class
+  constraints; without a signature the old one is kept where it fits); `:set redef-mode
   <shadow|hotswap>` (alias `:set redef <off|on>`) switches default redefinition
   behavior with a `flick[redef]> ` prompt marker; `:redef type ... with <fn>`
   and `:migrate <cell> <fn>` atomically migrate live state cells with a pure
@@ -528,7 +616,8 @@ backends:
   `--attach-token-file <path>`). The client compiles phrases locally against the
   interfaces reported by the process and sends verified bytecode over
   `Content-Length` framed `flick-attach/0.1` messages (`describe`,
-  `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, `interrupt`). Evaluations run
+  `listGlobals`, `showValue`, `eval`, `hotSwap`, `saveImage`, `interrupt`, and
+  `debug/…` to [stop the program](#stopping-a-running-program)). Evaluations run
   as safe-point tasks under sandbox capabilities and fuel limits (`Ctrl-C`
   cancels only the attach task, never the host process), `:t`, `:browse`, and
   value printing inspect live globals, `:redef` and `:migrate` hot-swap
@@ -904,9 +993,10 @@ clickable type signatures. The browser REPL also supports `:t`/`:type`,
 `:fix`/`:fix!`, `:handle`, `:provide`, `:watch`/`:watches`/`:unwatch` (see
 [below](#source-pane-and-watches)), and `:backend [vm|js]`. On the VM
 backend it has the same [breakpoints and stepping](#breakpoints-and-stepping)
-commands, except `:break file.fl:42`, as it loads no files. Its compiler keeps
-no types in the code it lowers, so the browser shows values without their
-types (`n = 3`) and checks a phrase at a stop with inferred types.
+commands, except `:break file.fl:42`, as it loads no files. `:break machine`
+needs the package `machine` from the picker. Its compiler keeps no types in the
+code it lowers, so the browser shows values without their types (`n = 3`) and
+checks a phrase at a stop with inferred types.
 
 #### Source pane and watches
 
@@ -1048,7 +1138,7 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:bc [flags] <phrase>` | `:bytecode` | Browse prepared VM bytecode (`--all`, `--debug`, `--release`). |
 | `:tui [expr]` | — | Open the terminal inspector. |
 | `:debug <expr>` | — | Step through a VM expression in the terminal inspector. |
-| `:break <target>` | — | Stop at `Module.fn`, `file.fl:42`, `op Effect.op` or `error` (VM backend). |
+| `:break <target>` | — | Stop at `Module.fn`, `file.fl:42`, `op Effect.op`, `machine Module [refused]` or `error` (VM backend). |
 | `:breaks` | — | List the breakpoints. |
 | `:delete <n>` | — | Delete breakpoint `<n>`. |
 | `:continue` | — | Run the paused phrase to its next stop. |

@@ -293,7 +293,7 @@ wrap : a -> Option a
 let wrap x = Some x
 
 fact : Int -> Int
-let rec fact n =
+let fact n =
   if n <= 1 then 1 else n * fact (n - 1)
 
 folded : Unit -> (Option Int, Int)
@@ -319,7 +319,7 @@ let folded () = (wrap 42, fact 5)
     optimize(
         &mut module,
         &|n| n == "local_poly" || n == "folded",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
     );
     let problems = validate_module(&module);
@@ -338,7 +338,9 @@ fn every_passing_fixture_optimizes_preserving_valid_types() {
         let text = fs::read_to_string(&path).expect("utf-8");
         match lower_text("Fixture", &text) {
             Ok(mut module) => {
-                optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+                optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+                    None
+                });
                 let problems = validate_module(&module);
                 if !problems.is_empty() {
                     failures.push(format!("{}: {problems:?}", path.display()));
@@ -371,7 +373,9 @@ let result () =
     let mut module = lower_text("App", source).expect("lowers");
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "pre-opt: {problems:?}");
-    optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+    optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+        None
+    });
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
 }
@@ -421,7 +425,9 @@ let update orig = { ...orig; count = 2 }
         )
     )));
 
-    optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+    optimize(&mut module, &|_| true, &|_: &str, _: &str| None, &|_, _| {
+        None
+    });
     let problems = validate_module(&module);
     assert!(problems.is_empty(), "post-opt: {problems:?}");
 }
@@ -436,7 +442,7 @@ fn recursive_local_helpers_pass_their_own_region() {
                slot : a ->{mut s} Local s (Slot a)\n\
                let slot x = { value = x }\n\
                fill : Int -> (Int -> a)^c -> Cells s a ->{mut s} Cells s a\n\
-               let rec fill i f acc = if i < 0 then acc else fill (i - 1) f (More (slot (f i)) acc)\n\
+               let fill i f acc = if i < 0 then acc else fill (i - 1) f (More (slot (f i)) acc)\n\
                count : Unit -> Int\n\
                let count () = mut {\n  match fill 1 (fun i -> i) Done with\n  | Done -> 0\n  | More _ _ -> 1\n}\n";
     let module = lower_text("App", src).expect("a recursive generic local helper");
@@ -582,7 +588,7 @@ let spread_poly () =
     optimize(
         &mut module,
         &|n| n == "step_down" || n == "spread_poly",
-        &|_, _| None,
+        &|_: &str, _: &str| None,
         &|_, _| None,
     );
     let problems = validate_module(&module);

@@ -9,17 +9,17 @@ import List
 
 @no_alloc
 above : Bytes.Bytes -> Int -> Int -> Int -> Int
-let rec above bytes until i total =
+let above bytes until i total =
   if i >= until then
     total
   else if i >= 0 && i < Bytes.length bytes then
-    above bytes until (i + 1) (if Bytes.get_proven i bytes >= 128 then total + 1 else total)
+    above bytes until (i + 1) (if Bytes.get i bytes >= 128 then total + 1 else total)
   else
     -1
 
 @no_alloc
 mark : LocalBuffer.Mutable s Buffer.Managed 4 Int -> Int ->{mut s} Bool
-let rec mark b rounds =
+let mark b rounds =
   if rounds == 0 then
     true
   else
@@ -37,7 +37,7 @@ marks : Int -> Int
 let marks rounds = mut {
   match LocalBuffer.make (Buffer.double (Buffer.double Buffer.one)) 4 0 with
   | None -> -1
-  | Some b -> if mark b rounds then digits (LocalBuffer.freeze b) else -2
+  | Some b -> if mark b rounds then digits (LocalBuffer.to_list b) else -2
 }
 
 digits : List Int -> Int

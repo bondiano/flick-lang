@@ -82,6 +82,8 @@ fn verified_objects_carry_the_bytes_their_address_names() {
 fn a_payload_object_is_verified_like_any_other() {
     let object = type_object(b"payload");
     let id = object.id();
+    assert_eq!(object.payload(), Some(&b"payload"[..]));
+    assert_eq!(object.clone().into_payload(), Some(b"payload".to_vec()));
     assert_eq!(VerifiedObject::from_payload(id, b"payload"), Ok(object));
     assert_eq!(
         VerifiedObject::from_payload(id, b"other"),
@@ -182,12 +184,10 @@ fn compiled_code_round_trips_through_a_host() {
     let module = lower_text(
         "Calls",
         "module Calls exposing (even, odd)\n\
-         rec {\n\
          even : Int -> Bool\n\
          let even n = if n == 0 then true else odd (n - 1)\n\
          odd : Int -> Bool\n\
-         let odd n = if n == 0 then false else even (n - 1)\n\
-         }\n",
+         let odd n = if n == 0 then false else even (n - 1)\n",
     )
     .expect("a checked module");
     let origins = BTreeMap::from([

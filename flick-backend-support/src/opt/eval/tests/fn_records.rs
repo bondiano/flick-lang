@@ -3,15 +3,18 @@
 
 use std::collections::HashSet;
 
-use flick_ir::{Arith, BinOp, Dict, ExprKind, ItemKind, Lit, Num, Pat, RecordField, Stmt};
+use flick_ir::{
+    Arith, BinOp, Dict, ExprKind, ItemKind, Lit, Num, Param, Pat, RecordField, Stage, Stmt,
+};
 
 use super::super::materialize::expr_cost;
-use super::{app, bin, empty_module, ex, global, int, lam, local, val_item};
+use super::{app, bin, ctor, empty_module, ex, global, int, lam, local, val_item};
 use crate::Known;
+use crate::dict_norm::NoInstanceLookup;
 use crate::opt::eval::{
     DefTable, DictEnv, Env, EvalBudget, EvalConfig, EvalOutcome, NoPrimitives, StopReason, evaluate,
 };
-use crate::opt::{optimize_with_eval, simplify};
+use crate::opt::{Generic, optimize_with_eval, simplify};
 
 #[test]
 fn top_level_records_of_closures_materialize_with_distinct_captures_and_collapse() {
@@ -94,6 +97,125 @@ fn top_level_records_of_closures_materialize_with_distinct_captures_and_collapse
     );
 }
 
+/// `{ run = large }.run` is `large` of another module, not its code.
+#[test]
+fn a_large_named_function_is_written_back_as_its_name() {
+    let grown = (0..12).fold(local("n"), |sum, _| {
+        bin(BinOp::Arith(Arith::Add, Num::Int), sum, local("n"))
+    });
+    let parts = ex(ExprKind::Record(vec![(
+        "run".into(),
+        global("Ext", "large"),
+    )]));
+    let run = ex(ExprKind::Field(
+        Box::new(app(global("App", "id"), parts)),
+        RecordField::from("run".to_owned()),
+    ));
+    let mut module = empty_module(
+        "App",
+        vec![
+            val_item("id", lam(&["r"], local("r"))),
+            val_item("use", lam(&["n"], app(run, local("n")))),
+        ],
+    );
+    let large = lam(&["n"], grown);
+    let generics = move |owner: &str, name: &str| {
+        (owner == "Ext" && name == "large").then(|| Generic {
+            type_params: vec![],
+            dicts: vec![],
+            dict_constraints: vec![],
+            body: large.clone(),
+            projection: None,
+            cases: vec![],
+            inline: None,
+            optimize: None,
+        })
+    };
+    optimize_with_eval(
+        &mut module,
+        &|_| true,
+        &generics,
+        &|_, _| None,
+        &Known::of(&[]),
+        &|_| false,
+        &EvalConfig::default(),
+        &NoPrimitives,
+    );
+    let ItemKind::Value { body, .. } = &module.items[1].kind else {
+        panic!("`use` is a value");
+    };
+    let call = lam(&["n"], app(global("Ext", "large"), local("n")));
+    assert_eq!(body.kind, call.kind);
+}
+
+/// `{ put = fun x -> wrap x }` with a constructor for `wrap`.
+#[test]
+fn a_constructor_that_a_function_keeps_is_written_back() {
+    let wrapped = ExprKind::Con(ctor("App", "Box", "Box", 1));
+    let make = lam(
+        &["wrap"],
+        ex(ExprKind::Record(vec![(
+            "put".into(),
+            lam(&["x"], app(local("wrap"), local("x"))),
+        )])),
+    );
+    let put = ex(ExprKind::Field(
+        Box::new(app(global("App", "make"), ex(wrapped.clone()))),
+        RecordField::from("put".to_owned()),
+    ));
+    let mut module = empty_module(
+        "App",
+        vec![
+            val_item("make", make),
+            val_item("use", lam(&["n"], app(put, local("n")))),
+        ],
+    );
+    optimize_with_eval(
+        &mut module,
+        &|_| true,
+        &|_: &str, _: &str| None,
+        &|_, _| None,
+        &Known::of(&[]),
+        &|_| false,
+        &EvalConfig::default(),
+        &NoPrimitives,
+    );
+    let ItemKind::Value { body, .. } = &module.items[1].kind else {
+        panic!("`use` is a value");
+    };
+    let ExprKind::Lambda { body, .. } = &body.kind else {
+        panic!("`use` is a function, got {body:?}");
+    };
+    let ExprKind::App { func, arg, .. } = &body.kind else {
+        panic!("only the constructor is left, got {body:?}");
+    };
+    assert_eq!(func.kind, wrapped);
+    assert_eq!(arg.kind, ExprKind::Local("n".into()));
+}
+
+/// `(fun (Pair a b) -> a + b) p` is `{ let Pair a b = p; a + b }`.
+#[test]
+fn a_call_of_a_function_that_takes_its_argument_apart_is_a_destructuring() {
+    let names = || vec![Pat::Bind("a".into()), Pat::Bind("b".into())];
+    let pair = Pat::Con(ctor("App", "Pair", "Pair", 2), names());
+    let sum = bin(BinOp::Arith(Arith::Add, Num::Int), local("a"), local("b"));
+    let apart = ex(ExprKind::Lambda {
+        params: vec![Param {
+            pat: pair.clone(),
+            stage: Stage::Pure,
+            ty: None,
+            binder_types: Vec::new(),
+        }],
+        body: Box::new(sum.clone()),
+    });
+    let mut call = app(apart, local("p"));
+    simplify(&mut call, &Known::of(&[]));
+    assert_eq!(
+        call.kind,
+        ExprKind::Block(vec![Stmt::let_bind(pair, local("p"))], Box::new(sum))
+    );
+}
+
 #[test]
 fn beta_ready_lambda_moves_into_single_branch_and_collapses() {
     let mut expr = ex(ExprKind::Block(
@@ -168,6 +290,7 @@ fn closure_materialization_rejects_free_mutable_var_and_private_external_dict_va
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: false,
     };
     assert_eq!(
@@ -282,6 +405,7 @@ fn closure_materialization_instantiates_dict_apply_parameters() {
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: false,
     };
     let mat =
@@ -362,6 +486,7 @@ fn closure_materialization_rejects_unbound_given_dict_in_dict_apply() {
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: false,
     };
     assert_eq!(
@@ -439,6 +564,7 @@ fn closure_materialization_declines_uninstantiated_foreign_type_var() {
         fresh: &mut fresh,
         export_generics: &export_generics,
         visible_external_globals: &visible_globals,
+        names: &NoInstanceLookup,
         preserve_types: true,
     };
     assert_eq!(

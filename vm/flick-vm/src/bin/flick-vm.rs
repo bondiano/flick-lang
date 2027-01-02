@@ -1,6 +1,6 @@
 //! Standalone Flick VM runtime executable (`flick-vm`).
 //!
-//! Runs `.fvm` binary images without the compiler (`flick-vm run app.fvm`) and
+//! Runs `.fvm` and `.fvb` images without the compiler (`flick-vm run app.fvm`) and
 //! executes directly when an application image has been appended via
 //! `flick build --target vm --exe` (Quickbin trailer `FLKQ`).
 
@@ -16,14 +16,20 @@ mod cli {
     use std::hint::black_box;
     use std::path::Path;
     use std::process::ExitCode;
+    use std::sync::Arc;
 
-    use flick_vm::image::VmImage;
+    use flick_vm::image::{ImageError, ImageFile, PreparedImage, VmImage};
+    use flick_vm::memory_log::MEMORY_LOG;
     use flick_vm::quickbin::{
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
     };
-    use flick_vm::runner::{StatsTarget, run_standalone_image, run_standalone_image_with_stats};
+    use flick_vm::runner::{StatsTarget, run_prepared_image, run_standalone_image_with_stats};
     use flick_vm::runtime::{Distribution, Runtime};
     use flick_vm::sandbox::{Capability, SandboxConfig};
+    use flick_vm_alloc::{Counting, start_counting};
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
 
     #[used]
     static FLICK_VM_RUNTIME_STAMP: [u8; RUNTIME_STAMP_BYTES] = build_runtime_stamp();
@@ -38,11 +44,12 @@ Usage:
   flick-vm --help
 
 Commands:
-  run   Run a compiled Flick VM image (`.fvm`)
+  run   Run a compiled Flick VM image (`.fvm`, or `.fvb` prepared for the Engine)
 
 Options for `run`:
   --vm-tier <TIER>       Select the VM tier: `reference` or `engine` (the default)
   --native <on|off>      Run the Engine with or without native code (on by default where built)
+  --lazy-code            Leave the code of a `.fvb` image in its file until a call needs it
   --entry <MODULE>       Override the module whose `main` runs
   --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`)
   --stats-json <PATH|->  Write deterministic execution counter JSON to `<PATH>` or stderr (`-`)
@@ -52,6 +59,9 @@ Options for `run`:
     pub(super) fn entry() -> ExitCode {
         // Keep the compile-time compatibility stamp live across LTO and section GC.
         let _ = black_box(&FLICK_VM_RUNTIME_STAMP);
+        if env::var_os(MEMORY_LOG).is_some() {
+            start_counting();
+        }
 
         if let Ok(exe_path) = env::current_exe()
             && let Ok(mut exe_file) = File::open(&exe_path)
@@ -59,12 +69,14 @@ Options for `run`:
             match read_quickbin_from_file(&mut exe_file) {
                 Ok(Some(loaded)) => {
                     let program_args: Vec<String> = env::args().skip(1).collect();
-                    return run_standalone_image(
+                    return run_standalone_image_with_stats(
                         &loaded.image,
                         None,
                         loaded.tier,
                         &loaded.sandbox,
                         program_args,
+                        None,
+                        Some(&exe_path),
                     );
                 }
                 Ok(None) => {}
@@ -116,6 +128,12 @@ Options for `run`:
         })
     }
 
+    /// The prepared image in `file`, whose code stays there until a call needs it.
+    fn open_image(file: &Path) -> Result<PreparedImage, ImageError> {
+        let file = ImageFile::open(file).map_err(|err| ImageError::Vm(err.to_string()))?;
+        PreparedImage::open(Arc::new(file))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "standalone flick-vm CLI argument parser and execution dispatcher"
@@ -126,6 +144,7 @@ Options for `run`:
         let mut stats_json: Option<&str> = None;
         let mut tier_name: Option<&str> = None;
         let mut native: Option<bool> = None;
+        let mut is_lazy = false;
         let mut sandbox = SandboxConfig::unrestricted();
         let mut program_args: Vec<String> = Vec::new();
 
@@ -169,6 +188,11 @@ Options for `run`:
                     }
                 };
                 i += if arg.contains('=') { 1 } else { 2 };
+                continue;
+            }
+            if arg == "--lazy-code" {
+                is_lazy = true;
+                i += 1;
                 continue;
             }
             if arg == "--entry" {
@@ -245,6 +269,11 @@ Options for `run`:
             return ExitCode::from(2);
         }
 
+        if is_lazy && native == Some(true) {
+            eprintln!("error: native code needs all code in memory; use `--lazy-code` without it");
+            return ExitCode::from(2);
+        }
+        let native = if is_lazy { Some(false) } else { native };
         let tier = match tier_name {
             Some("reference") => VmExecTier::Reference,
             _ => native.map_or_else(VmExecTier::default_tier, VmExecTier::engine),
@@ -260,21 +289,18 @@ Options for `run`:
             return ExitCode::from(2);
         };
 
-        let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                eprintln!("error: cannot read VM image `{path}`: {err}");
-                return ExitCode::from(1);
+        let file = Path::new(path);
+        let bytes = if is_lazy {
+            Vec::new()
+        } else {
+            match fs::read(file) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!("error: cannot read VM image `{path}`: {err}");
+                    return ExitCode::from(1);
+                }
             }
         };
-        let image = match VmImage::decode(&bytes) {
-            Ok(image) => image,
-            Err(err) => {
-                eprintln!("error: invalid VM image `{path}`: {err}");
-                return ExitCode::from(1);
-            }
-        };
-
         let stats_target = stats_json.map(|raw| {
             if raw == "-" {
                 StatsTarget::Stderr
@@ -282,6 +308,38 @@ Options for `run`:
                 StatsTarget::File(Path::new(raw))
             }
         });
+        if is_lazy || PreparedImage::is_one(&bytes) {
+            let read = if is_lazy {
+                open_image(file)
+            } else {
+                PreparedImage::decode(&bytes)
+            };
+            let image = match read {
+                Ok(image) => image,
+                Err(err) => {
+                    eprintln!("error: invalid prepared VM image `{path}`: {err}");
+                    return ExitCode::from(1);
+                }
+            };
+            drop(bytes);
+            if entry_override.is_some_and(|module| module != image.entry().module) {
+                eprintln!(
+                    "error: `{path}` was prepared for the `main` of `{}`",
+                    image.entry().module
+                );
+                return ExitCode::from(1);
+            }
+            return run_prepared_image(image, tier, &sandbox, program_args, stats_target, file);
+        }
+        let image = match VmImage::decode(&bytes) {
+            Ok(image) => image,
+            Err(err) => {
+                eprintln!("error: invalid VM image `{path}`: {err}");
+                return ExitCode::from(1);
+            }
+        };
+        drop(bytes);
+
         run_standalone_image_with_stats(
             &image,
             entry_override,
@@ -289,6 +347,7 @@ Options for `run`:
             &sandbox,
             program_args,
             stats_target,
+            Some(Path::new(path)),
         )
     }
 }

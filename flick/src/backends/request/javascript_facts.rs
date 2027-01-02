@@ -1,60 +1,28 @@
 //! Plain frontend facts that the JS component cannot derive by typechecking.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
 
 use flick_backend::{
     Abi, InputKind, JAVASCRIPT_SOURCE_PATHS, JavascriptEntry, JavascriptFile, JavascriptProjection,
-    JavascriptSourcePaths, Projection,
+    JavascriptSource, JavascriptSourcePaths, Projection,
 };
-use flick_core::build::{self, Backend, EntryFacts, Settings};
-use flick_core::iface::{Interface, Namespace};
+use flick_core::build::{self, Backend, EntryFacts, Published, Settings};
+use flick_core::iface::Interface;
 use flick_core::project::Compilation;
-use flick_core::source::FileId;
 use flick_core::{codegen, types};
 
 use super::Prepared;
-
-/// The source paths of the program's files, one table for each directory a
-/// source map is written to: a path depends only on that directory, so the
-/// files written to one directory share their table.
-#[derive(Default)]
-struct SourcePaths {
-    tables: Vec<Vec<String>>,
-    of_dir: HashMap<PathBuf, u32>,
-}
-
-impl SourcePaths {
-    /// The index of the table of the source map of `output`.
-    fn table(&mut self, settings: &Settings<'_>, files: &[FileId], output: &str) -> u32 {
-        let dir = build::javascript_map_dir(settings, output);
-        if let Some(&index) = self.of_dir.get(&dir) {
-            return index;
-        }
-        let index = u32::try_from(self.tables.len()).expect("source map directories fit u32");
-        (self.tables).push(
-            (files.iter())
-                .map(|&file| build::javascript_source_path_in(settings, &dir, file))
-                .collect(),
-        );
-        self.of_dir.insert(dir, index);
-        index
-    }
-}
 
 impl Prepared {
     pub(super) fn javascript_facts(
         &mut self,
         compilation: &Compilation,
         settings: &Settings<'_>,
-        interfaces: &BTreeMap<&str, Interface>,
+        interfaces: &Published<'_>,
         entries: &[EntryFacts],
     ) {
-        let builtin_names: Vec<_> = types::builtin_sources()
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-        let builtin: HashSet<&str> = builtin_names.iter().copied().collect();
+        let builtin: HashSet<&str> = types::builtin_sources().iter().map(|(n, _)| *n).collect();
+        let path = build::javascript_module_paths(compilation, settings.typescript);
         let rt = settings.backend == Backend::Rt;
         let own: HashMap<&str, _> = (compilation.modules.iter())
             .map(|module| (module.name.as_str(), module))
@@ -62,13 +30,13 @@ impl Prepared {
         let builtin_interfaces: HashMap<&str, &Interface> = (types::builtins_of(rt).iter())
             .map(|interface| (interface.module.as_str(), interface))
             .collect();
-        let files = self.files.clone();
-        let mut paths = SourcePaths::default();
         for meta in self.request.modules.clone() {
-            let interface = interfaces
-                .get(meta.name.as_str())
-                .or_else(|| builtin_interfaces.get(meta.name.as_str()).copied());
-            let Some(interface) = interface else {
+            let of_builtin = || {
+                builtin_interfaces
+                    .get(&*meta.name)
+                    .map(|i| i.runtime_values())
+            };
+            let Some(exports) = interfaces.runtime_values(&meta.name).or_else(of_builtin) else {
                 continue;
             };
             let mut physical = vec![meta.name.clone()];
@@ -76,6 +44,7 @@ impl Prepared {
                 physical.extend(
                     module
                         .ir
+                        .facts()
                         .initialization
                         .prefixes
                         .iter()
@@ -84,14 +53,7 @@ impl Prepared {
             }
             let facts = JavascriptProjection {
                 builtin: builtin.contains(meta.name.as_str()),
-                exports: interface
-                    .exports
-                    .iter()
-                    .filter(|e| {
-                        e.entity.namespace == Namespace::Value && e.entity.module == meta.name
-                    })
-                    .map(|e| e.entity.name.clone())
-                    .collect(),
+                exports,
                 entries: entries
                     .iter()
                     .filter(|entry| {
@@ -109,15 +71,9 @@ impl Prepared {
                     .collect(),
                 files: physical
                     .into_iter()
-                    .map(|module| {
-                        let output =
-                            codegen::module_path(&builtin_names, settings.typescript, &module);
-                        let source_paths = paths.table(settings, &files, &output);
-                        JavascriptFile {
-                            module,
-                            output,
-                            source_paths,
-                        }
+                    .map(|module| JavascriptFile {
+                        output: path(&module),
+                        module,
                     })
                     .collect(),
             };
@@ -137,11 +93,15 @@ impl Prepared {
                 input,
             });
         }
-        let tables = JavascriptSourcePaths {
-            tables: paths.tables,
+        let source = |&file| match build::javascript_source_from_output(settings, file) {
+            Ok(path) => JavascriptSource::FromOutput(path),
+            Err(name) => JavascriptSource::Named(name),
+        };
+        let paths = JavascriptSourcePaths {
+            paths: self.files.iter().map(source).collect(),
         };
         let mut bytes = Vec::new();
-        ciborium::into_writer(&tables, &mut bytes).expect("plain JS source paths");
+        ciborium::into_writer(&paths, &mut bytes).expect("plain JS source paths");
         self.input(
             JAVASCRIPT_SOURCE_PATHS.to_owned(),
             InputKind::TargetFacts,

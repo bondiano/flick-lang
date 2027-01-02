@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&open(inside, \"\"))"
+---
+refused `parallel`: parallel regions are not supported: one state is active at each level

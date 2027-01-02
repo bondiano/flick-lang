@@ -1,22 +1,24 @@
 module Results exposing (current_problems, output_pane, diagnostic_label)
 
-import Actions exposing (explain, select_range)
+import Actions exposing (explain, select_range, set_engine)
 import Dom exposing (attributes, inline_code, render_markdown, safe_text)
 import Icons
 import State exposing (
   Diagnostic,
+  Engine(..),
   Locale(..),
   Model,
   Related,
   RunMode(..),
+  engine_label,
+  engine_name,
   is_stale,
   profile_name,
   tr,
 )
-import Atom
-import Ui exposing (Ui, plugin ui, plugin component)
+import Site
+import Ui exposing (Ui, plugin ui)
 import Ui.Event
-import Action
 
 render_inline_code : String -> List Ui
 let render_inline_code source =
@@ -27,7 +29,7 @@ let render_inline_code source =
   else
     let limit = if total % 2 == 0 then total - 2 else total
     walk : Int -> List String -> List Ui -> List Ui
-    let rec walk idx rest acc =
+    let walk idx rest acc =
       match rest with
       | [] -> acc
       | [seg, ...tail] ->
@@ -73,7 +75,7 @@ let related_note locale source note =
         empty
   }
 
-problem : Atom.Writable Model -> Model -> Bool -> Diagnostic -> Ui
+problem : Site.Port Model -> Model -> Bool -> Diagnostic -> Ui
 let problem model m current diagnostic =
   let code = diagnostic.code
   // two diagnostics of one code each open their own
@@ -119,18 +121,26 @@ let problem model m current diagnostic =
   }
 
 type alias Problems = {
-  model : Atom.Writable Model
+  model : Site.Port Model
   m : Model
   current : Bool
+  execution : Bool
   diagnostics : List Diagnostic
 }
 
-// each pane keeps its own filter, which the model does not need to know
-component problems_pane (props : Problems) =
-  let errors_only = Atom.local false
-  let toggle = Action.exhaust (fun _ -> task { Atom.update errors_only not })
+problems_pane : Problems -> Ui
+let problems_pane props =
+  let toggle =
+    Ui.Event.exhaust (fun _ -> task {
+      Site.dispatch props.model (fun m ->
+        if props.execution then
+          { ...m; execution_errors = not m.execution_errors }
+        else
+          { ...m; check_errors = not m.check_errors }
+      )
+    })
   ui {
-    let only = Atom.value errors_only
+    let only = if props.execution then props.m.execution_errors else props.m.check_errors
     let shown =
       if only then List.filter (_.severity == "error") props.diagnostics else props.diagnostics
     div { class_name = "fp-diagnostics" }
@@ -149,7 +159,7 @@ component problems_pane (props : Problems) =
       | items -> list (List.map (problem props.model props.m props.current) items)
   }
 
-current_problems : Atom.Writable Model -> Model -> Ui
+current_problems : Site.Port Model -> Model -> Ui
 let current_problems model m =
   if m.loading then
     Ui.paragraph [
@@ -170,10 +180,11 @@ let current_problems model m =
           "Повторите загрузку или компиляцию с помощью кнопки выше, чтобы проверить код."),
     ]
   else
-    Ui.render problems_pane {
+    problems_pane {
       model
       m
       current = m.source == m.checked_source
+      execution = false
       diagnostics = m.diagnostics
     }
 
@@ -199,6 +210,8 @@ let execution_status m =
       m.locale
       "Build failed. Fix the diagnostics and run again."
       "Сборка не удалась. Исправьте ошибки и запустите снова."
+  else if m.execution.status == "unsupported" then
+    tr m.locale "Not supported on Flick VM" "Не поддерживается в Flick VM"
   else
     tr m.locale "Program failed" "Программа завершилась с ошибкой"
 
@@ -225,7 +238,7 @@ let render_test_chunk raw =
   let parts = String.split "\n" raw
   let total = List.length parts
   walk : Int -> List String -> List Ui -> List Ui
-  let rec walk idx rest acc =
+  let walk idx rest acc =
     match rest with
     | [] -> acc
     | [line, ...tail] ->
@@ -272,10 +285,12 @@ let printed m =
         ))
   }
 
-/// A failure, or a stop whose cleanup did not finish, explains itself below the status.
+/// A failure, VM refusal, or a stop whose cleanup did not finish, explains itself below the status.
 shows_detail : Model -> Bool
 let shows_detail m =
-  m.execution.status == "failure" || (m.execution.status == "stopped" && m.execution.detail != "")
+  m.execution.status == "failure"
+    || m.execution.status == "unsupported"
+    || (m.execution.status == "stopped" && m.execution.detail != "")
 
 tour_next_link : Model -> Ui
 let tour_next_link m =
@@ -303,10 +318,16 @@ let empty_output m = ui {
       (text
         (
           if m.running then
-            tr
-              m.locale
-              "Running in an isolated worker…"
-              "Программа выполняется в отдельном потоке…"
+            if m.engine == VmEngine then
+              tr
+                m.locale
+                "Running on Flick VM in an isolated worker…"
+                "Выполняется на Flick VM в отдельном потоке…"
+            else
+              tr
+                m.locale
+                "Running in an isolated worker…"
+                "Программа выполняется в отдельном потоке…"
           else
             tr m.locale "Your program’s output goes here." "Здесь появится вывод программы."
         ))
@@ -326,6 +347,12 @@ let empty_output m = ui {
         ))
 }
 
+engine_badge : Engine -> Ui
+let engine_badge engine =
+  Ui.with_host
+    { ...Ui.host; data = [("engine", engine_name engine)] }
+    (Ui.span { class_name = "fp-kbd fp-engine-badge" } [Ui.text (engine_label engine)])
+
 exit_bar : Model -> Bool -> Ui
 let exit_bar m passed_run = ui {
   Ui.with_host
@@ -333,12 +360,13 @@ let exit_bar m passed_run = ui {
     div { class_name = if passed_run then "fp-exit" else "fp-exit fp-bad" }
       span { class_name = "fp-exit-meta" }
         (if passed_run then Icons.check_circle else Icons.alert)
+        engine_badge m.ran_engine
         span { class_name = "fp-exit-text" }
           text (execution_status m ++ " · " ++ profile_name m.ran_profile)
       if passed_run then tour_next_link m else empty
 }
 
-execution_output : Atom.Writable Model -> Model -> Ui
+execution_output : Site.Port Model -> Model -> Ui
 let execution_output model m =
   let passed_run =
     m.execution.detail == "0" && (m.execution.status == "exit" || m.execution.status == "preview")
@@ -350,11 +378,21 @@ let execution_output model m =
         pre { class_name = "fp-failure-detail" } (text m.execution.detail)
       else
         empty
+      if m.execution.status == "unsupported" && m.engine == VmEngine then
+        Ui.with_host { ...Ui.host; class_name = Some "fp-tool-btn" }
+          button {
+            disabled = m.running
+            on_click = Ui.Event.latest (fun _ -> task { set_engine model JsEngine })
+          }
+            text (tr m.locale "Switch to JS" "Переключить на JS")
+      else
+        empty
       if m.execution.status == "invalid" then
-        Ui.render problems_pane {
+        problems_pane {
           model
           m
           current = not (is_stale m)
+          execution = true
           diagnostics = m.execution.diagnostics
         }
       else
@@ -364,13 +402,13 @@ let execution_output model m =
           text
             (tr
               m.locale
-              "Source, build profile, or run mode changed. Run again for fresh output."
-              "Код, профиль сборки или режим запуска изменился. Запустите снова, чтобы обновить вывод.")
+              "Source, engine, build profile, or run mode changed. Run again for fresh output."
+              "Код, движок, профиль сборки или режим запуска изменился. Запустите снова, чтобы обновить вывод.")
       else
         empty
   }
 
-output_pane : Atom.Writable Model -> Model -> Ui
+output_pane : Site.Port Model -> Model -> Ui
 let output_pane model m =
   if m.running || m.execution.status == "" then empty_output m else execution_output model m
 

@@ -53,7 +53,7 @@ impl Lower<'_> {
                 env.insert(name.clone(), value);
             }
             Pat::Tuple(items) => {
-                let rep = if !items.is_empty() && self.aggregates.is_aggregate_tag("$tuple") {
+                let rep = if !items.is_empty() && self.cx.aggregates.is_aggregate_tag("$tuple") {
                     ValueRep::Aggregate
                 } else {
                     ValueRep::Cell
@@ -113,7 +113,7 @@ impl Lower<'_> {
                     span,
                     matches::MatchMode::Ordinary,
                 )?;
-                let rep = if !names.is_empty() && self.aggregates.is_aggregate_tag("$tuple") {
+                let rep = if !names.is_empty() && self.cx.aggregates.is_aggregate_tag("$tuple") {
                     ValueRep::Aggregate
                 } else {
                     ValueRep::Cell
@@ -184,16 +184,16 @@ impl Lower<'_> {
                 "{}.{}.{}",
                 constructor.module, constructor.ty, constructor.name
             );
-            let rep = self
+            let rep = self.cx
                 .aggregates
                 .constructor_rep(constructor, expr_ty, self.current_in_fallback);
             #[cfg(not(target_arch = "wasm32"))]
-            let rep = self
+            let rep = self.cx
                 .c_structs
                 .value_rep(&constructor.module, &constructor.ty)
                 .unwrap_or(rep);
             let layout = if rep.is_cell() {
-                self.aggregates
+                self.cx.aggregates
                     .constructor_cell_layout(constructor, expr_ty, &tag)
             } else {
                 None

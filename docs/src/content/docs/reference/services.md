@@ -40,9 +40,7 @@ An alias of a whole row is a [set](#sets-of-services-and-errors). An alias of
 anything else in a row is an error (`FLICK-T002`). An alias
 names a type, not a namespace: as an alias of a data type does not open its
 constructors, an alias of a service does not open its operations or
-`S.Impl`. A [re-export](../modules/) does: `Atom.Registry`, which `Atom`
-re-exports from `Reactivity.Atom`, is that service, so `Atom.Registry.get`,
-`Atom.Registry.Impl` and `Layer.succeed Atom.Registry impl` all work.
+`S.Impl`. A [re-export](../modules/) of the service also exposes its operations.
 
 ## Sets of services and errors
 
@@ -390,11 +388,7 @@ Each place a program runs provides some of the `Host` services at its root:
 
 A runner's `Main` says which services `main` may need (see
 [entry points](../project/#entry-points)), and a layer `main` provides itself
-wins over the root. UI tasks (`Ui.mounted`, `on_mount`, `watched`, `watch`, the
-handlers of `Ui.Event` and `Action`) and `Runner.Cloudflare.wait_until` may
-use `Host.BrowserLive`. `Ui.Dom.mount` and `Ui.mount_with`, which run the UI
-tasks with their caller's services, need it, so a `main` that mounts a root
-names it.
+wins over the root. Calling `Ui.Browser.mount` requires `IO` and `Async`.
 
 ### Where a missing service is caught
 

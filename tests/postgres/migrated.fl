@@ -29,20 +29,20 @@ sql migration 2 "kind" {
   alter table people rename column nick to nickname;
 }
 
-add_person : Sql.Template Pg { name : String } { id : BigInt }
+add_person : Sql.Template Pg Sql.WriteRows { name : String } { id : BigInt }
 let add_person = sql p {
   insert_into People
   values { name = p.name }
   returning { id = People.id }
 }
 
-add_pet : Sql.Template Pg { owner : BigInt; name : String } {}
+add_pet : Sql.Template Pg Sql.WriteOnly { owner : BigInt; name : String } {}
 let add_pet = sql p {
   insert_into Pets
   values { owner = p.owner; name = p.name }
 }
 
-pets : Sql.Template Pg {} { owner : String; pet : String; species : String }
+pets : Sql.Template Pg Sql.ReadOnly {} { owner : String; pet : String; species : String }
 let pets = sql {
   from person in People
   join pet in Pets on pet.owner == person.id

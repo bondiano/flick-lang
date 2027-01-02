@@ -21,7 +21,7 @@ fn checker_in<'a>(
         derived: derived_classes(module.tree, module.text),
         env,
         static_witnesses: context.witnesses,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         module_file: context.module_file,
         store,
         kinds,
@@ -50,7 +50,7 @@ fn checker_in<'a>(
         classes: classes::State::for_tracing(),
         typing: Typing::default(),
         predicates: HashMap::new(),
-        proofs: proofs::Proofs::of(module.text),
+        proofs: proofs::Proofs::of(module.text, module.tree),
         cells: HashMap::new(),
         labels: Vec::new(),
         owners: Vec::new(),
@@ -76,6 +76,7 @@ fn checker_in<'a>(
         capability_arg_kinds: Vec::new(),
         send_capture_vars: Vec::new(),
         skip_ir_types: context.skip_ir_types,
+        logic_types: context.logic_types,
         mode: BuiltinCheckMode::Full,
     }
 }
@@ -192,14 +193,33 @@ fn finish_run_in_mode<'a>(
     checker.typing.declarations =
         Arc::new(checker.static_declarations(module, interface, &static_results));
     checker.static_reservations(module.tree);
+    checker.stack_buffers(module.tree);
     checker.sugar_lints(module.tree);
     checker.attach_e001_mut_fixes(module, imported, context);
-    let typing = checker.finish_typing_with(context);
-    #[cfg(not(target_arch = "wasm32"))]
+    let mut typing = checker.finish_typing_with(context);
+    #[cfg(not(slim))]
     if !checker.builtin {
         checker.classes.emit_stats();
     }
     let mut evidence = mem::take(&mut checker.classes.evidence);
     evidence.sort_by_key(|(span, _)| (span.start, span.end));
+    if typing.automatic.is_some()
+        && !checker
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    {
+        // Warnings and fixes belong to the source definition, reported
+        // once even when the body has two calling conventions.
+        let mut source_diagnostics = mem::take(&mut checker.diagnostics);
+        checker.check_automatic_impls(&mut typing, context);
+        source_diagnostics.extend(
+            checker
+                .diagnostics
+                .drain(..)
+                .filter(|d| d.severity == Severity::Error),
+        );
+        checker.diagnostics = source_diagnostics;
+    }
     (mem::take(&mut checker.diagnostics), typing, evidence)
 }

@@ -1,7 +1,7 @@
 /// What a run in `mode` says that a person reads, an importer is checked
 /// against and a build emits: the diagnostics with their places, and each
 /// module's interface with the IR a compilation lowered it to.
-type Said = (Vec<String>, BTreeMap<String, (Interface, Option<Arc<ir::Module>>)>);
+type Said = (Vec<String>, BTreeMap<String, (Interface, Option<ModuleIr>)>);
 
 fn said(host: &Memory, mode: Mode, cache: Option<&mut ModuleCache>) -> Said {
     said_in(host, mode, cache, 0, |_| {})
@@ -22,7 +22,7 @@ fn said_in(
 }
 
 fn said_for(
-    host: &Memory,
+    host: &dyn Host,
     roots: &[PathBuf],
     mode: Mode,
     cache: Option<&mut ModuleCache>,
@@ -36,6 +36,10 @@ fn said_for(
     let mut project = library(&mut sources);
     edit(&mut project);
     let output = run(host, &mut sources, Some(&project), roots, mode, cache, None);
+    said_of(output, &sources, mode)
+}
+
+fn said_of(output: super::Output, sources: &SourceMap, mode: Mode) -> Said {
     let mut diagnostics: Vec<String> = output
         .diagnostics
         .iter()
@@ -51,11 +55,11 @@ fn said_for(
     // the ones it analyzed
     let modules = if mode == Mode::Analyze {
         (output.analyzed.into_iter())
-            .map(|m| (m.name, (m.interface, None)))
+            .map(|m| (m.name, (Arc::unwrap_or_clone(m.interface), None)))
             .collect()
     } else {
         (output.compilation.modules.into_iter())
-            .map(|m| (m.name, (m.interface, Some(m.ir))))
+            .map(|m| (m.name, (m.interface.into_owned(), Some(m.ir))))
             .collect()
     };
     (diagnostics, modules)
@@ -131,12 +135,12 @@ fn a_cache_kept_through_a_session_of_edits_changes_nothing_a_run_says() {
         ("the start again", [BASE, MID, USE], true),
     ];
     #[cfg(feature = "native-project")]
-    let (saved, taken): (Saved, Arc<AtomicUsize>) = Default::default();
+    let saved = Saved::default();
     for mode in [Mode::Analyze, Mode::Check, Mode::Compile] {
         let mut cache = ModuleCache::default();
         let mut compiled = 0;
         #[cfg(feature = "native-project")]
-        let taken_before = stored_count(&taken);
+        let mut taken = 0;
         for (n, (what, [base, mid, last], checks)) in steps.into_iter().enumerate() {
             let host = Memory(BTreeMap::from([
                 (PathBuf::from("/p/src/A/Base.fl"), base.to_owned()),
@@ -154,8 +158,9 @@ fn a_cache_kept_through_a_session_of_edits_changes_nothing_a_run_says() {
             #[cfg(feature = "native-project")]
             {
                 let shift = n % 3;
-                let mut apart = ModuleCache::stored(memory_store("one", &saved, &taken));
-                let apart = said_in(&host, mode, Some(&mut apart), shift, |_| {});
+                let mut cache = ModuleCache::of_process("one", &saved);
+                let apart = said_in(&host, mode, Some(&mut cache), shift, |_| {});
+                taken += cache.taken();
                 let alone = said_in(&host, mode, None, shift, |_| {});
                 assert_eq!(apart, alone, "{what}: a process of its own");
             }
@@ -163,7 +168,7 @@ fn a_cache_kept_through_a_session_of_edits_changes_nothing_a_run_says() {
         // an editor's run saves and takes nothing; a check and a build take
         // the modules no step changed
         #[cfg(feature = "native-project")]
-        assert_eq!(stored_count(&taken) > taken_before, mode != Mode::Analyze);
+        assert_eq!(taken > 0, mode != Mode::Analyze);
         // a compilation with a cache still gives every module it lowered
         assert_eq!(compiled > 0, mode == Mode::Compile);
     }
@@ -187,9 +192,9 @@ fn reused_modules_share_their_finished_ir_with_the_cache() {
     assert_eq!(second, said(&host, Mode::Compile, None).1);
     for name in ["A.Base", "A.Use"] {
         let ir = |said: &BTreeMap<String, (_, Option<_>)>| said[name].1.clone().expect("lowered");
-        let (first, second): (Arc<ir::Module>, _) = (ir(&first), ir(&second));
+        let (first, second): (ModuleIr, _) = (ir(&first), ir(&second));
         assert!(!first.exports.values.is_empty(), "{name}: the run filled its exports");
-        assert!(Arc::ptr_eq(&first, &second), "{name}: one IR, not a copy");
+        assert!(first.ptr_eq(&second), "{name}: one IR, not a copy");
     }
 }
 
@@ -244,7 +249,7 @@ fn the_module_cache_retains_only_loaded_paths_in_both_maps() {
             .iter()
             .map(|name| PathBuf::from(format!("/p/src/A/{name}.fl")))
             .collect();
-        let expected = paths.iter().map(PathBuf::as_path).collect();
+        let expected = paths.iter().cloned().collect();
         let (checked, parsed) = cache.cached_paths();
         assert_eq!(checked, expected, "checked cache");
         assert_eq!(parsed, expected, "parse cache");
@@ -299,19 +304,14 @@ fn effect_row_edit_rechecks_the_importer_with_identical_executable_ir() {
         );
         #[cfg(feature = "native-project")]
         {
-            let taken = Arc::default();
-            let mut store = ModuleCache::stored(memory_store("T11", &saved, &taken));
+            let mut store = ModuleCache::of_process("T11", &saved);
             assert_eq!(
                 said(host, Mode::Compile, Some(&mut store)),
                 clean,
                 "stored replay"
             );
             let hits = usize::from(base_reason == "reused") + usize::from(use_reason == "reused");
-            assert_eq!(
-                stored_count(&taken),
-                hits,
-                "modules restored in a fresh run"
-            );
+            assert_eq!(store.taken(), hits, "modules restored in a fresh run");
         }
         clean
     };

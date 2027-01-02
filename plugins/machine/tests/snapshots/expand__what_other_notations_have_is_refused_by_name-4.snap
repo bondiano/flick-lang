@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&open(inside, \"\"))"
+---
+refused `after`: a timer is not supported: ask for one with `emit`, and take its end as an event

@@ -12,25 +12,25 @@ const flick = process.env.FLICK_BIN ?? path.join(repo, "target/debug/flick");
 test("runtime size comparisons execute the same I/O program on both backends", () => {
   for (const rt of [false, true]) {
     const out = path.join(repo, "target/tmp/bundle-size", rt ? "io-rt" : "io-effect");
-    build(flick, "tools/bundle-size/pure.fl", out, "release", undefined, rt);
+    build(flick, "tools/bundle-size/pure.fl", out, "release", rt);
     assert.equal(execFileSync(process.execPath, [path.join(out, "flick-main.js")], { encoding: "utf8" }), "24.560000000000002\n");
   }
 });
 
 test("a program without arena allocations retains no arena storage implementation", async () => {
   const out = path.join(repo, "target/tmp/bundle-size/no-arena");
-  build(flick, "tools/bundle-size/pure.fl", out, "release", undefined, true);
+  build(flick, "tools/bundle-size/pure.fl", out, "release", true);
   const { modules } = await measure(path.join(out, "flick-main.js"));
   assert.deepEqual(modules.filter((id) => /\/runtime\/dist\/core\/Arena\.js$/.test(id.replaceAll("\\", "/"))), []);
 });
 
-test("action span construction is retained only by roots that opt in", async () => {
-  const off = await measure(fileURLToPath(new URL("untraced-ui.mjs", import.meta.url)));
-  const on = await measure(fileURLToPath(new URL("traced-ui.mjs", import.meta.url)));
-  const tracing = (id) => /\/effect-ts\/dist\/ui\/tracing\.js$/.test(id.replaceAll("\\", "/"));
-  assert.equal(off.modules.some(tracing), false);
-  assert.equal(on.modules.some(tracing), true);
-  assert.ok(on.min > off.min);
+test("a DOM root includes its patcher and no adapter or renderer dependency", async () => {
+  const { modules, costs } = await measure(fileURLToPath(new URL("browser.mjs", import.meta.url)));
+  const files = modules.map((id) => id.replaceAll("\\", "/"));
+  assert.ok(files.some((id) => id.endsWith("/runtime/dist/browser/tree.mjs")));
+  assert.ok(files.some((id) => id.endsWith("/runtime/dist/browser/commands.mjs")));
+  assert.deepEqual(files.filter((id) => /\/(effect-ts|effect|react|react-dom)\//.test(id)), []);
+  assert.ok(costs.ui > 0);
 });
 
 test("importing only Effect from the runtime keeps no Schema", async () => {

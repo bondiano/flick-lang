@@ -1,0 +1,8 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: "searched(counter, &rules)"
+---
+only more: does not hold
+  Add { more = 2147483645 }: Counting { count = 1 } -> Counting { count = 2147483646 }
+  Add { more = 2147483645 }: Counting { count = 2147483646 } -> Counting { count = -5 }
+2 inputs, 6 states, 6 steps, 2 deep, Settled

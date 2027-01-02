@@ -4,9 +4,7 @@
 
 use std::rc::Rc;
 
-use super::{
-    Caps, Check, Checker, Name, Path, Row, Stage, Term, Type, Var, error, free_vars, prelude,
-};
+use super::{Check, Checker, Name, Path, Row, Stage, Term, Type, Var, error, prelude};
 use crate::check::Inst;
 use crate::check::regions::{arg_caps, live_service};
 use crate::syntax::{Storage, StorageOwner};
@@ -49,43 +47,6 @@ fn failing(errors: &Row) -> Stage {
 impl Checker<'_> {
     pub(in crate::check) fn storage_steps(&self) -> u64 {
         self.local_blocks.iter().map(|(_, steps, _)| steps).sum()
-    }
-
-    pub(in crate::check) fn captured_storage(&self, term: &Term) -> Caps {
-        let mut captured = Caps::default();
-        for name in free_vars(term) {
-            if let Some((_, scheme)) = self.locals.iter().rev().find(|(n, _)| *n == name) {
-                let regions = self.free_regions(&scheme.body);
-                for (region, _, _) in &self.local_blocks {
-                    if let Type::Var(v @ Var::Named(s)) = region
-                        && regions.contains(s)
-                    {
-                        captured.atoms.insert(v.clone());
-                    }
-                }
-            }
-        }
-        captured
-    }
-
-    pub(in crate::check) fn retain_storage(&self, result: Type, contents: &[Type]) -> Type {
-        if self.local_blocks.is_empty() || !self.can_hide_storage(&result) {
-            return result;
-        }
-        let visible = self.free_regions(&result);
-        let mut captured = Caps::default();
-        for t in contents {
-            let reaches = self.free_regions(t);
-            for (region, _, _) in &self.local_blocks {
-                if let Type::Var(v @ Var::Named(name)) = region
-                    && reaches.contains(name)
-                    && !visible.contains(name)
-                {
-                    captured.atoms.insert(v.clone());
-                }
-            }
-        }
-        Self::qualify_hidden(result, &[captured])
     }
 
     pub(in crate::check) fn storage_region(&self, name: &Name) -> Check<Type> {
@@ -150,7 +111,20 @@ impl Checker<'_> {
             return Ok(None);
         };
         let active = match self.resolve(region) {
-            Type::Var(Var::Meta(_)) => self.local_blocks.len().checked_sub(1),
+            Type::Var(Var::Meta(m)) => {
+                let last = self.local_blocks.len() - 1;
+                // a handle from outside the innermost block is not of its
+                // region: the step stays on the stage until the handle's is
+                // known. A loan judges its steps here.
+                let level = self.slots[m as usize].level;
+                if self.shared_loans.is_empty()
+                    && self.frozen_blocks.is_empty()
+                    && self.escapes(&self.local_blocks[last].0, level).is_err()
+                {
+                    return Ok(None);
+                }
+                Some(last)
+            }
             r => self
                 .local_blocks
                 .iter()

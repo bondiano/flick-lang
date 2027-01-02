@@ -26,15 +26,13 @@ use crate::types::lang::{self, Lang};
 use crate::types::{ContractInfo, Range, Typing};
 use flick_ir::Stage;
 
-/// A contract that passed kernel verification in this `flick prove` run, stored
-/// in a thread-safe (`Send + Sync`) form so downstream modules checked in later
-/// parallel levels can import its summary without unfolding its body.
-#[derive(Debug, Clone)]
-pub struct ProvenContract {
-    pub module: String,
-    pub contract: LoweredContract,
-    pub info: ContractInfo,
-}
+mod checked;
+mod reading;
+
+pub use checked::CheckedContract;
+pub use reading::Reading;
+#[cfg(all(test, feature = "native-project"))]
+pub(crate) use reading::replayed::Replayed;
 
 /// One function's contract, lowered on demand with the function's parameters in
 /// scope.
@@ -54,41 +52,35 @@ pub struct LoweredContract {
     pub unsupported_param: Option<Span>,
 }
 
-/// Lowers every function contract of `module`, which already checked without
-/// errors. Never modifies runtime IR.
+/// Lowers the contract of every function of `module` that the checker settled
+/// one for. The module already checked without errors. Never modifies runtime
+/// IR.
 pub fn lower_contracts(module: &resolve::Module, typing: &Typing) -> Vec<LoweredContract> {
+    let settled: HashSet<Range> = typing.contracts.iter().map(|c| c.at).collect();
     let mut lower = Lower::new(module, typing);
     let mut out = Vec::new();
+    let mut lower_one = |decl: &Node| {
+        if decl.kind == K::LetDecl && settled.contains(&decl.range()) {
+            out.push(lower.contract(decl, decl.nodes().find(|n| n.kind == K::Contract)));
+        }
+    };
     for decl in module.tree.nodes() {
-        match decl.kind {
-            K::LetDecl => {
-                if let Some(contract) = decl.nodes().find(|n| n.kind == K::Contract) {
-                    out.push(lower.contract(decl, contract));
-                }
-            }
-            K::RecGroup => {
-                for member in decl
-                    .nodes()
-                    .filter(|n| n.kind == K::Members)
-                    .flat_map(Node::nodes)
-                    .filter(|n| n.kind == K::LetDecl)
-                {
-                    if let Some(contract) = member.nodes().find(|n| n.kind == K::Contract) {
-                        out.push(lower.contract(member, contract));
-                    }
-                }
-            }
-            _ => {}
+        if decl.kind == K::RecGroup {
+            (decl.nodes().filter(|n| n.kind == K::Members))
+                .flat_map(Node::nodes)
+                .for_each(&mut lower_one);
+        } else {
+            lower_one(decl);
         }
     }
     out
 }
 
 impl Lower<'_> {
-    fn contract(&mut self, decl: &Node, contract: &Node) -> LoweredContract {
+    fn contract(&mut self, decl: &Node, contract: Option<&Node>) -> LoweredContract {
         self.fresh_definition();
         let decl_span = self.span(decl);
-        let contract_span = self.span(contract);
+        let contract_span = contract.map_or(decl_span, |c| self.span(c));
         let param_nodes: Vec<&Node> = decl
             .nodes()
             .filter(|n| n.kind == K::Params)
@@ -99,7 +91,7 @@ impl Lower<'_> {
         let lambda = self.function_with(
             &param_nodes,
             |l| {
-                for entry in contract.nodes() {
+                for entry in contract.into_iter().flat_map(Node::nodes) {
                     let Some(expr_node) = entry.nodes().next() else {
                         continue;
                     };
@@ -160,7 +152,7 @@ fn collect_lambda_params<'a>(expr: &'a Expr, out: &mut Vec<&'a flick_ir::Param>)
 
 /// Builds `PureTotalV2`'s built-in type and class identities from the
 /// compiler's `@lang` table.
-fn lang_types() -> LangTypes {
+pub fn lang_types() -> LangTypes {
     let pair = |item: Lang| {
         let found = lang::item(item);
         (found.module.clone(), found.name.clone())
@@ -172,6 +164,17 @@ fn lang_types() -> LangTypes {
         bigint: pair(Lang::BigInt),
         string: pair(Lang::String),
         unit: pair(Lang::Unit),
+        widths: [
+            Lang::Int8,
+            Lang::Int16,
+            Lang::Int64,
+            Lang::UInt8,
+            Lang::UInt16,
+            Lang::UInt32,
+            Lang::UInt64,
+            Lang::Float32,
+        ]
+        .map(pair),
         eq_class: pair(Lang::Eq),
         ord_class: pair(Lang::Ord),
         numeric_class: pair(Lang::Numeric),
@@ -179,31 +182,39 @@ fn lang_types() -> LangTypes {
 }
 
 /// Verifies every contract declared in `module` (which already passed type
-/// checking cleanly) in `PureTotalV2`, in callee-before-caller order.
+/// checking cleanly) in `PureTotalV2`, in callee-before-caller order. Without
+/// `verify` none, and a function without a contract never: these come last.
 ///
 /// Failed, refused, and cyclic contracts are never added to
-/// [`VerifiedContracts`] and are never assumed by callers. Returns the
-/// diagnostics alongside the verified [`ProvenContract`] values certified for
-/// `module` in this run.
+/// [`VerifiedContracts`] and are never assumed by callers. Returns each
+/// contract with its verdict, in the order they were verified.
 pub fn check_contracts(
     module: &resolve::Module,
     typing: &Typing,
     run: &Run,
-) -> (Vec<Diagnostic>, Vec<ProvenContract>) {
+    verify: bool,
+) -> Vec<CheckedContract> {
     if typing.contracts.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
     let lowered = lower_contracts(module, typing);
-    let paired: Vec<(LoweredContract, &ContractInfo)> = typing
+    let (paired, unverified): (Vec<_>, Vec<_>) = typing
         .contracts
         .iter()
         .filter_map(|info| {
             let contract = lowered.iter().find(|c| c.at == info.at)?.clone();
             Some((contract, info))
         })
-        .collect();
+        .partition(|(_, info)| verify && info.contract.is_some());
+    let settled = |(contract, info): &(LoweredContract, &ContractInfo), verdict| CheckedContract {
+        module: module.name.to_owned(),
+        contract: contract.clone(),
+        info: (*info).clone(),
+        verdict,
+    };
+    let unverified = unverified.iter().map(|one| settled(one, None));
     if paired.is_empty() {
-        return (Vec::new(), Vec::new());
+        return unverified.collect();
     }
 
     let own = super::lower(module, typing).ok();
@@ -241,52 +252,32 @@ pub fn check_contracts(
         });
     }
 
-    let by_name: HashMap<&str, (&LoweredContract, &ContractInfo)> = paired
-        .iter()
-        .map(|(contract, info)| (info.name.as_str(), (contract, *info)))
-        .collect();
+    let by_name: HashMap<&str, &(LoweredContract, &ContractInfo)> =
+        (paired.iter().map(|one| (one.1.name.as_str(), one))).collect();
 
-    let schedule = order_contracts(&dep_nodes);
-    let mut diagnostics = Vec::new();
-    let mut proven_out = Vec::new();
-
-    for entry in schedule {
-        match entry {
-            ContractOrder::Cyclic(name) => {
-                let Some((contract, info)) = by_name.get(name.as_str()) else {
-                    continue;
-                };
-                // Explicitly keep cyclic contracts unverified so callers never assume them.
-                verified.mark_unverified(module.name.to_owned(), info.name.clone());
-                let failure = ContractFailure::Refused(Refused {
-                    span: contract.decl_span,
-                    why: format!("`{name}` is on a cycle: recursion is outside the domain"),
-                });
-                diagnostics.push(failure.diagnostic(&info.name));
-            }
-            ContractOrder::Acyclic(name) => {
-                let Some((contract, info)) = by_name.get(name.as_str()) else {
-                    continue;
-                };
-                match verify_one(module.name, contract, info, &program, &mut verified, &lang) {
-                    Ok(warning) => {
-                        diagnostics.extend(warning);
-                        proven_out.push(ProvenContract {
-                            module: module.name.to_owned(),
-                            contract: (*contract).clone(),
-                            info: (*info).clone(),
-                        });
-                    }
-                    Err(failure) => {
-                        verified.mark_unverified(module.name.to_owned(), info.name.clone());
-                        diagnostics.push(failure.diagnostic(&info.name));
-                    }
-                }
-            }
+    let mut checked = Vec::new();
+    for entry in order_contracts(&dep_nodes) {
+        let (ContractOrder::Cyclic(name) | ContractOrder::Acyclic(name)) = &entry;
+        let Some(&one) = by_name.get(name.as_str()) else {
+            continue;
+        };
+        let (contract, info) = one;
+        let verdict = if matches!(entry, ContractOrder::Cyclic(_)) {
+            Err(ContractFailure::Refused(Refused {
+                span: contract.decl_span,
+                why: format!("`{name}` is on a cycle: recursion is outside the domain"),
+            }))
+        } else {
+            verify_one(module.name, contract, info, &program, &mut verified, &lang)
+        };
+        if verdict.is_err() {
+            // so that callers never assume it
+            verified.mark_unverified(module.name.to_owned(), info.name.clone());
         }
+        checked.push(settled(one, Some(verdict)));
     }
-
-    (diagnostics, proven_out)
+    checked.extend(unverified);
+    checked
 }
 
 fn seed_verified(
@@ -308,7 +299,8 @@ fn seed_verified(
     }
     // Import verified summaries ONLY from modules certified earlier in this same run.
     for other_mod in other_modules {
-        for proven in (run.contracts)(other_mod) {
+        let checked = (run.contracts)(other_mod).iter();
+        for proven in checked.filter(|c| matches!(c.verdict, Some(Ok(_)))) {
             if let Ok(spec) = build_spec(
                 &proven.module,
                 &proven.contract,
@@ -355,6 +347,11 @@ fn check_admissible(
             ),
         );
     }
+    check_params(contract, info)
+}
+
+fn check_params(contract: &LoweredContract, info: &ContractInfo) -> Result<(), ContractFailure> {
+    let refuse = |span: Span, why: String| Err(ContractFailure::Refused(Refused { span, why }));
     if let Some(span) = contract.unsupported_param {
         return refuse(
             span,
@@ -381,9 +378,31 @@ fn verify_one(
     verified: &mut VerifiedContracts,
     lang: &LangTypes,
 ) -> Result<Option<Diagnostic>, ContractFailure> {
-    let refuse = |span: Span, why: String| Err(ContractFailure::Refused(Refused { span, why }));
     check_admissible(contract, info)?;
 
+    let body = body_of(module_name, contract, info, program)?;
+    let spec = build_spec(module_name, contract, info, program, lang)?;
+    let body_term = extract(body, &hints(&spec.params, lang), program, lang)?;
+
+    let (_, coverage) = verified.prove_and_record_with_coverage(
+        &spec,
+        &body_term,
+        &info.data,
+        program,
+        lang,
+        logic::contract::Budgets::default(),
+    )?;
+    Ok(coverage.warning(&spec))
+}
+
+/// What a function computes, with its parameters in scope.
+fn body_of<'a>(
+    module_name: &str,
+    contract: &LoweredContract,
+    info: &ContractInfo,
+    program: &'a dyn Program,
+) -> Result<&'a Expr, ContractFailure> {
+    let refuse = |span: Span, why: String| Err(ContractFailure::Refused(Refused { span, why }));
     let Some(item) = program.item(module_name, &info.name) else {
         return refuse(
             contract.decl_span,
@@ -409,25 +428,29 @@ fn verify_one(
         );
     }
 
-    let body_expr = peel_body_params(body, &contract.params, contract.decl_span)?;
+    peel_body_params(body, &contract.params, contract.decl_span)
+}
 
-    let spec = build_spec(module_name, contract, info, program, lang)?;
-    let ty_env: Vec<(Rc<str>, PrimHint)> = spec
-        .params
-        .iter()
+fn hints(params: &[(Rc<str>, logic::Ty)], lang: &LangTypes) -> Vec<(Rc<str>, PrimHint)> {
+    (params.iter())
         .map(|(name, ty)| (name.clone(), prim_hint_of_ty(ty, lang)))
-        .collect();
-    let body_term = extract(body_expr, &ty_env, program, lang).map_err(ContractFailure::Refused)?;
+        .collect()
+}
 
-    let (_, coverage) = verified.prove_and_record_with_coverage(
-        &spec,
-        &body_term,
-        &info.data,
-        program,
-        lang,
-        logic::contract::Budgets::default(),
-    )?;
-    Ok(coverage.warning(&spec))
+/// The type of a function, as a contract without clauses.
+fn signature(module_name: &str, contract: &LoweredContract, info: &ContractInfo) -> ContractSpec {
+    ContractSpec {
+        module: module_name.to_owned(),
+        name: info.name.clone(),
+        decl_span: contract.decl_span,
+        contract_span: contract.contract_span,
+        params: (contract.params.iter().zip(&info.params))
+            .map(|(name, ty)| (Rc::<str>::from(name.as_str()), ty.clone()))
+            .collect(),
+        result_ty: info.result.clone(),
+        requires: Vec::new(),
+        ensures: Vec::new(),
+    }
 }
 
 fn build_spec(
@@ -437,41 +460,26 @@ fn build_spec(
     program: &dyn Program,
     lang: &LangTypes,
 ) -> Result<ContractSpec, ContractFailure> {
-    let params: Vec<(Rc<str>, logic::Ty)> = contract
-        .params
-        .iter()
-        .zip(&info.params)
-        .map(|(name, ty)| (Rc::<str>::from(name.as_str()), ty.clone()))
-        .collect();
-    let ty_env: Vec<(Rc<str>, PrimHint)> = params
-        .iter()
-        .map(|(name, ty)| (name.clone(), prim_hint_of_ty(ty, lang)))
-        .collect();
+    let bare = signature(module_name, contract, info);
+    let ty_env = hints(&bare.params, lang);
 
     let mut requires = Vec::with_capacity(contract.requires.len());
     for (req_expr, req_span) in &contract.requires {
-        let req_term =
-            extract(req_expr, &ty_env, program, lang).map_err(ContractFailure::Refused)?;
+        let req_term = extract(req_expr, &ty_env, program, lang)?;
         requires.push((req_term, *req_span));
     }
 
     let result_hint = prim_hint_of_ty(&info.result, lang);
     let mut ensures = Vec::with_capacity(contract.ensures.len());
     for (ens_expr, ens_span) in &contract.ensures {
-        let ens_term = extract_ensure(ens_expr, &ty_env, result_hint, program, lang)
-            .map_err(ContractFailure::Refused)?;
+        let ens_term = extract_ensure(ens_expr, &ty_env, result_hint, program, lang)?;
         ensures.push((ens_term, *ens_span));
     }
 
     Ok(ContractSpec {
-        module: module_name.to_owned(),
-        name: info.name.clone(),
-        decl_span: contract.decl_span,
-        contract_span: contract.contract_span,
-        params,
-        result_ty: info.result.clone(),
         requires,
         ensures,
+        ..bare
     })
 }
 
@@ -533,7 +541,7 @@ fn extract_ensure(
     result_hint: PrimHint,
     program: &dyn Program,
     lang: &LangTypes,
-) -> Result<Term, Refused> {
+) -> Result<Term, ContractFailure> {
     if let ExprKind::Lambda { params, body } = &expr.kind
         && let [param] = params.as_slice()
         && param.stage == Stage::Pure
@@ -548,3 +556,6 @@ fn extract_ensure(
     }
     extract(expr, ty_env, program, lang)
 }
+
+#[cfg(test)]
+pub(crate) mod replay_tests;

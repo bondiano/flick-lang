@@ -28,16 +28,16 @@ import State exposing (
   Model,
   tr,
 )
-import Atom
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
 /// Renders `source` splitting clickable `:doc` type links at UTF-16 spans.
-render_linked_text : Atom.Writable Model -> String -> List DocLink -> List Ui
+render_linked_text : Site.Port Model -> String -> List DocLink -> List Ui
 let render_linked_text model source links =
   let total = String.length source
   go : Int -> List DocLink -> List Ui -> List Ui
-  let rec go cursor rest acc =
+  let go cursor rest acc =
     match rest with
     | [] -> if cursor < total then acc ++ [Ui.text (String.slice cursor total source)] else acc
     | [link, ...tail] ->
@@ -78,7 +78,7 @@ let render_inline_code class_name source =
   else
     let limit = if total % 2 == 0 then total - 2 else total
     walk : Int -> List String -> List Ui -> List Ui
-    let rec walk idx rest acc =
+    let walk idx rest acc =
       match rest with
       | [] -> acc
       | [seg, ...tail] ->
@@ -93,7 +93,7 @@ let render_inline_code class_name source =
           walk (idx + 1) tail (acc ++ [Ui.text seg])
     walk 0 parts []
 
-seg_btn : Bool -> Bool -> String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
+seg_btn : Bool -> Bool -> String -> (Unit ->{IO, Async} Unit) -> Ui
 let seg_btn active disabled label act =
   Ui.with_host
     {
@@ -108,7 +108,7 @@ let seg_btn active disabled label act =
       }
       [Ui.text label])
 
-render_bc_header : Atom.Writable Model -> Model -> Cell -> String -> Ui
+render_bc_header : Site.Port Model -> Model -> Cell -> String -> Ui
 let render_bc_header model m cell raw_text =
   let cell_id = cell.id
   let bc = cell.output.bytecode
@@ -194,7 +194,7 @@ let render_bc_header model m cell raw_text =
               ))
   }
 
-render_operand_token : Atom.Writable Model -> Int -> BcOperandToken -> Ui
+render_operand_token : Site.Port Model -> Int -> BcOperandToken -> Ui
 let render_operand_token model cell_id tok =
   if tok.tok_kind == "fn" && tok.fn_index >= 0 then
     Ui.with_host
@@ -215,7 +215,7 @@ let render_operand_token model cell_id tok =
   else
     ui { span { class_name = "fr-bc-tok-" ++ tok.tok_kind } (text tok.text) }
 
-render_instr : Atom.Writable Model -> Locale -> Int -> BcInstrView -> Ui
+render_instr : Site.Port Model -> Locale -> Int -> BcInstrView -> Ui
 let render_instr model locale cell_id ins =
   let row_cls =
     "fr-bc-ins fr-bc-fam-"
@@ -270,7 +270,7 @@ let render_region_badge locale fn =
         text (tr locale ("vm-only" ++ reason) ("только ВМ" ++ reason))
     }
 
-render_function_card : Atom.Writable Model -> Locale -> Cell -> BcFuncView -> Ui
+render_function_card : Site.Port Model -> Locale -> Cell -> BcFuncView -> Ui
 let render_function_card model locale cell fn =
   let cell_id = cell.id
   let focused_fn = cell.output.bytecode.focused_fn
@@ -280,44 +280,40 @@ let render_function_card model locale cell fn =
       ++ (if fn.in_phrase then "" else " fr-bc-fn-session")
       ++ (if focused_fn == fn.index then " fr-bc-fn-focused" else "")
   let sym_label = if fn.symbol != "" then "<" ++ fn.symbol ++ ">" else "<closure>"
-  Ui.keyed
-    (show fn.index)
-    (Ui.with_host
-      { ...Ui.host; id = Some card_id }
-      (ui {
-        div { class_name = cls }
-          div { class_name = "fr-bc-fn-head" }
-            div { class_name = "fr-bc-fn-ident" }
-              span { class_name = "fr-bc-kw" } (text "fn")
-              span { class_name = "fr-bc-fn-idx" } (text ("f" ++ show fn.index))
-              if fn.is_entry then
-                span { class_name = "fr-bc-badge-entry" } (text (tr locale "ENTRY" "ВХОД"))
-              else
-                empty
-              if fn.is_root then
-                span { class_name = "fr-bc-badge-root" } (text "Σ₀ ROOT")
-              else
-                empty
-              if fn.in_phrase then
-                empty
-              else
-                span { class_name = "fr-bc-badge-session" } (text (tr locale "session" "сессия"))
-              span { class_name = "fr-bc-fn-sym" } (text sym_label)
-              span { class_name = "fr-bc-fn-params" } (text ("(" ++ fn.params_label ++ ")"))
-            div { class_name = "fr-bc-fn-meta" }
-              span { class_name = "fr-bc-fn-slots" } (text ("slots=" ++ show fn.slots))
-              span { class_name = "fr-bc-fn-ir" } (text ("ir#" ++ show fn.ir_code))
-              if fn.fused_count > 0 then
-                span { class_name = "fr-bc-mini-pill fr-bc-mini-violet" }
-                  text ("◆ ×" ++ show fn.fused_count)
-              else
-                empty
-              render_region_badge locale fn
-          div { class_name = "fr-bc-ins-list" }
-            Ui.fragment (List.map (render_instr model locale cell_id) fn.instructions)
-      }))
+  Ui.keyed (show fn.index) (Ui.with_host { ...Ui.host; id = Some card_id } (ui {
+    div { class_name = cls }
+      div { class_name = "fr-bc-fn-head" }
+        div { class_name = "fr-bc-fn-ident" }
+          span { class_name = "fr-bc-kw" } (text "fn")
+          span { class_name = "fr-bc-fn-idx" } (text ("f" ++ show fn.index))
+          if fn.is_entry then
+            span { class_name = "fr-bc-badge-entry" } (text (tr locale "ENTRY" "ВХОД"))
+          else
+            empty
+          if fn.is_root then
+            span { class_name = "fr-bc-badge-root" } (text "Σ₀ ROOT")
+          else
+            empty
+          if fn.in_phrase then
+            empty
+          else
+            span { class_name = "fr-bc-badge-session" } (text (tr locale "session" "сессия"))
+          span { class_name = "fr-bc-fn-sym" } (text sym_label)
+          span { class_name = "fr-bc-fn-params" } (text ("(" ++ fn.params_label ++ ")"))
+        div { class_name = "fr-bc-fn-meta" }
+          span { class_name = "fr-bc-fn-slots" } (text ("slots=" ++ show fn.slots))
+          span { class_name = "fr-bc-fn-ir" } (text ("ir#" ++ show fn.ir_code))
+          if fn.fused_count > 0 then
+            span { class_name = "fr-bc-mini-pill fr-bc-mini-violet" }
+              text ("◆ ×" ++ show fn.fused_count)
+          else
+            empty
+          render_region_badge locale fn
+      div { class_name = "fr-bc-ins-list" }
+        Ui.fragment (List.map (render_instr model locale cell_id) fn.instructions)
+  }))
 
-render_global_row : Atom.Writable Model -> Int -> BcGlobalView -> Ui
+render_global_row : Site.Port Model -> Int -> BcGlobalView -> Ui
 let render_global_row model cell_id g = ui {
   div { class_name = if g.in_phrase then "fr-bc-pool-row fr-bc-pool-phrase" else "fr-bc-pool-row" }
     span { class_name = "fr-bc-pool-idx" } (text ("g" ++ show g.index))
@@ -347,21 +343,14 @@ let render_op_row op = ui {
 }
 
 render_indexed_strings : String -> List String -> List Ui
-let render_indexed_strings prefix items =
-  List.map_indexed
-    (fun idx item -> ui {
-      div { class_name = "fr-bc-pool-row" }
-        span { class_name = "fr-bc-pool-idx" } (text (prefix ++ show idx))
-        span { class_name = "fr-bc-pool-val" } (text item)
-    })
-    items
+let render_indexed_strings prefix items = List.map_indexed (fun idx item -> ui {
+    div { class_name = "fr-bc-pool-row" }
+      span { class_name = "fr-bc-pool-idx" } (text (prefix ++ show idx))
+      span { class_name = "fr-bc-pool-val" } (text item)
+  }) items
 
 render_pool_box : String -> List Ui -> Ui
-let render_pool_box title rows =
-  if List.is_empty rows then
-    Ui.empty
-  else
-    ui {
+let render_pool_box title rows = if List.is_empty rows then Ui.empty else ui {
       div { class_name = "fr-bc-pool-box" }
         div { class_name = "fr-bc-pool-title" } (text title)
         div { class_name = "fr-bc-pool-list" }
@@ -384,7 +373,7 @@ let pools_summary locale bc =
     ++ (if d_count > 0 then " · " ++ show d_count ++ " dict" else "")
     ++ (if l_count > 0 then " · " ++ show l_count ++ " loops" else "")
 
-render_pools_drawer : Atom.Writable Model -> Locale -> Int -> BcView -> Ui
+render_pools_drawer : Site.Port Model -> Locale -> Int -> BcView -> Ui
 let render_pools_drawer model locale cell_id bc =
   let total =
     List.length bc.globals
@@ -427,7 +416,7 @@ let render_pools_drawer model locale cell_id bc =
           empty
     }
 
-render_bytecode_body : Atom.Writable Model -> Model -> Cell -> Ui
+render_bytecode_body : Site.Port Model -> Model -> Cell -> Ui
 let render_bytecode_body model m cell =
   let bc = cell.output.bytecode
   let all_mode = bc.bc_scope == "all"

@@ -37,7 +37,7 @@ pub(crate) fn check_target(project: &Project, compilation: &Compilation) -> Vec<
             compilation
                 .modules
                 .iter()
-                .any(|m| m.name == entry.module && m.interface.exports_value("main"))
+                .any(|m| m.name == entry.module && m.interface.outline().exports_value("main"))
         })
         .map(|entry| Name::new(&entry.module, "main"))
         .collect();
@@ -46,7 +46,7 @@ pub(crate) fn check_target(project: &Project, compilation: &Compilation) -> Vec<
     }
     for module in &compilation.modules {
         if module.test
-            && module.interface.exports_value("tests")
+            && module.interface.outline().exports_value("tests")
             && compilation.module_available(&module.name)
         {
             roots.push(Name::new(&module.name, "tests"));
@@ -72,6 +72,12 @@ pub(crate) fn check_target(project: &Project, compilation: &Compilation) -> Vec<
 pub(super) fn lowering_failed(err: &LowerError) -> Diagnostic {
     if let LowerError::NoAlloc { span, .. } = err {
         return Diagnostic::error(codes::T145, err.to_string(), *span);
+    }
+    if let LowerError::HostStack { span, .. } = err {
+        return Diagnostic::error(codes::T150, err.to_string(), *span);
+    }
+    if let LowerError::Capability { span, .. } = err {
+        return Diagnostic::error(codes::P013, err.to_string(), *span);
     }
     Diagnostic::new(
         codes::P012,

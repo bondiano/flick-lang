@@ -1,19 +1,22 @@
 //! Primitive hashing, equality, fuel charging, and collection-wrapper helpers
 //! for native `FlatHeap` HAMT execution.
 
+use std::array;
+
 use flick_core::ir::BinOp;
-use flick_vm_core::Error;
 use flick_vm_core::accounting::Unmetered;
 use flick_vm_core::bigint_norm::{bigint_text, normalize_bigint};
 use flick_vm_core::flat::cold::ColdObject;
 use flick_vm_core::flat::layout::{
-    OBJ_BIGINT, OBJ_BOXED_F64, OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_STRING, OBJ_TAGGED,
-    OBJ_U64, OBJ_UTF16, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8, SMALL_UINT16,
-    SMALL_UINT32, word0_flags, word0_kind, word1_aux_id, word1_meta,
+    OBJ_BIGINT, OBJ_BOXED_F64, OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAT_LIST, OBJ_I64, OBJ_LIST,
+    OBJ_STRING, OBJ_TAGGED, OBJ_U64, OBJ_UTF16, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16,
+    SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, word0_flags, word0_kind, word0_slot_count,
+    word1_aux_id, word1_meta,
 };
 use flick_vm_core::flat::{
     FlatHeap, FlatVal, TAG_LIST, TAG_NONE, TAG_SOME, TAG_TUPLE, TagId, intern_tag,
 };
+use flick_vm_core::{DictLabelId, Error};
 use flick_vm_stdlib::primitives::{
     binary_metered, hash_combine as combine, hash_mix as mix, hash_number,
     hash_optimize as optimize, hash_signed as signed, hash_unsigned as unsigned, hash_utf16_units,
@@ -129,7 +132,7 @@ pub(super) fn flat_hash(heap: &FlatHeap, val: FlatVal, fuel: &mut u64) -> Result
             let Some(ColdObject::BigInt(text)) = heap.cold_get(word1_aux_id(w1)) else {
                 return Err(Error::ExpectedBigInt);
             };
-            let decimal = normalize_bigint(text, |work| flat_charge(fuel, work))?;
+            let decimal = normalize_bigint(text, &mut |work| flat_charge(fuel, work))?;
             Ok(signed(hash_string(&decimal, fuel)?))
         }
         OBJ_TAGGED => {
@@ -147,6 +150,9 @@ pub(super) fn flat_hash(heap: &FlatHeap, val: FlatVal, fuel: &mut u64) -> Result
                     return Ok(signed(optimize(result)));
                 }
             }
+            Err(unsupported("primitive hash of non-primitive nominal data"))
+        }
+        OBJ_LIST | OBJ_FLAT_LIST => {
             Err(unsupported("primitive hash of non-primitive nominal data"))
         }
         OBJ_COLD => match heap.cold_get(word1_aux_id(w1)) {
@@ -262,16 +268,8 @@ pub(super) fn fallback_equal_cold(
 }
 
 pub(super) fn is_prim_dict(heap: &FlatHeap, dict: FlatVal) -> bool {
-    let Ok(ptr) = heap.check_ptr(dict) else {
-        return false;
-    };
-    let Some(ColdObject::Dictionary { entries }) = heap.cold_get(word1_aux_id(heap.word1(ptr)))
-    else {
-        return false;
-    };
-    entries
-        .iter()
-        .any(|(label, _)| label.as_str() == PRIM_HASH_DICT_KEY)
+    let is_primitive = |(label, _): &(DictLabelId, bool)| label.as_str() == PRIM_HASH_DICT_KEY;
+    (heap.dictionary(dict)).is_ok_and(|(_, entries)| entries.iter().any(is_primitive))
 }
 
 pub(super) fn is_prim_hash_map(heap: &FlatHeap, val: FlatVal) -> bool {
@@ -321,24 +319,34 @@ pub(super) fn extract_root_rep(heap: &FlatHeap, val: FlatVal) -> Result<FlatVal,
     Err(unsupported("expected HAMT root or collection"))
 }
 
+/// The items of a list of primitive values or lists, which is never flat.
 pub(super) fn slice_vals(heap: &FlatHeap, list: FlatVal) -> Result<Vec<FlatVal>, Error> {
-    let (backing_id, offset, len) = heap.list_view(list)?;
-    let ptr = backing_id.word_idx;
-    let w0 = heap.word0(ptr);
-    if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-        let mut out = Vec::with_capacity(len);
-        for i in offset..offset + len {
-            out.push(heap.slot(ptr, i));
-        }
-        Ok(out)
-    } else {
-        let Some(ColdObject::LargeTagged { fields, .. }) =
-            heap.cold_get(word1_aux_id(heap.word1(ptr)))
-        else {
-            return Err(Error::PatternKind("list"));
-        };
-        Ok(fields[offset..offset + len].to_vec())
+    let (backing, offset, len) = heap.list_view(list)?;
+    if len > 0 && heap.items_header(backing.word_idx).is_some() {
+        return Err(unsupported("primitive hash of non-primitive nominal data"));
     }
+    let items = offset..offset + len;
+    Ok(items.map(|i| heap.slot(backing.word_idx, i)).collect())
+}
+
+/// The first `N` fields of each tuple in `list`.
+pub(super) fn tuple_fields<const N: usize>(
+    heap: &FlatHeap,
+    list: FlatVal,
+) -> Result<Vec<[FlatVal; N]>, Error> {
+    let (backing, offset, len) = heap.list_view(list)?;
+    let fields = |at| {
+        let object = heap.item_object(backing.word_idx, offset + at);
+        let (tuple, _) = object
+            .filter(|&(_, [w0, _])| {
+                word0_kind(w0) == OBJ_TAGGED
+                    && word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD == 0
+                    && usize::from(word0_slot_count(w0)) >= N
+            })
+            .ok_or(Error::ExpectedObject)?;
+        Ok(array::from_fn(|field| heap.slot(tuple, field)))
+    };
+    (0..len).map(fields).collect()
 }
 
 pub(super) fn read_tuple_2(heap: &FlatHeap, val: FlatVal) -> Result<(FlatVal, FlatVal), Error> {
@@ -350,27 +358,9 @@ pub(super) fn read_tuple_2(heap: &FlatHeap, val: FlatVal) -> Result<(FlatVal, Fl
     let w1 = heap.word1(ptr);
     if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         Ok((heap.slot(ptr, 0), heap.slot(ptr, 1)))
-    } else if let Some(ColdObject::LargeTagged { fields, .. }) = heap.cold_get(word1_aux_id(w1)) {
+    } else if let Some(ColdObject::LargeAggregate { fields, .. }) = heap.cold_get(word1_aux_id(w1))
+    {
         Ok((fields[0], fields[1]))
-    } else {
-        Err(Error::ExpectedObject)
-    }
-}
-
-pub(super) fn read_tuple_3(
-    heap: &FlatHeap,
-    val: FlatVal,
-) -> Result<(FlatVal, FlatVal, FlatVal), Error> {
-    let ptr = heap.check_ptr(val)?;
-    let w0 = heap.word0(ptr);
-    if word0_kind(w0) != OBJ_TAGGED {
-        return Err(Error::ExpectedObject);
-    }
-    let w1 = heap.word1(ptr);
-    if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-        Ok((heap.slot(ptr, 0), heap.slot(ptr, 1), heap.slot(ptr, 2)))
-    } else if let Some(ColdObject::LargeTagged { fields, .. }) = heap.cold_get(word1_aux_id(w1)) {
-        Ok((fields[0], fields[1], fields[2]))
     } else {
         Err(Error::ExpectedObject)
     }

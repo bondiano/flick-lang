@@ -82,6 +82,9 @@ structure ArenaBuffer (α : Type) where
   holder : Option Nat := none
   /-- A zeroed lease clears its payload once more on return. -/
   zeroOnReturn : Bool := false
+  /-- The generation of the host operation that works with the slot now
+  (`HostLease.lean`). -/
+  flight : Option Nat := none
   deriving Repr, BEq, Inhabited
 
 structure ArenaBlock (α : Type) where
@@ -89,13 +92,15 @@ structure ArenaBlock (α : Type) where
   offset : Nat
   requests : Nat
   buffers : List (ArenaBuffer α)
+  /-- The generation of the last host operation. None is used again. -/
+  generation : Nat := 0
   deriving Repr, BEq, Inhabited
 
 namespace ArenaBlock
 
 variable {α : Type}
 
-def fresh (budget : Nat) : ArenaBlock α := ⟨budget, 0, 0, []⟩
+def fresh (budget : Nat) : ArenaBlock α := { budget, offset := 0, requests := 0, buffers := [] }
 
 /-- Payload, padding and slot records given out so far. -/
 def used (b : ArenaBlock α) : Nat := b.offset + slotBytes * b.requests

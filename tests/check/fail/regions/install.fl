@@ -1,5 +1,5 @@
 // A row with a service a region indexes keeps that region live, as
-// `Setup s` does (`../../pass/regions/setup_region.fl`), so a handler of such a service
+// `Within s` does (`../../pass/regions/setup_region.fl`), so a handler of such a service
 // needs its region live where it is installed. This closure installs
 // `Within s` for the region of the `scope` it leaves: its row would need
 // `s` live after `s` ends, whether the handler is a record or the arms of

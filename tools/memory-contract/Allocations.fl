@@ -1,0 +1,174 @@
+/// The ways a program may take memory from the heap, a function for each.
+/// `<case> <rounds>` as the arguments runs one of them, so two runs of
+/// different length tell what a single round takes.
+module Allocations exposing (main)
+
+import Arena
+import Buffer exposing (Managed)
+import BufferPool exposing (Slot)
+import Bytes exposing (Bytes)
+import Fail
+import Host
+import Int
+import List
+import Option
+import Platform
+import Static exposing (Area)
+import String
+
+@inline never
+step : Int -> Int -> Int
+let step total x = (total * 31 + x) % 65521
+
+@inline never
+back : Int -> Int -> Int
+let back total x = (total * 17 + 65521 - x) % 65521
+
+direct : Int -> Int -> Int
+let direct n total = if n == 0 then total else direct (n - 1) (step total n)
+
+// Which function it is shows only when the program runs.
+@inline never
+chosen : Int -> Int -> Int -> Int
+let chosen n = if n % 2 == 0 then step else back
+
+through : (Int -> Int -> Int) -> Int -> Int -> Int
+let through f n total = if n == 0 then total else through f (n - 1) (f total n)
+
+indirect : Int -> Int -> Int
+let indirect n total = through (chosen n) n total
+
+// The function it returns keeps what the buffer held.
+@inline never
+reader : Int -> Int -> Int
+let reader n = mut {
+  let slots = Local.Array.make 4 n
+  let kept = Local.Array.to_list slots
+  fun i -> List.length kept + i
+}
+
+captured : Int -> Int -> Int
+let captured n total = if n == 0 then total else captured (n - 1) (step total (reader n 2))
+
+// The type of the value is hidden, so Go keeps the number in an interface.
+type Hidden =
+  | Hidden a (a -> Int) : Hidden
+
+@inline never
+opened : Hidden -> Int
+let opened hidden =
+  match hidden with
+  | Hidden x read -> read x
+
+@inline never
+next : Int -> Int
+let next = (+ 1)
+
+boxed : Int -> Int -> Int
+let boxed n total =
+  if n == 0 then total else boxed (n - 1) (step total (opened (Hidden (n + 1000) next)))
+
+@inline never
+grown : Int -> List Int
+let grown n = List.fold_left (fun xs x -> xs ++ [x]) [] (List.range n (n + 100))
+
+growth : Int -> Int -> Int
+let growth n total = if n == 0 then total else growth (n - 1) (step total (List.length (grown n)))
+
+@inline never
+filled : Int -> Int -> Int
+let filled size n = mut {
+  let slots = Local.Array.make size n
+  Option.with_default 0 (Local.Array.get_option slots (n % size))
+}
+
+array : Int -> Int -> Int -> Int
+let array size n total =
+  if n == 0 then total else array size (n - 1) (step total (filled size (n + 1000)))
+
+hypot : Float -> Float -> Float
+foreign pure hypot from "math" "Hypot"
+
+outside : Int -> Float -> Float
+let outside n total = if n == 0 then total else outside (n - 1) (hypot total 3.0)
+
+@inline never
+half : Int -> Result String Int
+let half n = if n % 2 == 0 then Ok (n / 2) else Err ("odd: " ++ show n)
+
+// `odd` is 1 when every round has to take the path of the error.
+halves : Int -> Int -> Int -> Int
+let halves odd n total =
+  if n == 0 then
+    total
+  else
+    match half (2 * n + odd) with
+    | Ok x -> halves odd (n - 1) (step total x)
+    | Err why -> halves odd (n - 1) (step total (String.length why))
+
+sixteen : Buffer.Size 16
+let sixteen = Buffer.double (Buffer.double (Buffer.double (Buffer.double Buffer.one)))
+
+// Reserved before `main`.
+frame : Area Managed 16 Int
+let frame =
+  Static.area Arena.managed_memory { element = Arena.i32; align = 4; capacity = sixteen } 0
+
+written : Slot u 16 Int -> Int -> Int ->{mut u} Int
+let written slot n total =
+  match Buffer.fin sixteen (n % 16) with
+  | Some at when n > 0 ->
+    BufferPool.write at (step total n) slot
+    written slot (n - 1) (BufferPool.read at slot)
+  | _ -> total
+
+// One loan for all rounds.
+reserved : Int -> Int ->{State} Int
+let reserved n total = scope {
+  match Static.claim frame with
+  | Ok lease ->
+    let result = BufferPool.borrow lease (written _ n total)
+    BufferPool.release lease
+    result
+  | Err _ -> 0
+}
+
+// A scope, a lease and a loan for each round.
+lent : Int -> Int ->{State} Int
+let lent n total = if n == 0 then total else lent (n - 1) (reserved 1 (step total n))
+
+// Four bytes in sight, and behind them the block of a million they are part of.
+short : Bytes
+let short =
+  match Bytes.from_list (List.initialize 1048576 (% 256)) with
+  | Ok all -> Option.with_default Bytes.empty (Bytes.slice 0 4 all)
+  | Err _ -> Bytes.empty
+
+kept : Int -> Int -> Int
+let kept n total = if n == 0 then total else kept (n - 1) (step total (Bytes.length short))
+
+cases : List (String, Int ->{State} Int)
+let cases = [
+  ("direct", direct _ 1),
+  ("indirect", indirect _ 1),
+  ("captured", captured _ 1),
+  ("boxed", boxed _ 1),
+  ("growth", growth _ 1),
+  ("small array", array 8 _ 1),
+  ("large array", array 100000 _ 1),
+  ("foreign", fun n -> if outside n 1.0 > 1.0 then 1 else 0),
+  ("ok", halves 0 _ 1),
+  ("error", halves 1 _ 1),
+  ("reserved", reserved _ 1),
+  ("lent", lent _ 1),
+  ("short view", kept _ 1),
+]
+
+main : Unit ->{Host.Arguments, Host.Console, State; AppError} Unit
+let main () =
+  match Platform.args () with
+  | [name, rounds] ->
+    match (List.find (fun (it, _) -> it == name) cases, Int.parse rounds) with
+    | (Some (_, run), Some n) -> Platform.stdout_line (show (run n))
+    | _ -> Fail.fail (AppError { message = "no such case or number"; details = None })
+  | _ -> Fail.fail (AppError { message = "usage: <case> <rounds>"; details = None })

@@ -8,6 +8,7 @@ pub mod syntax;
 
 pub mod api_diff;
 pub mod build;
+mod canonical;
 mod clock;
 pub mod codegen;
 pub mod consteval;
@@ -25,17 +26,27 @@ pub mod manifest;
 pub mod markdown;
 pub mod numeric;
 pub mod opt;
-mod parallel;
+pub mod parallel;
 pub mod plugin;
 pub mod project;
 #[cfg(feature = "ide")]
 pub mod projection;
+mod query;
 pub mod repl;
 pub mod resolve;
+mod scc;
 pub mod sort {
     //! Non-generic sort helpers to reduce `core::slice::sort` monomorphization.
 
     use std::cmp::Ordering;
+
+    /// Collects `items` into a map or a set. Its own `collect` sorts them
+    /// first, which compiles a sort of each entry type into the browser compiler.
+    pub fn filled<C: Default + Extend<T>, T>(items: impl IntoIterator<Item = T>) -> C {
+        let mut out = C::default();
+        out.extend(items);
+        out
+    }
 
     pub fn sort_unstable_dyn<T>(slice: &mut [T], cmp: &mut dyn FnMut(&T, &T) -> Ordering) {
         slice.sort_unstable_by(|a, b| cmp(a, b));
@@ -93,7 +104,18 @@ pub fn check_with_packages(
     packages: &[&str],
 ) -> Vec<diagnostics::Diagnostic> {
     let (parse, syntax, expansion, derived) = read(sources, file, packages);
-    project::check_file(sources, file, parse, syntax, expansion, derived)
+    project::check_file(sources, file, parse, syntax, expansion, derived, false)
+}
+
+/// Like [`check_with_packages`], also requesting optional source migrations.
+#[cfg(feature = "ide")]
+pub fn check_with_fixes(
+    sources: &source::SourceMap,
+    file: source::FileId,
+    packages: &[&str],
+) -> Vec<diagnostics::Diagnostic> {
+    let (parse, syntax, expansion, derived) = read(sources, file, packages);
+    project::check_file(sources, file, parse, syntax, expansion, derived, true)
 }
 
 /// Checks one source file on its own, seeing only the language prelude and

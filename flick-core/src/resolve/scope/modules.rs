@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 
 use super::Scope;
 use crate::diagnostics::{Diagnostic, codes};
+use crate::resolve::Import;
 use crate::resolve::Interface;
-use crate::resolve::syntax::Import;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::types::written;
 
 /// The modules the interfaces of `imports` expose as `module M`, by path:
 /// the interface of each and the imports that bring it.
@@ -21,7 +22,7 @@ pub(super) fn reexported<'a>(
     let mut out: BTreeMap<String, (Option<Interface>, Vec<&Import>)> = BTreeMap::new();
     for (import, interface) in imports {
         for path in interface.iter().flat_map(|i| &i.qualifiers) {
-            (out.entry(path.clone()))
+            (out.entry(written(path).into_owned()))
                 .or_insert_with(|| (imported(path), Vec::new()))
                 .1
                 .push(*import);
@@ -60,7 +61,9 @@ impl Scope<'_> {
         interface: &Interface,
         qualifiers: &dyn Fn(&str) -> bool,
     ) -> bool {
-        (interface.qualifiers.iter()).any(|path| qualifiers(path) && !self.binds(path))
+        (interface.qualifiers.iter())
+            .map(|path| written(path))
+            .any(|path| qualifiers(&path) && !self.binds(&path))
     }
 
     /// An import under the qualifier of a module another import exposes,
@@ -68,7 +71,7 @@ impl Scope<'_> {
     pub(super) fn check_module_qualifiers(&self, diagnostics: &mut Vec<Diagnostic>) {
         for (path, (_, via)) in &self.reexported {
             let own = (self.imports.iter().map(|(import, _)| *import))
-                .filter(|import| import.qualifier() == path && import.module != *path);
+                .filter(|import| import.qualifier() == path && *written(&import.module) != **path);
             let (Some(own), Some(by)) = (first(own), first(via.iter().copied())) else {
                 continue;
             };
@@ -94,8 +97,8 @@ impl Scope<'_> {
         let mut out: Vec<String> = Vec::new();
         for (path, span) in header.into_iter().flat_map(|h| &h.modules) {
             let imports = || self.imports.iter().map(|(import, _)| *import);
-            let plain = imports().any(|i| i.module == *path && i.alias.is_none());
-            if plain || self.reexported.contains_key(path) {
+            let plain = imports().any(|i| i.module == *path && i.plain());
+            if plain || self.reexported.contains_key(&*written(path)) {
                 if !out.contains(path) {
                     out.push(path.clone());
                 }

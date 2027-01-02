@@ -26,7 +26,7 @@ test("breakpoints stop a phrase on the VM, the prompt shows where, and the pause
   let index = 0;
   const run = (source: string): Promise<Locator> => cellOf(page, index++, source);
 
-  await expect(await run("let rec fact n = if n <= 1 then 1 else n * fact (n - 1)")).toContainText(
+  await expect(await run("let fact n = if n <= 1 then 1 else n * fact (n - 1)")).toContainText(
     "Added to the session",
     { timeout: 30_000 },
   );

@@ -1,0 +1,28 @@
+---
+source: flick-core/tests/compiler/simulated.rs
+expression: told(&run)
+---
+start: Open.Dirty
+Close { force = false }: Accepted Open.Dirty [Saved, Notified]
+  Close { force = false }: Open.Dirty Open.Dirty+Close ConditionFailed, Open Open+Close Taken | Rule  [] | in Open.Dirty, waiting [Save, Notify]
+  Save: Open.Dirty - NoRule, Open Open+Save Taken | Rule  [Saved] | in Open.Dirty, waiting [Notify]
+  Notify: Open.Dirty - NoRule, Open Open+Notify Taken | Rule  [Notified] | in Open.Dirty, waiting []
+Refresh: Accepted Open.Dirty [Stop, Flush, Start]
+  Refresh: Open.Dirty Open.Dirty+Refresh Taken, Open - NotAsked | Exit Open.Dirty [Stop], Rule  [Flush], Entry Open.Dirty [Start] | in Open.Dirty, waiting []
+Close { force = true }: Accepted Closed [Stop]
+  Close { force = true }: Open.Dirty Open.Dirty+Close Taken, Open Open+Close NotAsked | Exit Open.Dirty [Stop], Exit Open [], Rule  [], Entry Closed [] | in Closed, waiting []
+Refresh: Rejected { why: "Terminal" } Closed []
+  Refresh: Closed - NoRule |  | in Closed, waiting []
+stopped: None
+  scenario "simulated" {
+    start
+    expect commands [Start]
+    send Close { force = false }
+    expect commands [Saved, Notified]
+    send Refresh
+    expect commands [Stop, Flush, Start]
+    send Close { force = true }
+    expect commands [Stop]
+    expect phase Closed
+    send Refresh expect rejected Terminal
+  }

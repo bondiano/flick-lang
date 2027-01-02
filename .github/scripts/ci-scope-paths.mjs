@@ -54,6 +54,8 @@ export const CORE_FEATURE_CRATES = new Set([
 ]);
 
 export const VM_FEATURE_CRATES = new Set([
+  "flick-vm-alloc",
+  "flick-vm-heap",
   "flick-vm-core",
   "flick-vm-stdlib",
   "flick-vm-kernel",
@@ -80,6 +82,11 @@ const DOC_ONLY_TOP_LEVEL = new Set([
   "CHANGELOG-0.2.md",
   "CHANGELOG-0.3.md",
   "CHANGELOG-0.4.md",
+  "CHANGELOG-0.5.md",
+  "CHANGELOG-0.6-build.md",
+  "CHANGELOG-0.6-machine.md",
+  "CHANGELOG-0.6-memory.md",
+  "CHANGELOG-0.6-vm.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "DESIGN.md",
@@ -89,6 +96,7 @@ const DOC_ONLY_TOP_LEVEL = new Set([
   ".agents",
   ".cursor",
   ".impeccable",
+  "cubical",
   ".omx",
   ".omx-state-locks",
   ".omx-state-locks.identity.json",
@@ -119,6 +127,7 @@ const WORKSPACE_WIDE_FILES = new Set([
   ".cargo/config.toml",
   ".config/nextest.toml",
   "justfile",
+  "just/aeneas.just",
   "just/backends.just",
   ".tool-versions",
 ]);
@@ -138,6 +147,7 @@ export const BACKEND_CRATES = new Set([
   "flick-backend-js",
   "flick-backend-go",
   "flick-backend-wasm",
+  "flick-backend-native",
   "flick-backend",
   "flick-test-backend",
   "flick-test-wasm-peer",
@@ -155,6 +165,8 @@ const PLUGIN_EXTRA_CRATES = new Set([
 
 const MEMORY_CRATES = new Set([
   "flick-ir",
+  "flick-vm-alloc",
+  "flick-vm-heap",
   "flick-vm-core",
   "flick-vm-engine",
   "flick-vm-reference",
@@ -271,6 +283,8 @@ function classifyNonCrateFile(file, state) {
       flags.run_docs_examples = true;
       reasons.add(`docs prose (${file})`);
     }
+    // a unit test of flick-core reads the tables of this page
+    if (file === "docs/formal/rewrite-catalog.md") flags.run_unit_core = true;
     return;
   }
 
@@ -373,6 +387,14 @@ function classifyNonCrateFile(file, state) {
     else if (file.startsWith("tests/book/")) flags.run_docs = true;
     else if (file.startsWith("tests/plugins/")) flags.run_plugins = true;
     else if (file.startsWith("tests/backends/")) flags.run_backends = true;
+    else if (file.startsWith("tests/revisions/")) {
+      flags.run_unit_flick = true;
+      flags.run_unit_core = true;
+    }
+    else if (file.startsWith("tests/index_induction/")) {
+      flags.run_unit_core = true;
+      flags.run_model_reference = true;
+    }
     else {
       flags.run_e2e_tests = true;
       flags.run_unit_core = true;
@@ -411,7 +433,7 @@ function classifyNonCrateFile(file, state) {
     else if (file === "tools/rt-exports.mjs" || file.startsWith("tools/dts-importer/") || file.startsWith("tools/content-mapper/")) {
       flags.run_js_packages = true;
       flags.run_e2e_tests = true;
-    } else if (file.startsWith("tools/astro-flick/") || file.startsWith("tools/repl-rooms/") || file.startsWith("tools/wasm-dedup/")) {
+    } else if (["tools/astro-flick/", "tools/browser-llvm/", "tools/repl-rooms/", "tools/wasm-dedup/"].some((p) => file.startsWith(p))) {
       flags.run_docs = true;
     } else if (file.startsWith("tools/backend-") || file.startsWith("tools/wasm-perceus/")) {
       flags.run_backends = true;
@@ -421,6 +443,7 @@ function classifyNonCrateFile(file, state) {
     else if (file.startsWith("tools/semantic-identity/")) flags.run_semantic_linux = true;
     else if (file.startsWith("tools/language-rt/")) flags.run_go_linux = true;
     else if (file.startsWith("tools/plugin-bench/")) flags.run_plugins = true;
+    else if (file.startsWith("tools/agent-bench/")) flags.run_unit_flick = true;
     else if (file.startsWith("tools/release/vm-archives")) {
       flags.run_vm_release_archives = true;
     } else if (!STANDALONE_TOOL_PREFIXES.some((p) => file.startsWith(p))) state.unknownPathHit = true;
@@ -447,9 +470,8 @@ export function classifyChangedPaths(files, { isPr = false, graph }) {
   for (const file of files) {
     const top = file.split("/")[0];
     // The Conduit job also drives the installed fullstack starter and the
-    // external Void server. Keep each path's normal compiler checks too.
-    if (file.startsWith("examples/void/") || file.startsWith("packages/void-app/") ||
-        file.startsWith("backends/js/src/component/templates/fullstack/") ||
+    // external HTTP consumer. Keep each path's normal compiler checks too.
+    if (file.startsWith("backends/js/src/component/templates/fullstack/") ||
         file.startsWith("flick/tests/cli/cli_fullstack") ||
         file === "flick/src/commands/build.rs" || file === "tools/astro-flick/vite.mjs") {
       state.flags.run_conduit = true;

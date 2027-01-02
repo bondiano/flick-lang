@@ -9,17 +9,17 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const repo = path.join(here, "../../..");
 export const flick = process.env.FLICK_BIN ?? path.join(repo, "target/debug/flick");
 
+/** The errors and warnings in `flick check --diagnostics json` output. */
+export const problems = (stderr: string): ReadonlyArray<{ readonly code: string; readonly severity: string; readonly message: string; readonly path: string }> =>
+  stderr
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the compiler writes one JSON event a line
+    .map((line) => JSON.parse(line) as { code: string; severity: string; message: string; path: string });
+
 /** The distinct codes of the errors in `flick check --diagnostics json` output. */
 export const errorCodes = (stderr: string): ReadonlyArray<string> => [
-  ...new Set(
-    stderr
-      .split("\n")
-      .filter((line) => line.startsWith("{"))
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the compiler writes one JSON event a line
-      .map((line) => JSON.parse(line) as { code: string; severity: string })
-      .filter((event) => event.severity === "error")
-      .map((event) => event.code),
-  ),
+  ...new Set(problems(stderr).filter((problem) => problem.severity === "error").map((problem) => problem.code)),
 ];
 
 /**

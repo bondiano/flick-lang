@@ -180,7 +180,7 @@ fn format_reporting(
     // This syntax rewrite is narrower than AST normalization: explicit
     // `forall` changes polymorphic recursion and may shadow an outer variable.
     drop_redundant_foralls(&mut parsed.tree, text);
-    let (layouts, bodies, failed) =
+    let (mut layouts, bodies, failed) =
         plugins::layouts(&parsed.tree, text, file, plugin_of, catalog.as_ref());
     // a plugin that failed leaves its block as written, and the file with it
     if !failed.is_empty() {
@@ -196,11 +196,25 @@ fn format_reporting(
     };
     let expected = program(&parsed.tree, text, &lines);
     drop_empty_rows(&mut parsed.tree);
-    let (out, kept) = source_file(&parsed.tree, text, &layouts, &lines);
-    let again = match catalog.as_deref() {
-        Some(cat) => parse_with_catalog(&out, file, cat),
-        None => parse(&out, file),
+    let reparse = |out: &str| match catalog.as_deref() {
+        Some(cat) => parse_with_catalog(out, file, cat),
+        None => parse(out, file),
     };
+    let (mut out, mut kept) = source_file(&parsed.tree, text, &layouts, &lines);
+    let mut again = reparse(&out);
+    if plugins::may_tear(&layouts) {
+        let (after, ..) = plugins::layouts(&again.tree, &out, file, plugin_of, catalog.as_ref());
+        let torn = plugins::torn(
+            (&parsed.tree, text, &layouts),
+            (&again.tree, &out, &after),
+            &lines,
+        );
+        if !torn.is_empty() {
+            layouts.retain(|(range, _)| !torn.contains(range));
+            (out, kept) = source_file(&parsed.tree, text, &layouts, &lines);
+            again = reparse(&out);
+        }
+    }
     let same = again.diagnostics.is_empty()
         && program(&again.tree, &out, &lines) == expected
         && comments(&again.tree, &out) == comments(&parsed.tree, text);

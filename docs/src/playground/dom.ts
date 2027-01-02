@@ -3,15 +3,27 @@ import { ensureMarkdownRenderer, renderMarkdownUi } from "./markdown-lazy.ts";
 import type { Exercise } from "../../exercises/load.ts";
 import type { Configuration } from "./State.fl";
 
-export { attributes, inlineCode } from "../widgets/dom.ts";
 export { ensureMarkdownRenderer as loadMarkdown, renderMarkdownUi as renderMarkdown };
+
+/** Bind only after the MVU root has adopted or replaced its server markup. */
+export const watchSplit = async (signal: AbortSignal): Promise<void> => {
+  const root = document.getElementById("flick-playground");
+  if (root === null || typeof ResizeObserver === "undefined") return;
+  const { bindSplit } = await import("./split.ts");
+  if (signal.aborted) return;
+  const dispose = bindSplit(root);
+  await new Promise<void>((resolve) => {
+    signal.addEventListener("abort", () => { dispose(); resolve(); }, { once: true });
+  });
+};
 
 export const lessonData = (): Omit<Exercise, "starter"> | undefined => {
   const text = document.getElementById("flick-lesson")?.textContent;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the build validates and embeds this data
   return text ? JSON.parse(text) as Omit<Exercise, "starter"> : undefined;
 };
-export const lessonKey = (kind: string): string => `flick.lesson.${(document.getElementById("flick-playground")?.dataset.lesson ?? "").replaceAll("/", ".")}.${kind}`;
+export const lessonKey = (kind: string, lesson = document.getElementById("flick-playground")?.dataset.lesson ?? ""): string =>
+  `flick.lesson.${lesson.replaceAll("/", ".")}.${kind}`;
 export const completeLesson = (): void => {
   try { localStorage.setItem(lessonKey("done"), "1"); } catch { /* local progress is optional */ }
   const key = (document.getElementById("flick-playground")?.dataset.lesson ?? "").replaceAll("/", ".");
@@ -49,13 +61,24 @@ export const configuration = (): Configuration => {
 };
 
 /** The tab a link names in its query, such as the old Transpile page's `?tab=js`. */
-export const tabInAddress = (): string => new URLSearchParams(location.search).get("tab") ?? "";
+export const tabInAddress = (): string =>
+  typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("tab") ?? "";
 
 /** The compiler channel a link asks for (`main` or `release`), via query or hash. */
 export const compilerInAddress = (): string =>
-  new URLSearchParams(location.search).get("compiler")
-    ?? new URLSearchParams(location.hash.slice(1)).get("compiler")
-    ?? "";
+  typeof location === "undefined"
+    ? ""
+    : new URLSearchParams(location.search).get("compiler")
+      ?? new URLSearchParams(location.hash.slice(1)).get("compiler")
+      ?? "";
+
+/** The execution engine a link asks for (`js` or `vm`), via query or hash. */
+export const engineInAddress = (): string =>
+  typeof location === "undefined"
+    ? ""
+    : new URLSearchParams(location.search).get("engine")
+      ?? new URLSearchParams(location.hash.slice(1)).get("engine")
+      ?? "";
 
 /** Read native text entered before hydration; Flick adopts it into its model. */
 export const sourceValue = (): string => {
@@ -64,7 +87,7 @@ export const sourceValue = (): string => {
   return editor.value;
 };
 
-/** Queue a host event so a mounted Flick root can render its changed Ref. */
+/** Send the next browser action after the current MVU update commits. */
 export const notify = (id: string): void => {
   queueMicrotask(() => document.getElementById(id)?.click());
 };

@@ -13,36 +13,43 @@ import Dom exposing (notify)
 import Editor exposing (declarations_pane, generated_pane, source_pane)
 import Lesson
 import Results exposing (current_problems, diagnostic_label, output_pane)
-import State exposing (Model, Tab(..), has_tests, list_key, tr)
+import State exposing (Engine(..), Model, Tab(..), has_machines, has_tests, list_key, tr)
 import TestsView
 import Toolbar exposing (choice)
-import Atom
+import WasmExport exposing (wasm_pane)
+import Site
 import Ui exposing (Ui, plugin ui)
 import Ui.Event
 
+/// What the open tab shows.
+tab_body : Site.Port Model -> Model -> Ui
+let tab_body model m =
+  match m.tab with
+  | Output -> output_pane model m
+  | TestList -> TestsView.view model m
+  | Problems -> ui { div { class_name = "fp-problems-panel" } (current_problems model m) }
+  | Js -> generated_pane m
+  | Dts -> declarations_pane m
+  | Wasm -> wasm_pane model m
+  // the statechart has a pane of its own, which stays while another tab is open
+  | Machines -> Ui.empty
+
 /// The result panel: what a run printed, the read-only test list, the
 /// diagnostics, and what the compiler writes for the current profile.
-result_pane : Atom.Writable Model -> Model -> Ui
+result_pane : Site.Port Model -> Model -> Ui
 let result_pane model m =
   // a tab of the compiler's output asks for an emit, which edits alone no longer make
   let tab name label =
     choice label (m.tab == name) false (fun () ->
       update model ({ ..._; tab = name })
-      if name == Js || name == Dts then
+      if name == Js || name == Dts || name == Machines then
         notify "fp-compile"
       else if name == TestList then
-        let cur = Atom.current model
+        let cur = Site.snapshot model
         if cur.listed_key != list_key cur then notify "fp-list-tests"
       else
         rerun model
     )
-  let body =
-    match m.tab with
-    | Output -> output_pane model m
-    | TestList -> TestsView.view model m
-    | Problems -> ui { div { class_name = "fp-problems-panel" } (current_problems model m) }
-    | Js -> generated_pane m
-    | Dts -> declarations_pane m
   ui {
     div { class_name = "fp-result" }
       Ui.with_host
@@ -53,21 +60,32 @@ let result_pane model m =
           tab Problems (diagnostic_label m)
           tab Js "JavaScript"
           tab Dts ".d.ts"
+          tab Wasm "Wasm"
+          if has_machines m then tab Machines (tr m.locale "Machine" "Автомат") else empty
       // `compiler.ts` opens a preview here; a tab other than the output hides it, and it keeps running
       Ui.with_host
         {
           ...Ui.host
           id = Some "fp-frame"
-          data = [("title", tr m.locale "Preview of the program" "Предпросмотр программы")]
+          data = [
+            ("flick-preserve", ""),
+            ("title", tr m.locale "Preview of the program" "Предпросмотр программы"),
+          ]
         }
         div {
           class_name =
-            if m.tab == Output && m.execution.status == "preview" then
+            if m.ran_engine == JsEngine && m.tab == Output && m.execution.status == "preview" then
               "fp-frame fp-frame-open"
             else
               "fp-frame"
         }
-      body
+      // `machines.ts` opens the statechart here
+      Ui.with_host
+        { ...Ui.host; id = Some "fp-machines"; data = [("flick-preserve", "")] }
+        div {
+          class_name = if m.tab == Machines then "fp-machines fp-machines-open" else "fp-machines"
+        }
+      tab_body model m
   }
 
 notice : String -> String -> Ui
@@ -77,7 +95,7 @@ let notice title detail = ui {
     pre { class_name = "fp-failure-detail" } (text detail)
 }
 
-view : Atom.Writable Model -> Model -> Ui
+view : Site.Port Model -> Model -> Ui
 let view model m = ui {
   div { class_name = "fp" }
     // a hidden button runs a compile under `latest`: a newer edit interrupts the one before
@@ -190,17 +208,20 @@ let view model m = ui {
         else
           empty
       )
-      (div
-        { class_name = "fp-panes" }
-        (Ui.render source_pane { model; m })
-        // `split.ts` moves it with the pointer and the arrow keys
-        (Ui.with_host
-          {
-            ...Ui.host
-            role = Some "separator"
-            tab_index = Some 0
-            aria_label = Some (tr m.locale "Resize the panels" "Изменить размер панелей")
-          }
-          (div { class_name = "fp-split" }))
-        (result_pane model m))
+      (keyed
+        "panes"
+        (div
+          { class_name = "fp-panes" }
+          (source_pane { model; m })
+          // The splitter owns its pointer capture and live accessibility state.
+          (Ui.with_host
+            {
+              ...Ui.host
+              data = [
+                ("flick-preserve", ""),
+                ("label", tr m.locale "Resize the panels" "Изменить размер панелей"),
+              ]
+            }
+            (div { class_name = "fp-split-host" }))
+          (result_pane model m)))
 }

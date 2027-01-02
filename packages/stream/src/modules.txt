@@ -13,4 +13,5 @@ Stream.Errors
 Stream.Run
 Stream.Pipe
 Stream.Platform
+Stream.Keyed
 Stream

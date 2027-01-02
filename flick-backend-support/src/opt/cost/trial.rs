@@ -1,8 +1,8 @@
-//! Bounded speculative trial execution for target `InlineCost` and
-//! `@inline always` call-site decisions.
+//! Bounded speculative trial execution for target `InlineCost`, known cases of
+//! hinted callees and `@inline always` call-site decisions.
 
 use crate::ir::{Expr, ExprKind, Pat};
-use flick_ir::{Dict, InlineHint, Span, TypeRef};
+use flick_ir::{Dict, InlineHint, OptimizeMode, Span, TypeRef};
 
 use super::candidates::Callee;
 use super::decision::RawCall;
@@ -17,20 +17,17 @@ use crate::opt::specialize::instantiate_with_instances;
 use crate::opt::walk::{respan, size};
 use crate::opt::{devirt, known, shape, simplify_with};
 
-pub(super) fn try_cost_or_always_trial(
+pub(super) fn try_inline_trial(
     st: &mut WalkState<'_, '_>,
     e: &Expr,
     raw: &RawCall<'_>,
     callee: &Callee,
     scope: &CostScope<'_>,
+    known_case: bool,
 ) -> Option<Expr> {
     let is_always = callee.inline == Some(InlineHint::Always) && callee.flags.is_always();
-    let policy = if is_always {
-        InlinePolicy::HintAlways
-    } else {
-        InlinePolicy::CostTrial
-    };
-    if !is_always && !st.env.inline_cost.may_save_boundary(e, scope) {
+    let policy = policy_of(st, is_always, known_case)?;
+    if policy == InlinePolicy::CostTrial && !st.env.inline_cost.may_save_boundary(e, scope) {
         return None;
     }
     let before_nodes = u32::try_from(size(e)).unwrap_or(u32::MAX);
@@ -103,7 +100,7 @@ pub(super) fn try_cost_or_always_trial(
         0
     };
     let growth = after_nodes.saturating_sub(before_nodes);
-    let outcome = classify_trial(st, is_always, growth, savings);
+    let outcome = classify_trial(st, policy, growth, savings);
     if st.trial_depth == 0 {
         record_trial(
             st,
@@ -124,15 +121,30 @@ pub(super) fn try_cost_or_always_trial(
     Some(trial)
 }
 
+/// Why the trial is made: `None` where the caller asks for no optimization.
+fn policy_of(st: &WalkState<'_, '_>, is_always: bool, known_case: bool) -> Option<InlinePolicy> {
+    if is_always {
+        return Some(InlinePolicy::HintAlways);
+    }
+    match st.optimize {
+        Some(OptimizeMode::Speed) => Some(InlinePolicy::OptimizeSpeed),
+        Some(OptimizeMode::Size) => Some(InlinePolicy::OptimizeSize),
+        Some(OptimizeMode::None) => None,
+        None if known_case => Some(InlinePolicy::KnownCase),
+        None => Some(InlinePolicy::CostTrial),
+    }
+}
+
 fn classify_trial(
     st: &WalkState<'_, '_>,
-    is_always: bool,
+    policy: InlinePolicy,
     growth: u32,
     savings: u32,
 ) -> InlineDecisionOutcome {
-    if !is_always && savings == 0 {
+    if policy == InlinePolicy::CostTrial && savings == 0 {
         InlineDecisionOutcome::DeclinedCost
-    } else if growth > st.env.budget.max_call_growth
+    } else if (policy == InlinePolicy::OptimizeSize && growth > 0)
+        || growth > st.env.budget.max_call_growth
         || (st.trial_depth == 0
             && st.stats.inline_node_growth.saturating_add(growth) > st.env.budget.max_module_growth)
     {
@@ -295,6 +307,8 @@ fn simplify_trial(
         let mut nested = WalkState {
             env,
             mode: nested_mode,
+            // Measure the whole simplified result against the outer goal.
+            optimize: None,
             fresh,
             stats: &mut nested_stats,
             work: &mut nested_work,

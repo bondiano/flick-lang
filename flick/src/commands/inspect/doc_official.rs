@@ -71,7 +71,7 @@ pub(super) fn load_official_source_docs(
             if compiled.package.is_none() && !interfaces.iter().any(|i| i.module == compiled.name) {
                 let text = pkg_sources.get(compiled.file).text.clone();
                 sources.push((compiled.name.clone(), text));
-                interfaces.push(compiled.interface);
+                interfaces.push(compiled.interface.into_owned());
             }
         }
     }

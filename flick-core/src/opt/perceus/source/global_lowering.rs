@@ -14,8 +14,14 @@ impl Lower<'_> {
         code: CodeId,
         function: &SpannedFunction,
     ) -> Result<(), LowerError> {
-        let hints = BTreeMap::from([(0, CandidateShape::Never)]);
+        let hints = filled([(0, CandidateShape::Never)]);
         self.finish_with_hints(code, function, &hints)
+    }
+
+    /// Includes closures and helpers of the current definition, even when
+    /// the VM lowers a direct entry point for an allocation check.
+    fn optimize_body(&self) -> bool {
+        self.optimize != Some(flick_ir::OptimizeMode::None)
     }
 
     fn finish_with_hints(
@@ -28,7 +34,7 @@ impl Lower<'_> {
             params: spanned.params.clone(),
             body: spanned.body.block.clone(),
         };
-        let function = if self.enable_reuse {
+        let function = if self.cx.enable_reuse && self.optimize_body() {
             insert_fbip_with_hints(&raw, hints)
         } else {
             insert_without_reuse(&raw)
@@ -60,8 +66,8 @@ impl Lower<'_> {
                 .op_ownership
                 .insert((code, emits[*emit]), claim.clone());
         }
-        self.record_debug_names(code, &spanned.body.names, &emits);
         self.program.functions.insert(code, function);
+        self.record_debug_names(code, &spanned.body.names, &emits);
         Ok(())
     }
 
@@ -71,19 +77,20 @@ impl Lower<'_> {
         }
     }
 
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(
-            clippy::unused_self,
-            reason = "list_fuse context is native-only because flick-backend-support is gated off wasm32"
-        )
-    )]
+    #[cfg_attr(target_arch = "wasm32", expect(clippy::unused_self, reason = "native-only"))]
     fn maybe_fuse_list(&mut self, owner: &Name, expr: &Expr) -> Option<Expr> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.list_fuse
+            if !self.optimize_body() {
+                return None;
+            }
+            let fused = self.list_fuse.as_mut().and_then(|c| c.fuse_expr(owner, expr));
+            let base = fused.as_ref().unwrap_or(expr);
+            let mat = self
+                .transient_sessions
                 .as_mut()
-                .and_then(|ctx| ctx.fuse_expr(owner, expr))
+                .and_then(|c| c.materialize_for_global(owner, base));
+            mat.or(fused)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -99,8 +106,15 @@ impl Lower<'_> {
         if name.module == "$rt" {
             return self.synth_rt_global(name, span);
         }
-        let Some(&item) = self.sources.get(name) else {
-            if self.external_globals.contains(name) {
+        if name.module == "$transient" {
+            return self.synth_transient_global(name, span);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(definition) = self.apart.remove(name) {
+            return self.link(definition);
+        }
+        let Some(&item) = self.cx.sources.get(name) else {
+            if self.cx.external_globals.contains(name) {
                 return Ok(());
             }
             return Err(LowerError::UnknownGlobal {
@@ -116,16 +130,29 @@ impl Lower<'_> {
             name: name.clone(),
             initializer: code,
         });
+        if let Some(collector) = &mut self.typed {
+            match &item.kind {
+                ItemKind::Value { ty: Some(ty), .. } => {
+                    collector.record_global_type(name.clone(), ty.clone());
+                }
+                ItemKind::Destructure { binder_types, .. } => {
+                    if let Some((_, ty)) = binder_types.iter().find(|(b, _)| b == &name.name) {
+                        collector.record_global_type(name.clone(), ty.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut block = Code::new(vec![]);
         let entry = matches!(&item.kind, ItemKind::Value { dicts, body, .. }
             if dicts.is_empty() && matches!(body.kind, ExprKind::Lambda { .. }));
         let saved_owner = self.enter_debug_owner(name, entry);
         let prev_in_fallback = self.current_in_fallback;
-        self.current_in_fallback = self
+        self.current_in_fallback = self.cx
             .aggregates
             .is_fallback_function(&name.module, &name.name);
         let value_result = match &item.kind {
-            ItemKind::Value { dicts, body, .. } if self.direct.demands(name) => {
+            ItemKind::Value { dicts, body, .. } if self.cx.demands.contains_key(name) => {
                 self.curried_entry(name, dicts, body, &mut block)
             }
             ItemKind::Value { dicts, body, .. } => {
@@ -264,7 +291,7 @@ impl Lower<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         let is_embed_host = |f: &str| f == "host" || f.starts_with("host:");
         #[cfg(not(target_arch = "wasm32"))]
-        let is_native_c_candidate = self.allow_native_c_ffi
+        let is_native_c_candidate = self.cx.allow_native_c_ffi
             && from.is_some_and(|from| {
                 !from.starts_with("flick:")
                     && !from.starts_with("plugin:")
@@ -278,16 +305,16 @@ impl Lower<'_> {
                 return true;
             }
             from.starts_with("plugin:")
-        }) || (self.allow_foreign_bridge
-            && (!self.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
+        }) || (self.cx.allow_foreign_bridge
+            && (!self.cx.stdlib_foreign_only || from.is_some_and(|f| f.starts_with("flick:"))));
         let kind = match foreign_intrinsic(value) {
             #[cfg(not(target_arch = "wasm32"))]
             None if is_native_c_candidate => {
                 let c_abi = c_abi::build_c_call_abi(
                     value,
-                    &self.c_catalog,
-                    self.declarations.as_ref(),
-                    &self.module_dirs,
+                    &self.cx.c_catalog,
+                    self.cx.declarations.as_ref(),
+                    &self.cx.module_dirs,
                     span,
                 )?;
                 return self.foreign_bridge_with_c_abi(value, name, span, Some(c_abi), block);
@@ -445,11 +472,7 @@ pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) 
             }
     }) && (callback
         .is_none_or(|index| adapter.callbacks.get(index) == Some(&Some(1))));
-    // These are internal language operations, not a host export of
-    // mutable data. Ref contents stay immutable owned values; writes
-    // replace slots, and reads retain before returning. Defensive host
-    // copies are therefore discharged by the intrinsic's ownership
-    // contract, not erased for arbitrary foreign functions.
+    // Internal language operations, not host exports of mutable data.
     let copies_valid = if internal_owned {
         adapter
             .copies
@@ -459,10 +482,6 @@ pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) 
             .all(|(index, copy)| {
                 copy.as_ref()
                     .is_none_or(|(arguments, result)| match (kind, index) {
-                        // The quantified Scope callback's copy metadata has
-                        // no data parameters: its sole argument is an opaque
-                        // owner, supplied directly by this intrinsic. Unary
-                        // calling convention is checked independently above.
                         (Intrinsic::ScopeRun, 0) => arguments.is_empty() && !result,
                         (Intrinsic::RefModify, 1) => arguments.len() == 1,
                         _ => false,

@@ -58,14 +58,24 @@ jobs:
     with:
       mode: full
 
+  # Each VM distribution is a build of its own with full LTO. One job for the
+  # compiler and all three takes about its whole limit on macOS and Windows.
   build:
     needs: [version, checks, vm-checks, semantic-checks]
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.target }} (${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        part: [cli, vm]
+        target:
+          - aarch64-apple-darwin
+          - x86_64-apple-darwin
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
         include:
           - { target: aarch64-apple-darwin, os: macos-15 }
           - { target: x86_64-apple-darwin, os: macos-15 }
@@ -81,23 +91,36 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release-${{ matrix.target }}
+          key: release-${{ matrix.target }}-${{ matrix.part }}
       - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
-      - run: cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
+      - if: matrix.part == 'cli'
+        run: cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
       - name: Seed official packages
-        run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
-      - name: Build and package VM runtimes and CLI archives
+        if: matrix.part == 'cli'
+        run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed" --flick "target/${{ matrix.target }}/release/flick"
+      - name: Package the CLI with its dev VM
+        if: matrix.part == 'cli'
+        shell: bash
         run: |
           node tools/release/vm-archives.mjs stage \
             --target "${{ matrix.target }}" \
             --out "target/release-archives/${{ matrix.target }}" \
+            --distributions dev \
             --with-cli \
             --seed-dir "target/${{ matrix.target }}/release/seed"
+      - name: Package the server and client VMs
+        if: matrix.part == 'vm'
+        shell: bash
+        run: |
+          node tools/release/vm-archives.mjs stage \
+            --target "${{ matrix.target }}" \
+            --out "target/release-archives/${{ matrix.target }}" \
+            --distributions server,client
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.target }}-${{ matrix.part }}
           path: |
             target/release-archives/${{ matrix.target }}/flick*-${{ matrix.target }}.tar.gz
             target/release-archives/${{ matrix.target }}/flick*-${{ matrix.target }}.zip
@@ -127,7 +150,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   vsix:
-    needs: [version, checks, vm-checks, semantic-checks]
+    needs: [build]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -137,12 +160,20 @@ jobs:
         with:
           node-version-file: .tool-versions
           cache: pnpm
-      # the extension needs only its language client: the pinned esbuild and
-      # vsce that the scripts name are fetched by npx
-      - run: pnpm install --frozen-lockfile --filter ./editors/vscode
+      # the pinned esbuild and vsce that the scripts name are fetched by npx;
+      # the page of the statechart panel is Flick code on Flick's own runtime
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -C runtime build
+      - uses: actions/download-artifact@v8
+        with:
+          name: x86_64-unknown-linux-gnu-cli
+          path: target/cli
       - name: Package the extension
         run: |
           version="${GITHUB_REF_NAME#v}"
+          tar -xzf target/cli/flick-x86_64-unknown-linux-gnu.tar.gz -C target/cli
+          FLICK_BIN=$(find "$PWD/target/cli" -type f -name flick)
+          export FLICK_BIN FLICK_STD_PATH="$PWD/packages/std"
           FLICK_EXPECTED_VERSION="$version" node editors/vscode/scripts/package.mjs \
             --out "target/vsix/flick-$version.vsix" 2>&1 | tee vsix.log
           # a warning names a file VS Code would miss
@@ -339,6 +370,18 @@ jobs:
           echo "$printed"
           if [ "$printed" != "flick ${GITHUB_REF_NAME#v}" ]; then
             echo "::error::flick --version printed $printed"
+            exit 1
+          fi
+      - name: Its first run reads the built-in modules of the release
+        shell: bash
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/empty-cache
+        run: |
+          cd "$RUNNER_TEMP"
+          timings=$(flick --timings repl --eval '1 + 1' 2>&1)
+          echo "$timings"
+          if grep -q 'built-in modules checked' <<< "$timings"; then
+            echo "::error::the first run checked the built-in modules"
             exit 1
           fi
       # the checksum and the unpacking are checked by the installer's tests;

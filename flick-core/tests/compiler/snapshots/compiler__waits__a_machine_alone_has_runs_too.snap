@@ -1,0 +1,7 @@
+---
+source: flick-core/tests/compiler/waits.rs
+expression: "checked(&[(\"Upload\", upload())], rules)"
+---
+published: CheckedWithinBounds
+resolved: [Append { count = 1 }, Seal, Publish, Cancel] then [] for ever; Publish NotAfter(4)
+11 inputs, 26 states, 65 steps, 5 deep, Finished

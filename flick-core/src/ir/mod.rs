@@ -12,11 +12,15 @@ pub(crate) mod builtins;
 mod exports;
 pub mod identity;
 mod lower;
+#[cfg(feature = "machines")]
+pub mod machine_sim;
 mod print;
-#[cfg(any(not(target_arch = "wasm32"), feature = "native-project"))]
+#[cfg(all(feature = "contracts", feature = "native-project", not(slim)))]
+pub mod region;
+#[cfg(any(not(slim), feature = "native-project"))]
 pub(crate) use flick_backend_support::reach;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use exports::keep_lowered_evidence;
 pub use exports::{exports, fill_exports};
 pub use flick_ir::{
@@ -25,18 +29,21 @@ pub use flick_ir::{
     JsClass, Label, LangItem, Lit, Module, OWNERSHIP_EVIDENCE_VERSION, OpArm, OwnershipCapability,
     OwnershipEvidence, OwnershipFact, OwnershipSite, OwnershipSummary, Param, ParamOwnership,
     ParamRetention, Pat, Rep, ResultAdapter, ResultOwnership, Shape, Stage, Stmt, SubobjectPath,
-    SubobjectStep, TypeDecl, TypeInterner, TypeName, TypeRef, memory, operation_arity,
+    SubobjectStep, TypeDecl, TypeInterner, TypeName, TypeRef, cbor, memory, operation_arity,
+    vm_profile,
 };
+pub use lower::contracts::{CheckedContract, check_contracts};
 #[cfg(feature = "contracts")]
-pub use lower::contracts::{LoweredContract, lower_contracts};
-pub use lower::contracts::{ProvenContract, check_contracts};
+pub use lower::contracts::{LoweredContract, Reading, lang_types, lower_contracts};
+#[cfg(all(test, feature = "contracts", feature = "native-project"))]
+pub(crate) use lower::contracts::{Replayed, replay_tests::lean as replay};
 pub use lower::lower;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use lower::lower_with_local_schemes;
 pub use lower::native::{
     NativeAlternative, native_alternatives, needs_native_selection, select_native,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use lower::proofs::observe_proofs;
 pub use lower::proofs::{
     LoweredProof, Proven, Run, check_proofs, laws_of, lower_proofs, replay_certificates,

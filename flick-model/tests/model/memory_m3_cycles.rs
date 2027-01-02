@@ -6,8 +6,8 @@
 //!   and reclaim immediately with `cells_detached_on_teardown == 0`.
 //! - Cycles through `Ref` (direct self-cycle, mutual cycle, `Ref`-through-closure,
 //!   `Ref`-through-ADT/record) are supported deterministically via root-arena
-//!   cell ownership: payloads stay live until overwritten or execution teardown,
-//!   then detach-all teardown reclaims 100% of cyclic slots with zero leaks.
+//!   cell ownership. These short runs end before the first collection, so
+//!   teardown detaches the remaining cyclic slots and releases every token.
 //! - Breaking a `Ref` cycle via `Ref.set` before drop immediately reclaims the old
 //!   cyclic payload via normal RC drops before execution teardown.
 //! - Frame-scoped `let mut` reclaims on frame exit with zero root-arena `Ref` cells.
@@ -335,17 +335,17 @@ import Platform
 type IntList = Nil | Cons Int IntList
 
 build : Int -> IntList ->{} IntList
-let rec build n acc =
+let build n acc =
   if n <= 0 then acc else build (n - 1) (Cons n acc)
 
 inc_all : IntList ->{} IntList
-let rec inc_all xs =
+let inc_all xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> Cons (h + 1) (inc_all t)
 
 sum : IntList -> Int ->{} Int
-let rec sum xs acc =
+let sum xs acc =
   match xs with
   | Nil -> acc
   | Cons h t -> sum t (acc + h)

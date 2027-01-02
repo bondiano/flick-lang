@@ -205,6 +205,11 @@ pub struct Grants {
     /// The heads of blocks and the classes, as `Cli.Value`, the project does
     /// not let the plugin handle.
     pub disable: Vec<String>,
+    /// The file, from the project's root, with the result of its IR hook. A
+    /// build takes it from there and does not run the hook.
+    pub frozen: Option<String>,
+    /// Whether a build stops when the file is no result for it.
+    pub frozen_required: bool,
     /// Where `[plugins.<package>]` is.
     pub span: Option<Span>,
 }

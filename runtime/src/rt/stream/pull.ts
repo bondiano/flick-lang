@@ -45,7 +45,6 @@ import {
   Done,
   type Pull,
   type RtStream,
-  asChunk,
   fromTransform,
   isStep,
   runWith,
@@ -502,21 +501,6 @@ function* lastChannelLoop(pull: Pull): Run {
 }
 
 export const runLastChannel = (self: Channel): Run => runWith(self, lastChannelLoop);
-
-function* streamLatestLoop(pull: Pull, element: (value: unknown) => void): Run {
-  for (;;) {
-    if (chunkShouldYield()) yield yieldNow();
-    const raw = pull();
-    const item = isStep(raw) ? yield raw : raw;
-    if (item instanceof Done) return undefined;
-    const chunk = asChunk(item);
-    if (chunk.length > 0) element(chunk[chunk.length - 1]);
-  }
-}
-
-/** Runs an rt `Stream` and delivers the last element of each chunk to `element` (used by `Atom.query_stream`). */
-export const runStreamLatest = (stream: RtStream, element: (value: unknown) => void): Run =>
-  runWith(stream.ch, (pull) => streamLatestLoop(pull, element));
 
 // ---------------------------------------------------------------------------
 // Helpers for options, causes, and internal broadcast hub

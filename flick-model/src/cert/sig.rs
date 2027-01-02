@@ -153,7 +153,7 @@ fn ops(schemes: &[(Name, Scheme)], params: usize, types: &Rc<Types>) -> Option<V
 
 /// The globals of other modules the generator calls.
 const EXTRA: [(&str, &str); 4] = [
-    ("List.Core", "get"),
+    ("List.Core", "at"),
     ("Fiber", "spawn"),
     ("Resource", "acquire_release"),
     ("Scope", "add_finalizer"),
@@ -346,7 +346,7 @@ impl Sig {
         for (p, s) in values {
             globs.push((Key::Value(p.clone()), elided(decls, s)));
         }
-        // after the Fixture values, so that their indices stay
+        // after the values of `Fixtures`, so that their indices stay
         for (module, name) in EXTRA {
             let p = Path::new(module, name);
             if let Some(s) = decls.values.get(&p) {

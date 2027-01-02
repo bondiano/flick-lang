@@ -6,6 +6,7 @@ use super::{ConName, Elem, Kind};
 use crate::api_diff;
 use crate::diagnostics::codes;
 use crate::iface::{Decl, Export, Interface, Namespace, support};
+use crate::sort::filled;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -460,12 +461,10 @@ pub(crate) fn project(contract: &TypeDef, actual: &Interface) -> Interface {
         projected.find(Namespace::Value, name).is_some()
             || projected.find(Namespace::Type, name).is_some()
     };
-    projected.tags = (actual.tags.iter())
-        .filter_map(|(tag, marked)| {
-            let entries: Vec<_> = marked.iter().filter(kept).cloned().collect();
-            (!entries.is_empty()).then(|| (tag.clone(), entries))
-        })
-        .collect();
+    projected.tags = filled(actual.tags.iter().filter_map(|(tag, marked)| {
+        let entries: Vec<_> = marked.iter().filter(kept).cloned().collect();
+        (!entries.is_empty()).then(|| (tag.clone(), entries))
+    }));
     projected.targets.clone_from(&actual.targets);
     support::prune(&mut projected);
     projected

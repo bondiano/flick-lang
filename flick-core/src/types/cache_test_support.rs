@@ -44,7 +44,7 @@ pub(in crate::types) fn check_with_cache_mode(
         StaticContext::default(),
     );
     checker.classes.set_cache_mode(cache_mode);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     {
         checker.classes.stats.enabled = true;
     }
@@ -57,25 +57,25 @@ pub(in crate::types) fn check_with_cache_mode(
         BuiltinCheckMode::Full,
     );
     let telemetry = SolverTelemetry {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         steps: checker.classes.stats.steps,
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         steps: 0,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         closure_calls: checker.classes.stats.closure_calls.get(),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         closure_calls: 0,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         quant_closures: checker.classes.stats.quant_closures.get(),
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         quant_closures: 0,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         quant_applications: checker.classes.stats.quant_applications,
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         quant_applications: 0,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         cache_bypassed_quant: checker.classes.stats.cache_bypassed_quant,
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         cache_bypassed_quant: 0,
         cache: checker.classes.cache_counters(),
     };

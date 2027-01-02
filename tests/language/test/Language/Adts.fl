@@ -61,7 +61,7 @@ let score_job j =
   j.id + area j.shape + s + o
 
 sum_statuses : Int -> Status -> Int
-let rec sum_statuses n acc =
+let sum_statuses n acc =
   if n <= 0 then
     match acc with
     | Pending -> 0
@@ -87,13 +87,13 @@ let is_zero_pair r =
   | Empty | Entry _ _ _ _ | Pair _ _ | Mixed _ _ _ _ -> false
 
 insert : Int -> Tree Int -> Tree Int
-let rec insert x tree =
+let insert x tree =
   match tree with
   | Leaf -> Node Leaf x Leaf
   | Node l v r -> if x < v then Node (insert x l) v r else Node l v (insert x r)
 
 to_list : Tree a -> List a
-let rec to_list tree =
+let to_list tree =
   match tree with
   | Leaf -> []
   | Node l v r -> to_list l ++ [v] ++ to_list r
@@ -170,8 +170,8 @@ let tests = [
       Test.equal false ((empty, red_suit) == (Leaf, Spades)),
       Test.equal LT (compare (empty, red_suit) (Leaf, Spades)),
       Test.equal "{ suit = Spades, tree = Leaf }" (show { tree = empty; suit = Spades }),
-      Test.equal (Some "red") (HashMap.get red_suit map),
-      Test.equal (Some "black") (HashMap.get Spades map),
+      Test.equal (Some "red") (HashMap.lookup red_suit map),
+      Test.equal (Some "black") (HashMap.lookup Spades map),
     ]
   ),
   Test.test "unboxed scalar fields equality, order, hash, show, and patterns" (fun () ->
@@ -212,9 +212,9 @@ let tests = [
       Test.equal (hash e1) (hash e2),
       Test.equal (hash p_pos) (hash p_neg),
       Test.equal (hash p_nan1) (hash p_nan2),
-      Test.equal (Some "zero") (HashMap.get p_pos map),
-      Test.equal (Some "nan") (HashMap.get p_nan2 map),
-      Test.equal (Some "entry") (HashMap.get e2 map),
+      Test.equal (Some "zero") (HashMap.lookup p_pos map),
+      Test.equal (Some "nan") (HashMap.lookup p_nan2 map),
+      Test.equal (Some "entry") (HashMap.lookup e2 map),
       Test.equal "Entry -7 2.5 true \"alpha\"" (show e1),
       Test.equal "Pair -0 1.5" (show p_neg),
       Test.equal "Pair NaN 1.5" (show p_nan1),
@@ -287,8 +287,8 @@ let tests = [
         Test.equal LT (compare (Err "z" : Result String Int) (Ok 0)),
         Test.equal (hash 7) (hash (Ok 7 : Result String Int)),
         Test.equal (1 + hash "e") (hash (Err "e" : Result String Int)),
-        Test.equal (Some "ok7") (HashMap.get (Ok 7 : Result String Int) rmap),
-        Test.equal (Some "erre") (HashMap.get (Err "e" : Result String Int) rmap),
+        Test.equal (Some "ok7") (HashMap.lookup (Ok 7 : Result String Int) rmap),
+        Test.equal (Some "erre") (HashMap.lookup (Err "e" : Result String Int) rmap),
         Test.equal "Ok 7" (show (Ok 7 : Result String Int)),
         Test.equal "Err \"e\"" (show (Err "e" : Result String Int)),
         Test.equal "Direct (Active 4)" (show env_a),

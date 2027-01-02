@@ -53,7 +53,7 @@ impl LetParts<'_> {
                 let mut statements = b.nodes();
                 matches!(
                     (statements.next(), statements.next()),
-                    (Some(s), None) if matches!(s.kind, K::FunExpr | K::ClauseFunExpr | K::SectionExpr | K::OperatorSection)
+                    (Some(s), None) if matches!(s.kind, K::FunExpr | K::ClauseFunExpr | K::SectionExpr | K::OperatorSection | K::ProjectionExpr)
                         || super::holes::has_hole(s)
                 )
             })
@@ -169,13 +169,39 @@ impl Checker<'_> {
         self.ownership_leave_locals(mark, Span::new(self.file, block_end, block_end));
         self.cx.locals.truncate(mark);
         result.unwrap_or_else(|| {
-            self.error(
-                codes::T019,
-                Span::new(self.file, block_end, block_end),
-                "a block must end with an expression: its value is the value of the block",
-            );
+            self.missing_block_result(statements.last().copied(), block_end);
             Type::Error
         })
+    }
+
+    fn missing_block_result(&mut self, last: Option<&Node>, end: u32) {
+        let mut diagnostic = Diagnostic::error(
+            codes::T019,
+            "a block must end with an expression: its value is the value of the block",
+            Span::new(self.file, end, end),
+        );
+        // Only a completed binding on its own line gives us a column at
+        // which a new statement continues this block.
+        if let Some(decl) = last.filter(|n| n.kind == K::LetDecl)
+            && decl
+                .nodes()
+                .any(|b| b.kind == K::Block && b.range().1 == end)
+            && let Some((before, indent)) = self.text[..decl.range().0 as usize].rsplit_once('\n')
+            && indent.trim().is_empty()
+        {
+            diagnostic = diagnostic.with_fix(|| {
+                let at = self.after_trailing_comment(end);
+                let newline = if before.ends_with('\r') { "\r\n" } else { "\n" };
+                (
+                    "insert `todo` as the block result",
+                    vec![Edit {
+                        span: Span::new(self.file, at, at),
+                        replacement: format!("{newline}{indent}todo"),
+                    }],
+                )
+            });
+        }
+        self.diagnostic(diagnostic);
     }
 
     /// The `let` or the signature `statements[i]` of a block, in sight of the
@@ -250,7 +276,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn local_let(&mut self, decl: &Node, sig: Option<&Node>, rest: &[&Node]) {
-        let parts = let_parts(decl, self.text);
+        let mut parts = let_parts(decl, self.text);
         let Some(name) = parts.name.clone() else {
             self.pattern_let(decl, &parts, Some(rest));
             return;
@@ -274,6 +300,9 @@ impl Checker<'_> {
             }
             return;
         }
+        if parts.is_function() {
+            parts.rec = self.local_recursion(decl, &name, at, parts.rec);
+        }
         let signature = sig
             .and_then(|s| s.nodes().find(|n| is_type(n.kind)))
             .map(|t| self.signature(t));
@@ -285,7 +314,7 @@ impl Checker<'_> {
             } else {
                 let ty = self.unsigned(decl, &parts, &name);
                 if parts.params.is_empty() && parts.header.is_some() {
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     self.typing
                         .pending_local_schemes
                         .push((decl.range(), ty.clone()));

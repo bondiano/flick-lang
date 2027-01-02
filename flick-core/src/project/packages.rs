@@ -363,6 +363,21 @@ impl Libraries<'_> {
             )));
             return None;
         }
+        for (target, table) in &library.targets {
+            for raw_flag in ["cflags", "ldflags"] {
+                if let Some(entry) = table.get(raw_flag) {
+                    diagnostics.push(Diagnostic::error(
+                        codes::P058,
+                        format!(
+                            "dependency `{}` cannot set raw `{raw_flag}` in `[target.{target}]`; raw compiler and linker flags are allowed only in the root project",
+                            dependency.name
+                        ),
+                        entry.key_span,
+                    ));
+                    return None;
+                }
+            }
+        }
         if let Some(requirement) = library.package.as_ref().and_then(|p| p.flick.as_ref())
             && !compiles_with(requirement, crate::VERSION)
         {
@@ -410,7 +425,8 @@ impl Libraries<'_> {
             source_dir: Some(super::normalize(&at.join(&library.source_dir))),
             library: Some(Library {
                 origin: locked.map(|entry| entry.source.clone()),
-                checksum: locked.map(|entry| entry.checksum.clone()),
+                checksum: (locked.filter(|entry| self.fetched.holds(entry, &at)))
+                    .map(|entry| entry.checksum.clone()),
                 version: (locked.map(|entry| &entry.version))
                     .or(library.package.as_ref().map(|p| &p.version))
                     .cloned(),

@@ -4,6 +4,8 @@ use super::captures::stage_captures;
 use super::doc::{
     self, After, Before, Head, Js, MULTILINE, Stmt, YIELD_TEXT, YIELDS, array, block_js, call,
 };
+#[cfg(feature = "release-opt")]
+use super::layout::LAYOUT;
 use crate::codegen::tail::Calls;
 use crate::ir::{Arm, Expr, Foreign, ForeignMode, Handler, Param, Stage};
 use flick_ir::{Lift, OpClass};
@@ -17,7 +19,7 @@ pub(super) struct StageLift<'a> {
 }
 
 pub(super) fn calls(kernel: bool) -> Calls {
-    if kernel { Calls::Direct } else { Calls::Pure }
+    if kernel { Calls::Direct } else { Calls::Sync }
 }
 impl<'d> Gen<'_, 'd> {
     pub(super) fn calls(&self) -> Calls {
@@ -100,7 +102,8 @@ impl<'d> Gen<'_, 'd> {
             return None;
         }
         let lift = lift?;
-        let captures = stage_captures(
+        #[cfg_attr(not(feature = "release-opt"), allow(unused_mut))]
+        let mut captures = stage_captures(
             lift.params,
             heads,
             outer.len(),
@@ -108,6 +111,10 @@ impl<'d> Gen<'_, 'd> {
             lift.body,
             &self.givens,
         )?;
+        #[cfg(feature = "release-opt")]
+        if self.reads_layout(lift.body) {
+            captures.push(LAYOUT.to_owned());
+        }
         let id = self.stage_defs.len();
         let name = format!("$g_{id}");
         let mut all_params = Vec::with_capacity(captures.len() + own_slice.len());
@@ -186,7 +193,7 @@ impl<'d> Gen<'_, 'd> {
     ) -> Js<'d> {
         let a = self.a;
         if f.mode == ForeignMode::Sync {
-            let value = self.foreign_result(f, copy, called);
+            let value = self.flick_result(f, copy, called);
             return match catch {
                 Some(c) => {
                     let foreign = self.rt("foreignSync");
@@ -195,16 +202,25 @@ impl<'d> Gen<'_, 'd> {
                 None => value,
             };
         }
+        let info = &f.adapter;
         let called = match catch {
             Some(c) => {
+                let mut args = vec![self.thunk(called), c];
+                if info.result_shape.has_bytes() {
+                    let value = self.flick_result(f, copy, self.leaf("$v"));
+                    args.push(self.lambda_of("$v", value));
+                }
                 let foreign = self.rt("foreignEffect");
-                call(a, foreign, &[self.thunk(called), c])
+                let called = call(a, foreign, &args);
+                if info.result_shape.has_bytes() {
+                    return called;
+                }
+                called
             }
             None => called,
         };
-        let info = &f.adapter;
-        if info.result.nullable || info.result.unit || copy {
-            let value = self.foreign_result(f, copy, self.leaf("$v"));
+        if info.result.nullable || info.result.unit || copy || info.result_shape.has_bytes() {
+            let value = self.flick_result(f, copy, self.leaf("$v"));
             let mapped = self.rt("mapped");
             call(a, mapped, &[called, self.lambda_of("$v", value)])
         } else {

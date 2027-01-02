@@ -12,7 +12,7 @@ use flick_core::project::{self, Compiled, Project};
 use flick_core::source::SourceMap;
 use flick_vm::engine::{self, PrepareError, native};
 use flick_vm::ffi::link_program;
-use flick_vm::image::IMAGE_MAGIC;
+use flick_vm::image::{IMAGE_MAGIC, PreparedImage};
 use flick_vm::reference::{
     Heap, HostMode, execute_main_program_outcome_with_bridge,
     execute_main_program_outcome_with_sink, execute_rooted_main_program_outcome_with_bridge,
@@ -56,7 +56,9 @@ fn is_image_path(cwd: &Path, name: &str) -> bool {
     if !candidate.is_file() {
         return false;
     }
-    fs::read(&candidate).is_ok_and(|bytes| bytes.starts_with(IMAGE_MAGIC))
+    // the loader says what it cannot do with a prepared image
+    fs::read(&candidate)
+        .is_ok_and(|bytes| bytes.starts_with(IMAGE_MAGIC) || PreparedImage::is_one(&bytes))
 }
 
 fn is_standalone_path(cwd: &Path, name: &str) -> bool {
@@ -228,7 +230,7 @@ fn run_source_program(
 ) -> ExitCode {
     let target_overridden = options::resolve_target(options.target.as_deref(), project_ref)
         .is_ok_and(|(_, overridden)| overridden);
-    if let Err(diagnostic) = builtins::prepare_in(false) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(false) {
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(2);
     }
@@ -276,6 +278,8 @@ fn run_source_program(
         }
     };
     dispatch_lowered_run(
+        host,
+        release,
         options,
         project_ref,
         execution,
@@ -322,6 +326,8 @@ fn compile_vm_source(
 
 #[expect(clippy::too_many_arguments, reason = "compiled VM run dispatch inputs")]
 fn dispatch_lowered_run(
+    host: &FsHost,
+    release: bool,
     options: &RunArguments,
     project_ref: Option<&Project>,
     execution: super::Execution,
@@ -399,6 +405,19 @@ fn dispatch_lowered_run(
     if needs_bridge && (tier == VmTier::Reference || !execution.explicit_tier) {
         return execute_reference_with_bridge(lowered, entry, sources, global);
     }
+    if let Some(profile_path) = super::run_profile::requested_path(host, options) {
+        return super::run_profile::execute_recording(
+            &profile_path,
+            tier,
+            release,
+            compiled_modules,
+            lowered,
+            entry,
+            options,
+            sources,
+            global,
+        );
+    }
     execute_lowered(tier, lowered, entry, options.args.clone(), sources, global)
 }
 
@@ -431,7 +450,7 @@ fn find_entry_module(
     if let Some(name) = explicit {
         if modules
             .iter()
-            .any(|m| m.name == name && m.interface.exports_value("main"))
+            .any(|m| m.name == name && m.interface.outline().exports_value("main"))
         {
             return Ok(name.to_owned());
         }
@@ -443,7 +462,7 @@ fn find_entry_module(
     }
     let mains: Vec<&Compiled> = modules
         .iter()
-        .filter(|m| roots.contains(&m.path) && m.interface.exports_value("main"))
+        .filter(|m| roots.contains(&m.path) && m.interface.outline().exports_value("main"))
         .collect();
     match mains.as_slice() {
         [only] => Ok(only.name.clone()),

@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  on Closed + Push Open\"))"
+---
+refused `Push`: expected `->` and what the rule does

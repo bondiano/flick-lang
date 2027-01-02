@@ -52,7 +52,7 @@ impl<'a> Checker<'a> {
                         .value(&entity)
                         .is_some_and(|t| self.is_function_or_error(t));
                     if ok {
-                        #[cfg(not(target_arch = "wasm32"))]
+                        #[cfg(not(slim))]
                         for (range, raw) in pending.drain(..) {
                             self.typing.host_exports.push(flick_ir::HostExport {
                                 name: name.clone(),
@@ -60,7 +60,7 @@ impl<'a> Checker<'a> {
                                 span: Span::new(self.file, range.0, range.1),
                             });
                         }
-                        #[cfg(target_arch = "wasm32")]
+                        #[cfg(slim)]
                         pending.clear();
                     } else {
                         for (range, raw) in pending.drain(..) {

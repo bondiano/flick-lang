@@ -54,5 +54,5 @@ let divided _ = ()
 //~ FLICK-T003 @39:17-39:18 expected `Verdict No`, found `Verdict Yes`: `Yes` is not `No`
 //~ FLICK-T002 @41:25-41:27 `Not` has kind Truth and takes no more type arguments
 //~ FLICK-T002 @44:23-44:24 `3` is a number, but a Truth is expected here
-//~ FLICK-T100 @47:13-47:26 reducing `Count 1000000` takes more than 100000 steps, or nests too deeply: compute less, or in a tail call
+//~ FLICK-T100 @47:13-47:26 reducing `Count 1000000` takes more than 100000 steps: compute less
 //~ FLICK-T096 @50:16-50:21 `1 / 0` does not reduce: `1` is divided by zero

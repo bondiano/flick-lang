@@ -1,0 +1,9 @@
+/// Where confirmed orders are written down.
+module Shop.Journal exposing (Entry, Journal, Unavailable(..))
+
+type alias Entry = { customer : String; total : Int }
+
+type error Unavailable = Unavailable
+
+service Journal =
+  append : Entry ->{; Unavailable} Unit

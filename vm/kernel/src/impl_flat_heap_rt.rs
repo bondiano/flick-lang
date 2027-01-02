@@ -1,7 +1,7 @@
 //! Flat [`FlatHeap`] implementation of [`KernelRuntimeHeap`].
 
 use flick_core::ir::memory::LayerIntrinsic;
-use flick_vm_core::flat::cold::{FlatExitData, FlatIteratorState};
+use flick_vm_core::flat::cold::FlatExitData;
 use flick_vm_core::flat::ops_kernel_context::FlatContextOutcome;
 use flick_vm_core::flat::ops_kernel_layers::FlatLayerStep;
 use flick_vm_core::flat::ops_kernel_lazy::{FlatSeqKind, FlatSeqNext};
@@ -33,17 +33,17 @@ impl KernelRuntimeHeap for FlatHeap {
         next: usize,
         end: usize,
     ) -> (FlatVal, FlatVal) {
-        let (_, v) = self.alloc_iter(execution, FlatIteratorState::List { backing, next, end });
+        let (_, v) = self.alloc_list_iter(execution, backing, next, end);
         let handle = self.dup(v).expect("dup iter");
         (handle, v)
     }
     fn k_alloc_gen_iter(&mut self, execution: usize, gen_id: usize) -> (FlatVal, FlatVal) {
-        let (_, v) = self.alloc_iter(execution, FlatIteratorState::Generator { id: gen_id });
+        let v = self.alloc_generator_iter(execution, Some(gen_id));
         let handle = self.dup(v).expect("dup iter");
         (handle, v)
     }
     fn k_detach_iter(&mut self, root: &FlatVal, _detached: &mut Vec<FlatVal>) -> Option<usize> {
-        self.detach_iter(*root)
+        self.detach_iter(*root).ok().flatten()
     }
     fn k_advance_iter(
         &mut self,

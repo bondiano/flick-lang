@@ -98,7 +98,7 @@ let edge_keys n =
   let mut idx = 0
   let wlen = List.length words
   while idx < wlen do
-    let w = Option.with_default "" (List.get idx words)
+    let w = Option.with_default "" (List.at idx words)
     sm = OrderedMap.insert w (idx + 10) sm
     idx = idx + 1
   let s_hit =

@@ -1,0 +1,324 @@
+/// Where the states of a chart and the arrows between them go. The states of
+/// one level stand in layers from the initial one down, and a state that
+/// holds others is laid out by itself before the level it is in.
+module Layout exposing (Arrow, Box, Placed, Point, place)
+
+import HashMap
+import Index exposing (Index, find, grouped, indexed, second)
+import Layers exposing (Item, Layers, drop, gap, half)
+import Levels exposing (Chain, Edge, End(..), Level, Node)
+
+type alias Point = { x : Float; y : Float }
+
+/// The place of a state with all inside it.
+type alias Box = { id : String; x : Float; y : Float; width : Float; height : Float }
+
+/// The way of an arrow from its source, and the middle of its label.
+type alias Arrow = { id : String; points : List Point; label : Point }
+
+type alias Placed = {
+  width : Float
+  height : Float
+  /// Each before those inside it.
+  boxes : List Box
+  arrows : List Arrow
+}
+
+/// A level with all inside it, from its own corner.
+type alias Arranged = {
+  width : Float
+  height : Float
+  boxes : List Box
+  /// From the upper end to the lower one.
+  routes : Index (List Point)
+  labels : Index Point
+}
+
+moved : Float -> Float -> Arranged -> Arranged
+let moved right down one =
+  let point = fun { x; y } -> { x = x + right; y = y + down }
+  {
+    ...one
+    boxes = List.map (fun box -> { ...box; x = box.x + right; y = box.y + down }) one.boxes
+    routes = HashMap.map (fun route _ -> List.map point route) one.routes
+    labels = HashMap.map (fun label _ -> point label) one.labels
+  }
+
+type alias Tables = {
+  children : Index (List Node)
+  levels : Index Level
+  chains : Index (List Chain)
+}
+
+/// The names of the two ends of an arrow at a level.
+upper_end : Chain -> String
+let upper_end chain = chain.id ++ " v"
+
+lower_end : Chain -> String
+let lower_end chain = chain.id ++ " ^"
+
+/// Where a chain is from layer to layer, and its label in the middle.
+type alias Stop = { key : String; layer : Int; end : String }
+
+stops : Level -> Chain -> List Stop
+let stops level chain =
+  let layer = fun
+    | (Card name, _) -> 2 * find 0 name level.depth + 1
+    | (Border, edge) -> edge
+  let key end at =
+    match end with
+    | Card name -> name
+    | Border -> "\{chain.id} \{at}"
+  let top = layer (chain.upper, 0)
+  let bottom = layer (chain.lower, 2 * level.last + 2)
+  let between =
+    List.range (top + 1) bottom
+    |> List.map (fun layer -> { key = "\{chain.id} \{layer}"; layer; end = "" })
+  List.concat [
+    [{ key = key chain.upper top; layer = top; end = upper_end chain }],
+    between,
+    [{ key = key chain.lower bottom; layer = bottom; end = lower_end chain }],
+  ]
+
+/// The layers of a level with the cards and what each arrow passes.
+layers_of : Tables -> String -> Index Arranged -> List (List Item)
+let layers_of tables name cards =
+  match HashMap.lookup name tables.levels with
+  | None -> []
+  | Some level ->
+    let chains = find [] name tables.chains
+    let ways = List.map (fun chain -> (chain, stops level chain)) chains
+    let pairs = List.flat_map (fun (_, stops) -> List.zip stops (List.drop 1 stops)) ways
+    let below =
+      grouped
+        .key
+        (List.map
+          (fun (a, b) -> { key = a.key; joint = { other = b.key; here = a.end; there = b.end } })
+          pairs)
+    let above =
+      grouped
+        .key
+        (List.map
+          (fun (a, b) -> { key = b.key; joint = { other = a.key; here = b.end; there = a.end } })
+          pairs)
+    let item key width height = {
+      key
+      width
+      height
+      above = List.map .joint (find [] key above)
+      below = List.map .joint (find [] key below)
+    }
+    let states =
+      List.filter_map
+        (fun node ->
+          HashMap.lookup node.id cards
+          |> Option.map (fun card -> (
+            2 * find 0 node.id level.depth + 1,
+            item node.id card.width card.height,
+          ))
+        )
+        (find [] name tables.children)
+    let passed (chain, stops) =
+      let middle = List.length stops / 2
+      let own =
+        stops
+        |> List.map_indexed (fun i stop ->
+          let labelled = i == middle && chain.width > 0.0
+          (
+            stop.layer,
+            item
+              stop.key
+              (if labelled then chain.width else 8.0)
+              (if labelled then chain.height else 0.0),
+          )
+        )
+      List.filter (fun (_, item) -> not (HashMap.has item.key cards)) own
+    let all = List.append states (List.flat_map passed ways)
+    let held = grouped (fun (layer, _) -> show layer) all
+    List.range 0 (2 * level.last + 3)
+    |> List.map (fun layer -> List.map second (find [] (show layer) held))
+
+type alias Band = { top : Float; bottom : Float }
+
+/// The heights of the layers. The first and the last are the borders.
+bands : Layers -> List Band
+let bands layers =
+  let tall = List.fold_left (fun high spot -> Float.max high spot.item.height) 0.0 _
+  second
+    (List.map_accum
+      0.0
+      (fun top layer ->
+        let bottom = top + tall layer
+        (bottom + drop, { top; bottom })
+      )
+      layers)
+
+leaf : Node -> Arranged
+let leaf node = {
+  width = node.width
+  height = node.height
+  boxes = []
+  routes = HashMap.empty
+  labels = HashMap.empty
+}
+
+/// A card with what is inside it. The lines from its upper border go behind
+/// the text at its top.
+card : List Chain -> Node -> Arranged -> Arranged
+let card chains node inner =
+  let width = Float.max node.width inner.width
+  let placed = moved (half (width - inner.width)) node.height inner
+  let start = fun
+    | [point, ..._] as route -> List.append [{ x = point.x; y = 0.0 }] route
+    | [] -> []
+  let enter routes chain =
+    if chain.upper == Border then HashMap.modify chain.id start routes else routes
+  {
+    ...placed
+    width
+    height = node.height + inner.height
+    routes = List.fold_left enter placed.routes chains
+  }
+
+/// The ends of the arrows that come out of the cards, from their middles.
+ports : Index Arranged -> List Chain -> Index Float
+let ports cards chains =
+  let port chain end name pick =
+    match end with
+    | Border -> []
+    | Card card ->
+      let found =
+        HashMap.lookup card cards
+        |> Option.bind (fun card ->
+          HashMap.lookup chain.id card.routes
+          |> Option.bind pick
+          |> Option.map (name, _.x - half card.width)
+        )
+      Option.to_list found
+  let both chain =
+    List.append
+      (port chain chain.upper (upper_end chain) List.last)
+      (port chain chain.lower (lower_end chain) List.head)
+  indexed (List.flat_map both chains)
+
+type alias Standing = { band : Band; item : Item; x : Float }
+
+/// The places of the items of a level and its width.
+standing : Layers -> (Index Standing, Float, Float)
+let standing layers =
+  let all = List.concat layers
+  let edge pick side = List.map (fun spot -> spot.x + side * half spot.item.width) all |> pick
+  let left = edge (List.fold_left Float.min Float.infinity) (-1.0)
+  let right = edge (List.fold_left Float.max (-Float.infinity)) 1.0
+  let bands = bands layers
+  let place (layer, band) =
+    List.map
+      (fun spot -> (spot.item.key, { band; item = spot.item; x = spot.x + gap - left }))
+      layer
+  let height = List.last bands |> Option.map .bottom |> Option.with_default 0.0
+  (indexed (List.flat_map place (List.zip layers bands)), right - left + 2.0 * gap, height)
+
+/// The way of a chain through the layers of its level.
+through : Index Standing -> Index Float -> List Stop -> List Point
+let through spots asides stops =
+  let pass i stop =
+    match HashMap.lookup stop.key spots with
+    | None -> []
+    | Some { band; item; x } ->
+      let x = x + find 0.0 stop.end asides
+      let side = half (band.bottom - band.top - item.height)
+      if stop.end == "" then
+        [{ x; y = band.top }, { x; y = band.bottom }]
+      else if i == 0 then
+        [{ x; y = band.bottom - side }, { x; y = band.bottom }]
+      else
+        [{ x; y = band.top }, { x; y = band.top + side }]
+  List.concat (List.map_indexed pass stops)
+
+/// The level inside `name`.
+arrange : Tables -> String -> Arranged
+let arrange tables name =
+  let nodes = find [] name tables.children
+  let chains = find [] name tables.chains
+  let inside node =
+    if HashMap.has node.id tables.children then
+      card (find [] node.id tables.chains) node (arrange tables node.id)
+    else
+      leaf node
+  let cards = indexed (List.map (fun node -> (node.id, inside node)) nodes)
+  let layers = List.map Layers.packed (layers_of tables name cards)
+  let asides = ports cards chains
+  let layers = Layers.ordered asides layers
+  let asides = Layers.ends asides layers
+  let (spots, width, height) = standing (Layers.straight asides layers)
+  let put (id, card) =
+    HashMap.lookup id spots
+    |> Option.map (fun { band; x } ->
+      let x = x - half card.width
+      let y = half (band.top + band.bottom - card.height)
+      let box = { id; x; y; width = card.width; height = card.height }
+      let inner = moved x y card
+      (id, { ...inner; boxes = List.append [box] inner.boxes })
+    )
+  let placed =
+    List.filter_map
+      (fun node -> HashMap.lookup node.id cards |> Option.bind (fun card -> put (node.id, card)))
+      nodes
+  let held = indexed placed
+  let within chain = fun
+    | Border -> []
+    | Card name ->
+      HashMap.lookup name held
+      |> Option.bind (HashMap.lookup chain.id _.routes)
+      |> Option.with_default []
+  let ways =
+    match HashMap.lookup name tables.levels with
+    | Some level -> List.map (fun chain -> (chain, stops level chain)) chains
+    | None -> []
+  let route (chain, stops) =
+    let own = through spots asides stops
+    (chain.id, List.concat [within chain chain.upper, own, within chain chain.lower])
+  let label (chain, stops) =
+    List.at (List.length stops / 2) stops
+    |> Option.filter (fun _ -> chain.width > 0.0)
+    |> Option.bind (HashMap.lookup _.key spots)
+    |> Option.map (fun { band; x } -> (chain.id, { x; y = half (band.top + band.bottom) }))
+  let all pick = List.flat_map (fun (_, one) -> HashMap.to_list (pick one)) placed
+  {
+    width
+    height
+    boxes = List.flat_map (fun (_, one) -> one.boxes) placed
+    routes = HashMap.insert_many (List.map route ways) (indexed (all .routes))
+    labels = HashMap.insert_many (List.filter_map label ways) (indexed (all .labels))
+  }
+
+/// Places the states and the arrows. An arrow between a state and one that it
+/// is in, or that is not known, has no place.
+place : List Node -> List Edge -> Placed
+let place nodes edges =
+  let known = indexed (List.map (fun node -> (node.id, node)) nodes)
+  let known_ends edge = HashMap.has edge.source known && HashMap.has edge.target known
+  let crossings = List.filter_map (Levels.crossing known) (List.filter known_ends edges)
+  let children = grouped (Option.with_default "" _.parent) nodes
+  let at_level = grouped .level crossings
+  let levels =
+    HashMap.map
+      (fun inside name -> Levels.level_of (List.map .id inside) (find [] name at_level))
+      children
+  let parts = List.flat_map (Levels.chains levels) crossings
+  let chains =
+    HashMap.map (fun held _ -> List.map second held) (grouped (fun (level, _) -> level) parts)
+  let all = arrange { children; levels; chains } ""
+  let arrow one =
+    match (HashMap.lookup one.edge.id all.routes, HashMap.lookup one.edge.id all.labels) with
+    | (Some route, Some label) ->
+      let falls = HashMap.lookup one.level levels |> Option.exists (_.falls one)
+      let route = List.dedupe_adjacent_with (fun a b -> a.x == b.x && a.y == b.y) route
+      Some { id = one.edge.id; points = if falls then route else List.reverse route; label }
+    | _ -> None
+  {
+    width = all.width
+    height = all.height
+    boxes = all.boxes
+    arrows = List.filter_map arrow crossings
+  }

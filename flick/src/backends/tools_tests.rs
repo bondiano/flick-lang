@@ -141,6 +141,38 @@ fn lua_writes_its_version_to_stderr() {
     fs::remove_dir_all(root).expect("cleanup");
 }
 
+#[cfg(unix)]
+#[test]
+fn multicall_symlinks_preserve_argv0_while_pinning_canonical_binary() {
+    use std::os::unix::fs::symlink;
+
+    let root = env::temp_dir().join(format!("flick-multicall-{}", process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let bin = root.join("bin");
+    let shims = root.join("shims");
+    fs::create_dir_all(&bin).expect("bin dir");
+    fs::create_dir_all(&shims).expect("shims dir");
+
+    let driver = bin.join("multicall");
+    let body = b"#!/bin/sh\ncase \"$(basename \"$0\")\" in\n  wasm-ld) printf 'LLD 23.1.3\\n' ;;\n  *) printf 'generic driver\\n'; exit 1 ;;\nesac\n";
+    script(&driver, body, 0o755);
+    let link = shims.join("wasm-ld");
+    symlink(&driver, &link).expect("symlink");
+
+    let paths = env::join_paths([&shims]).expect("PATH");
+    let tool = Tool::on_path("wasm-ld", &paths, None).expect("multicall symlink works");
+    assert_eq!(tool.pin.version, "23.1.3");
+    assert_eq!(tool.pin.sha256, sha256(body));
+    assert_eq!(tool.path, fs::canonicalize(&driver).expect("canonical"));
+    let rechecked = tool.recheck().expect("recheck preserves argv0 and pin");
+    assert_eq!(rechecked.pin, tool.pin);
+
+    let out = tool.command().output().expect("command runs");
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "LLD 23.1.3\n");
+    fs::remove_dir_all(root).expect("cleanup");
+}
+
 #[test]
 fn a_step_sets_only_the_variables_of_its_tool() {
     let step = |id: &str, key: &str| ToolchainStep {
@@ -254,4 +286,74 @@ fn launch_authorization_checks_runtime_arguments_and_environment() {
     assert!(authorize_launch_parts(Some(&node), &["--import".into()], &[]).is_err());
     assert!(authorize_launch_parts(Some(&node), &[], &[env("NODE_OPTIONS", "--inspect")]).is_err());
     assert!(authorize_launch_parts(Some(&node), &[], &[env("LD_PRELOAD", "/x")]).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn recheck_reuses_settled_stamp_and_detects_tampered_or_missing_binary_immediately() {
+    use std::time::{Duration, SystemTime};
+
+    use super::RecheckError;
+
+    let root = env::temp_dir().join(format!("flick-tool-recheck-stamp-{}", process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).expect("root dir");
+    let log = root.join("calls.log");
+    let bin = root.join("opt");
+    let body = format!(
+        "#!/bin/sh\necho v >> '{}'\nprintf '  LLVM version 23.1.3\\n'\n",
+        log.display()
+    );
+    script(&bin, body.as_bytes(), 0o755);
+
+    // Backdate mtime so the executable has a settled stamp (> 2s old).
+    let old = SystemTime::now() - Duration::from_secs(60);
+    fs::File::options()
+        .write(true)
+        .open(&bin)
+        .and_then(|f| f.set_modified(old))
+        .expect("backdate mtime");
+
+    let tool = Tool::at_path("opt", &bin).expect("verified opt");
+    assert_eq!(fs::read_to_string(&log).expect("log").lines().count(), 1);
+
+    // Repeated rechecks hit the settled live stamp: 0 extra hashes, 0 extra --version spawns.
+    for _ in 0..5 {
+        let verified = tool.recheck_detailed().expect("fast stamp hit");
+        assert_eq!(verified.pin, tool.pin);
+    }
+    assert_eq!(tool.recheck_counts(), (0, 0));
+    assert_eq!(fs::read_to_string(&log).expect("log").lines().count(), 1);
+
+    // Tamper with the binary in-place (even resetting mtime to the old timestamp!)
+    let evil_marker = root.join("evil.ran");
+    let tampered = format!(
+        "#!/bin/sh\necho x > '{}'\nprintf '  LLVM version 23.1.3\\n'\n",
+        evil_marker.display()
+    );
+    fs::write(&bin, tampered.as_bytes()).expect("overwrite binary");
+    fs::File::options()
+        .write(true)
+        .open(&bin)
+        .and_then(|f| f.set_modified(old))
+        .expect("spoof mtime");
+
+    let mismatch = tool.recheck_detailed();
+    assert!(
+        matches!(mismatch, Err(RecheckError::Mismatch(_))),
+        "tampered binary must fail closed immediately"
+    );
+    assert!(
+        !evil_marker.exists(),
+        "tampered binary must never be executed"
+    );
+
+    // Deleting the binary reports RecheckError::Missing cleanly.
+    fs::remove_file(&bin).expect("delete binary");
+    let missing = tool.recheck_detailed();
+    assert!(
+        matches!(missing, Err(RecheckError::Missing(_))),
+        "deleted binary must report Missing"
+    );
+    fs::remove_dir_all(root).expect("cleanup");
 }

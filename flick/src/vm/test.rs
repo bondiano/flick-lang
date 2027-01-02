@@ -158,7 +158,7 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
         }
     }
     progress.stage("Preparing compiler");
-    if let Err(diagnostic) = builtins::prepare_in(false) {
+    if let Err(diagnostic) = builtins::prepare_to_lower(false) {
         drop(progress);
         return fail(&sources, vec![diagnostic]);
     }
@@ -222,7 +222,7 @@ pub(crate) fn run_compiled(
     let suites: Vec<String> = compilation
         .modules
         .iter()
-        .filter(|m| m.test && m.interface.exports_value("tests"))
+        .filter(|m| m.test && m.interface.outline().exports_value("tests"))
         .filter(|m| setup.wanted.is_empty() || setup.wanted.contains(&m.path))
         .filter(|m| compilation.module_available(&m.name))
         .map(|m| m.name.clone())

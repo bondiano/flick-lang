@@ -45,8 +45,6 @@ pub(super) struct Permissions {
     /// Calls performed in a pure/local stage whose `at_once` requirement is
     /// deferred until `@pure_impl` and widened-from-pure rows settle.
     pub pending_at_once: Vec<super::typing::AtOnceSite>,
-    /// A local call or a raise here may fail.
-    pub raises: bool,
     /// The loan whose callback this stage is the body of.
     pub loan: Option<Loan>,
     /// The regions of the exclusive loans around a shared loan's callback:
@@ -138,6 +136,17 @@ pub(super) fn slot_parts(ty: &Type) -> (FieldMode, &Type) {
 }
 
 impl Checker<'_> {
+    /// The block that made `region`. The region of a callback's parameter is
+    /// made by its caller, so it has none here.
+    pub(super) fn storage_block(&self, region: u32) -> Option<Span> {
+        let regions = &self.cx.regions;
+        if regions.callback_regions.contains(&region) {
+            return None;
+        }
+        let mut blocks = regions.storage_blocks.iter();
+        blocks.find(|(id, _)| *id == region).map(|(_, at)| *at)
+    }
+
     /// Fresh block skolems use their binder position even for nested, identically
     /// named blocks. Signature regions retain their quantified name.
     pub(super) fn storage_region_name(&self, region: &Type) -> String {
@@ -146,7 +155,7 @@ impl Checker<'_> {
         {
             return name.clone();
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Type::Skolem(id) = self.store.resolve(region)
             && let Some(key) = self.typing.scope_skolems.get(&id)
             && let Some(name) = self.typing.storage_blocks.get(key)
@@ -154,16 +163,10 @@ impl Checker<'_> {
             return name.clone();
         }
         match self.store.resolve(region) {
-            Type::Skolem(s) => self
-                .cx
-                .regions
-                .storage_blocks
-                .iter()
-                .find(|(id, _)| *id == s)
-                .map_or_else(
-                    || self.store.skolem_name(s).to_owned(),
-                    |(_, span)| format!("mut@{}", span.start),
-                ),
+            Type::Skolem(s) => self.storage_block(s).map_or_else(
+                || self.store.skolem_name(s).to_owned(),
+                |span| format!("mut@{}", span.start),
+            ),
             other => self.show_exact(&other),
         }
     }

@@ -10,7 +10,7 @@ use super::schema_leaves::{is_str_val, js_number_parse};
 use super::schema_leaves_encode::hex_nibble;
 use super::schema_ops::{expected_err, same_value};
 use super::string_ops::js_trim;
-use super::{Data, Error, Fuel, Heap, Value, charge};
+use super::{Data, Error, Fuel, Heap, Value, charge, construct_parts};
 
 pub(super) fn literal_accepts(
     heap: &Heap,
@@ -147,25 +147,12 @@ pub(super) fn split_kv_decode(
             }
         }
     }
-    let mut out = Vec::with_capacity(entries.len());
-    for (k, v) in entries {
-        let kv_lit = match heap.literal(&Lit::String(k)) {
-            Ok(x) => x,
-            Err(err) => {
-                heap.drop_value(v)?;
-                heap.drop_values(out)?;
-                return Err(err);
-            }
-        };
-        match heap.construct("$tuple", vec![kv_lit, v]) {
-            Ok(t) => out.push(t),
-            Err(err) => {
-                heap.drop_values(out)?;
-                return Err(err);
-            }
-        }
-    }
-    let list = heap.construct("$list", out)?;
+    let entries = entries.into_iter().map(|(k, v)| {
+        let key = heap.literal(&Lit::String(k));
+        construct_parts(heap, "$tuple", vec![key, Ok(v)])
+    });
+    let entries = entries.collect();
+    let list = construct_parts(heap, "$list", entries)?;
     heap.construct("Prelude.Result.Ok", vec![list])
 }
 

@@ -89,7 +89,7 @@ fn column(b: &ExprBuilder) -> Expr {
             b.unit(),
         ),
     ));
-    let found = b.app2(b.global("List.Core", "get"), b.int(0), named);
+    let found = b.app2(b.global("List.Core", "at"), b.int(0), named);
     let via = or_else(
         b,
         lookup(b, b.loc("v"), "via"),
@@ -499,7 +499,7 @@ fn field(b: &ExprBuilder) -> Expr {
                 "j",
                 or_else(
                     b,
-                    b.app2(b.global("List.Core", "get"), b.loc("j"), b.loc("row")),
+                    b.app2(b.global("List.Core", "at"), b.loc("j"), b.loc("row")),
                     "v",
                     cell,
                     fail(str_lit(b, "the row has no such column")),

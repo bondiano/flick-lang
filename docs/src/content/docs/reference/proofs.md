@@ -130,32 +130,78 @@ where equal (flat_map pure v) v =
 ```
 
 A proof checked before is a lemma of the later ones, and a proof module's
-proofs are lemmas of the modules that import it, as `M.name`. A lemma proves
-its goal about exactly the definitions it names: `unfolded identity x`
-proves `twice identity x = identity (identity x)`, not `twice identity x = x`,
-so `trans` adds the step that unfolds `identity`.
+proofs are lemmas of the modules that import it, as `M.name`. A lemma takes a
+value of its type for each parameter and a proof of each premise; an argument
+of another type is refused with `FLICK-T003`. A lemma proves its goal about
+exactly the definitions it names: `unfolded identity x` proves
+`twice identity x = identity (identity x)`, not `twice identity x = x`, so
+`trans` adds the step that unfolds `identity`.
+
+## Lists and induction
+
+A `match` of a list parameter has two arms, `[]` and `[x, ...rest]`. In the
+second one the proof may use itself, by its own name, at `rest`: that is
+induction on the list, and the kernel checks that every use is at a shorter
+one. The other arguments are free. `cong` carries what the proof says of
+`rest` under the first element.
+
+```flick
+append : List a -> List a -> List a
+let append xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ append rest ys
+
+proof append_empty (xs : List a) where equal (append xs []) xs =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun tail -> [x] ++ tail) (append_empty rest)
+
+proof append_associative (xs : List a) (ys : List a) (zs : List a)
+where equal (append (append xs ys) zs) (append xs (append ys zs)) =
+  match xs with
+  | [] -> refl
+  | [x, ...rest] -> cong (fun tail -> [x] ++ tail) (append_associative rest ys zs)
+```
+
+A use at the list itself, at a longer one or at the rest of another
+parameter proves nothing, and is `FLICK-T083`:
+
+```flick fail T083
+proof circular (xs : List a) where equal xs [] =
+  match xs with
+  | [] -> refl
+  | [_, ..._] -> circular xs
+```
+
+A definition that calls itself is unfolded in the same case: one of its
+parameters is a list, and each call passes there the `rest` that a `match`
+of that parameter gave. The kernel reads this from the body; no annotation
+says it. Two functions that call each other, or a call at `drop 1 rest`, stay
+outside the domain. So does `++` after a list that is not written out, as in
+`xs ++ ys`: a proof needs a function like `append` above.
 
 ## The domain
 
 A proof is about the values of `PureTotalV1`: pure, total functions over
-`Bool`, data types that do not contain themselves, tuples and functions. A
-statement that names something else is outside the domain, `FLICK-T082`,
-and the proof is not checked: recursion, recursive types such as `List`,
-foreign code, effects, primitive operations such as `+` on `Int`, records,
-and a method or definition that takes dictionaries.
+`Bool`, data types that do not contain themselves, lists, tuples and
+functions. A statement that names something else is outside the domain,
+`FLICK-T082`, and the proof is not checked: other recursion and recursive
+types, foreign code, effects, primitive operations such as `+` on `Int`,
+records, and a method or definition that takes dictionaries.
 
 ```flick fail T082
 proof add_zero (x : Int) where equal (x + 0) x = refl
 ```
 
 ```flick fail T082
-last : List a -> Option a
-let rec last = fun
-  | [] -> None
-  | [x] -> Some x
-  | [_, ...rest] -> last rest
+interleave : List a -> List a -> List a
+let interleave xs ys =
+  match xs with
+  | [] -> ys
+  | [x, ...rest] -> [x] ++ interleave ys rest
 
-proof last_of_one (x : a) where equal (last [x]) (Some x) = refl
+proof nothing_first (ys : List Int) where equal (interleave [] ys) ys = refl
 ```
 
 Total means that a proof says nothing of a function that fails or loops: a
@@ -361,6 +407,64 @@ A [module contract](../modules/#module-contracts-and-parameterized-modules)
 can ask for a dictionary together with its certificate, as
 `proof name where lawful C T from value`.
 
+## Function contracts
+
+`require` sets the range of allowed withdrawals. `ensure` says that the
+remaining balance is nonnegative and that adding the withdrawal back
+gives the original balance.
+
+```flick
+withdraw : Int -> Int -> Int
+let withdraw balance amount
+where
+  require (0 <= amount && amount <= balance)
+  ensure (fun remaining -> 0 <= remaining && remaining + amount == balance)
+=
+  balance - amount
+```
+
+During ordinary compilation, including in the playground, Flick checks
+direct calls to functions in the same module when all arguments are
+supplied. If the compiler can evaluate `require` to `false`, it rejects
+the call with [FLICK-T148](../errors/flick-t148/). This works even in
+a `main` with no contract.
+
+| Call | Result |
+| --- | --- |
+| `withdraw 1000 350` | Accepted. The precondition holds. |
+| `withdraw (-1000) 150505` | FLICK-T148. `150505 <= -1000` is false. |
+| `withdraw 1000 1500` | FLICK-T148. `1500` exceeds `1000`. |
+| `withdraw 1000 (500 + 600)` | FLICK-T148. The amount evaluates to `1100`. |
+| `withdraw balance amount` with unknown arguments | Accepted. The compiler cannot tell whether the precondition holds. |
+| `withdraw balance amount` in a caller being verified | `flick prove` must establish the precondition at the call. |
+
+Flick can evaluate simple integer and Boolean expressions, including
+calls to small pure predicates in the same module. If it cannot evaluate
+a precondition, it leaves the call alone. Neither clause runs at runtime.
+For user input, guard the call with `if amount >= 0 && amount <= balance`
+and handle invalid withdrawals in the `else` branch.
+
+`flick prove` checks `ensure` for every input allowed by `require`.
+When verifying a caller, it uses the caller's preconditions and the
+conditions on the path to the call to establish the verified callee's
+preconditions. If those facts are insufficient, see
+[FLICK-T088](../errors/flick-t088/).
+
+Every `+`, `-` and negation in the body must also stay within `Int`, not
+only the last result. `x + 1 - 1` gives `x` back for every `x`, but without
+`require (x < 2147483647)` it is [FLICK-T089](../errors/flick-t089/).
+
+A clause itself computes over the integers: `x + 1 > x` holds in a clause
+at every `x`. A function with a contract takes only `Int`s, so when a clause
+calls one, `flick prove` shows that each integer it passes is an `Int`. With
+`double (x + 1)` in a clause and nothing that bounds `x`, it reports
+[FLICK-T088](../errors/flick-t088/). Add the bound to `require`, here
+`x < 2147483647`, or write the clause without the call.
+
+A contract says what a function promises, not whether an edit kept it.
+`flick prove --against <rev>` compares a function and its contract with those
+of a Git revision; see [checking a refactoring](../../handbook/verified-refactoring/).
+
 ## Proof modules and `flick prove`
 
 Proofs may stand beside the definitions in any module, or in proof modules
@@ -382,3 +486,9 @@ read, for every value of the domain. The kernel, its reading of the
 compiled definitions, and the compiler and runtimes that run the program
 are trusted; [the proof contract](https://github.com/bondiano/flick-lang/blob/main/docs/formal/proofs.md)
 gives the rules and the boundary.
+
+For function contracts, Lean proves the rules of the checker sound: when it
+accepts a contract, the function meets it for all arguments that `require`
+allows, in the program's own 32-bit `Int` arithmetic. A function can rely on
+the contract of another only after that one is checked, and never on its own.
+The proof is about a model of those rules, not about the compiler's code.

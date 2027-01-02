@@ -18,10 +18,17 @@ use super::code_builder::{Code, Saturation, SpannedFunction};
 use super::helpers::abstract_params;
 use super::{Env, Lower, LowerError, param_hint};
 
+/// The functions marked `@no_alloc`, with the place of the attribute.
+pub(super) fn demands(modules: &[&Module]) -> HashMap<Name, Span> {
+    let demands = modules.iter().flat_map(|module| {
+        (module.exports.no_alloc.iter())
+            .map(|demand| (Name::new(&module.name, &demand.item), demand.span))
+    });
+    demands.collect()
+}
+
 #[derive(Default)]
 pub(super) struct Direct {
-    /// The functions marked `@no_alloc`, with the place of the attribute.
-    demands: HashMap<Name, Span>,
     codes: BTreeMap<Name, CodeId>,
     pending: Vec<Name>,
     /// Whether the code being lowered calls the functions it knows directly.
@@ -29,21 +36,6 @@ pub(super) struct Direct {
 }
 
 impl Direct {
-    pub(super) fn new(modules: &[&Module]) -> Self {
-        let demands = modules.iter().flat_map(|module| {
-            (module.exports.no_alloc.iter())
-                .map(|demand| (Name::new(&module.name, &demand.item), demand.span))
-        });
-        Self {
-            demands: demands.collect(),
-            ..Self::default()
-        }
-    }
-
-    pub(super) fn demands(&self, name: &Name) -> bool {
-        self.demands.contains_key(name)
-    }
-
     pub(super) const fn active(&self) -> bool {
         self.active
     }
@@ -57,6 +49,8 @@ impl<'a> Lower<'a> {
     /// Lowers what was asked for, and what that asks for in turn.
     pub(super) fn pending(&mut self) -> Result<(), LowerError> {
         loop {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.lower_ahead();
             if let Some((name, span)) = self.pending_globals.pop_front() {
                 self.global(&name, span)?;
             } else if let Some(name) = self.direct.next() {
@@ -129,7 +123,9 @@ impl<'a> Lower<'a> {
     pub(super) fn direct_body(&mut self, name: &Name) -> Result<(), LowerError> {
         let (dicts, function) = self.function(name).expect("a promised function");
         let span = function.span;
-        let (params, body) = parameters(function).expect("a promised function");
+        let (params, raw_body) = parameters(function).expect("a promised function");
+        let fused_body = self.maybe_fuse_list(name, raw_body);
+        let body = fused_body.as_ref().unwrap_or(raw_body);
         let given = abstract_params(dicts);
         let locals: Vec<Local> = (0..given.len() + params.len())
             .map(|index| u32::try_from(index).map_err(|_| LowerError::Limit(span)))
@@ -139,7 +135,7 @@ impl<'a> Lower<'a> {
         let mut hints = BTreeMap::new();
         let saved_owner = self.enter_debug_owner(name, false);
         let saved_ranks = mem::take(&mut self.higher_rank_locals);
-        let fallback = (self.aggregates).is_fallback_function(&name.module, &name.name);
+        let fallback = (self.cx.aggregates).is_fallback_function(&name.module, &name.name);
         let outer_fallback = mem::replace(&mut self.current_in_fallback, fallback);
         let outside = mem::replace(&mut self.direct.active, true);
         let lowered = (given.iter().chain(params).zip(&locals))
@@ -206,7 +202,7 @@ impl<'a> Lower<'a> {
             self.spine_arguments(expr, env, block, &mut args)?;
             return block.emit(Operation::Call { code, args }, span).map(Some);
         }
-        match self.sources.get(&name).map(|item| &item.kind) {
+        match self.cx.sources.get(&name).map(|item| &item.kind) {
             Some(ItemKind::Foreign(value))
                 if given == 0 && value.dicts == 0 && !takes_big_number(value) =>
             {
@@ -234,14 +230,14 @@ impl<'a> Lower<'a> {
     /// What the global `name`, or the method `instance I.m`, is written as, with
     /// the dictionaries it takes.
     fn function(&self, name: &Name) -> Option<(&'a [String], &'a Expr)> {
-        if let Some(item) = self.sources.get(name) {
+        if let Some(item) = self.cx.sources.get(name) {
             return match &item.kind {
                 ItemKind::Value { dicts, body, .. } => Some((dicts, body)),
                 _ => None,
             };
         }
         let (instance, method) = name.name.rsplit_once('.')?;
-        let item = self.sources.get(&Name::new(&name.module, instance))?;
+        let item = self.cx.sources.get(&Name::new(&name.module, instance))?;
         let ItemKind::Instance { methods, .. } = &item.kind else {
             return None;
         };
@@ -257,7 +253,7 @@ impl<'a> Lower<'a> {
         let code = self.reserve(span)?;
         self.direct.codes.insert(name.clone(), code);
         self.direct.pending.push(name.clone());
-        if let Some(place) = self.direct.demands.get(name) {
+        if let Some(place) = self.cx.demands.get(name) {
             self.program.no_alloc.push(NoAllocCode {
                 code,
                 name: name.clone(),

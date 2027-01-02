@@ -1,0 +1,212 @@
+/// Every decision of a `machine` block against an oracle written apart from
+/// it: 26 states with 13 events and 5 completions each. The counts of
+/// `Append` hold both limits of `Int`, where adding first would wrap.
+module Main exposing (main)
+
+import Host
+import Machine exposing (Decision(..), Refusal(..), Walk(..), plugin machine)
+import Platform
+
+fits : Int -> Int -> Bool
+let fits bytes count = count > 0 && count <= 4 - bytes
+
+machine Upload {
+  data { bytes : Int }
+  initial Writing { bytes = 0 }
+  state Writing | Sealed | Publishing | Uncertain
+  terminal Published | Aborted
+
+  event Append { count : Int } | Report | Seal | Publish | Cancel
+  command Progress Int | Audit | Commit Int
+  completion Commit =
+    | CommitConfirmed
+    | CommitRejected
+    | OutcomeUnknown
+    | ResolvedPublished
+    | ResolvedAbsent
+  reason Pending
+
+  on Writing + Append { count } when fits data.bytes count
+    -> stay { bytes = data.bytes + count }
+  on Writing + Seal when data.bytes > 0 -> Sealed
+  on Sealed + Publish -> Publishing emit Audit emit Commit data.bytes
+
+  on Writing + Report -> stay emit Progress data.bytes
+  on Sealed + Report -> stay emit Progress data.bytes
+  on Publishing + Report -> stay emit Progress data.bytes
+  on Uncertain + Report -> stay emit Progress data.bytes
+
+  on Writing + Cancel -> Aborted
+  on Sealed + Cancel -> Aborted
+  on Publishing + Cancel -> Uncertain
+  on Uncertain + Cancel -> reject Pending
+
+  on Publishing + CommitConfirmed -> Published
+  on Publishing + CommitRejected -> Sealed
+  on Publishing + OutcomeUnknown -> Uncertain
+  on Uncertain + ResolvedPublished -> Published
+  on Uncertain + ResolvedAbsent -> Sealed
+  otherwise reject
+}
+
+phase_name : Phase -> String
+let phase_name = fun
+  | Writing -> "Writing"
+  | Sealed -> "Sealed"
+  | Publishing -> "Publishing"
+  | Uncertain -> "Uncertain"
+  | Published -> "Published"
+  | Aborted -> "Aborted"
+
+command_name : Command -> String
+let command_name = fun
+  | Progress bytes -> "Progress \{show bytes}"
+  | Audit -> "Audit"
+  | Commit bytes -> "Commit \{show bytes}"
+
+command_names : List Command -> String
+let command_names = fun
+  | [] -> ""
+  | [command] -> command_name command
+  | [command, ...rest] -> "\{command_name command}, \{command_names rest}"
+
+decision : Decision State Command Reason -> String
+let decision = fun
+  | Accepted next commands ->
+    let seen = observe next
+    "\{phase_name seen.phase} \{show seen.bytes} [\{command_names commands}]"
+  | Rejected GuardFailed -> "guard failed"
+  | Rejected Unhandled -> "unhandled"
+  | Rejected Terminal -> "terminal"
+  | Rejected (Denied Pending) -> "denied"
+
+/// The state after `events`, each of which must be accepted.
+after : State -> List Event -> State
+let after start events =
+  List.fold_left
+    (fun state event ->
+      let assert Accepted reached _ = step state event
+      reached
+    )
+    start
+    events
+
+settled : State -> Completion -> State
+let settled state completion =
+  let assert Accepted reached _ = complete state completion
+  reached
+
+/// The oracle of an event: the name of the phase, the bytes, then the event.
+expected : String -> Int -> Event -> String
+let expected phase bytes event =
+  match event with
+  | _ when phase == "Published" || phase == "Aborted" -> "terminal"
+  | Report -> "\{phase} \{show bytes} [Progress \{show bytes}]"
+  | Cancel when phase == "Uncertain" -> "denied"
+  | Cancel when phase == "Publishing" -> "Uncertain \{show bytes} []"
+  | Cancel -> "Aborted \{show bytes} []"
+  | Publish when phase == "Sealed" -> "Publishing \{show bytes} [Audit, Commit \{show bytes}]"
+  | _ when phase != "Writing" -> "unhandled"
+  | Publish -> "unhandled"
+  | Seal when bytes > 0 -> "Sealed \{show bytes} []"
+  | Append { count } when List.any (== count) (List.take (4 - bytes) [1, 2, 3, 4]) ->
+    "Writing \{show (bytes + count)} []"
+  | _ -> "guard failed"
+
+expected_completion : String -> Int -> Completion -> String
+let expected_completion phase bytes completion =
+  match (phase, completion) with
+  | ("Published", _) | ("Aborted", _) -> "terminal"
+  | ("Publishing", CommitConfirmed) | ("Uncertain", ResolvedPublished) ->
+    "Published \{show bytes} []"
+  | ("Publishing", CommitRejected) | ("Uncertain", ResolvedAbsent) -> "Sealed \{show bytes} []"
+  | ("Publishing", OutcomeUnknown) -> "Uncertain \{show bytes} []"
+  | _ -> "unhandled"
+
+events : List Event
+let events =
+  List.map (Append { count = _ }) [-2147483648, -1, 0, 1, 2, 3, 4, 5, 2147483647]
+    ++ [Report, Seal, Publish, Cancel]
+
+completions : List Completion
+let completions = [
+  CommitConfirmed,
+  CommitRejected,
+  OutcomeUnknown,
+  ResolvedPublished,
+  ResolvedAbsent,
+]
+
+states : List State
+let states =
+  let writing count = if count == 0 then initial else after initial [Append { count }]
+  let publishing count = after (writing count) [Seal, Publish]
+  List.concat [
+    List.map writing [0, 1, 2, 3, 4],
+    List.map (fun count -> after (writing count) [Cancel]) [0, 1, 2, 3, 4],
+    List.map (fun count -> after (writing count) [Seal]) [1, 2, 3, 4],
+    List.map publishing [1, 2, 3, 4],
+    List.map (fun count -> after (publishing count) [Cancel]) [1, 2, 3, 4],
+    List.map (fun count -> settled (publishing count) CommitConfirmed) [1, 2, 3, 4],
+  ]
+
+/// What the machine decides in `state` and what the oracle expects, asked as
+/// the function of the module and as a machine of any kind.
+decided : State -> List (String, String)
+let decided state =
+  let seen = observe state
+  let phase = phase_name seen.phase
+  let by ask =
+    List.map (fun event -> (decision (ask event), expected phase seen.bytes event)) events
+  List.append (by (step state)) (by (Machine.step model state))
+    ++ List.map
+      (fun one -> (decision (complete state one), expected_completion phase seen.bytes one))
+      completions
+
+/// A command of a program that has an upload as a part.
+type Task = Uploading Command
+
+/// The upload as such a part sees it: its commands wrapped, its phase alone.
+part : Machine.Model State Event Task Reason String
+let part = model |> Machine.map_command Uploading |> Machine.map_view (phase_name _.phase)
+
+part_decision : Decision State Task Reason -> String
+let part_decision = fun
+  | Accepted next asked ->
+    let names = command_names (List.map (fun (Uploading command) -> command) asked)
+    "\{Machine.observe part next} [\{names}]"
+  | Rejected _ -> "refused"
+
+/// Writes `count` bytes and asks to publish them.
+publication : Int -> Path "Writing" "Publishing"
+let publication count =
+  paths.writing_append { count }
+  |> Machine.then_ _ paths.writing_seal
+  |> Machine.then_ _ paths.sealed_publish
+
+walked : Walk State Command Reason -> String
+let walked = fun
+  | Reached state asked -> "reached \{decision (Accepted state asked)}"
+  | Stopped state asked refusal ->
+    "stopped \{decision (Accepted state asked)}, \{decision (Rejected refusal)}"
+  | Elsewhere -> "elsewhere"
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let all = List.flat_map decided states
+  let wrong = List.filter (fun (found, wanted) -> found != wanted) all
+  Platform.stdout_line "\{show (List.length all)} decisions, \{show (List.length wrong)} differ"
+  for (found, wanted) <- List.take 5 wrong do {
+    Platform.stdout_line "\{found}, expected \{wanted}"
+  }
+  let two = after initial [Append { count = 2 }]
+  Platform.stdout_line (decision (step two Report))
+  Platform.stdout_line (decision (step (after two [Seal]) Publish))
+  Platform.stdout_line (decision (step (after two [Cancel]) Report))
+  Platform.stdout_line (part_decision (Machine.step part (after two [Seal]) Publish))
+  Platform.stdout_line (walked (Machine.walk model (publication 2) initial))
+  Platform.stdout_line (walked (Machine.walk model (publication 5) initial))
+  Platform.stdout_line (walked (Machine.walk model paths.writing_seal initial))
+  Platform.stdout_line
+    (walked (Machine.walk model (Machine.then_ paths.writing_report paths.writing_seal) initial))
+  Platform.stdout_line (walked (Machine.walk model paths.writing_seal (after two [Seal])))

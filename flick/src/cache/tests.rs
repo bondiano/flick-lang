@@ -8,10 +8,12 @@ use crate::sources::FsHost;
 
 #[test]
 fn binary_artifacts_survive_the_build_cache_with_their_executable_kind() {
-    use super::{Signed, load, store};
+    use super::{Said, Signed, load, store};
     use crate::artifact::Artifact;
     use flick_backend::ArtifactKind;
+    use flick_core::diagnostics::{Diagnostic, Severity, codes};
     use flick_core::project::cache::Key;
+    use flick_core::source::Span;
 
     let root = fs::canonicalize(env::temp_dir())
         .expect("canonical temporary directory")
@@ -23,8 +25,26 @@ fn binary_artifacts_survive_the_build_cache_with_their_executable_kind() {
         contents: vec![0, 255, 128, 10],
         kind: ArtifactKind::Executable,
     }];
-    store(&root, &key, &files);
-    assert_eq!(load(&root, &key).expect("cached binary files"), files);
+    let mut sources = SourceMap::default();
+    sources.add("other.fl", "");
+    let file = sources.add("src/A.fl", "let unused = 1");
+    let warning = Diagnostic::new(codes::R014, Severity::Warning, "nothing uses it")
+        .with_span(Span::new(file, 4, 10));
+    let said = Said::new(&sources, [&warning]).expect("a build without errors");
+    store(&root, &key, (&files, &said));
+    let (restored, said) = load(&root, &key).expect("a cached build");
+    assert_eq!(restored, files);
+    // the warning points into its own file, wherever the next run puts it
+    let mut sources = SourceMap::default();
+    let [again] = &said.restore(&mut sources)[..] else {
+        panic!("one warning")
+    };
+    let span = again.span.expect("a place");
+    assert_eq!(sources.get(span.file).path, "src/A.fl");
+    assert_eq!(&sources.get(span.file).text[span.range()], "unused");
+    assert_eq!(again.message, warning.message);
+    let error = warning.with_severity(Severity::Error);
+    assert!(Said::new(&sources, [&error]).is_none());
     let _ = fs::remove_dir_all(root);
 }
 
@@ -245,17 +265,21 @@ fn recording_rejects_portable_aliases_between_stale_and_current_outputs() {
 
 #[test]
 fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
-    use super::{Signed, entry_path, load, store};
+    use super::{Said, Signed, entry_path, load, store};
     use crate::artifact::Artifact;
+    use flick_core::ir::identity::{ArtifactHash, DirectoryHost};
     use flick_core::project::cache::Key;
+    use flick_core::project::store::cache_dir;
 
     let root = env::temp_dir().join(format!("flick-cache-integrity-{}", process::id()));
     let first = Signed::from(Key::default());
     let mut other = Key::default();
     other.add("source", "different");
     let other = Signed::from(other);
-    let files = [Artifact::source("out.js".into(), "ORIGINAL".into())];
-    store(&root, &first, &files);
+    let contents = format!("the file of {}", process::id());
+    let files = [Artifact::source("out.js".into(), contents.clone())];
+    let said = Said::default();
+    store(&root, &first, (&files, &said));
     let path = entry_path(&root, &first);
     let original = fs::read(&path).expect("stored build");
     fs::write(entry_path(&root, &other), &original).expect("misfiled build");
@@ -265,9 +289,9 @@ fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
     );
     let mut changed = original.clone();
     let at = changed
-        .windows(8)
-        .position(|s| s == b"ORIGINAL")
-        .expect("artifact body");
+        .windows(6)
+        .position(|s| s == b"out.js")
+        .expect("the path of the artifact");
     changed[at] = b'X';
     for invalid in [&changed[..], &original[..original.len() - 1]] {
         fs::write(&path, invalid).expect("corrupt build");
@@ -277,10 +301,19 @@ fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
         );
     }
     let mut payload = Vec::new();
-    ciborium::into_writer(&files, &mut payload).expect("well-formed payload");
+    ciborium::into_writer(&(&files, &said), &mut payload).expect("well-formed payload");
     super::verified::write(&path, "other-object-kind", &first, payload).expect("other kind");
     assert!(load(&root, &first).is_none(), "valid bytes of another kind");
-    store(&root, &first, &files);
-    assert_eq!(load(&root, &first).expect("repaired build"), files);
+    store(&root, &first, (&files, &said));
+    assert_eq!(load(&root, &first).expect("repaired build").0, files);
+    // the file itself lies in the store of the user
+    let object = DirectoryHost::new(&cache_dir().expect("a cache directory"))
+        .path(ArtifactHash::from_payload(contents.as_bytes()).into());
+    fs::write(&object, "damaged").expect("a damaged object");
+    assert!(load(&root, &first).is_none(), "the object is not the file");
+    store(&root, &first, (&files, &said));
+    assert_eq!(load(&root, &first).expect("the object again").0, files);
+    fs::remove_file(object).expect("cleanup");
+    assert!(load(&root, &first).is_none(), "the object is gone");
     fs::remove_dir_all(root).expect("cleanup");
 }

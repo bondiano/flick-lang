@@ -1,0 +1,27 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: once
+---
+module Main exposing (..)
+
+import Machine exposing (plugin machine)
+
+machine Door {
+  data { opened : Int; closed : Int }
+  initial Closed { opened = 0; closed = 0 }
+
+  state Closed | Open
+  /// Never leaves.
+  terminal Broken String
+  event Push
+    | Hit Int
+  on Closed + Push
+    -> Open { opened = data.opened + 1 }
+  on Open + Hit force when force > 3 -> Broken "hard"
+  on Open + Push -> stay {
+    opened = 1
+    closed = 2
+  }
+  otherwise reject
+  publish model
+}

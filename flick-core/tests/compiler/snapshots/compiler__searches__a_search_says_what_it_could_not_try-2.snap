@@ -1,0 +1,8 @@
+---
+source: flick-core/tests/compiler/searches.rs
+expression: "door(&format!(\"{property}{OPENED}\"))"
+---
+any: unsupported: `Int.bit_or`, code of the host
+  at `invariant "any" on state = Int.bit_or state.opened 1 == 1`
+opened at most once: VerifiedFinite
+9 inputs, 5 states, 9 steps, 3 deep, Finished

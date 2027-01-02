@@ -1,5 +1,5 @@
 //! Inline Go slice loops (`for i, el := range xs`) over concrete `[]T` slices
-//! in `Profile::Release` (`self.specialized && !self.generator`), eliminating
+//! in `Profile::Release` (`self.expand_loops() && !self.generator`), eliminating
 //! per-element closure allocations and indirect calls for `map`, `zip`+`map`,
 //! `filter`, `fold_left`, `any`, `all`, and `count_by`.
 
@@ -222,7 +222,7 @@ impl<'a> Gen<'a> {
         in_elem: &GoType,
         out_elem: &GoType,
     ) -> Option<Typed<'a>> {
-        if !self.specialized || self.generator {
+        if !self.expand_loops() || self.generator {
             return None;
         }
         if piped.is_none()
@@ -424,7 +424,7 @@ impl<'a> Gen<'a> {
         piped: Option<&(Typed<'a>, Stage)>,
         elem: &GoType,
     ) -> Option<Typed<'a>> {
-        if !self.specialized || self.generator {
+        if !self.expand_loops() || self.generator {
             return None;
         }
         let bool_gt = GoType::Scalar(Native::Bool);
@@ -468,7 +468,7 @@ impl<'a> Gen<'a> {
         piped: Option<&(Typed<'a>, Stage)>,
         elem: &GoType,
     ) -> Option<Typed<'a>> {
-        if !self.specialized || self.generator {
+        if !self.expand_loops() || self.generator {
             return None;
         }
         if piped.is_none()

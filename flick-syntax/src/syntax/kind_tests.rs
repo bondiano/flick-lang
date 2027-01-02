@@ -10,7 +10,7 @@ use super::kind::{FOREIGN_MODES, KEYWORDS, SyntaxKind, describe};
 
 /// Words a grammar or the reference may show as keywords besides the
 /// reserved ones: the parser's contextual words and plugin heads.
-const CONTEXTUAL: [&str; 47] = [
+const CONTEXTUAL: [&str; 49] = [
     "atomic",
     "linear",
     "affine",
@@ -30,6 +30,8 @@ const CONTEXTUAL: [&str; 47] = [
     "inline",
     "always",
     "never",
+    "speed",
+    "size",
     "sql",
     "ui",
     "refined",

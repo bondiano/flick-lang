@@ -1,9 +1,9 @@
 ---
 title: "Type-level programming and eDSLs"
-source_hash: "5a31397e2b6d7860"
+source_hash: "41a5fed45af0800f"
 ---
 
-Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }` with `component` declarations, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, React (in the browser and on the server) and Effect CLI.
+Flick's SQL, UI and CLI DSLs — `sql params { … }`, `ui { … }`, and `cli "name" { … }` — are libraries over one type core: rows, labels, finite kinds, HKT and multiparameter classes with functional dependencies. Their backends are PostgreSQL, the MVU browser and server hosts, and Effect CLI.
 
 ## Type-level capabilities
 
@@ -26,7 +26,7 @@ Constraint solving has a budget per checked definition: `solver-steps` (100 000)
 
 ## SQL: a short signature, full inference of the result
 
-`sql table Name "table" { … }` declares the row type `Name` and its table; the compiler never connects to a database. `sql [p] { … }` is a pure, checked `Sql.Template Pg params row`. The name after `sql` binds the parameters, whose types follow from where they are used; `$name` captures a value of the program as a placeholder.
+`sql table Name "table" { … }` declares the row type `Name` and its table; the compiler never connects to a database. `sql [p] { … }` is a pure, checked `Sql.Template Pg contract params row`. The name after `sql` binds the parameters, whose types follow from where they are used; `$name` captures a value of the program as a placeholder.
 
 ```flick
 # import Sql exposing (Pg, EncodeError, DbError, DecodeError)
@@ -50,7 +50,7 @@ type alias BalanceRow = {
   balance : Option BigDecimal;
 }
 
-balances : Sql.Template Pg { user_id : UserId } BalanceRow
+balances : Sql.Template Pg Sql.ReadOnly { user_id : UserId } BalanceRow
 let balances = sql params {
   from user in Users
   left_join account in Accounts on account.user_id == user.id
@@ -80,76 +80,25 @@ A block consists of clauses, one per line or separated by `;`; the continuation 
 
 A result that may be `NULL` — a nullable column, a column of a `left_join`ed table, an aggregate other than `count` — has type `Option t`, once: two left joins do not make `Option (Option t)`. `==` is SQL's comparison, and `where` keeps only rows where the condition is true; `is_null`, `is_not_null` and `is_not_distinct_from` are separate functions.
 
-`Sql.bind` binds parameters without I/O; only `Database.query` and `Database.execute` talk to the database. Values never enter the SQL text: each parameter and literal is a placeholder, and tables, aliases and columns come from metadata. A refused parameter is `EncodeError`, a response that does not match the query `DecodeError`, a refusal of the server or driver `DbError`. Correlated and `LATERAL` subqueries, recursive CTEs, window functions, `RIGHT` and `FULL` joins and DDL are outside the checked subset; `Sql.unsafe_query` runs raw SQL with an explicit decoder, and only an `Sql.Identifier` names a table or a column there. See [SQL](../../reference/sql/) for tables, transactions, migrations and cancellation.
+`Sql.bind` binds parameters without I/O; only `Database.query`, `Database.read` and `Database.execute` talk to the database. Values never enter the SQL text: each parameter and literal is a placeholder, and tables, aliases and columns come from metadata. A refused parameter is `EncodeError`, a response that does not match the query `DecodeError`, a refusal of the server or driver `DbError`. Correlated and `LATERAL` subqueries, recursive CTEs, window functions, `RIGHT` and `FULL` joins and DDL are outside the checked subset; `Sql.unsafe_query` and `Sql.unsafe_execute` run raw SQL, and only an `Sql.Identifier` names a table or a column there. See [SQL](../../reference/sql/) for tables, transactions, migrations and cancellation.
 
-## UI eDSL: types of props, children and actions
+## UI eDSL and portable views
 
-`Ui` is a pure description of an interface with deferred handlers. A handler's task writes atoms through `Atom.Write` and nothing else; it provides any other service itself and handles its own errors, so `Ui` carries no service or error rows. Building a `Ui` runs no handler, reads no state and touches no DOM.
+The `ui` plugin opens `Ui` for the body of a block. A sequence of children becomes a fragment. Each expression is checked against the constructor's props and children. A block constructs a value. It never schedules a command.
 
 ```flick
-import Atom
+module App.Title exposing (title)
+
 import Ui exposing (Ui, plugin ui)
-import Ui.Event
 
-type alias SaveButtonProps c = {
-  label : String;
-  disabled : Bool;
-  on_save : (Unit ->{Atom.Write} Unit)^c;
-}
-
-save_button : SaveButtonProps c -> Ui^c
-let save_button props = ui {
-  button
-    {
-      disabled = props.disabled;
-      on_click = Ui.Event.exhaust (fun _ -> task { props.on_save () });
-    }
-    (text props.label)
+title : String -> Ui
+let title name = ui {
+  heading (text name)
+  paragraph (text "Welcome")
 }
 ```
 
-`ui { … }` is a block in which the names of `Ui` need no `Ui.`: a local binding wins, then a name of `Ui`, then the module's own names. The children of an element stand there one by one, each an argument on the line of the call or a line of its own under it, and a call of a function whose last parameter is `List Ui` gathers them into that list; one argument that is a list is the list itself, and a list literal is `FLICK-T073`. It compiles to the same IR as the calls `Ui.button … [Ui.text …]`, and applying a `Ui.Component p` to props inside it is `Ui.component value props`, including `props |> value`. JSX is not part of the language.
-
-Props are exact records: a missing field, an unknown one or a wrong type is an error. Outside `ui`, and for every other shape of children, they are an ordinary argument of the chosen type — `List Ui`, `Ui`, `Option Ui`, named places, `NonEmpty Tab` — and a key is metadata given with `Ui.keyed`, never a prop. Handlers keep what they need: a button whose handler uses a file of a scope cannot leave that scope (`FLICK-G001`). `Ui.text` inserts text through a safe channel; a URL is a `SafeUrl` and raw HTML a `SanitizedHtml`, which a plain `String` never is.
-
-### Atoms, views and components
-
-State lives in atoms: `Atom.make value` is a state, `Atom.derived` an atom computed from the atoms it reads, and `Atom.set`/`Atom.update` write through the service `Atom.Write`. A view (a `component`, of type `Ui.View p`) is a component whose render reads atoms through `Atom.Read` and renders again only when an atom it read changes. A render is a Sync stage: a write, another service or an error in it is `FLICK-U004`. Nothing is made while rendering: an atom, an action or a view made in a render is `FLICK-U006`.
-
-`component name (props : P) = body` declares a view of type `Ui.View P`, which `Ui.render name props` places. The body is a block: its last expression is the render, run again whenever an atom it read or its props change; the statements before it are the setup of each instance, run once when the instance mounts with the service `Setup s` of the instance's region. `Atom.local` makes an atom of the instance there, and the `Action` makers its actions.
-
-```flick
-import Atom
-import Action
-import Ui exposing (plugin component, plugin ui)
-
-component counter (start : Float) =
-  let count = Atom.local start
-  let bump = Action.exhaust (fun _ -> task { Atom.update count (+ 1) })
-  ui {
-    let n = Atom.value count
-    button { on_click = bump; disabled = false } (text (show n))
-  }
-```
-
-When an instance unmounts, the events of the actions its setup made stop and their tasks are interrupted. An action (`Action.exhaust`, `latest`, `queue`, `concurrent`) is a handler declared once and given to as many elements as need it; they share its policy state in a root, and `Action.with action arg` gives each element its own argument and state. See [Atoms and views](../../reference/ui/#atoms-and-views), [Components](../../reference/ui/#components) and [Actions](../../reference/ui/#actions).
-
-### Event execution and lifetime
-
-A handler field has the opaque type `Ui.Handler snapshot`, which only a policy makes, so no handler is fire-and-forget:
-
-| Constructor | An event that comes while earlier tasks run |
-| - | - |
-| `Ui.Event.exhaust` | Is ignored |
-| `Ui.Event.latest` | Interrupts the running task, waits until it stopped, then runs; at most one event waits, the newest |
-| `Ui.Event.queue capacity` | Waits, `capacity` events at most; beyond that it is rejected |
-| `Ui.Event.concurrent limit` | Runs, `limit` tasks at most; beyond that it is rejected |
-
-`capacity` and `limit` are positive integers: a constant that is not one is `FLICK-U001`, a computed one is checked when the handler is made. A rejected event is an infrastructure defect for the supervisor, never an error of the typed row. The handler gets an inert snapshot taken inside the DOM callback; `Ui.Event.prevent_default decide h` decides the default action synchronously with the pure `decide`.
-
-`Ui.Dom.mount container supervisor ui` renders `ui` with the provided atom registry (`Atom.layer`); the initial DOM mount is synchronous, later renders are React 19's to schedule. The supervisor receives `Failure none`: task failures and rejected events. The tasks of handlers and instances run with the caller's `Host.BrowserLive`, so it is in the row of `mount`, and a `main` that mounts a root names those services. Closing has two phases: React cleanup stops taking events and unmounts the tree, then the handler tasks are interrupted and joined, and only then does `mount` end, so the scope releases its resources after the tasks have stopped. `Ui.mount_with renderer supervisor ui` has the same contract with an opaque `Ui.Renderer` instead of a DOM container.
-
-`Ui.Server.render ui` renders the markup of an initial view on the server, its views reading atoms from a registry of the request; handlers do not run there. A container marked `data-flick-ssr` is hydrated by `Ui.Dom.mount` instead of being cleared. See [Server-rendered initial views](../../reference/ui/#server-rendered-initial-views).
+Use `Ui.Node.Node msg` to carry typed messages. A `Ui.Core.Program model msg view cmd` keeps the initial state, pure transition and view together. The transition returns a new model with zero or more commands. Hosts own resource lifetimes and run commands after the view commits. See [user interfaces](../../reference/ui/).
 
 ## CLI eDSL: flags, arguments and subcommands
 

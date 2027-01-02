@@ -60,19 +60,23 @@ import State exposing (
 )
 import Ui exposing (Ui)
 
-attributes : List (String, String) -> Ui^c -> Ui^c
-foreign pure attributes from "./bridge.ts" "attributes"
-  arity 2
-  retention call
+attributes : List (String, String) -> Ui -> Ui
+let attributes = Ui.attributes
 
 inline_code : String -> String -> Ui
-foreign pure inline_code from "./bridge.ts" "inlineCode"
+let inline_code = Ui.inline_code
+
+type alias Markup = {
+  tag : String -> List (String, String) -> List Ui -> Ui
+  text : String -> Ui
+}
+
+markdown : Markup -> String -> Ui
+foreign pure markdown from "./bridge.ts" "renderMarkdown"
   arity 2
 
-render_markdown : String -> Ui^c
-foreign pure render_markdown from "./bridge.ts" "renderMarkdown"
-  arity 1
-  retention call
+render_markdown : String -> Ui
+let render_markdown = markdown { tag = Ui.tag; text = Ui.text }
 
 highlight_flick : String -> List SyntaxToken
 foreign pure highlight_flick from "./bridge.ts" "highlightFlick"
@@ -237,6 +241,8 @@ switch_engine :
     restored : List String
     lost : List String
     breakpoints : Bool
+    offered : List String
+    packages : List String
   }
 foreign switch_engine from "./bridge.ts" "switchEngine"
   arity 1

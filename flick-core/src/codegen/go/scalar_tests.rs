@@ -45,7 +45,7 @@ fn a_scalar_stays_in_its_go_type_through_a_choice_and_a_test() {
 }
 
 const TYPED: &str = "module App exposing (main)\n\nimport List\nimport Host\nimport Platform\n\n\
-fib : Int -> Int\nlet rec fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n\n\
+fib : Int -> Int\nlet fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n\n\
 first : a -> b -> a\nlet first x _ = x\n\n\
 shout : Int -> List String -> Int\n\
 let shout n words = n + List.length (List.map (fun word -> word ++ \"!\") words)\n\n\
@@ -191,7 +191,7 @@ fn left_nested_operator_chains_grow_linearly_in_go_output() {
         let mut src = String::from(
             "module App.Main exposing (main)\nimport Host\nimport Platform\n\
              step : Float -> Float -> Float\n\
-             let rec step a b = if b <= 0.0 then a else step (a + b) (b - b)\n\
+             let step a b = if b <= 0.0 then a else step (a + b) (b - b)\n\
              run : Float -> Float\nlet run x0 =\n",
         );
         for i in 1..n {

@@ -4,29 +4,18 @@ import Actions exposing (boot, report)
 import Bridge exposing (configuration)
 import Cells exposing (view)
 import State exposing (Configuration, initial_model)
-import Atom
+import Site
 import Host
-import Ui.Dom
 import App
-import Ui exposing (Ui)
 
-initial_view : Configuration -> Ui
+initial_view : Configuration -> String
 let initial_view config =
   let initial = initial_model config
-  view (Atom.make initial) initial
+  Site.render view initial
 
 main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let initial = initial_model (configuration ())
-  match Ui.Dom.container "flick-repl" with
+  match Site.container "flick-repl" with
   | None -> App.fail "The page has no element flick-repl"
-  | Some root ->
-    let model = Atom.make initial
-    provide Atom.layer {
-      ignore (parallel
-        (task {
-          let app = Ui.render (Ui.view (fun () -> view model (Atom.value model))) ()
-          Ui.Dom.mount root (report model) app
-        })
-        (task { boot model }))
-    }
+  | Some root -> Site.mount root initial view { report; boot }

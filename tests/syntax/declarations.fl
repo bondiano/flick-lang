@@ -4,7 +4,9 @@ module App.Shapes exposing (Shape(..), area, Nullability, .., module Effect.Plat
 import App.Domain exposing (User, Role(..))
 import Effect.Log as Log
 import Effect.Platform
-import Ui exposing (plugin component, plugin ui)
+import Ui exposing (plugin ui)
+import std.Duration as Time
+import type-utils.Duration as Days
 
 /* block comments /* nest */ too */
 type alias Point = { x : Float; y : Float }
@@ -118,11 +120,13 @@ let area shape =
   | Rect { origin = _; size } -> size.x * size.y
   | Empty -> 0
 
-component badge (props : { label : String }) = ui { text props.label }
+badge : { label : String } -> Ui.Ui
+let badge props = ui { text props.label }
 
-component counter (props : { start : Float }) =
-  let count = Atom.local props.start
-  ui { text (show (Atom.get count)) }
+counter : { start : Float } -> Ui.Ui
+let counter props =
+  let count = props.start
+  ui { text (show count) }
 
 effect Emit a =
   control emit : a -> Unit
@@ -145,15 +149,44 @@ type module CertifiedOrder =
   proof order_laws where lawful Ord Key from order
 
 /// Adds one.
+@optimize(speed)
 @inline
 inc : Int -> Int
 let inc x = x + 1
 
 inc_twice : Int -> Int
 @inline always
+@optimize size
 let inc_twice x = inc (inc x)
 
 @inline never
+@optimize(none)
 @export "count"
 count : Int -> Int
 let rec count n = if n <= 0 then 0 else count (n - 1)
+
+apply : (a ->{r; e} b) -> a ->{r; e} b
+let apply f x = f x
+
+@specialize pure
+apply : (a -> b) -> a -> b
+let apply f x = f x
+
+run : (a ->{r; e} b) -> a ->{r; e} b
+foreign effect run from "./m" "runEffect"
+  retention call
+  @specialize pure "run"
+
+twice : (a ->{r; e} a) -> a ->{r; e} a
+let twice f x = f (f x)
+  @native pure "./m" "twice" when js || go
+    arity 2
+
+@specialize sync
+let run f x = f x
+
+convert : (a ->{r; e} b) -> a ->{r; e} b
+let convert f x = f x
+
+@specialize pure
+foreign pure convert from "./m" "convert"

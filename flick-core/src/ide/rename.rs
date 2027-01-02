@@ -32,7 +32,7 @@ impl Ide<'_> {
             return self.field_references(module, record, label);
         }
         let mut out = Vec::new();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Symbol::Proof {
             module,
             class: Some(class),
@@ -54,13 +54,14 @@ impl Ide<'_> {
         for m in &self.analysis.modules {
             let text = &self.sources.get(m.file).text;
             for range in m.typing.names.keys() {
-                if let Some(node) = tree::find(&m.tree, *range)
-                    && let Some(token) = tree::last_name(node)
-                    && self
-                        .symbol_at(m.file, token.start)
-                        .is_some_and(|(s, _)| s == *symbol)
-                {
-                    out.push((m.file, (token.start, token.end)));
+                // a name that a plugin wrote for a word of its block has no node
+                let at = match tree::find(&m.tree, *range).map(tree::last_name) {
+                    Some(Some(token)) => (token.start, token.end),
+                    Some(None) => continue,
+                    None => *range,
+                };
+                if (self.symbol_at(m.file, at.0)).is_some_and(|(s, _)| s == *symbol) {
+                    out.push((m.file, at));
                 }
             }
             for (range, (module, name)) in &m.typing.type_names {
@@ -130,7 +131,7 @@ impl Ide<'_> {
         let capital = match &symbol {
             Symbol::Local { .. } => false,
             Symbol::Entity(e) => {
-                let Some(module) = self.analysis.module(&e.module) else {
+                let Some(module) = self.analysis.by_id(&e.module) else {
                     return Err(format!("`{}` is declared outside the project", e.name));
                 };
                 if let Some(expansion) = &module.expansion
@@ -153,7 +154,7 @@ impl Ide<'_> {
                 false
             }
             Symbol::Module(_) => return Err("module names require renaming their files".into()),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             Symbol::Proof { .. } => return Err("proof and law names cannot be renamed here".into()),
             Symbol::Operation { .. } | Symbol::InstanceMethod { .. } => {
                 return Err("generated code names this by its spelling: no exact mapping".into());

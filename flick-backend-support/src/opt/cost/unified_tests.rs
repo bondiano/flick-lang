@@ -101,6 +101,7 @@ fn value_item(name: &str, params: Vec<Param>, body: Expr) -> Item {
             dict_constraints: vec![],
             ty: None,
             inline: None,
+            optimize: None,
             body: Expr::new(
                 ExprKind::Lambda {
                     params,
@@ -163,8 +164,8 @@ fn run_with(
     let eval_config = EvalConfig::default();
     let ctx = OptimizeContext {
         exported,
-        generics: &|_, _| None,
-        definitions: &|_, _| None,
+        generics: &|_: &str, _: &str| None,
+        definitions: &|_: &str, _: &str| None,
         arity: &|_, _| None,
         lang: &known,
         builtin: &|_| false,
@@ -172,6 +173,7 @@ fn run_with(
         primitives: &NoPrimitives,
         inline_cost: cost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     optimize_with_cost(module, &ctx).inline
 }
@@ -295,7 +297,18 @@ fn declined_speculative_call_is_not_retried_unchanged_across_rounds() {
         local("a", at(15, 16)),
         at(10, 20),
     );
-    let entry = value_item("entry", vec![bind_param("a")], call);
+    // Include a sibling constant fold so round 1 marks `entry` dirty and round 2
+    // revisits `entry`, proving the per-site retry tracker skips the unchanged call.
+    let sibling_fold = add_ints(
+        Expr::new(ExprKind::Lit(Lit::Int(1)), at(21, 22)),
+        Expr::new(ExprKind::Lit(Lit::Int(2)), at(23, 24)),
+        at(21, 24),
+    );
+    let entry = value_item(
+        "entry",
+        vec![bind_param("a")],
+        add_ints(call, sibling_fold, at(10, 25)),
+    );
     let mut module = test_module(vec![helper, entry]);
 
     let zero_savings = ConfigurableCost {
@@ -449,7 +462,9 @@ fn builtin_identity_confers_no_ordinary_inlining_privilege() {
             sp,
         ),
         projection: None,
+        cases: Vec::new(),
         inline: None,
+        optimize: None,
     };
     let ext_hinted = Generic {
         inline: Some(InlineHint::Prefer),

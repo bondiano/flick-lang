@@ -3,6 +3,7 @@
 use std::io::{self, Write as _};
 use std::sync::Arc;
 
+use flick_backend::RuntimeDependency;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::Project;
 use flick_core::project::memory::Profile;
@@ -11,8 +12,11 @@ use flick_core::source::SourceMap;
 use super::{BuildCommand, BuildPlan};
 use crate::args::ReportFormat;
 use crate::artifact::Artifact;
+#[cfg(feature = "wasm-backends")]
+use crate::backends::Selected;
 use crate::memory_report::{Input, Report};
 use crate::sources::FsHost;
+use crate::static_areas::StaticAreas;
 
 /// What `[target.<name>.memory]` of the project says, `None` without one.
 pub(super) fn profile(
@@ -27,6 +31,28 @@ pub(super) fn profile(
         return Ok(None);
     };
     Profile::resolve(host, sources, &project.root, own).map(|profile| Some(Arc::new(profile)))
+}
+
+fn static_areas(output: &BuildPlan, files: &[Artifact]) -> StaticAreas {
+    match &output.backend {
+        #[cfg(feature = "wasm-backends")]
+        Selected::Component(package) => package.static_areas(files),
+        _ => {
+            let _ = files;
+            StaticAreas::new()
+        }
+    }
+}
+
+fn runtime(output: &BuildPlan, files: &[Artifact]) -> Vec<RuntimeDependency> {
+    match &output.backend {
+        #[cfg(feature = "wasm-backends")]
+        Selected::Component(package) => package.runtime(files),
+        _ => {
+            let _ = files;
+            Vec::new()
+        }
+    }
 }
 
 impl BuildCommand {
@@ -48,6 +74,8 @@ impl BuildCommand {
             runners: &output.backend.run_paths(artifacts),
             artifacts,
             profile,
+            static_areas: &static_areas(output, artifacts),
+            runtime: &runtime(output, artifacts),
             heap_limit: (output.options.get("heap-bytes")).and_then(|bytes| bytes.parse().ok()),
         });
         let problems = report.problems();

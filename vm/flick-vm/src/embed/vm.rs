@@ -1,7 +1,7 @@
 //! [`EmbeddedVm`]: lifecycle, image loading, host registration, and export lookup.
 
-use std::fs;
 use std::path::Path;
+use std::{fs, io};
 
 use flick_core::iface::Namespace;
 use flick_core::ir::memory::Name;
@@ -15,9 +15,12 @@ use super::host::HostRegistry;
 use super::signature::{collect_image_host_bindings, decompose_function_type};
 use super::value::EmbedValue;
 use crate::image::{HeapInventory, LoadReport, VmImage};
+use crate::memory_log::MemoryLog;
+use crate::quickbin::VmExecTier;
 use crate::reference::{HostMode, SuspendedSessionEval, list_pending_embed_host_tasks};
 use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_bytes};
 use crate::session::VmSession;
+use flick_vm_core::StorageBytes;
 
 pub(super) struct ActiveEmbedCall {
     #[expect(dead_code, reason = "retained for call handle identity tracking")]
@@ -90,6 +93,24 @@ impl EmbeddedVm {
     #[must_use]
     pub const fn heap_live_bytes(&self) -> usize {
         self.session.heap_live_bytes()
+    }
+
+    /// The most each part of this VM's storage took since it was made, which
+    /// the sandbox's `heap_bytes` does not count.
+    #[must_use]
+    pub fn storage(&self) -> StorageBytes {
+        self.session.storage()
+    }
+
+    /// What this VM took so far, for `flick build --memory-report`: `path` is
+    /// the built file it runs.
+    ///
+    /// # Errors
+    /// When the file cannot be read.
+    pub fn memory_log(&self, path: &Path) -> io::Result<MemoryLog> {
+        let allocations = self.session.heap.stats().allocations;
+        // calls of an embedder run on Reference
+        MemoryLog::new(path, VmExecTier::Reference, self.storage(), allocations)
     }
 
     /// Returns the per-drop work budget configured on this VM (`None` = eager).

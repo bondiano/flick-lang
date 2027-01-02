@@ -14,41 +14,43 @@ export const PROGRAMS = [
     reason: "withOwnerEvidence always returns Under so Effect legacy factories stay Instructions",
   },
 
-  // Pure arithmetic library, with no host I/O or trusted pure foreigns.
-  // UI programs render views on atoms: at most 81 KB and 18 KB for effect/reactivity,
-  // and 5 KB for the spans of actions and the debug log of writes;
-  // the registry keeps `Stream`, which `effect/reactivity` imports for stream atoms,
-  // and since Effect 4.1 `Schema` (13 KB), whose `isSchemaError` hydration calls
-  { name: "counter", source: "tests/run/ui/counter.fl", budget: 118, unused: ["effect/dist/Graph.js"] },
-  // the same counter on Flick's own runtime: React and the kernel, no Effect at all
+  // A portable counter and store use the same commands on both JS runtimes.
+  { name: "counter", source: "tests/run/ui/counter.fl", dom: true, budget: 45, unused: ["effect/dist/Graph.js"] },
+  // the same counter on Flick's own runtime: the kernel, no Effect at all
   {
-    name: "counter-rt", source: "tests/run/ui/counter.fl", rt: true, budget: 81, effectFree: true,
-    reason: "Buffering stdout on Node as the Go runtime does (#1075) adds about 0.3 KB, which the browser bundle carries unused; main was at 79.9 KB of the former 80 KB.",
+    name: "counter-rt", source: "tests/run/ui/counter.fl", dom: true, rt: true, budget: 22, effectFree: true,
   },
   {
-    name: "playground", source: "docs/src/playground/Playground.fl", budget: 150,
-    reason: "The exercise goal panel filled the former 129 KB; the owner set 150 KB as headroom for the playground's next browser interactions.",
+    name: "playground", source: "docs/src/playground/Playground.fl", module: "Playground.js", budget: 80,
     unused: ["effect/dist/Graph.js"],
   },
-  // the same playground on Flick's own runtime: React and the kernel, no Effect at all
+  // the same playground on Flick's own runtime: the kernel, no Effect at all
   {
     name: "playground-rt",
-    source: "docs/src/playground/Playground.fl",
+    source: "docs/src/playground/Playground.fl", module: "Playground.js",
     rt: true,
-    budget: 150,
+    budget: 52,
     effectFree: true,
-    reason: "The exercise goal panel filled the former 93 KB; the owner set 150 KB as headroom for the playground's next browser interactions.",
   },
 
-  { name: "atoms", source: "tests/run/ui/atoms.fl", budget: 117, unused: ["effect/dist/Graph.js"] },
-  // the same atoms on Flick's own runtime, no Effect at all
+  { name: "store", source: "tests/run/ui/store.fl", budget: 21, unused: ["effect/dist/Graph.js"] },
+  // the same store on Flick's own runtime, no Effect at all
   {
-    name: "atoms-rt",
-    source: "tests/run/ui/atoms.fl",
+    name: "store-rt",
+    source: "tests/run/ui/store.fl",
     rt: true,
-    budget: 81,
+    budget: 12,
     effectFree: true,
-    reason: "The trace-site installer of `flick run --resources` filled the former 80 KB: gzip 81,780 B before it, 81,965 B after. It is Node-only and runs only with FLICK_TRACE set, dead code in a browser; the owner set 81 KB, as for counter-rt.",
+  },
+  // a state machine keeps its rules and not what the tools read of it: no trace,
+  // no explanation of a decision, no spec
+  {
+    name: "machine-rt",
+    source: "tests/run/machine/upload.fl",
+    rt: true,
+    budget: 9,
+    effectFree: true,
+    unused: ["Machine/Inspect.js", "Machine/Live.js", "Machine/Spec.js", "Machine/System.js", "Machine/Trace.js"],
   },
   // a browser client of a procedure keeps no Node server
   {
@@ -67,15 +69,14 @@ export const PROGRAMS = [
     reason: "withOwnerEvidence always returns Under so Effect legacy factories stay Instructions",
   },
 
-  // a template renders without `react-dom/server`; its view is still a React component,
-  // its atoms the registry's, with `Schema` since Effect 4.1
+  // Portable HTML uses the same escaped writer in every host.
   {
     name: "email",
     source: "tests/run/ui/email.fl",
     budget: 48,
     unused: ["effect/dist/Graph.js", "react-dom/cjs/react-dom-server.browser.production.js", "react-dom/cjs/react-dom-server-legacy.browser.production.js"],
   },
-  // the same template on Flick's own runtime: no Effect, and its own atoms
+  // the same template on Flick's own runtime: no Effect, with no renderer
   { name: "email-rt", source: "tests/run/ui/email.fl", rt: true, budget: 12, effectFree: true },
   // the client entry of a project with a server entry keeps no server module, and of a
   // server function only its call: not its body, what the body uses or the Node server

@@ -139,11 +139,12 @@ boundary. List tail patterns (`[x, ...rest]`) and slice intrinsics
 `List.range` lowers to linear `Intrinsic::ListRange`, `List.sort` /
 `List.sort_by` / `List.sort_with` lower to linear `Intrinsic::ListSortBy`
 (resumable native merge sort over comparator closures across Reference and
-Engine frames), callback list operations (`map_indexed`, `filter`, `filter_map`,
+Engine frames), callback list operations (`map`, `map_indexed`, `filter`, `filter_map`,
 `flat_map`, `find`, `find_index`, `any`, `all`, `partition`, `fold_left`,
 `fold_right`) lower to linear `Intrinsic::ListCallback` (resumable continuation
 state machines supporting early exit, algebraic effects, and direct Engine frame
-reuse), and consuming `++` (`BinOp::ListConcat`) appends in place in amortized
+reuse; on the Engine `map` and `map_indexed` move each item out of a uniquely
+owned list and put the result in its place), and consuming `++` (`BinOp::ListConcat`) appends in place in amortized
 O(1) time when the receiver has a uniquely owned backing while preserving
 immutable slice semantics when shared. `flick-model/tests/model/memory_stage2.rs`
 pins 89/91 `tests/run/model.txt` cases (all except the two dynamic `Layer.effect`
@@ -449,12 +450,32 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
 - **Pure regions (`native_regions`)**: eligible pure call regions compile into
   the same validated core WebAssembly module with native locals, direct calls,
   a typed closure table, curried application devirtualization, closed-record
-  slot loads, 1-word nominal wrappers, serialized re-entrant entry, and a 64 MiB
-  linear-memory bump arena (`NATIVE_REGION_ARENA_LIMIT`) compacted at loop and
-  self-tail watermarks. Any guard miss, trap, arena-limit crossing, cell-identity
-  mismatch, or fuel boundary bails out cleanly and replays on the interpreted
-  Engine
+  slot loads and 1-word nominal wrappers. They run over the words of the
+  `FlatHeap` itself: older objects are only read, new ones have exact counts,
+  and the heap adopts them when the call returns. Any guard miss, trap or fuel
+  boundary forgets the new objects and replays on the interpreted Engine
   (`vm/flick-vm/tests/native_regions.rs`, `flick/tests/cli/vm_native.rs`).
+  Performing an operation of class `tail` calls the closure of its arm. For a
+  handler of the interpreter the Engine looks the arm up before the call of the
+  region, with the lookup of the interpreter; none of these can come or go during
+  the call. A region runs only arms from which no `perform` can be reached: in the
+  interpreter the handlers inside of the arm's own do not answer there. Such an
+  arm has no frame of its own, and what stops it in the middle replays the whole
+  call (`vm/flick-vm/tests/native_regions_support/heap_operations.rs`).
+  A region installs a handler itself when it is known which closures `handle`
+  gets. The handler is a new object, and an operation looks for one of these
+  before it asks for the arms above. For an arm of class `abort` or `control` the
+  functions up to the handler return one after the other, and each keeps what its
+  slots hold in a new object. The list of these objects, with the handler as the
+  last one, is the continuation. Going on with it runs, for each object, a copy of
+  the function that starts after the call. A continuation has one owner: the arm
+  may only call or drop the slot that holds it, or else the interpreter installs
+  the handler, as it does when a `try`, a strict generator or a list function can
+  be between an operation and its handler. A call that leaves native code turns
+  handlers, functions and continuations into those of the interpreter; one with
+  more than 64 continuations inside of each other is replayed instead
+  (`vm/flick-vm/tests/native_regions_support/heap_control.rs`, which leaves at
+  each point and compares with the Reference).
 - **Live hot-swap invalidation**: `NativeRegionCache` implements
   `RegionInvalidator`, evicting compiled native regions whenever a referenced
   binding is hot-swapped, rolled back, or unloaded (`vm/flick-vm/tests/hot_swap.rs`).
@@ -468,8 +489,7 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
 exact `compiler_hash` and `memory_ir_hash`, explicit non-overlapping section
 directory with strict bounds checks) containing closed module interfaces
 (`flick_core::iface::Interface`), memory-IR slices (`flick_ir::memory::Program`),
-optional Engine prepared bytecode metadata (`PreparedMetadata`), global table
-entries, a sharing- and cycle-preserving heap snapshot (`HeapSnapshot`), and
+the SHA-256 of the memory-IR bytes, global table entries, a sharing- and cycle-preserving heap snapshot (`HeapSnapshot`), and
 the service requirements derived from reachable code. Version 2 requires
 this list and rejects version 1. See [module and session images](sessions.md).
 
@@ -480,6 +500,13 @@ this list and rejects version 1. See [module and session images](sessions.md).
   interface, validates all section bounds, indices, tags, and non-cell
   acyclicity without panicking, and rolls back all allocated slots on any load
   error.
+- **Code is checked when it runs**: loading rejects an image whose memory-IR
+  bytes do not have the recorded digest, and validates the memory IR. It prepares
+  no bytecode. Each run prepares the bytecode of its entry and passes it through
+  `verify_bytecode` before the first instruction, and native code is compiled
+  only after that check. Bytecode that fails is an error of the run, not of the
+  load. The digest finds damage; anyone can compute it, so it authenticates
+  nothing.
 - **Host resources**: live host and runtime handles (`Data::ForeignHandle`,
   `Data::ForeignCycle`, open file/process tags `$vm_file`, `$vm_fs_file`,
   `$vm_process`, sockets/timers, live fibers/continuations/arenas/vars/iterators)
@@ -533,8 +560,8 @@ images, and Engine register bytecode (`#992`):
   dictionary-field/loop/operation indices, register and var slot bounds,
   branch targets, terminators, call/closure/host-service arities, and handler
   frame invariants) form the security boundary. Any future native/JIT region
-  compiles exclusively from `verify_bytecode`-verified bytecode under the
-  64 MiB `NATIVE_REGION_ARENA_LIMIT` arena cap.
+  compiles exclusively from `verify_bytecode`-verified bytecode, and its
+  allocations count toward the heap limit.
 - **Fuzzing & native/wasm32 parity**: `vm/flick-vm/tests/fuzz_vm.rs` (wired into
   `just fuzz` alongside `flick-core --test fuzz`) tests a checked-in corpus of
   malformed images and bytecode plus multi-threaded mutation fuzzing
@@ -602,7 +629,9 @@ can be used any number of times. After insertion:
 - `Record` consumes its values in written label order; `Field` borrows its
   receiver and returns an owned value by label. A tagged constructor's
   implicit `_tag` yields its full nominal identity string; a record's actual
-  `_tag` remains an ordinary field, with no synthetic string allocation;
+  `_tag` remains an ordinary field, with no synthetic string allocation. The
+  comparison that the compiler writes for two constructors without fields reads
+  no `_tag`: it is `Same` or `NotSame` of the values themselves;
 - `FieldSlot object label slot` has the same ownership and lookup semantics as
   `Field object label`. The slot hints at the label’s position in VM storage.
   Reference and the Lean model erase the hint. The Engine reads that position when
@@ -1297,6 +1326,57 @@ without committing to a target-specific physical ABI layout:
   value model has no floats or small fixed-width integers, so the
   simulation covers `Bool`, `Int32`, `Int64` and nested fields; the
   encodings of the rest are proved on their own.
+- **Flat lists (`vm/core/src/flat/{flat_items,flat_item_edits,list_append}.rs`)**:
+  a list of the Engine has one of two layouts. An ordinary one has its length
+  and then a pointer to an object for each item. A flat one keeps the fields of
+  its items side by side in one block: a header with its length and the number
+  of fields `k` of an item, two words with the header an item would have as an
+  object of its own, then `k` words for each item, so item `i` is the words
+  `[i * k, i * k + k)`. The list owns these values itself, and a drop of the
+  list releases each of them once. A list is flat only when all items have the
+  same header with one to eight fields: they are records of one shape, tuples of
+  one size, or values of a type with one constructor. The first item must have
+  no `Ref` in its fields: a flat list would copy the cell's owner into each item
+  read and save nothing. The ordinary layout is always allowed, and two lists with the same items are equal whichever layouts
+  they have. Building a flat list moves the fields out of items that nothing
+  else has and frees those objects; it copies the fields of the others and
+  counts each once more. Reading an item makes a new object with copies of its
+  fields, so reading it twice gives two objects. An iterator keeps the object
+  it made for an item and uses it for the next one, unless something else has
+  kept it too. A list with one owner is mapped in place, item by item, and
+  grows in place. Native code that uses only fields of an item reads them in the
+  list, and replaces them there when the list has one owner. An item with
+  another header turns the list into an ordinary one at the same address and
+  with the same count, so all other owners keep a valid list with the same
+  items. The Reference has ordinary lists only.
+  In Lean, `FlatPayload.flatList` models the payload and
+  `Formal/FlatHeap/FlatList.lean` the operations. As the Reference has an object
+  for each item and a flat list has none, no bijection of objects with equal
+  counts relates the two, and `FlatSim` leaves flat lists out. The proofs
+  compare what values stand for instead: `view` gives the immutable data of a
+  value to any depth, the same for both layouts, and `Means` relates it to a
+  Reference value. `Formal/FlatHeap/ItemWords.lean` proves the facts about words:
+  an item is where it was put, a put changes no other item, and appended words
+  are the items of both lists. `makeList_ok`, `readItem_ok`, `lendItem_ok`,
+  `takeItem_ok`, `putItem_ok`, `append_ok` and `boxItems_ok` prove for each
+  operation that the result is the right list or item, that every other owner
+  of any value sees the same data as before, and that the counts stay exact:
+  the count of each object is the number of pointers to it from fields and from
+  outside (`Counted`), so no object is left without a pointer to it, and none is
+  freed while there is one.
+  `takeItem_ok` needs the fields of the spare object to be no pointers, since
+  the words of the item replace them without a release; `putItem_ok` hands back
+  such an object. `Formal/FlatHeap/FlatListRef.lean` states the results in terms
+  of the ordinary lists of the Reference, starting from any heaps that `FlatSim`
+  relates (`means_of_flatSim`). Lean says nothing about the Rust code or the
+  native code itself; the tests in `flat_items_tests.rs` and the differential
+  suites check those. The model also leaves out block sizes and the move to a
+  larger block, memory limits, slices of lists, the builder that adds items to
+  a list one by one (`ListOut`), and scratch arenas. In an append it looks at the
+  count of the first list after it has released the second, and Rust before, so
+  the model may change a list in place where Rust copies it, such as one
+  appended to itself. It holds the words of a list with
+  one owner outside of the heap while they change.
 - **Explicit abstract lowering (`AggregatePolicy`)**:
   `perceus::lower_with_aggregates` and `perceus::lower_roots_with_aggregates`
   lower caller-selected types/constructors as `ValueRep::Aggregate` and attach
@@ -1358,6 +1438,40 @@ areas as well. The memory machine models numeric zero as `Val.int 0`.
 owner becomes free and contains only zeroes. This property concerns the
 slot's observable elements and does not cover external copies or physical
 memory after process termination.
+
+A host operation may work with a leased slot by itself (*in flight*). The
+host starts and ends it between two steps; no step of the program does.
+Starting needs a leased slot that is not in flight and gives the operation
+the block's next generation, which is never used again. While the slot is
+in flight:
+
+- the lease may go back, by release or by the close of its owner, and then
+  the slot has no holder, yet it is not free: `PoolFree` does not count it
+  and no acquisition returns it;
+- the owner of the arena may close, and then the program reaches the block no
+  more, but the block stays allocated and charged;
+- the program must not resume with the lease, so a host answers the call only
+  after the end of the operation.
+
+The end names the VM, the arena, the slot and the generation. When one of
+them differs, or the operation ended before, it is refused and changes
+nothing. Otherwise the slot leaves flight, and what the host received is
+written to it only if the lease is still held. A closed arena drops its block
+with the last operation on it.
+
+`MemoryMachine/HostLease.lean` states this for any mix of the block's
+transitions with the two of the host: a slot in flight is never leased
+(`ArenaBlock.acquire_not_in_flight`), only its own end takes it out of flight
+(`Transition.keeps_flight`), an ended operation is refused in every later
+state (`ArenaBlock.ended_forever`), as is a lease of another VM or arena
+(`ArenaRecord.complete_other`), and after the end of a returned slot the next
+acquisition succeeds (`ArenaBlock.complete_then_acquire`). `retire_block` and
+`ArenaRecord.complete_closed` cover the block of a closed arena. The reference
+model has the same two host transitions (`flick-model/src/eval/host_leases.rs`).
+In the implementation the VM is the identity of its heap, which no two heaps
+of a process share, and only the embedding API of the Reference starts such
+operations. That the host really stopped is the host's promise; pinned memory
+and transfers by hardware are outside of this contract.
 
 `packages/std/src/Arena.fl` exposes opaque `Arena s` and `Value s a` with
 `make : Unit ->{Scope s} Arena s`,
@@ -1479,42 +1593,56 @@ Plain counted constructor/closure edges form an acyclic ownership graph.
 Recursive code uses lexical code/self references, not strong self-owning
 closure fields; its lowering must preserve that invariant.
 Reference counting alone cannot reclaim `Ref → closure → Ref` cycles.
-The phase-M policy is therefore **arena-owned mutable cells**, not a
-tracing collector and not weak `Ref` contents:
+The execution's **root cell arena** owns the cells created by `Ref.make`.
+A cell can outlive the innermost `scope`. Its slot strongly owns its current
+contents. Reads retain the value, and updates install the replacement before
+releasing the previous value. The invariant capture-capacity and `Live` rules
+still apply.
 
-1. Ordinary `Ref.make` allocates a cell in the execution's root cell arena.
-   This root outlives lexical scopes, preserving existing `Ref` behavior;
-   it does not silently bind an ordinary `Ref` to the nearest `scope`.
-2. A cell's contents are strong owned values. Reads retain them; updates
-   retain/transfer the replacement before releasing the previous contents.
-   Existing invariant capture-capacity and `Live` rules remain in force.
-3. A cell handle does not own the cell's contents through a counted graph
-   edge. The arena owns the cell and the contents slot. Thus cycles may
-   pass through cells, but are not cycles in the counted ownership graph.
-   Dropping the last handle need not reclaim the cell's contents early.
-4. At arena close, after work/finalization has stopped, all cell contents
-   slots are detached before their owned values are dropped. Cell storage
-   and stale-handle metadata are then retired. This breaks every cycle
-   through cells without tracing reachability or changing strong reads.
-5. Explicit region-owned cells, when added to `Arena s`, follow the same
-   rule and the by-use contract of §4. Ordinary root-owned cells remain
-   available until execution teardown. Foreign strong cycles require an
-   explicit host ownership/release contract; they cannot be assumed safe.
+### Selective collection in the VM
 
-The tradeoff is deliberate: unreachable mutable cells may retain memory
-until their arena closes. This is deterministic region retention, not
-prompt cycle collection.
+At allocation safepoints, Reference and the Engine (including execution with
+native code enabled) periodically check which `Ref` cells can be retired.
+The check uses **trial deletion**. It works on a candidate graph without
+modifying any live counts during the trial.
+
+1. Start with candidate cells and follow their contents through objects,
+   including closures and containers. Count each physical edge once, even
+   when several fields point to the same target. Traverse each object's
+   outgoing edges only once when computing the counts.
+2. For each node, subtract incoming edges within the graph and any private
+   cell owner in the trial from its count. Reference counts copies of
+   `CellHandle` separately from owned object tokens. The shared counter
+   contains no payload. The Engine already counts flat pointers to cells.
+3. Mark nodes with a positive remainder, explicitly pinned roots and all
+   their descendants.
+   For example, a closure shared with a running task keeps the whole cycle
+   reachable through its captures. An extra external reference can delay
+   collection. Missing a live external reference would be unsound.
+4. Detach the contents of all unmarked candidate cells before releasing
+   their values and owner tokens through ordinary drops. Marked cells retain
+   their identities and contents. Recycled slots still obey generation and
+   execution checks.
+
+This pass retires only `Ref` cells. Frame locals, `Lazy` cells and explicit
+arenas keep their own lifetimes. After work and finalizers stop, teardown
+detaches all remaining slots before releasing their values and storage.
+As the number of survivors grows, the VM spaces scans farther apart.
+Heap pressure can bring a scan forward. The language does not specify a
+collection deadline or a pause bound.
+The source evaluator models observable reads, updates and identity and
+abstracts away the timing of physical reclamation.
 
 ### Supported vs. unsupported cycle policy matrix (M3)
 
 | Graph class | Policy | Reclamation boundary & diagnostic / reporting behavior |
 | - | - | - |
 | Plain immutable values (ADTs, records, tuples, lists, strings, `BigInt`, closures, tasks, dictionaries, layers) | Supported (acyclic by construction) | Prompt deterministic RC reclamation (`dup`/`drop` + FBIP); `cells_detached_on_teardown == 0`. Any remaining slot is a hard `Heap::finish` error (`Error::LiveObjects`). |
-| Direct `Ref` self-cycles, mutual `Ref ↔ Ref` cycles, and `Ref → closure / ADT / record → Ref` cycles | Supported (root-arena retained) | Accepted with no compile-time diagnostic. Nonowning `Ref` handles add no RC edge; payloads stay live until overwritten or execution teardown, where detach-all clears every slot before ordinary drops (`cells_detached_on_teardown` counts detached heap-object slots; `live_objects == 0` and `cells_allocated == cells_freed` still strictly required). |
-| Broken cycles via overwrite (`Ref.set` / `Ref.modify`) before drop | Supported (prompt old-subgraph reclamation) | Installing the replacement immediately drops the old cyclic payload via normal RC drops while the cell owner stays in the root arena until teardown. |
+| Direct `Ref` self-cycles, mutual `Ref ↔ Ref` cycles, and `Ref → closure / ADT / record → Ref` cycles | Supported | Accepted without a diagnostic. Every reachable cycle preserves its values and identity. |
+| Broken cycles via overwrite (`Ref.set` / `Ref.modify`) before drop | Supported | Installing the replacement releases the old payload through ordinary RC. Other aliases remain valid. |
 | Frame-scoped `let mut` cycles | Supported (frame-scoped cell) | Owned by the enclosing frame (`Data::Var`); detached and released on frame exit or unwind without touching the root `Ref` arena (`cells_allocated == 0`). |
 | `Lazy` cell cycles | Supported with self-force defect | Root-arena owned and detached at teardown; re-entrant self-forcing raises a structured `LazyCycle` defect. |
-| Prompt mid-execution reclamation of unreachable `Ref` cycles | Explicitly unsupported (not promised) | No tracing cycle collector or weak `Ref` contents. Programs requiring bounded scoped reclamation must use `Arena s`, `ScopedRef`, `let mut`, or explicit `Ref.set` overwrite. |
+| Unreachable `Ref` cells, cyclic or acyclic | Periodic VM collection | Selective detach during execution, then detach-all at shutdown. Use `Arena s`, `ScopedRef` or `let mut` for scoped lifetimes. |
 | Strong reference cycles across FFI / host boundaries | Unsupported without explicit host release contract | Defensive JS boundary copies reject active-path cycles; host retention requires an explicit `Scope`/`Resource`/dispose boundary. |
 
 **Diagnostic and measurement separation.** `memory_m3_cycles.rs` tests direct
@@ -1536,7 +1664,7 @@ The counted program runner implements this root-arena slice. Each cell is
 an occupied `Data::Cell` heap slot with one private owner in `Machine.cells`;
 the returned handle is nonowning and guarded by heap/execution identity.
 `Ref.modify` calls its unary pure callback and commits the tuple
-`(result, new contents)`, not the reverse. Teardown first takes every slot's
+`(result, new contents)`, not the reverse. Teardown first takes every remaining slot's
 contents (incrementing `Stats::cells_detached_on_teardown` for each detached
 heap object), then ordinarily drops the detached values and private owner
 tokens. It does not scan the heap to dispose of unreachable objects.
@@ -1551,26 +1679,36 @@ composed with other roots; `Formal/MemoryReuse.lean` (`cycle_break_vs_teardown`)
 packages the immediate replacement release vs detach-all close corollary.
 Detaching all slots preserves owners and leaves every slot empty; close emits
 precisely the old owner/slot inventory. Handles, including self/mutual handles,
-contribute no counted edge. These are ledger theorems, not proofs of heap
-acyclicity, physical reclamation, fresh identities, stale-handle rejection or
-the Rust implementation. Arbitrary counted scope work, persistent host ownership
-and verified compiler extraction remain separate obligations.
+contribute no counted edge in this ledger.
+
+`MemoryArena.collect_preserves_lookup` shows that every externally reachable
+cell has the same lookup after collection, assuming the counts cover internal
+and external references, the graph includes the live paths, and marks cover
+positive remainders and propagate along edges. `MemoryArena.collect_balance`
+partitions each object's original token count between survivors and the batch
+handed to drop for any choice of marks. These results do not prove that the
+Rust implementation enumerates every edge correctly, chooses fresh identities
+or physically reclaims memory.
 
 ### Request-loop retention measurement
 
 Run `cargo test -p flick-vm --test stats_json ref_retention -- --nocapture`
-to compare 1,000 and 10,000 requests in a single execution of each VM tier.
-Each request produces a different string of the same length. The test
-checks every response and records peak live objects, peak accounted bytes
-and the number of cells holding counted objects when teardown starts.
-These counters measure the VM heap. Process RSS includes other allocations.
+to compare 1,000 and 10,000 requests per execution on Reference and on the
+Engine with native code disabled and enabled. The tests check every response
+and bound growth in peak live objects and accounted bytes. The workloads
+allocate one fresh cell per request, reuse one cell, use frame-local
+`let mut`, or abandon self-cycles, mutual cycles and recursive closures while
+keeping other cycles accessible. The last case also checks identity and
+values after many collections.
 
-A fresh `Ref` per request retains one payload per request. Replacing the
-contents of one shared cell keeps just the latest payload. Frame-local
-`let mut` uses no root cells. The test checks that both latter peaks stay
-bounded as the request count grows, and that all three runs release their
-objects on teardown. Reuse a cell only if requests may share it. Prefer
-frame-local state for independent requests.
+Under a 64 KiB heap budget the request-local string workload must complete
+10,000 requests. A growing, reachable chain must still hit `HeapMemory`.
+Both outcomes require balanced object and cell counts after cleanup.
+`cells_detached_on_teardown` counts cells holding heap objects at shutdown
+only. The companion `stepped_refs` test samples the session heap across
+cooperative yields and checks that a live self-cycle survives. These
+measurements cover the VM's accounted heap. Process RSS also includes
+allocator capacity and other host allocations.
 
 ## 6. M4 proof summary, assumptions, unsupported constructs, and implementation-proof boundary
 
@@ -1599,12 +1737,13 @@ axioms `propext`, `Classical.choice`, `Quot.sound` only):
 | `Formal/MemoryInsert.lean` | `annotate_function_balanced` | Arbitrary finite `width`, unique `parameters` (`parameters.Nodup`), and source-valid `Block`; Stage 1 cached insertion produces output accepted by `checkFunction` (without assuming output validation). |
 | `Formal/MemoryReuse.lean` | `pairReuse_preserves_checkTokens`, `dropToReuse_preserves_checkTokens`, `dropToReuse_prefix_safe`, `dropReuseHeap_unique_tagged`, `dropReuseHeap_shared_preserves_aliases`, `reuseTaggedHeap_unique_in_place`, `reuseTaggedHeap_null_preserves_aliases`, `updateRecordHeap_shared_preserves_aliases`, `drop_unused_reuseToken_clean`, `cycle_break_vs_teardown` | Arbitrary finite `width` and branch nesting for Stage 2 frame-limited `DropReuse` + `pairReuse` on untyped `Pass.Block` (requiring fresh unused reuse local `r`); single-step untyped heap uniqueness, alias preservation, unused-token release, and `Ref` overwrite vs detach-all teardown. |
 | `Formal/MemoryAggregate.lean` (`Heap`, `RepCheck`, `RepInsert`, `Pass`, `RepReuse`) | `dupValue_adds_boxedTokens`, `dupValue_immediate_noop`, `dropValue_subtracts_boxedTokens`, `dropValue_immediate_noop`, `projectAgg_retains_field`, `projectAgg_survives_parent_drop`, `projectPath_retains_and_survives_parent_drop`, `boxAggregate_conserves_tokens`, `boxAggregate_then_drop_releases_descendants`, `boxAggregate_then_unboxConsume_unique_identity`, `unboxBorrow_retains_without_releasing`, `unboxConsume_unique_transfers`, `unboxConsume_shared_retains_preserves_aliases`, `reuseTypedCell_incompatible_layout_fallback`, `reuseTypedCell_compatible_in_place`, `reuseTypedCellVal_live_tagged_compatible_in_place`, `dropReuseVal_rejects_aggregate`, `reuseTypedCellVal_rejects_aggregate`, `checkRepTokens_rejects_{explicit_agg_reuse,tracked_agg_reuse,agg_dropReuse}`, `checkRepTokens_{sound,prefix_safe}`, `annotateRep_{balanced,prefix_safe,function_balanced}`, `repPairReuse_preserves_checkRepTokens`, `repDropToReuse_preserves_checkRepTokens`, `repDropToReuse_prefix_safe` | Target-independent `ValueRep` / `CellLayout` and arbitrarily nested `Value` trees: immediate-aggregate zero-heap `dup`/`drop`, arbitrarily deep inline field projection (`projectPath`) surviving parent drop, fallback-cell `boxAggregate`/`unboxBorrow`/`unboxConsume` conservation & round-trips, Stage 1 & Stage 2 `CellLayout`-checked typed-cell reuse, static + dynamic aggregate reuse rejection, `parameters.Nodup` function-entry balance, and Stage 2 `#744`-aware `DropReuse` + `repPairReuse` skipping `.construct .aggregate` over arbitrary finite `width` and branches. |
-| `Formal/MemoryArena.lean` & `Formal/MemoryScopes.lean` | `MemoryArena.close_balance`, `MemoryScopes.close_selected`, `MemoryScopes.closeLifecycle_lifo_order`, `MemoryScopes.closeLifecycle_selected`, `MemoryScopes.closeLifecycle_idempotent` | Arbitrary-size root `Ref` arenas (including self/mutual nonowning handle cycles) and multi-owner `Arena s` C0–C6 lifecycle (`open_` -> `closing` -> `finalizing` -> `closed`) across `success`/`failure`/`cancelled` exits: exact per-object multiplicity, LIFO finalizer ordering with late-C5 arenas, idempotent re-close, and closed-owner refusal. |
+| `Formal/MemoryArena.lean` & `Formal/MemoryScopes.lean` | `MemoryArena.collect_preserves_lookup`, `MemoryArena.collect_balance`, `MemoryArena.close_balance`, `MemoryScopes.close_selected`, `MemoryScopes.closeLifecycle_lifo_order`, `MemoryScopes.closeLifecycle_selected`, `MemoryScopes.closeLifecycle_idempotent` | Preservation of reachable cells under the accounting and marking premises in §5, token balance for selective collection, arbitrary-size root `Ref` arenas (including self/mutual nonowning handle cycles) and multi-owner `Arena s` C0–C6 lifecycle (`open_` -> `closing` -> `finalizing` -> `closed`) across `success`/`failure`/`cancelled` exits: exact per-object multiplicity, LIFO finalizer ordering with late-C5 arenas, idempotent re-close, and closed-owner refusal. |
 | `Formal/MemorySoundness.lean` (`Sem`, `HeapInv`, `Exec`, `Unwind`) | `zero_roots_empty_heap`, `evalMemPrefix_sound`, `evalMem_preserves_balance_and_denote`, `pipeline_source_equiv_and_balanced`, `unwind_frame_and_scope_balanced`, `close_owner_with_late_arenas_balanced`, `teardown_zero_live_objects` | Operational `MemBlock` execution (`lit`, `project` cell/agg, nested inline `projectPath`, `construct .cell`/`.aggregate`, `boxAggregate`, `unboxBorrow`, `unboxConsume`, `dropReuse`, Stage 1 & Stage 2 `CellLayout`-checked `reuse`, `dup`, recursive rank-bounded `drop`, `branch`, `ret`) over `AggHeap` under `HeapBalanced` (bounded live IDs, positive RCs, acyclicity rank, exact global RC conservation across frame + heap internal edges + external roots + `LifecycleOwner`s + root `Ref` arena): proves normal-return semantic equivalence to erased `evalSource`, zero leaked frame locals, external-alias `DenotesList` preservation, Stage 2 reuse pipeline equivalence, abnormal-exit unwind at ANY step prefix `steps` + `ExitKind` composed with M2 LIFO `closeLifecycle`, and zero live objects (`∀ id, h id = none`) after `MemoryArena.close`. |
-| `Formal/MemoryMachine.lean` (`Syntax`, `State`, `Unwind`, `UnwindProofs`, `StepBase`, `StepIntrinsics`, `StepOpsData`, `StepOps`, `Step`, `Progress`, `Properties`, `Trace`) | `step_deterministic`, `multiStep_deterministic`, `progress_validated`, `closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`, `control_resume_twice_defects`, `control_discontinue_triggers_discard`, `every_memOp_has_rule`, `every_instr_has_rule`, `checkMachineTrace_sound`, `corrupted_non_lifo_trace_rejected`, `corrupted_premature_retire_rejected`, `corrupted_dropped_step_rejected`, `corrupted_wrong_rule_rejected` | Full `flick_ir::memory` operational semantics (`#979`): all 50 `MemOp` variants (calls, closures, constructors, records, matches, cells, reuse, aggregates, handlers, tasks/fibers, scopes/arenas, foreign calls), `Dup`/`Drop`, `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control` effect handlers (with `ResumeTwice` defect and discontinuation), `raise`/`try`/unwind, C0–C6 owner/arena closing, cooperative scheduler, and explicit `HostOracle` relation. Proves single- and multi-step determinism given a deterministic host oracle, progress/no-stuck for `Validated` programs outside defined errors/defects/faults, exactly-once LIFO finalization strictly before arena retirement across all four exit paths (`normalReturn`, `raiseUnwind`, `abortDiscontinue`, `cancellation`), exhaustive op-to-rule coverage (cross-checked in Rust by `vm/flick-vm/tests/lean_rules_coverage.rs`), sound trace replay (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces; `just model-certs` additionally checks emitted Reference traces across all 50 `memory_source.rs` corpus cases, LIFO/unwind cases, generated programs, and corrupted negative traces in Lean. |
+| `Formal/MemoryMachine.lean` (`Syntax`, `State`, `Unwind`, `UnwindProofs`, `StepBase`, `StepIntrinsics`, `StepOpsData`, `StepOps`, `Step`, `HostLease`, `Progress`, `Properties`, `Trace`) | `step_deterministic`, `multiStep_deterministic`, `progress_validated`, `closeOwner_c0_c6_lifo`, `finalization_lifo_exact_once_all_exits`, `control_resume_twice_defects`, `control_discontinue_triggers_discard`, `every_memOp_has_rule`, `every_instr_has_rule`, `checkMachineTrace_sound`, `corrupted_non_lifo_trace_rejected`, `corrupted_premature_retire_rejected`, `corrupted_dropped_step_rejected`, `corrupted_wrong_rule_rejected` | Full `flick_ir::memory` operational semantics (`#979`): all 50 `MemOp` variants (calls, closures, constructors, records, matches, cells, reuse, aggregates, handlers, tasks/fibers, scopes/arenas, foreign calls), `Dup`/`Drop`, `Return`/`Branch`, `Intrinsic` classes, one-shot `tail`/`abort`/`control` effect handlers (with `ResumeTwice` defect and discontinuation), `raise`/`try`/unwind, C0–C6 owner/arena closing, cooperative scheduler, and explicit `HostOracle` relation. Proves single- and multi-step determinism given a deterministic host oracle, progress/no-stuck for `Validated` programs outside defined errors/defects/faults, exactly-once LIFO finalization strictly before arena retirement across all four exit paths (`normalReturn`, `raiseUnwind`, `abortDiscontinue`, `cancellation`), exhaustive op-to-rule coverage (cross-checked in Rust by `vm/flick-vm/tests/lean_rules_coverage.rs`), sound trace replay (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces; `just model-certs` additionally checks emitted Reference traces across all 50 `memory_source.rs` corpus cases, LIFO/unwind cases, generated programs, and corrupted negative traces in Lean. |
 | `Formal/Bytecode.lean` (`Syntax`, `Step`, `Translate`, `Run`, `Sim/*`) | `translate_correct`, `run_forward`, `run_backward`, `step_rel`, `stepOp_rel`, `start_rel` | Every memory program `p` with `translate p = .ok bp` (the base, unfused Engine translation), every state relation `StateRel p bp s b`, every host oracle, and every run: one step of `stepPure p` and one of `stepByte bp` are both stuck, both pure to related states, or the same host request with related continuations for every response (`step_rel`, over all 50 `MemOp` variants in `stepOp_rel`, `Dup`/`Drop`, `Return`/`Branch` and all non-running modes); runs of either machine are matched by runs of the other with the same host trace to related states (`run_forward`, `run_backward`); a call of any function from a state without frames, continuations or fibers starts both machines in related states (`start_rel`), so they halt with the same outcome after the same host trace (`translate_correct`). Intra-block peephole fusion, Rust's `prepare` itself (checked per program by `just model-certs`), and the Rust Engine executor are outside. |
 | `Formal/Bytecode/Opt/*` (`Sim/*`, `ClosedDict`, `ClosureSpec`, `ShortApply/*`, `OwnedProj`, `ScalarHandlers/*`, `TryUnitArm/*`, `Pipeline`) | `PassSim.compose_translate`, `poolClosedDicts_{sim,translate_correct}`, `specializeClosures_{sim,translate_correct}`, `shortApply_{sim,translate_correct}`, `ownedProjection_{sim,translate_correct}`, `scalarHandlers_{sim,translate_correct}`, `tryUnitArm_{sim,translate_correct}`, `optimizeAll_{sim,translate_correct}` (pinned in `Formal/Axioms/Bytecode.lean`) | Fuel-erased bidirectional trace-and-outcome simulation (`PassSim`) for all six Engine preparation optimization passes (`#981`) and their full 6-pass pipeline `optimizeAll`, composing directly with `translate_correct` from `#980` so any translated program and its optimized bytecode emit identical host traces and halt with the same outcome. Covers the Lean model passes; the Rust preparation passes, runtime guard implementations, and executor are validated by `vm/flick-vm/tests/engine_opt_benches.rs` and differential suites. |
 | `Formal/FlatHeap.lean` (`FlatHeap/{Layout,Sim}.lean`) | `FlatVal.taggedWord_tag_inj`, `flat{Construct,Match,Field,FieldSlot}_zero_string_allocs`, `{alloc,constructTagged,allocRecordShaped,allocClosure,flatDup}_preserves_flatSim`, `flatBytecode_{step,run}_refines` (pinned in `Formal/Axioms/Memory.lean`) | `#1820` Engine flat value/heap refinement: injective 8-byte NaN-boxed `FlatVal` encoding (`taggedWord_tag_inj`), zero heap string allocations for interned construct/match/field/field-slot operations, and a `FlatSim` simulation relation between `FlatHeap` and Reference `MemoryMachine.Heap` preserved by allocation, tagged construction, shaped records, closures, duplication, and bytecode execution (`flatBytecode_run_refines`). Covers the Lean model of flat layout and simulation; the Rust `FlatVal`/`FlatHeap` in `vm/core/src/flat/` and Engine executor are checked by unit and differential suites. |
+| `Formal/FlatHeap.lean` (`FlatHeap/{ItemWords,Counts,CountSteps,Data}.lean`, `FlatHeap/FlatList*.lean`) | `chunks_flatten`, `flatten_chunks`, `chunks_getElem?`, `chunks_putAt`, `chunks_append`, `itemAt_putAt_{self,ne}`, `box_in_place_reads`, `{release,takeApart}_counted`, `Counted.same_view`, `{makeList,readItem,lendItem,takeItem,putItem,append,boxItems}_ok`, `dropVal_flatList`, `means_of_flatSim`, `{makeList,readItem,lendItem,takeItem,putItem,mapItem,append,boxItems}_means`, `{makeList,readItem,lendItem,takeItem,putItem,append,boxItems}_zero_string_allocs` (pinned in `Formal/Axioms/FlatLists.lean`) | Lists that keep the fields of their items side by side: for every heap whose counts are exact and every set of other roots, each operation gives the list or item that the ordinary layout would, leaves the data of all other roots alone, keeps the count of every object equal to the number of pointers to it, and allocates no string. `takeItem_ok` and `putItem_ok` assume that the list has one owner, that the index is in range, and that the spare object holds no pointers. Covers the Lean model of the operations; the Rust in `vm/core/src/flat/` and the native code are checked by unit and differential suites. |
 | `Formal/HotSwap.lean` (`HotSwap/{Compat,Transfer,Migrate,Session}.lean`) | `subsumes_generalize_mono`, `not_subsumes_{narrow_poly,widen_effect,narrow_param_cap}`, `swap_preserves_cfgTy`, `swap_old_frame_and_new_call`, `migration_preserves_cfgTy`, `migration_in_place_preserves_cfgTy`, `migration_rollback_atomic`, `SessionOk.{exec,swap,migrate}`, `old_frame_well_typed_under_extended_store`, `hotSwap_progress_unaffected` | λFlick live-session calculus (`#989`): scheme-subsumption compatibility, two-version execution of suspended frames vs. new calls, typing preservation across compatible swaps and pure `Old -> New` state-cell migrations, and atomic rollback on migration failure or divergence. Covers the λFlick session model; Rust `VmSession` hot swap, cache invalidation, and `.fvm` images are checked differentially (see [sessions.md](sessions.md#3-live-hot-swap-and-typed-state-cell-migrations)). |
 
 ### 6.2 Translation & implementation assumptions, unsupported constructs, and executable counterexample regressions
@@ -1620,7 +1759,7 @@ that guard it in Rust (`flick-ir/src/memory/aggregate_tests.rs`,
 | **Engine `prepare`, `FlatVal`/`FlatHeap` and executor correspondence, intra-block fusion, the Engine's Cranelift native regions, runtime `VmSession` hot-swap, native C FFI, and `.fvm` images** | `translate_correct` (`#980`), `optimizeAll_translate_correct` (`#981`), and `flatBytecode_run_refines` (`#1820`) prove the Lean base translation, preparation passes, and `FlatHeap` simulation against the memory machine, and `Formal/HotSwap.lean` (`#989`) proves typing preservation and atomic migration rollback for the λFlick live-session calculus. `just model-certs` checks per program (not universally) that Rust's `prepare_base` matches Lean's `translate`; the Rust Engine `FlatVal`/`FlatHeap` (`vm/core/src/flat/`), preparation passes and executor, boundary marshaling to/from cold `Heap`/`Value`, intra-block peephole fusion, the Engine's native Cranelift integer loops and pure regions, runtime `VmSession` hot-swap and cache invalidation, native C FFI (`#987`), and `.fvm` image save/load lie outside Lean. | `just model-certs` (`flick-model/tests/bytecode_certs.rs`), `vm/flick-vm/src/engine/lean_cert_tests.rs`, `vm/flick-vm/tests/engine_opt_benches.rs`, `vm/flick-vm/tests/native_{loops,regions}.rs`, `flick-model/tests/model/{memory_tier1_diff.rs,hotswap_vm_diff/mod.rs,memory_image_roundtrip.rs}`, `vm/flick-vm/tests/{hot_swap.rs,hot_swap_migrations.rs,c_ffi.rs,c_ffi_callbacks.rs,c_ffi_safety.rs}`, `just language-vm`, `just vm-cases` (see [sessions.md](sessions.md)). |
 | **Premise violations (`parameters.Nodup`, token balance, reuse-token isolation, aggregate reuse rejection, `CellLayout` mismatch)** | Theorems quantify over `checkRepTokens`-accepted inputs with distinct parameters and valid operations; broken premises must fail loudly. | `memory_m4_counterexamples::m4_counterexample_{duplicate_param_unbalanced_dup_and_stale_read_rejected,reuse_token_escape_rejected,runtime_aggregate_rejected_in_reuse_ops,equal_capacity_incompatible_cell_layout_forces_fallback}`; `flick-ir` `rejects_duplicate_parameters_even_with_balanced_body` & `rejects_aggregate_reuse_in_nested_unselected_branch`. |
 | **Dynamic runtime type soundness inside `evalMemPrefix`** | `evalMemPrefix_sound` is a partial-correctness/preservation theorem (`evalMemPrefix = some out → ...`); dynamic type-tag errors (`project` on `.imm`, `unbox*` on non-`boxedAgg`) return `none` rather than being ruled out by a full λFlick-to-`MemBlock` type-preserving compiler proof. | `memory_aggregates.rs`, `memory_m4_counterexamples::m4_aggregate_*`, `memory_m3_reuse.rs`. |
-| **Counted heap acyclicity outside `Ref` / `Arena` handles** | `HeapBalanced` assumes an acyclicity `rank` over counted heap edges; Rust lowering must never construct strong self-owning closure/dictionary cycles, and `Ref` cycles rely on root-arena detach-all teardown. | `memory_m3_cycles.rs`, `memory_m4_counterexamples::m4_boundary_ref_cycle_root_arena_retention_vs_prompt_acyclic_release`. |
+| **Counted heap acyclicity outside `Ref` / `Arena` handles** | `HeapBalanced` assumes an acyclicity `rank` over counted heap edges; Rust lowering must never construct strong self-owning closure/dictionary cycles, and `Ref` cycles rely on selective detach or root-arena teardown. | `memory_m3_cycles.rs`, `memory_m4_counterexamples::m4_boundary_ref_cycle_root_arena_retention_vs_prompt_acyclic_release`. |
 | **Non-reusable storage kinds (`Closure`, `Task`, `String`, `BigInt`, `Dictionary`, `ListSlice`, `Arena`, `Cell`)** | Modeled uniformly as `AggSlot.opaque` fallback in Lean; exact per-kind runtime checks live in `vm/flick-vm/src/reference/reuse.rs`. | `memory_m4_counterexamples::m4_boundary_non_reusable_storage_kinds_fall_back_cleanly`, `memory_m3_reuse.rs`. |
 | **Full multi-frame calls, closures, `control` continuations, cooperative fibers, STM, and async interleavings vs. erased source equivalence** | `Formal/MemoryMachine.lean` (`#979`) mechanizes multi-frame calls, closures, one-shot `tail`/`abort`/`control` handlers, `raise`/unwind, C0–C6 scopes/arenas, cooperative fibers, and host calls for determinism, progress, and exact-once LIFO finalization; erased-source semantic equivalence (`Formal/MemorySoundness.lean`) remains scoped to single-frame `MemBlock` + prefix/scope unwind, and STM/host-library internals remain modeled via explicit intrinsics and the `HostOracle` relation. | `flick-model/tests/memory_certs.rs`, `memory_m4_counterexamples::m4_unwind_live_reuse_token_nested_aggregate_and_arena_lifo_on_failure_and_abort`, `memory_m2_signals.rs`, `memory_stage4*.rs`, `tests/language`. |
 | **Generational handle provenance, stale-handle rejection, and machine integer / refcount overflow** | Lean uses unbounded `Nat` IDs and refcounts (`ObjId := Nat`) and does not model `usize` saturation or execution/generation tags on `Arena`/`Ref` handles. | `memory_arena_defects.rs`, `memory_retired_owner.rs`, `memory_m2_arenas.rs`, `flick-ir` `validation_tests.rs`. |

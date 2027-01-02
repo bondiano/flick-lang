@@ -76,7 +76,7 @@ let matrix () =
   pair (Some "L") (Some "R") ++ "|" ++ pair (Some "L") None
     ++ "|" ++ pair None (Some "R") ++ "|" ++ pair None None
 spin : Unit -> a
-let rec spin () = spin ()
+let spin () = spin ()
 wrong_first : String -> String -> String
 let wrong_first _ = spin ()
 wrong_second : String -> String -> String

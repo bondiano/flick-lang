@@ -92,12 +92,13 @@ impl<'d> Gen<'_, 'd> {
         let generator = self.kernel && last == Stage::Runtime;
         let saved = (
             mem::replace(&mut self.generator, generator),
-            mem::replace(&mut self.sync, self.kernel && last == Stage::Sync),
+            mem::replace(&mut self.sync, last == Stage::Sync),
             self.tail.take(),
         );
         let mut cases = Vec::new();
         self.fn_depth += 1;
         for (k, (_, params, body)) in functions.iter().enumerate() {
+            self.optimize = items[self.groups[g].items[k]].optimize_mode();
             let (stmts, ()) = self.block(|g| {
                 let mut heads = Vec::new();
                 for (p, var) in params.iter().zip(&vars) {
@@ -131,6 +132,7 @@ impl<'d> Gen<'_, 'd> {
             let case = docvec![self.a, "case ", k, ": ", block(self.a, &stmts)];
             cases.push(Stmt::new(case, flags));
         }
+        self.optimize = None;
         self.fn_depth -= 1;
         (self.generator, self.sync, self.tail) = saved;
         let a = self.a;

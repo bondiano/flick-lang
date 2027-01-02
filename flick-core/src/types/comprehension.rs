@@ -64,6 +64,7 @@ impl Checker<'_> {
         let stage = self.for_stage(strict);
         let outer = mem::replace(&mut self.cx.stage, stage);
         // a lazy sequence runs its body when iterated; `[for …]` runs it now
+        let before_proof = strict.then(|| self.proof_snapshot());
         if strict {
             self.enter_settled();
         } else {
@@ -98,6 +99,9 @@ impl Checker<'_> {
         self.cx.regions.defer_owners.pop();
         if strict {
             self.leave_settled();
+            if let Some(before) = before_proof {
+                self.proof_restore(before);
+            }
         } else {
             self.leave_apart();
         }

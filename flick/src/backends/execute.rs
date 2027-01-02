@@ -1,43 +1,45 @@
-//! Runs the toolchain steps of a validated generation in their order. Each
-//! step runs in a fresh directory beside the output directory, holding only
-//! its declared inputs; its declared outputs become artifacts. Nothing is
-//! published here, so a failed or cancelled step leaves the output as it was.
+//! Runs the toolchain steps of a validated generation using a dynamic DAG
+//! ready-queue over a bounded warm LLVM worker pool (`#2557`).
+//!
+//! Hermetic steps (without host `reads`) consult the verified content-addressed
+//! step cache (`#2556`). Cache misses start immediately as soon as their
+//! dependencies complete, without wave barriers, respecting one unified CPU and
+//! memory budget. Eligible `llvm-opt*` -> `llvm-llc*` pairs run over bounded
+//! pipes while preserving exact per-step cache keys and deterministic outputs.
 
-use std::collections::BTreeMap;
-use std::io::Read;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
-use std::{fs, io, thread};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
-#[cfg(unix)]
-use std::os::unix::fs::symlink;
-#[cfg(windows)]
-use std::os::windows::fs::{symlink_dir, symlink_file};
-
+use flick_backend::BuildResult;
 use flick_backend::host::runtime::Cancellation;
-use flick_backend::{
-    BuildResult, InputRef, Limits, StepOutput, ToolchainStep, validate_output_paths,
+
+use super::llvm_pool::dag::{
+    DagPlan, PendingMiss, apply_job_output, assemble_outputs, commit_step, resolve_input_slices,
 };
-
-use super::tools::Tool;
-use crate::artifact::{Artifact, EXECUTABLE_CACHE_BYTES, file_size_limit, validate_ancestors};
-use crate::publish::Beside;
-
-/// The bytes of a tool's output a failure keeps.
-const TAIL: usize = 64 << 10;
-
-pub(super) enum Failure {
-    Cancelled,
-    Step(String),
-}
+pub(super) use super::llvm_pool::exec::Failure;
+use super::llvm_pool::exec::failed;
+#[cfg(test)]
+pub(super) use super::llvm_pool::exec::read_output;
+use super::llvm_pool::{
+    InFlightMeta, JobRequest, JobSpec, JobToken, LlvmStepPool, PoolConfig, ResourceBudget,
+    WorkLocation, estimate_fused_cost, estimate_step_cost, record_earliest_error,
+    run_inline_request,
+};
+use super::tools::llvm::{args_escape_workdir, is_llvm_tool};
+use super::tools::{Tool, ToolSession};
+use crate::artifact::Artifact;
+use crate::cache::step_cache::{self, StepStats};
 
 /// Paths a step reads in place, by its index: where each appears in the
 /// step's directory and what it links to.
 pub(crate) type Reads = BTreeMap<usize, Vec<(String, PathBuf)>>;
 
-/// The outputs of every step of `result`, run in `order`. `sources` holds
-/// the request's side inputs by id; `out` is the output directory.
+/// Runs every step of `result` in `order` without consulting the step cache.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn run(
     result: &BuildResult,
     order: &[usize],
@@ -47,265 +49,459 @@ pub(super) fn run(
     out: &Path,
     cancel: &Cancellation,
 ) -> Result<Vec<Artifact>, Failure> {
-    let mut produced: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut outputs = Vec::new();
-    // Bound the bytes retained across steps before allocation. Publication
-    // checks the full serialized set, including metadata and shared files.
-    let mut remaining = EXECUTABLE_CACHE_BYTES;
-    for &i in order {
-        let step = &result.steps[i];
-        let work = Beside::new(out).map_err(|e| failed(step, &e.to_string()))?;
-        for input in &step.inputs {
-            let (path, bytes) = input_file(input, result, &produced, &outputs, sources)
-                .map_err(|why| failed(step, &why))?;
-            write(&work.path().join(path), bytes).map_err(|e| failed(step, &e.to_string()))?;
-        }
-        for (path, target) in reads.get(&i).into_iter().flatten() {
-            link(&work.path().join(path), target)
-                .map_err(|e| failed(step, &format!("cannot give it `{path}` to read: {e}")))?;
-        }
-        execute(step, tools, work.path(), cancel)?;
-        for output in &step.outputs {
-            let artifact = read_output(work.path(), output, &mut remaining)
-                .map_err(|why| failed(step, &why))?;
-            produced.insert(&output.id, outputs.len());
-            outputs.push(artifact);
-        }
-    }
+    let (outputs, _) = run_with_cache(result, order, sources, reads, tools, out, cancel, None)?;
     Ok(outputs)
 }
 
-/// Makes `target` appear at `at`, without copying it.
-fn link(at: &Path, target: &Path) -> io::Result<()> {
-    if let Some(dir) = at.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    #[cfg(unix)]
-    return symlink(target, at);
-    // shortcut: a symbolic link needs Developer Mode or an administrator on
-    // Windows; link directories as junctions once someone needs it without.
-    #[cfg(windows)]
-    return if target.is_dir() {
-        symlink_dir(target, at)
-    } else {
-        symlink_file(target, at)
-    };
-}
-
-fn failed(step: &ToolchainStep, why: &str) -> Failure {
-    Failure::Step(format!(
-        "step `{}` of `{}`: {why}",
-        step.id, step.toolchain.id
-    ))
-}
-
-/// The path and bytes an input has in the directory of a step: an artifact
-/// at its own path, a side input at `.flick-inputs/<id>`.
-fn input_file<'a>(
-    input: &'a InputRef,
-    result: &'a BuildResult,
-    produced: &BTreeMap<&str, usize>,
-    outputs: &'a [Artifact],
-    sources: &'a BTreeMap<String, Vec<u8>>,
-) -> Result<(String, &'a [u8]), String> {
-    match input {
-        InputRef::Artifact(id) => produced
-            .get(id.as_str())
-            .map(|&i| (outputs[i].path.clone(), outputs[i].contents.as_slice()))
-            .or_else(|| {
-                (result.artifacts.iter())
-                    .find(|a| &a.id == id)
-                    .map(|a| (a.path.clone(), a.bytes.as_slice()))
-            })
-            .ok_or_else(|| format!("no artifact `{id}`")),
-        InputRef::Source(id) => {
-            let path = format!(".flick-inputs/{id}");
-            validate_output_paths([path.as_str()], Limits::default())
-                .map_err(|why| format!("side input `{id}` has no portable file name: {why}"))?;
-            let bytes = sources
-                .get(id)
-                .ok_or_else(|| format!("no side input `{id}`"))?;
-            Ok((path, bytes))
-        }
-    }
-}
-
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    fs::write(path, bytes)
-}
-
-/// A declared output must be a regular file inside the directory; a tool
-/// that leaves a symlink or a directory there fails.
-fn read_output(dir: &Path, output: &StepOutput, remaining: &mut usize) -> Result<Artifact, String> {
-    let path = &output.path;
-    validate_ancestors(dir, Path::new(path))?;
-    let full = dir.join(path);
-    let metadata = fs::symlink_metadata(&full)
-        .map_err(|_| format!("the tool wrote no declared output `{path}`"))?;
-    if !metadata.is_file() {
-        return Err(format!(
-            "the declared output `{path}` is not a regular file"
-        ));
-    }
-    let limit = file_size_limit(output.kind);
-    let size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
-    if size > limit {
-        return Err(format!(
-            "the declared output `{path}` exceeds its size limit ({} bytes, limit {limit} bytes)",
-            metadata.len()
-        ));
-    }
-    *remaining = remaining.checked_sub(size).ok_or_else(|| {
-        format!("the declared output `{path}` exceeds the remaining total output budget of {remaining} bytes")
-    })?;
-    let mut contents = Vec::with_capacity(size);
-    fs::File::open(full)
-        .and_then(|file| file.take(size as u64 + 1).read_to_end(&mut contents))
-        .map_err(|e| e.to_string())?;
-    if contents.len() != size {
-        return Err(format!(
-            "the declared output `{path}` changed size while being read"
-        ));
-    }
-    Ok(Artifact {
-        path: path.clone(),
-        contents,
-        kind: output.kind,
-    })
-}
-
-fn execute(
-    step: &ToolchainStep,
+/// Runs every step of `result`, reusing verified content-addressed cached step
+/// outputs (`#2556`) and reporting hit/miss telemetry to `--timings`.
+pub(super) fn run_cached(
+    result: &BuildResult,
+    order: &[usize],
+    sources: &BTreeMap<String, Vec<u8>>,
+    reads: &Reads,
     tools: &[Tool],
-    dir: &Path,
+    out: &Path,
     cancel: &Cancellation,
-) -> Result<(), Failure> {
-    // the binary is checked again: it may have changed since the build began
-    let tool = (tools.iter())
-        .find(|t| t.pin == step.toolchain)
-        .ok_or_else(|| "the host resolved no such tool".to_owned())
-        .and_then(Tool::recheck)
-        .map_err(|why| failed(step, &why))?;
-    let mut command = tool.step(dir);
-    command
-        .args(&step.arguments)
-        .envs(step.environment.iter().map(|v| (&v.key, &v.value)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        // its own group, so cancellation reaches what the tool starts
-        command.process_group(0);
+) -> Result<Vec<Artifact>, Failure> {
+    let dir = step_cache::default_dir();
+    let (outputs, stats) = run_with_cache(
+        result,
+        order,
+        sources,
+        reads,
+        tools,
+        out,
+        cancel,
+        dir.as_deref(),
+    )?;
+    stats.emit_timings();
+    Ok(outputs)
+}
+
+/// Runs every step using the dynamic DAG ready-queue against an optional `cache_dir`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "core step DAG executor wiring inputs, tools, output dir, cancellation, and optional cache"
+)]
+pub(super) fn run_with_cache(
+    result: &BuildResult,
+    order: &[usize],
+    sources: &BTreeMap<String, Vec<u8>>,
+    reads: &Reads,
+    tools: &[Tool],
+    out: &Path,
+    cancel: &Cancellation,
+    cache_dir: Option<&Path>,
+) -> Result<(Vec<Artifact>, StepStats), Failure> {
+    let config = PoolConfig::from_env();
+    run_dag(
+        result, order, sources, reads, tools, out, cancel, cache_dir, &config, None,
+    )
+}
+
+/// Runs a build DAG against a caller-owned persistent [`LlvmStepPool`], allowing
+/// warm worker threads and scratch roots to be reused across builds.
+#[cfg(test)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test entry point injecting a shared warm pool across builds"
+)]
+pub(super) fn run_with_pool(
+    result: &BuildResult,
+    order: &[usize],
+    sources: &BTreeMap<String, Vec<u8>>,
+    reads: &Reads,
+    tools: &[Tool],
+    out: &Path,
+    cancel: &Cancellation,
+    cache_dir: Option<&Path>,
+    pool: &mut LlvmStepPool,
+) -> Result<(Vec<Artifact>, StepStats), Failure> {
+    let config = pool.config().clone();
+    run_dag(
+        result,
+        order,
+        sources,
+        reads,
+        tools,
+        out,
+        cancel,
+        cache_dir,
+        &config,
+        Some(pool),
+    )
+}
+
+/// Runs a build DAG with an explicit [`PoolConfig`] (used to test worker counts and fresh fallback).
+#[cfg(test)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test entry point selecting explicit pool config without process env races"
+)]
+pub(super) fn run_with_config(
+    result: &BuildResult,
+    order: &[usize],
+    sources: &BTreeMap<String, Vec<u8>>,
+    reads: &Reads,
+    tools: &[Tool],
+    out: &Path,
+    cancel: &Cancellation,
+    cache_dir: Option<&Path>,
+    config: &PoolConfig,
+) -> Result<(Vec<Artifact>, StepStats), Failure> {
+    run_dag(
+        result, order, sources, reads, tools, out, cancel, cache_dir, config, None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "event-driven DAG scheduler coordinating cache hits, budget admission, worker dispatch, and deterministic assembly"
+)]
+fn run_dag(
+    result: &BuildResult,
+    order: &[usize],
+    sources: &BTreeMap<String, Vec<u8>>,
+    reads: &Reads,
+    tools: &[Tool],
+    out: &Path,
+    cancel: &Cancellation,
+    cache_dir: Option<&Path>,
+    config: &PoolConfig,
+    external_pool: Option<&mut LlvmStepPool>,
+) -> Result<(Vec<Artifact>, StepStats), Failure> {
+    if order.is_empty() {
+        return Ok((Vec::new(), StepStats::default()));
     }
-    let mut child = command.spawn().map_err(|e| failed(step, &e.to_string()))?;
-    let tails = [
-        tail(
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ),
-        tail(
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn Read + Send>),
-        ),
-    ];
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if cancel.is_cancelled() => {
-                stop(&mut child);
-                return Err(Failure::Cancelled);
+
+    let allow_warm =
+        !config.fresh_tools && (external_pool.is_some() || order.len() >= config.pool_threshold);
+    let mut plan = DagPlan::build(result, order, reads, allow_warm);
+    let session = Arc::new(ToolSession::new(tools));
+    let abort = Arc::new(AtomicBool::new(false));
+    let mut stats = StepStats::default();
+
+    let mut step_artifacts: BTreeMap<usize, Vec<Artifact>> = BTreeMap::new();
+    let mut artifact_owner: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut claimed: BTreeSet<usize> = BTreeSet::new();
+    let mut ready_queue: BinaryHeap<((usize, Reverse<usize>), usize)> = BinaryHeap::new();
+
+    for &idx in order {
+        if plan.remaining_deps[&idx] == 0 {
+            ready_queue.push((plan.priority(idx), idx));
+        }
+    }
+
+    let mut miss_queue: Vec<PendingMiss> = Vec::new();
+    let mut owned_pool: Option<LlvmStepPool> = None;
+    let mut external_pool = external_pool;
+    let mut build_epoch: Option<u64> = None;
+    let mut active_jobs: BTreeMap<u64, InFlightMeta> = BTreeMap::new();
+    let mut budget = ResourceBudget::new(config.max_workers, config.mem_budget_mb);
+    let mut first_error: Option<(usize, Failure)> = None;
+
+    loop {
+        while let Some((_, idx)) = ready_queue.pop() {
+            if claimed.contains(&idx) || step_artifacts.contains_key(&idx) {
+                continue;
             }
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(e) => {
-                stop(&mut child);
-                return Err(failed(step, &e.to_string()));
+            if cancel.is_cancelled() || first_error.is_some() {
+                break;
+            }
+            let step = &result.steps[idx];
+            let slices =
+                match resolve_input_slices(step, result, &artifact_owner, &step_artifacts, sources)
+                {
+                    Ok(slices) => slices,
+                    Err(why) => {
+                        record_earliest_error(
+                            &mut first_error,
+                            plan.order_rank[&idx],
+                            failed(step, &why),
+                        );
+                        abort.store(true, Ordering::Release);
+                        break;
+                    }
+                };
+            let step_reads = reads.get(&idx).cloned().unwrap_or_default();
+            let has_reads = !step_reads.is_empty();
+            let cache_key = if !has_reads && cache_dir.is_some() {
+                Some(step_cache::action_key(step, &slices))
+            } else {
+                None
+            };
+            if let (Some(dir), Some(key)) = (cache_dir, cache_key.as_deref())
+                && let Some(cached) = step_cache::load(dir, key, &step.outputs)
+            {
+                stats.record_step(step, true);
+                commit_step(
+                    idx,
+                    step,
+                    cached,
+                    &mut step_artifacts,
+                    &mut artifact_owner,
+                    &mut plan,
+                    &claimed,
+                    &mut ready_queue,
+                );
+                continue;
+            }
+
+            stats.record_step(step, false);
+            let input_bytes: usize = slices.iter().map(|(_, b)| b.len()).sum();
+            let owned_inputs: Vec<(String, Vec<u8>)> =
+                slices.into_iter().map(|(p, b)| (p, b.to_vec())).collect();
+
+            if let Some((llc_idx, pipe_args)) = plan.fusable_pair.get(&idx).cloned()
+                && !claimed.contains(&llc_idx)
+                && !step_artifacts.contains_key(&llc_idx)
+            {
+                claimed.insert(llc_idx);
+                stats.record_step(&result.steps[llc_idx], false);
+                miss_queue.push(PendingMiss {
+                    priority: plan.priority(idx),
+                    order_rank: plan.order_rank[&idx],
+                    step_for_err_index: idx,
+                    cost: estimate_fused_cost(input_bytes),
+                    location: WorkLocation::WorkerScratch,
+                    spec: JobSpec::FusedOptLlc(Box::new(super::llvm_pool::FusedJobSpec {
+                        opt_index: idx,
+                        llc_index: llc_idx,
+                        opt_step: step.clone(),
+                        llc_step: result.steps[llc_idx].clone(),
+                        opt_inputs: owned_inputs,
+                        pipe_args,
+                        opt_cache_key: cache_key,
+                    })),
+                });
+            } else {
+                let hermetic_llvm = allow_warm
+                    && !has_reads
+                    && is_llvm_tool(&step.toolchain.id)
+                    && !args_escape_workdir(&step.arguments);
+                let location = if hermetic_llvm {
+                    WorkLocation::WorkerScratch
+                } else {
+                    WorkLocation::BesideOut(out.to_path_buf())
+                };
+                miss_queue.push(PendingMiss {
+                    priority: plan.priority(idx),
+                    order_rank: plan.order_rank[&idx],
+                    step_for_err_index: idx,
+                    cost: estimate_step_cost(step, input_bytes, config.max_workers),
+                    location,
+                    spec: JobSpec::Single(Box::new(super::llvm_pool::SingleJobSpec {
+                        step_index: idx,
+                        step: step.clone(),
+                        inputs: owned_inputs,
+                        reads: step_reads,
+                        cache_key,
+                        allow_stdio_pipe: allow_warm,
+                    })),
+                });
             }
         }
-    };
-    // what the tool started ends with it, and with it the pipes it holds
-    end_group(&child);
-    if status.success() {
-        return Ok(());
-    }
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while tails.iter().any(|t| !t.is_finished()) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(10));
-    }
-    let output: Vec<String> = (tails.into_iter())
-        .filter(thread::JoinHandle::is_finished)
-        .map(|t| t.join().unwrap_or_default())
-        .map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned())
-        .filter(|text| !text.is_empty())
-        .collect();
-    Err(failed(
-        step,
-        &format!("exited with {status}\n{}", output.join("\n")),
-    ))
-}
 
-/// The last bytes of a stream, read on a thread of their own.
-fn tail(stream: Option<Box<dyn Read + Send>>) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let Some(mut stream) = stream else {
-            return Vec::new();
-        };
-        let mut kept = Vec::new();
-        let mut buffer = [0; 8192];
-        while let Ok(n @ 1..) = stream.read(&mut buffer) {
-            kept.extend_from_slice(&buffer[..n]);
-            if kept.len() > 2 * TAIL {
-                kept.drain(..kept.len() - TAIL);
+        if cancel.is_cancelled() || first_error.is_some() {
+            abort.store(true, Ordering::Release);
+            if let (Some(pool), Some(epoch)) = (
+                active_pool_mut(&mut external_pool, &mut owned_pool),
+                build_epoch,
+            ) {
+                pool.drain_until_quiescent(epoch, &mut active_jobs, &mut first_error);
+            }
+            break;
+        }
+
+        let uncompleted = order.len().saturating_sub(step_artifacts.len());
+        let use_pool = external_pool.is_some()
+            || (config.max_workers > 1
+                && (!active_jobs.is_empty()
+                    || miss_queue.len() >= 2
+                    || (allow_warm
+                        && uncompleted >= config.pool_threshold
+                        && !miss_queue.is_empty())));
+
+        if !miss_queue.is_empty() {
+            miss_queue.sort_by_key(|a| Reverse(a.priority));
+            if !use_pool {
+                let job = miss_queue.remove(0);
+                let req = JobRequest {
+                    token: JobToken {
+                        build_epoch: 0,
+                        job_id: 0,
+                    },
+                    location: job.location,
+                    tools: Arc::clone(&session),
+                    cancel: cancel.clone(),
+                    abort: Arc::clone(&abort),
+                    cache_dir: cache_dir.map(Path::to_path_buf),
+                    spec: job.spec,
+                };
+                match run_inline_request(&result.steps[job.step_for_err_index], out, req) {
+                    Ok(output) => apply_job_output(
+                        result,
+                        output,
+                        &mut step_artifacts,
+                        &mut artifact_owner,
+                        &mut plan,
+                        &claimed,
+                        &mut ready_queue,
+                    ),
+                    Err(Failure::Cancelled) => {
+                        abort.store(true, Ordering::Release);
+                        break;
+                    }
+                    Err(err) => {
+                        record_earliest_error(&mut first_error, job.order_rank, err);
+                        abort.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            if external_pool.is_none() && owned_pool.is_none() {
+                match LlvmStepPool::new(config.clone()) {
+                    Ok(pool) => owned_pool = Some(pool),
+                    Err(e) => {
+                        record_earliest_error(
+                            &mut first_error,
+                            miss_queue[0].order_rank,
+                            failed(
+                                &result.steps[miss_queue[0].step_for_err_index],
+                                &e.to_string(),
+                            ),
+                        );
+                        abort.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            }
+            let pool = active_pool_mut(&mut external_pool, &mut owned_pool)
+                .expect("pool initialized when use_pool is true");
+            let epoch = *build_epoch.get_or_insert_with(|| pool.begin_build());
+
+            while let Some(pos) = miss_queue.iter().position(|m| budget.can_admit(m.cost)) {
+                let worker_id = match pool.acquire_idle_worker() {
+                    Ok(Some(id)) => id,
+                    Ok(None) => break,
+                    Err(e) => {
+                        let job = &miss_queue[pos];
+                        record_earliest_error(
+                            &mut first_error,
+                            job.order_rank,
+                            failed(&result.steps[job.step_for_err_index], &e.to_string()),
+                        );
+                        abort.store(true, Ordering::Release);
+                        break;
+                    }
+                };
+                let job = miss_queue.remove(pos);
+                let token = pool.next_job_token(epoch);
+                let req = JobRequest {
+                    token,
+                    location: job.location,
+                    tools: Arc::clone(&session),
+                    cancel: cancel.clone(),
+                    abort: Arc::clone(&abort),
+                    cache_dir: cache_dir.map(Path::to_path_buf),
+                    spec: job.spec,
+                };
+                if let Err(why) = pool.dispatch(worker_id, req) {
+                    record_earliest_error(
+                        &mut first_error,
+                        job.order_rank,
+                        failed(&result.steps[job.step_for_err_index], &why),
+                    );
+                    abort.store(true, Ordering::Release);
+                    break;
+                }
+                budget.acquire(job.cost);
+                active_jobs.insert(
+                    token.job_id,
+                    InFlightMeta {
+                        order_rank: job.order_rank,
+                        cost: job.cost,
+                    },
+                );
             }
         }
-        let start = kept.len().saturating_sub(TAIL);
-        kept.split_off(start)
-    })
-}
 
-/// Ends what is left of the process group of a tool that has exited.
-fn end_group(child: &Child) {
-    #[cfg(unix)]
-    {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
-    }
-    // shortcut: no process groups off Unix, so a descendant of a tool may outlive it; end it through a job object if a Windows host needs that
-    #[cfg(not(unix))]
-    let _ = child;
-}
-
-/// Asks the tool's process group to end, and ends it after two seconds.
-/// Off Unix only the tool itself ends (see [`end_group`]).
-fn stop(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        let group = Pid::from_child(child);
-        let _ = kill_process_group(group, Signal::TERM);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline {
-            if child.try_wait().is_ok_and(|s| s.is_some()) {
-                // what the tool started may outlive it
-                let _ = kill_process_group(group, Signal::KILL);
-                return;
+        if !active_jobs.is_empty() {
+            let pool = active_pool_mut(&mut external_pool, &mut owned_pool)
+                .expect("active jobs require a pool");
+            let epoch = build_epoch.expect("build epoch set before dispatch");
+            if let Some(event) = pool.poll_event(Duration::from_millis(10))
+                && let Some(accepted) = pool.accept_event(event, epoch, &mut active_jobs)
+            {
+                budget.release(accepted.meta.cost);
+                match accepted.outcome {
+                    Ok(output) => apply_job_output(
+                        result,
+                        output,
+                        &mut step_artifacts,
+                        &mut artifact_owner,
+                        &mut plan,
+                        &claimed,
+                        &mut ready_queue,
+                    ),
+                    Err(Failure::Cancelled) => {
+                        if cancel.is_cancelled() {
+                            abort.store(true, Ordering::Release);
+                        }
+                    }
+                    Err(err) => {
+                        record_earliest_error(&mut first_error, accepted.meta.order_rank, err);
+                        abort.store(true, Ordering::Release);
+                    }
+                }
             }
-            thread::sleep(Duration::from_millis(20));
+            continue;
         }
-        let _ = kill_process_group(group, Signal::KILL);
+
+        if step_artifacts.len() >= order.len() {
+            break;
+        }
+        if ready_queue.is_empty() && miss_queue.is_empty() {
+            if let Some(&fallback) = order
+                .iter()
+                .find(|idx| !step_artifacts.contains_key(idx) && !claimed.contains(idx))
+            {
+                ready_queue.push((plan.priority(fallback), fallback));
+            } else {
+                break;
+            }
+        }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+
+    if cancel.is_cancelled() {
+        return Err(Failure::Cancelled);
+    }
+    if let Some((_, err)) = first_error {
+        return Err(err);
+    }
+
+    let outputs = assemble_outputs(result, order, &mut step_artifacts)?;
+    Ok((outputs, stats))
 }
 
+fn active_pool_mut<'a>(
+    external: &'a mut Option<&mut LlvmStepPool>,
+    owned: &'a mut Option<LlvmStepPool>,
+) -> Option<&'a mut LlvmStepPool> {
+    if let Some(pool) = external.as_deref_mut() {
+        Some(pool)
+    } else {
+        owned.as_mut()
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "execute_cache_tests.rs"]
+mod cache_tests;
 #[cfg(all(test, unix))]
 #[path = "execute_tests.rs"]
 mod tests;

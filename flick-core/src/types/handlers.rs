@@ -172,10 +172,17 @@ impl Checker<'_> {
         if tracks_continuation {
             self.ownership_enter_try(self.cx.locals.len());
         }
+        let before_proof = self.proof_snapshot();
         let perf_mark = self.cx.performed.len();
-        if let Some(body) = node.nodes().next() {
+        let try_body = node.nodes().next();
+        if let Some(body) = try_body {
             self.check(body, &value);
         }
+        self.proof_restore(before_proof);
+        if let Some(body) = try_body {
+            self.proof_invalidate_assigned_in(body);
+        }
+        let arm_proof = self.proof_snapshot();
         let body_performed = self.cx.performed.split_off(perf_mark);
         let live_obligations = if tracks_continuation {
             self.ownership_leave_try()
@@ -220,6 +227,7 @@ impl Checker<'_> {
                     handled[*index].covered.push(op.name.clone());
                 }
             } else if arm.has_token(K::ReturnKw) {
+                self.proof_restore(arm_proof);
                 let (pat, guarded, span) = self.arm(arm, &value, &ty);
                 if returned || guarded || !self.covers_all(&pat) {
                     self.error(
@@ -230,11 +238,15 @@ impl Checker<'_> {
                 }
                 returned = true;
             } else if arm_pattern(arm).is_some_and(|p| operation_path(p, self.text).is_some()) {
+                self.proof_restore(arm_proof);
                 self.unknown_operation_arm(arm, &ty);
             } else {
+                self.proof_restore(arm_proof);
                 self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Try);
             }
         }
+        self.proof_restore(before_proof);
+        self.proof_invalidate_assigned_in(node);
         if region.is_some() {
             self.leave_resume(&ty, node);
         }
@@ -296,14 +308,34 @@ impl Checker<'_> {
     }
 
     fn unhandled_errors(&mut self, raised: &Type, mut handled: Vec<(Elem, Type)>, span: Span) {
+        // local code that leaves no error stays local; the row without a tail
+        // makes any other error a diagnostic, not a lost one
+        let settled = self.cx.stage.storage.required.is_some() && self.settles(raised, &handled);
+        let tail = (!settled).then(|| Box::new(self.cx.stage.errors.clone()));
         Row::sort_entries(&mut handled);
         let rest = Type::Row(Row {
             entries: handled,
-            tail: Some(Box::new(self.cx.stage.errors.clone())),
+            tail,
             ..Row::default()
         });
         let site = self.cx.stage.error_site.unwrap_or(self.cx.stage.site);
         self.sub_row(raised, &rest, site, span, true);
+    }
+
+    /// Whether `handled` takes every error of `raised`, the row of a body
+    /// already checked: the errors of each step in it are known.
+    fn settles(&self, raised: &Type, handled: &[(Elem, Type)]) -> bool {
+        let taken = |row: &Norm| {
+            (row.entries.iter()).all(|(l, _)| handled.iter().any(|(taken, _)| taken == l))
+        };
+        let row = self.store.normalize(raised);
+        taken(&row)
+            && self.cx.subrows.iter().filter(|c| c.errors).all(|c| {
+                let step = self.store.normalize(&c.actual);
+                let into = self.store.normalize(&c.declared).tails;
+                (step.tails.is_empty() && taken(&step))
+                    || !row.tails.iter().any(|tail| into.contains(tail))
+            })
     }
 
     /// The services `needed` by the body of a handler of `handled`: those

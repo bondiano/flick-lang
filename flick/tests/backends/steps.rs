@@ -148,7 +148,21 @@ fn a_step_runs_only_with_consent_and_reruns_only_when_its_inputs_change() {
 
     fs::write(root.join("src/App.fl"), format!("{MAIN}// changed\n")).expect("source");
     assert!(build(&root).status.success());
-    assert_eq!(calls(&root), 3, "a changed input runs the step again");
+    assert_eq!(
+        calls(&root),
+        2,
+        "a source edit with identical step inputs hits the content-addressed step cache"
+    );
+
+    let path = format!("{}:/usr/bin:/bin", root.join("bin").display());
+    let changed = command(&root, &path)
+        .args(["--banner", "changed"])
+        .output()
+        .expect("flick runs");
+    assert!(changed.status.success(), "{changed:?}");
+    assert_eq!(calls(&root), 3, "a changed step input runs the step again");
+    let updated = fs::read_to_string(root.join("dist/copied.txt")).expect("updated step output");
+    assert!(updated.contains("// changed"), "{updated}");
     fs::remove_dir_all(root).expect("cleanup");
 }
 
@@ -239,12 +253,19 @@ fn an_interrupt_cancels_a_running_step_and_keeps_the_previous_build() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(stderr(&output).contains("cancelled"), "{}", stderr(&output));
     let tool = fs::read_to_string(&pid).expect("pid");
-    let alive = Command::new("kill")
-        .args(["-0", tool.trim()])
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    assert!(!alive, "the tool's own child ends with the build");
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", tool.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    // a killed orphan lingers until init reaps it
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while alive() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive(), "the tool's own child ends with the build");
     assert_eq!(
         published(&root),
         before,

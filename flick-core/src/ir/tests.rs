@@ -266,9 +266,17 @@ fn dump() {
 
 #[test]
 fn both_forms_of_save_button_lower_to_the_same_ir() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/check/pass/ui/save_button.fl");
-    let text = fs::read_to_string(path).expect("utf-8");
-    let ir = lower_text("App", &text).expect("lowers");
+    let text = r#"module App exposing (..)
+
+import Ui exposing (Ui, plugin ui)
+
+save_button : Ui.ButtonProps -> Ui
+let save_button props = ui { button props (text "Save") }
+
+save_button_calls : Ui.ButtonProps -> Ui
+let save_button_calls props = Ui.button props [Ui.text "Save"]
+"#;
+    let ir = lower_text("App", text).expect("lowers");
     let body = |wanted: &str| {
         ir.items
             .iter()
@@ -465,9 +473,11 @@ fn a_derived_instance_has_its_methods_written_out() {
 mod clause_fun_tests;
 #[path = "eq_tests.rs"]
 mod eq_tests;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 #[path = "layout_tests.rs"]
 mod layout_tests;
+#[path = "local_error_stage_tests.rs"]
+mod local_error_stage_tests;
 #[path = "local_helper_region_tests.rs"]
 mod local_helper_region_tests;
 #[path = "owner_tests.rs"]

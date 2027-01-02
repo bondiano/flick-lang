@@ -438,11 +438,12 @@ type alias JavascriptEntry = {
 type alias JavascriptFile = {
   module_ : String
   output : String
-  source_paths : UInt32
 }
 
+type JavascriptSource = JavascriptSourceFromOutput String | JavascriptSourceNamed String
+
 type alias JavascriptSourcePaths = {
-  tables : List (List String)
+  paths : List JavascriptSource
 }
 
 type alias JavascriptProjection = {
@@ -596,6 +597,21 @@ type InputError = InputErrorUndeclared | InputErrorUnavailable | InputErrorDiges
 
 inputs_read : String ->{IO} Result InputError Bytes.Bytes
 foreign inputs_read from "wit:flick:backend/inputs@0.1.0" "read"
+
+spans_begin : List String -> List String ->{IO} Bool
+foreign spans_begin from "wit:flick:backend/spans@0.1.0" "begin"
+  arity 2
+
+spans_enter : UInt32 ->{IO} Unit
+foreign spans_enter from "wit:flick:backend/spans@0.1.0" "enter"
+
+spans_leave : Unit ->{IO} Unit
+foreign spans_leave from "wit:flick:backend/spans@0.1.0" "leave"
+  arity 0
+
+spans_count : UInt32 -> UInt64 ->{IO} Unit
+foreign spans_count from "wit:flick:backend/spans@0.1.0" "count"
+  arity 2
 
 type alias Exports (r : ServiceRow) = {
   describe : Unit ->{r} Descriptor

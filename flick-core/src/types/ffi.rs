@@ -8,18 +8,21 @@
 mod bridge_shape;
 mod group;
 pub(super) mod imply;
+mod loan;
 mod native;
 mod ownership;
 mod represented;
 mod retention;
 pub(super) mod spec;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod value_abi;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
+mod value_abi_bytes;
+#[cfg(not(slim))]
 mod value_abi_c;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) mod value_abi_doc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub(super) mod value_abi_spec;
 pub use imply::{
     AxisTagModel, BackendTagModel, HostTagModel, NativeOverrideEnv, OverrideSelection,
@@ -30,9 +33,9 @@ pub use spec::{
     AdapterArgKind, AdapterArgSpec, AdapterWordSpec, CORE_FOREIGN_META, CoreForeignMeta,
     ForeignBackendSpec, TypeFormAttrSpec, core_foreign_meta,
 };
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use value_abi_doc::{DocLocale, render_value_abi_markdown, replace_value_abi_block};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub use value_abi_spec::{
     AbiConversion, AbiDirection, ValueAbiEntrySpec, ValueAbiId, ValueAbiRefusalSpec, ValueAbiSpec,
 };
@@ -44,6 +47,8 @@ pub(super) use pending::PendingForeign;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::slice;
+
+use bridge_shape::Walk;
 
 use super::Checker;
 use super::env::Form;
@@ -90,7 +95,7 @@ impl Checker<'_> {
             Some(group) => self.read_meta_grouped(decl, group, scheme),
             None => self.read_meta(decl, scheme),
         };
-        self.typing.pending_foreigns.push(pending);
+        self.queue_foreign_bindings(pending);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -109,16 +114,18 @@ impl Checker<'_> {
         };
         let params = self.params_of(&body);
         let stages = self.arrow_stages(scheme);
-        if stages.contains(&Stage::Sync)
-            && !self.options.stages_by_class
-            && !self.storage_primitive(source_owner)
-        {
-            self.bad_meta(
-                decl,
-                "a foreign function returns an Effect, so its arrows cannot be Sync: define the Sync function in Flick around a foreign",
-            );
+        let refusal = if self.storage_primitive(source_owner) {
+            None
+        } else {
+            self.sync_refusal(&pending, &binders, &params, &stages, &body)
+        };
+        if let Some(refusal) = refusal {
+            self.bad_meta(decl, refusal);
         }
-        let mode = if pending.native_override.is_some() {
+        let alternate = pending.native_override.is_none() && range(pending.span) != decl.range();
+        let mode = if pending.native_override.is_some()
+            || (alternate && suspends::native_override_mode(&body) == ForeignMode::Pure)
+        {
             suspends::native_override_mode(&body)
         } else {
             self.foreign_mode(decl, group.as_ref(), &body)
@@ -159,13 +166,14 @@ impl Checker<'_> {
         info.adapter.callbacks = self.foreign_callbacks(&params, arity);
         info.adapter.retention = retention;
         info.adapter.copies = self.copies(&params, &body, arity, &info.adapter.callbacks);
-        info.adapter.shapes = self.param_shapes(&params, arity);
+        let walk = Walk::new(self.is_trusted_foreign_source(source_owner));
+        info.adapter.shapes = self.param_shapes(&params, arity, walk);
         info.adapter.result_shape = self
             .call_result(&body, arity)
             .or_else(|| {
                 (arity == 0 && mode == ForeignMode::Pure).then(|| self.whnf_captured(&body).0)
             })
-            .map_or(flick_ir::Shape::Data, |r| self.shape(&r, 0));
+            .map_or(flick_ir::Shape::Data, |r| self.shape(&r, walk));
         self.check_foreign_regions(
             decl, scheme, &body, &binders, &params, &stages, retention, span,
         );
@@ -182,16 +190,18 @@ impl Checker<'_> {
         if pending.native_override.is_some() {
             self.check_native_lends(scheme, &params, &info, span);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.check_pending_foreign_value_abi(
-            decl,
-            group.as_ref(),
-            pending.native_override.as_ref().map(|(r, _, _)| *r),
-            &info,
-            &params,
-            &body,
-            span,
-        );
+        #[cfg(not(slim))]
+        if refusal.is_none() {
+            self.check_pending_foreign_value_abi(
+                decl,
+                group.as_ref(),
+                pending.native_override.as_ref().map(|(r, _, _)| *r),
+                &info,
+                &params,
+                &body,
+                span,
+            );
+        }
         if let Some((override_range, backend_id, enabled)) = pending.native_override {
             self.typing.native_overrides.push((
                 decl.range(),
@@ -206,6 +216,7 @@ impl Checker<'_> {
             // Count the arguments the binding takes, excluding any returned
             // function. A native override already has a Flick definition.
             if !self.builtin
+                && !alternate
                 && let Some(name) = foreign_words(decl).1
             {
                 self.parameter_lint(decl, Some(&pending.name), self.token_span(name), arity);
@@ -422,7 +433,7 @@ impl Checker<'_> {
     fn infer_catch_mapping(&mut self, mapping: &Node, spec: &ForeignBackendSpec) -> Option<Type> {
         let span = self.span(mapping);
         let error = self.fresh();
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let catch_lang = spec
             .value_abi
             .as_ref()
@@ -431,7 +442,7 @@ impl Checker<'_> {
             // a role this run's packages do not declare is no type to catch into
             .filter(|&role| lang::table().find(role).is_some())
             .unwrap_or(Lang::JsValue);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         let catch_lang = {
             let _ = spec;
             Lang::JsValue
@@ -508,12 +519,12 @@ mod pending_tests;
 #[cfg(test)]
 #[path = "ffi/represented_tests.rs"]
 mod represented_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(slim)))]
 #[path = "ffi/value_abi_go_tests.rs"]
 mod value_abi_go_tests;
 #[cfg(test)]
 #[path = "ffi/value_abi_tests.rs"]
 mod value_abi_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(slim)))]
 #[path = "ffi/value_abi_vm_tests.rs"]
 mod value_abi_vm_tests;

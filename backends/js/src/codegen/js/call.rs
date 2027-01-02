@@ -23,8 +23,8 @@ use flick_ir::Dict;
 /// arguments, and optional multi-arg callback arities when calling `$u<n>`
 /// directly (#1070, #1071).
 #[cfg(feature = "release-opt")]
-struct WorkerCall<'d, 'e> {
-    callee: Js<'d>,
+pub(super) struct WorkerCall<'d, 'e> {
+    pub(super) callee: Js<'d>,
     dicts: &'e [Dict],
     args: Vec<&'e Expr>,
     raw_callbacks: Option<Vec<Option<usize>>>,
@@ -49,6 +49,10 @@ impl<'d> Gen<'_, 'd> {
             return value;
         }
         #[cfg(feature = "release-opt")]
+        if let Some(value) = self.in_place(e) {
+            return value;
+        }
+        #[cfg(feature = "release-opt")]
         if let Some(wc) = self.worker_call(e) {
             let owner = self.owner.take();
             let mut js: Vec<Js<'d>> = wc.dicts.iter().map(|d| self.dict(d)).collect();
@@ -57,9 +61,10 @@ impl<'d> Gen<'_, 'd> {
                 None => self.ordered(&wc.args),
             };
             js.extend(arg_js);
+            js.extend(self.layout_arg(e));
             let js = self.before_sync(stage, owner.is_some(), js);
             let applied = call(a, wc.callee, &js).marked_by(a, mark!(self, e.span));
-            if owner.is_none() && stage != Stage::Pure && self.is_sync_foreign(e) {
+            if owner.is_none() && stage != Stage::Pure && self.is_sync_call(e) {
                 return applied;
             }
             return self.staged(stage, owner, applied);
@@ -111,18 +116,18 @@ impl<'d> Gen<'_, 'd> {
             .call()
             .marked_by(a, mark!(self, e.span));
         #[cfg(feature = "release-opt")]
-        if owner.is_none() && stage != Stage::Pure && self.is_sync_foreign(e) {
+        if owner.is_none() && stage != Stage::Pure && self.is_sync_call(e) {
             return applied;
         }
         self.staged(stage, owner, applied)
     }
 
     #[cfg(feature = "release-opt")]
-    fn is_sync_foreign(&self, e: &Expr) -> bool {
-        if !self.kernel || !self.options.release {
+    fn is_sync_call(&self, e: &Expr) -> bool {
+        if !self.kernel || !self.optimize_body() {
             return false;
         }
-        let Some(sync_foreigns) = self.options.sync_foreigns else {
+        let Some(sync_calls) = self.options.sync_calls else {
             return false;
         };
         let mut arity = 0usize;
@@ -138,9 +143,9 @@ impl<'d> Gen<'_, 'd> {
         let ExprKind::Global { module, name, .. } = &target.kind else {
             return false;
         };
-        sync_foreigns
-            .get(&(module.clone(), name.clone()))
-            .is_some_and(|&(d, a)| d == dicts && a == arity)
+        sync_calls
+            .entry(module, name)
+            .is_some_and(|(d, a)| d == dicts && a == arity)
     }
 
     /// The operands of a Sync call in a generator as constants when one
@@ -236,7 +241,7 @@ impl<'d> Gen<'_, 'd> {
         if args.is_empty() {
             return Some(constant);
         }
-        if self.options.release && super::decl::is_closed_dict(dict) {
+        if self.optimize_body() && super::decl::is_closed_dict(dict) {
             return Some(self.hoisted_direct_method(module, name, method, dict, args, constant));
         }
         let args: Vec<Js<'d>> = args.iter().map(|d| self.dict(d)).collect();
@@ -246,7 +251,7 @@ impl<'d> Gen<'_, 'd> {
     /// A known full application of a function with a worker, its value stages
     /// before the last pure and none evaluating its argument first (#1070, #1071).
     #[cfg(feature = "release-opt")]
-    fn worker_call<'e>(&mut self, e: &'e Expr) -> Option<WorkerCall<'d, 'e>> {
+    pub(super) fn worker_call<'e>(&mut self, e: &'e Expr) -> Option<WorkerCall<'d, 'e>> {
         let mut args = Vec::new();
         let mut head = e;
         let mut last = true;
@@ -286,7 +291,7 @@ impl<'d> Gen<'_, 'd> {
             return None;
         };
         if dicts.is_empty()
-            && self.options.release
+            && self.optimize_body()
             && let Some((callee, cbs)) = self.raw_callback_target(module, name, &args)
         {
             return Some(WorkerCall {
@@ -396,21 +401,6 @@ impl<'d> Gen<'_, 'd> {
 }
 
 #[cfg(feature = "release-opt")]
-#[derive(Clone, Copy)]
-pub(super) enum DirectGet<'e> {
-    List {
-        idx: &'e Expr,
-        src: &'e Expr,
-        piped: bool,
-    },
-    StringCode {
-        idx: &'e Expr,
-        src: &'e Expr,
-        piped: bool,
-    },
-}
-
-#[cfg(feature = "release-opt")]
 pub(super) fn list_range_call<'e>(
     e: &'e Expr,
     lang: &Known<'_>,
@@ -436,21 +426,6 @@ pub(super) fn list_zip_call<'e>(
     };
     (matches!(module.as_str(), "List.Core" | "List") && name == "zip")
         .then_some((left, right, piped))
-}
-
-#[cfg(feature = "release-opt")]
-pub(super) fn direct_get_call<'e>(e: &'e Expr, lang: &Known<'_>) -> Option<DirectGet<'e>> {
-    let (head, args, piped) = pure_call_parts(e, lang)?;
-    let (ExprKind::Global { module, name, .. }, [idx, src]) = (&head.kind, args.as_slice()) else {
-        return None;
-    };
-    if matches!(module.as_str(), "List.Core" | "List") && name == "get" {
-        return Some(DirectGet::List { idx, src, piped });
-    }
-    if module == "String" && name == "char_code_at" {
-        return Some(DirectGet::StringCode { idx, src, piped });
-    }
-    None
 }
 
 /// The head, arguments and pipe of a pure call, unless its head is a global

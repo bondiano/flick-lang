@@ -1,0 +1,35 @@
+---
+source: flick/tests/cli/spec_system.rs
+expression: "spec(&dir, &[\"verify\"], 1)"
+---
+UploadSafety in Shop.Rules
+  verified  one outstanding commit
+  verified  resolution
+  verified  no deadlock
+  26 states, 26 steps, the furthest state 9 from the start
+  assumed: nothing happens but the actions of the system
+  assumed: `fairness weak Create`, `fairness weak Deliver`
+SilentStore in Shop.Rules
+  FAIL      resolution
+        src/Shop/Rules.fl:39:3: a run never comes there
+        1. Publish: Sealed { answer = false; issued = 0; recipient = { pending_count = 0 }; repeated = false } -> Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false }, emits [Sent 1]
+        2. Cancel: Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false } -> Uncertain { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false }
+        and nothing more happens
+        `Deliver` cannot happen after 2
+  verified  no deadlock
+  26 states, 26 steps, the furthest state 9 from the start
+  assumed: nothing happens but the actions of the system
+  assumed: `fairness weak Deliver`
+FaultyClient in Shop.Rules
+  FAIL      one outstanding commit
+        src/Shop/Rules.fl:50:3: does not hold in `Publishing { answer = false; issued = 3; recipient = { pending_count = 2 }; repeated = false }`
+        1. Publish: Sealed { answer = false; issued = 0; recipient = { pending_count = 0 }; repeated = false } -> Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false }, emits [Sent 1]
+        2. Reject: Publishing { answer = false; issued = 1; recipient = { pending_count = 1 }; repeated = false } -> Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true }
+        3. Publish: Sealed { answer = false; issued = 1; recipient = { pending_count = 0 }; repeated = true } -> Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true }, emits [Sent 2]
+        4. RepeatFirst: Publishing { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = true } -> Sealed { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = false }
+        5. Publish: Sealed { answer = false; issued = 2; recipient = { pending_count = 1 }; repeated = false } -> Publishing { answer = false; issued = 3; recipient = { pending_count = 2 }; repeated = false }, emits [Sent 3]
+  verified  no deadlock
+  23 states, 22 steps, the furthest state 8 from the start
+  assumed: nothing happens but the actions of the system
+
+5 passed, 2 failed

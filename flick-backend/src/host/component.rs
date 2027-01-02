@@ -1,6 +1,5 @@
-use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use flick_wasmtime_host::{Cancellation, MemoryLimits, memory_limits, verify_sha256_pin};
 use wasmtime::{Engine, Error, Store};
@@ -14,8 +13,8 @@ use crate::session::{
 };
 use crate::{
     Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Checked, DeclaredInputs,
-    Descriptor, Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile,
-    Severity, TargetSupport,
+    Descriptor, Diagnostic, GenerateCall, Inputs, Limits, OperationCalls, OptionValue, Packages,
+    ProjectFile, Severity, TargetSupport,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -25,8 +24,11 @@ pub mod bindings {
 
 crate::wit_conversions!(bindings::flick::backend::types);
 
+mod cpu;
 mod generation;
 mod image;
+mod spans;
+mod units;
 
 use image::Image;
 
@@ -43,8 +45,8 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            // a whole-program emitter, as Go's, spends billions on a large module
-            fuel: 10_000_000_000,
+            // a whole-program emitter spends billions on large multi-module builds
+            fuel: 50_000_000_000,
             // fits the inputs and output it may move
             memory: 256 << 20,
             output: 128 << 20,
@@ -60,6 +62,7 @@ pub(super) struct State {
     calls: usize,
     pub(super) violation: Option<String>,
     pub(super) limits: MemoryLimits,
+    listener: Option<spans::Listener>,
 }
 
 pub(super) struct PreparedState {
@@ -71,6 +74,7 @@ pub(super) struct PreparedState {
 impl State {
     pub(super) fn from_verified(inputs: DeclaredInputs, budget: Budget) -> Self {
         Self {
+            listener: inputs.timed.then(spans::Listener::new),
             inputs,
             remaining: u64::try_from(budget.inputs).unwrap_or(u64::MAX),
             calls: budget.input_calls,
@@ -189,8 +193,9 @@ impl bindings::flick::backend::inputs::Host for State {
     }
 }
 
-/// A pinned component, compiled by content hash. Calls always instantiate
-/// a fresh store and instance; only immutable compiled code is retained.
+/// A pinned component, compiled by content hash. A call gets a fresh store and
+/// instance and only immutable compiled code is retained, except for the calls
+/// in units of one build (see [`Self::for_build`]).
 pub struct WasmBackend {
     pin: BackendPin,
     descriptor: Descriptor,
@@ -200,6 +205,11 @@ pub struct WasmBackend {
     cancellation: Cancellation,
     /// Where the last `check_target` or `generate` spent its time.
     last_call: Mutex<Option<CallTimings>>,
+    idle: units::Idle,
+    /// The calls for units so far, by operation.
+    unit_calls: Mutex<Vec<OperationCalls>>,
+    /// Whether those calls have a listener.
+    listens: bool,
 }
 
 impl WasmBackend {
@@ -219,49 +229,48 @@ impl WasmBackend {
         budget: Budget,
         cancellation: Cancellation,
     ) -> Result<Self, String> {
+        Self::load_with_descriptor(engine, pin, bytes, None, budget, cancellation)
+            .map(|(backend, _)| backend)
+    }
+
+    pub fn load_with_descriptor(
+        engine: &Engine,
+        pin: BackendPin,
+        bytes: &[u8],
+        cached_descriptor: Option<Descriptor>,
+        budget: Budget,
+        cancellation: Cancellation,
+    ) -> Result<(Self, Duration), String> {
         if cancellation.is_cancelled() {
             return Err("component call cancelled".into());
         }
+        let digest_started = Instant::now();
         verify_sha256_pin(bytes, &pin.sha256)
             .map_err(|_| "backend component digest does not match its project pin".to_owned())?;
+        let digest_took = digest_started.elapsed();
         let image = Image::load(engine, &pin.sha256, bytes)?;
-        let state = State::empty(budget, &cancellation)?;
         let descriptor =
-            convert::descriptor(image.call(state, budget, &cancellation, |i, store| {
-                i.call_describe(store)
-            })?);
-        if descriptor.identity != pin.identity {
-            return Err("backend descriptor does not match its pinned id and version".into());
-        }
-        crate::validate_options(&descriptor)?;
-        Ok(Self {
-            pin,
-            descriptor,
-            image,
-            budget,
-            generation_fuel: budget.fuel,
-            cancellation,
-            last_call: Mutex::new(None),
-        })
+            image.resolve_descriptor(&pin, cached_descriptor, budget, &cancellation)?;
+        units::check(&descriptor, image.units.is_some())?;
+        Ok((
+            Self {
+                pin,
+                descriptor,
+                image,
+                budget,
+                generation_fuel: budget.fuel,
+                cancellation,
+                last_call: Mutex::new(None),
+                unit_calls: Mutex::default(),
+                listens: false,
+                idle: units::Idle::default(),
+            },
+            digest_took,
+        ))
     }
 
     pub fn cancellation(&self) -> Cancellation {
         self.cancellation.clone()
-    }
-
-    /// Share the verified image without changing the backend cached by pin.
-    /// Only `generate` and its determinism replay use the new fuel limit.
-    #[must_use]
-    pub fn with_generation_fuel(&self, fuel: NonZeroU64) -> Self {
-        Self {
-            pin: self.pin.clone(),
-            descriptor: self.descriptor.clone(),
-            image: Arc::clone(&self.image),
-            budget: self.budget,
-            generation_fuel: fuel.get(),
-            cancellation: self.cancellation.clone(),
-            last_call: Mutex::new(None),
-        }
     }
 
     /// Project templates the component provides, surfacing component errors.
@@ -350,10 +359,10 @@ impl Backend for WasmBackend {
     }
 
     fn last_call_timings(&self) -> Option<CallTimings> {
-        *self
-            .last_call
+        self.last_call
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn check_cancelled(&self) -> Result<(), Vec<Diagnostic>> {

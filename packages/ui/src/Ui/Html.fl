@@ -1,0 +1,186 @@
+/// Portable HTML writer. The DOM host checks the same attributes before attach.
+module Ui.Html exposing (render, validate, safe_url)
+
+import Ui.Node exposing (Attr, Node)
+import Ui.Url as Url
+import Ui.Web as Web
+
+escape : String -> String
+let escape value =
+  value
+  |> String.replace_all "&" "&amp;"
+  |> String.replace_all "<" "&lt;"
+  |> String.replace_all ">" "&gt;"
+  |> String.replace_all "\"" "&quot;"
+  |> String.replace_all "'" "&#39;"
+
+name_char : String -> Bool
+let name_char = String.contains _ "abcdefghijklmnopqrstuvwxyz0123456789_-"
+
+extension : String -> Bool
+let extension name =
+  (String.starts_with "aria-" name || String.starts_with "data-" name)
+    && String.length name > 5
+    && not (List.contains name ["data-ui", "data-ui-key"])
+    && List.all name_char (String.chars name)
+
+known : String -> Bool
+let known name =
+  List.contains name [
+    "id", "class", "role", "title", "lang", "dir", "hidden", "tabindex", "type", "name", "value",
+    "disabled", "checked", "readonly", "required", "autocomplete", "placeholder", "maxlength",
+    "min", "max", "step", "href", "rel", "src", "alt", "width", "height", "loading", "rows", "cols",
+    "novalidate", "for", "spellcheck", "autocapitalize", "autocorrect", "wrap", "inputmode",
+    "multiple", "selected", "size", "scope", "datetime", "open", "download", "target", "translate",
+    "draggable", "start", "popover", "popovertarget", "popovertargetaction", "viewBox", "xmlns",
+    "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill-rule", "clip-rule",
+    "d", "points", "x", "y", "x1", "x2", "y1", "y2", "cx", "cy", "r", "rx", "ry", "opacity",
+    "transform", "focusable",
+  ]
+    || extension name
+
+safe_url : String -> Bool
+let safe_url = Url.safe_url
+
+safe_attr : Attr -> Bool
+let safe_attr attr =
+  known attr.name && (not (List.contains attr.name ["href", "src"]) || safe_url attr.value)
+
+unique : List String -> Bool
+let unique names = List.length names == List.length (List.dedupe names)
+
+is_void : String -> Bool
+let is_void = List.contains _ ["input", "img", "br", "hr", "wbr"]
+
+known_tag : String -> Bool
+let known_tag =
+  List.contains _ [
+    "canvas",
+    "svg",
+    "g",
+    "path",
+    "circle",
+    "rect",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+
+    "div",
+    "button",
+    "input",
+    "img",
+    "a",
+    "ul",
+    "textarea",
+    "form",
+    "fieldset",
+    "legend",
+    "label",
+    "span",
+    "pre",
+    "code",
+    "p",
+    "kbd",
+    "strong",
+    "ol",
+    "li",
+    "section",
+    "article",
+    "nav",
+    "footer",
+    "header",
+    "main",
+    "aside",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "em",
+    "i",
+    "b",
+    "s",
+    "br",
+    "hr",
+    "wbr",
+    "blockquote",
+    "small",
+    "time",
+    "mark",
+    "details",
+    "summary",
+    "select",
+    "option",
+    "output",
+    "table",
+    "thead",
+    "tbody",
+    "tr",
+    "td",
+    "th",
+    "figure",
+    "figcaption",
+  ]
+
+/// Reject the whole element on an invalid attribute. The host can abandon a
+/// failed attachment before publishing any event handlers.
+validate : String -> List Attr -> Bool -> Result String Unit
+let validate tag attrs has_children =
+  if not (known_tag tag) then
+    Err "unknown portable element"
+  else if is_void tag && has_children then
+    Err "void element with children"
+  else if tag == "textarea" && has_children then
+    Err "textarea uses a controlled value"
+  else if not (List.all safe_attr attrs) then
+    Err "unsafe web attribute"
+  else if unique (List.map .name attrs) then
+    Ok ()
+  else
+    Err "duplicate attribute"
+
+type alias Part = { key : Option String; markup : Result String String }
+
+siblings : List Part -> Result String String
+let siblings parts =
+  if unique (List.filter_map .key parts) then
+    Result.all (List.map .markup parts) |> Result.map (String.join "")
+  else
+    Err "duplicate sibling key"
+
+attribute : Attr -> String
+let attribute attr = " " ++ attr.name ++ "=\"" ++ escape attr.value ++ "\""
+
+textarea : List Attr -> String
+let textarea attrs =
+  let value = List.find (_.name == "value") attrs |> Option.map .value |> Option.with_default ""
+  let other = List.filter (_.name != "value") attrs
+  let start = "<textarea" ++ String.join "" (List.map attribute other) ++ ">"
+  start ++ "\n" ++ escape value ++ "</textarea>"
+
+markup : Web.Element msg Part -> Result String String
+let markup node =
+  match validate node.tag node.attrs (not (List.is_empty node.children)) with
+  | Err reason -> Err reason
+  | Ok () ->
+    let attrs = List.append node.generated node.attrs
+    let start = "<" ++ node.tag ++ String.join "" (List.map attribute attrs) ++ ">"
+    if node.tag == "textarea" then
+      Ok (textarea attrs)
+    else if is_void node.tag then
+      Ok start
+    else
+      siblings node.children |> Result.map (start ++ _ ++ "</" ++ node.tag ++ ">")
+
+/// Emit the portable view only. Events and commands never run during SSR.
+render : Node msg -> Result String String
+let render view =
+  Web.project
+    {
+      text = fun value -> { key = None; markup = Ok (escape value) }
+      element = ({ key = _1.key; markup = markup _1 })
+    }
+    view
+  |> siblings

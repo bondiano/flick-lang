@@ -1,0 +1,20 @@
+// Baseline for #2758: Binary Search with an explicit bounds guard around
+// `List.get middle values` already passes type checking.
+module App.LoopBoundsBaseline exposing (..)
+
+import List
+
+binary_search_guarded : Int -> List Int -> Option Int
+let binary_search_guarded target values =
+  let mut low = 0
+  let mut high = List.length values
+  loop {
+    if low >= high then break None
+    let middle = low + (high - low) / 2
+    if middle >= 0 && middle < List.length values then {
+      let value = List.get middle values
+      if value == target then break (Some middle)
+      if value < target then low = middle + 1 else high = middle
+    } else
+      break None
+  }

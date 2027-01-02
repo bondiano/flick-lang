@@ -1,6 +1,6 @@
 ---
 title: "Стандартная библиотека"
-source_hash: "3acfba20893e3133"
+source_hash: "8cfccd00ebb2e1ae"
 ---
 
 Стандартная библиотека написана на Flick и использует адаптер среды выполнения
@@ -27,7 +27,7 @@ source_hash: "3acfba20893e3133"
 
 [Сгенерированный API пакета](../../api/) содержит публичные сигнатуры, doc comments и ссылки на исходники из `flick doc --std`.
 
-Модули `Js.Array` и `JsError` описаны в разделе о [взаимодействии с JavaScript](../ffi/).
+Модули `Js.Array`, `Js.Buffer`, `Js.Shared` и `JsError` описаны в разделе о [взаимодействии с JavaScript](../ffi/).
 
 ## Язык и `std`
 
@@ -91,8 +91,8 @@ source_hash: "3acfba20893e3133"
 | `Generic` | `Generic a rep` с `to_rep` и `from_rep`, который даёт типу `deriving Generic`, и его представление `Sum`, `Con`, `Field` (см. [автоматический вывод](../classes/#автоматический-вывод-экземпляров-классов)) |
 | `Validation` | `Validation e a` — `Result`, у которого `map2` объединяет ошибки обоих значений через их `Semigroup`: группа `and` в `do` сообщает обо всех ошибках; `valid`, `invalid`, `from_result`, `to_result` |
 | `Flick.Defect` | `defect`, останавливающая чистый код с сообщением, которое получает ближайший обработчик дефектов, как при `Int.unsafe_div` на ноль (см. [ядро](../kernel/#дефекты)) |
-| `Form` | формы типа-записи с `deriving Form`: `draft`, `input`, `validate`, `report` (см. [Формы](../form/)) |
-| `Route` | URL типа с `deriving Url`: `print` и `parse`; текущую страницу держит `Atom.route` (см. [Маршруты](../route/)) |
+| `Form`, `Ui.Form` | описание формы из `deriving Form`, черновик, проверка и отправка ([Формы](../form/)) |
+| `Route`, `Ui.Router` | URL типа с `deriving Url`: `print` и `parse`; `Ui.Router.request` определяет текущую страницу (см. [Маршруты](../route/)) |
 | `Option`, `Result` | `map`, `bind`, `with_default` и преобразования |
 | `NonEmpty` | списки как минимум с одним элементом |
 | `Chunk` | последовательности для многократной конкатенации |
@@ -118,7 +118,7 @@ source_hash: "3acfba20893e3133"
 | `ChildProcess` | дочерние процессы: команда `Command` (`make`, `set_cwd`, `set_env`, `set_stdin`, `prefix`, `pipe_to`, `inherit_output`) выполняется до конца через `string`, `lines` и `exit_code` или запускается `spawn` как `Process` scope'а, всё через `Host.Process`, с `stdout`, `stderr`, `output_string`, `output_lines`, `wait`, `is_running`, `kill` и `kill_with` |
 | `Resource` | `own` для значения класса `Close`, которое область закрывает один раз с исходом тела, и `make`, который получает значение, освобождаемое областью с этим исходом (а `Scope.defer` — для очистки без значения), см. [resources.md](../resources/); `acquire_release` с передачей ресурса владельцу области и `bracket` |
 | `Events` | политики `queue` и супервизор `log_failures` |
-| `Ui`, `Ui.Event` | пользовательские интерфейсы, отображаемые с помощью React, см. [пользовательские интерфейсы](../ui/) |
+| `Ui.Core`, `Ui.Node`, `Ui.Browser` | программа MVU, дерево узлов и подключение к браузеру ([Интерфейсы](../ui/)) |
 | `Sql`, `Database` | типизированные запросы PostgreSQL и сервис `Database`, см. [запросы SQL](../sql/) |
 | `Rpc` | типизированные удалённые вызовы: процедуры с кодеками, группы, серверы и клиенты поверх HTTP, WebSocket, TCP и стандартных потоков, см. [типизированные RPC](../rpc/) |
 | `Metric`, `Tracer` | метрики реестра программы и спаны вокруг её задач, см. [наблюдаемость](../observability/) |
@@ -154,6 +154,7 @@ source_hash: "3acfba20893e3133"
 | `Request`, `RequestResolver` | запросы, на которые резолвер отвечает пакетами |
 | `Scheduler` | очерёдность выполнения файберов |
 | `Sink`, `ChannelSchema` | потребители потока и каналы, декодирующие или кодирующие каждый фрагмент кодеком |
+| `Stream.Keyed` | отобранные по условию строки, их число и суммы, обновляемые по изменениям отдельных ключей |
 | `Tx`, `TxRef`, `TxQueue`, `TxPriorityQueue`, `TxPubSub`, `TxHashMap`, `TxHashSet`, `TxChunk`, `TxDeferred`, `TxSemaphore`, `TxReentrantLock`, `TxSubscriptionRef` | транзакционные значения, которые читаются и меняются внутри `Tx.atomically` |
 | `Order`, `Equivalence`, `Predicate`, `Filter`, `Function` | порядки, эквивалентности, предикаты, фильтры и вспомогательные функции как значения |
 | `Combiner`, `Reducer` | способы объединить два значения, а с начальным значением — свернуть список |
@@ -170,6 +171,34 @@ source_hash: "3acfba20893e3133"
 У каждого экспорта закреплённой версии Effect есть обёртка или другое
 явно записанное решение в манифесте. Это проверяет линтер;
 см. [покрытие Effect](../runtime/#покрытие-effect).
+
+## Группировка соседних элементов
+
+`List.group_on key xs` начинает новую группу при смене ключа. Функция сохраняет
+порядок элементов и возвращает список непустых групп. Экземпляр `Eq` нужен
+только для ключа. Пустому списку соответствует `[]`.
+
++```flick
+import NonEmpty
+
+type alias Row = { article_id : Int; tag : String }
+
+rows : List Row
+let rows = [
+  { article_id = 2; tag = "b" },
+  { article_id = 2; tag = "a" },
+  { article_id = 1; tag = "c" },
+  { article_id = 2; tag = "d" },
+]
+
+groups : List (List String)
+let groups = rows |> List.group_on .article_id |> List.map (NonEmpty.to_list >> List.map .tag)
+```
+
+Здесь `groups` равен `[["b", "a"], ["c"], ["d"]]`. Последняя строка начинает
+новую группу, хотя её ключ уже встречался. Для своего правила сравнения
+используйте `List.group_with`. Чтобы собрать все строки с одинаковым строковым
+ключом в одном поле записи только для чтения, используйте `List.group_by`.
 
 ## Функции уровня типов
 
@@ -263,7 +292,7 @@ let first_error p = p
 
 `Bytes.Bytes` занимает один байт на элемент в средах выполнения JS и Go.
 `Bytes.empty` — пустая последовательность, а `Bytes.length` считает байты.
-`Bytes.get` принимает индекс с нуля. `Bytes.slice start end` принимает
+`Bytes.at` принимает индекс с нуля. `Bytes.slice start end` принимает
 полуоткрытый диапазон байтов. Обе операции возвращают `None` при выходе
 за границы. Пустой диапазон в пределах границ даёт `Some Bytes.empty`.
 
@@ -271,6 +300,9 @@ let first_error p = p
 `Err (Bytes.ByteOutOfRange index value)` для первого числа вне `0..255`.
 `Bytes.to_list` создаёт новый список. Срезы могут использовать общую закрытую
 память. Она остаётся неизменяемой, и API не даёт к ней изменяемого доступа.
+На JS и Go срез удерживает всю эту память, даже если сам он короткий. На VM
+срез короче половины этой памяти — копия, поэтому короткий срез не удерживает
+длинное значение.
 
 Для UTF-8 используйте `Bytes.encode_utf8` и `Bytes.decode_utf8`. Декодер
 возвращает `None` для некорректного UTF-8 и сохраняет метку порядка байтов.

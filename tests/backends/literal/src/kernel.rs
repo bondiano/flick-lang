@@ -264,7 +264,7 @@ fn each<'p>(tests: &[Node<'p>], path: &mut String, f: &mut dyn FnMut(&str, &Node
 /// The evaluator, with the kernel's primitives and every definition of the
 /// program; `show` reaches the kernel's hook, not the evaluator's own.
 struct Machine<'p> {
-    defs: DefTable,
+    defs: DefTable<'static>,
     lang: Vec<flick_ir::LangItem>,
     kernel: prims::Kernel,
     index: Index<'p>,

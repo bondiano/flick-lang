@@ -22,12 +22,12 @@ impl<'a> Machine<'a, '_> {
     ) -> Result<Control<'a>, StopReason> {
         let Frame { kind, mut env } = frame;
         match kind {
-            FrameKind::CallBoundary { prev_export_safe } => {
-                self.export_safe = prev_export_safe;
+            FrameKind::CallBoundary { prev_copying } => {
+                self.copying = prev_copying;
                 Ok(Control::Return(value))
             }
-            FrameKind::LeaveGlobal { prev_export_safe } => {
-                self.export_safe = prev_export_safe;
+            FrameKind::LeaveGlobal { prev_copying } => {
+                self.copying = prev_copying;
                 self.active_globals.pop();
                 Ok(Control::Return(value))
             }
@@ -56,18 +56,19 @@ impl<'a> Machine<'a, '_> {
                         params,
                         body,
                         rec_group,
-                        export_safe,
+                        copying,
+                        ..
                     } if dict_params.len() == dicts.len() => {
                         let next_env =
                             self.bind_dict_params(c_env, rec_group, dict_params, &dicts, 0)?;
                         if params.is_empty() {
-                            self.enter_call_boundary(*export_safe)?;
+                            self.enter_call_boundary(*copying)?;
                             Ok(Control::Eval {
                                 expr: body,
                                 env: next_env,
                             })
                         } else {
-                            self.make_closure(next_env, &[], params, body, *export_safe)
+                            self.make_closure(next_env, &[], params, body, *copying)
                         }
                     }
                     _ => Err(StopReason::UnknownOp),
@@ -339,12 +340,12 @@ impl<'a> Machine<'a, '_> {
             // escapes the expression being evaluated and must remain residual.
             while let Some(frame) = self.frames.pop() {
                 match frame.kind {
-                    FrameKind::CallBoundary { prev_export_safe } => {
-                        self.export_safe = prev_export_safe;
+                    FrameKind::CallBoundary { prev_copying } => {
+                        self.copying = prev_copying;
                         return Ok(Control::Return(Value::Con { ctor, args, dicts }));
                     }
-                    FrameKind::LeaveGlobal { prev_export_safe } => {
-                        self.export_safe = prev_export_safe;
+                    FrameKind::LeaveGlobal { prev_copying } => {
+                        self.copying = prev_copying;
                         self.active_globals.pop();
                     }
                     _ => {}

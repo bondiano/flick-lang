@@ -2,8 +2,9 @@
 //! data and has no access to these interface lookups or host settings.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
+use super::edges::cached_builtin_edges_of;
 use super::{BuildPlan, Compilation, FsHost, Prepared, Project};
 use crate::artifact::Artifact;
 use crate::commands::build::settings::with_settings;
@@ -11,15 +12,15 @@ use flick_backend::{Abi, Descriptor, InputKind, OptionValue};
 use flick_backend::{
     ForeignBinding, Projection, TypescriptFile, TypescriptModuleProjection, TypescriptProjection,
 };
-use flick_core::build::{Artifact as FrontendArtifact, Backend, Settings};
+use flick_core::build::{Artifact as FrontendArtifact, Backend, Published, Settings};
 use flick_core::codegen::ts::{HostExportSpec, Typing, library_declaration_file};
 use flick_core::codegen::{EffectBridge, Resolved};
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::iface::Interface;
 use flick_core::implicit_packages::is_official_package;
 use flick_core::ir;
 use flick_core::source::Span;
 use flick_core::{build, codegen, types};
+use flick_ir::ModuleRef;
 
 impl Prepared {
     pub(super) fn javascript(
@@ -28,7 +29,7 @@ impl Prepared {
         project: Option<&Project>,
         compilation: &Compilation,
         output: &BuildPlan,
-        interfaces: &BTreeMap<&str, Interface>,
+        interfaces: &Published<'_>,
         descriptor: &Descriptor,
     ) {
         let binding_abi = descriptor.value_abi.as_ref().map_or_else(
@@ -67,8 +68,17 @@ impl Prepared {
                     return;
                 }
                 self.javascript_facts(compilation, settings, interfaces, &entries);
-                let resolved =
-                    RefCell::new(build::javascript_foreign_inputs(compilation, settings));
+                let rt = settings.backend == Backend::Rt;
+                if cached_builtin_edges_of(rt).is_none() {
+                    // keeps them all for the next build, which reads a few
+                    build::builtin_modules_of(rt);
+                }
+                let used = |module: &str| self.program.contains(module);
+                let resolved = RefCell::new(build::javascript_foreign_inputs(
+                    compilation,
+                    settings,
+                    used,
+                ));
                 let is_library = output.options.get("kind") == Some("library");
                 let wants_library_headers =
                     is_library && self.request.headers.as_ref().is_some_and(|h| h.enabled);
@@ -171,7 +181,7 @@ impl Prepared {
         &self,
         compilation: &Compilation,
         settings: &Settings<'_>,
-        interfaces: &BTreeMap<&str, Interface>,
+        interfaces: &Published<'_>,
         resolved: &RefCell<Vec<Resolved>>,
         wants_library_headers: bool,
         iife_global: Option<&str>,
@@ -179,11 +189,7 @@ impl Prepared {
         let rt = settings.backend == Backend::Rt;
         let mut projected = Frontend::default();
         let mut seen = BTreeSet::new();
-        let builtins: Vec<_> = types::builtin_sources()
-            .iter()
-            .map(|(name, _)| *name)
-            .collect();
-        let path = |m: &str| codegen::module_path(&builtins, settings.typescript, m);
+        let path = build::javascript_module_paths(compilation, settings.typescript);
         let package = |m: &str| {
             self.request
                 .modules
@@ -235,22 +241,23 @@ impl Prepared {
             .filter(|m| !m.package.as_deref().is_some_and(is_official_package))
             .map(|m| m.name.as_str())
             .collect();
-        let own = compilation.modules.iter().map(|m| &*m.ir);
-        for module in own.chain(build::builtin_modules_of(rt)) {
-            if !seen.insert(module.name.clone()) {
+        let own = (compilation.modules.iter()).map(|m| ModuleRef::Lazy(&m.ir));
+        for module in own.chain(build::builtin_modules_of(rt).iter().map(ModuleRef::from)) {
+            let name = module.name();
+            if !seen.insert(name.to_owned()) {
                 continue;
             }
-            if settings.typescript && self.program.contains(&module.name) {
+            if settings.typescript && self.program.contains(name) {
                 projected
                     .typescript
-                    .push((module.name.clone(), typescript(module, &typing)));
+                    .push((name.to_owned(), typescript(module.read(), &typing)));
             }
-            let own = own_roots.contains(module.name.as_str());
+            let own = own_roots.contains(name);
             if (emit_module_dts || (own && settings.extras.promise_facade))
-                && let Some(interface) = (typing.interface)(&module.name)
+                && let Some(interface) = (typing.interface)(name)
             {
                 let (files, issues) = build::javascript_shared_files(
-                    &module.name,
+                    name,
                     &interface,
                     &typing,
                     emit_module_dts,

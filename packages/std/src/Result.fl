@@ -29,15 +29,6 @@ module Result exposing (
 )
 
 @inline
-map_pure :
-  forall (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
-  (forall (v : CaptureRow). a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)
-let map_pure f result =
-  match result with
-  | Err e -> Err e
-  | Ok x -> Ok (f x)
-
-@pure_impl map_pure
 /// `Ok (f x)` for `Ok x`.
 map :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
@@ -48,14 +39,6 @@ let map f result =
   | Ok x -> Ok (f x)
 
 @inline
-map_err_pure :
-  forall (c : CaptureRow) (linear e) (linear x) (linear a). (e -> x)^c -> Result e a -> Result x a
-let map_err_pure f result =
-  match result with
-  | Err e -> Err (f e)
-  | Ok x -> Ok x
-
-@pure_impl map_err_pure
 /// `Err (f e)` for `Err e`.
 map_err :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear x) (linear a).
@@ -67,15 +50,6 @@ let map_err f result =
 
 @lang result_bind
 @inline
-bind_pure :
-  forall (c : CaptureRow) (linear e) (linear a) (linear b).
-  (a -> Result e b)^c -> Result e a -> Result e b
-let bind_pure f result =
-  match result with
-  | Err e -> Err e
-  | Ok x -> f x
-
-@pure_impl bind_pure
 /// `f x` for `Ok x`.
 bind :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear a) (linear b).
@@ -153,13 +127,6 @@ foreign pure get_failure from "flick:Result" "getFailure"
 lift_predicate : (a -> Bool) -> (a -> e) -> a -> Result e a
 foreign pure lift_predicate from "flick:Result" "flickLiftPredicate"
 
-map_both_pure :
-  forall (linear e) (linear e2) (linear a) (linear a2).
-  { onFailure : e -> e2; onSuccess : a -> a2 } -> Result e a -> Result e2 a2
-foreign pure map_both_pure from "flick:Result" "flickMapBoth"
-  owned 1
-
-@pure_impl map_both_pure
 /// The error mapped by `onFailure`, the value by `onSuccess`.
 map_both :
   forall (r : ServiceRow) (err : ErrorRow) (linear e) (linear e2) (linear a) (linear a2).
@@ -169,13 +136,10 @@ let map_both cases result =
   | Err e -> Err (cases.onFailure e)
   | Ok x -> Ok (cases.onSuccess x)
 
-match__pure :
-  forall (linear e) (linear a) (linear b).
-  { onFailure : e -> b; onSuccess : a -> b } -> Result e a -> b
-foreign pure match__pure from "flick:Result" "flickMatch"
+@specialize pure
+foreign pure map_both from "flick:Result" "flickMapBoth"
   owned 1
 
-@pure_impl match__pure
 /// `onFailure e` for `Err e`, `onSuccess x` for `Ok x`.
 match_ :
   forall (r : ServiceRow) (err : ErrorRow) (linear e) (linear a) (linear b).
@@ -185,19 +149,15 @@ let match_ cases result =
   | Err e -> cases.onFailure e
   | Ok x -> cases.onSuccess x
 
+@specialize pure
+foreign pure match_ from "flick:Result" "flickMatch"
+  owned 1
+
 /// The value of either side.
 merge : forall (linear a). Result a a -> a
 foreign pure merge from "flick:Result" "merge"
   owned 0
 
-or_else_pure :
-  forall (c : CaptureRow) (linear e) (linear e2) (linear a).
-  (e -> Result e2 a)^c -> Result e a -> Result e2 a
-foreign pure or_else_pure from "flick:Result" "flickOrElse"
-  retention call
-  owned 1
-
-@pure_impl or_else_pure
 /// `Ok x` kept, `Err e` replaced by `that e`.
 or_else :
   forall (r : ServiceRow) (err : ErrorRow) (c : CaptureRow) (linear e) (linear e2) (linear a).
@@ -206,6 +166,11 @@ let or_else that result =
   match result with
   | Err e -> that e
   | Ok x -> Ok x
+
+@specialize pure
+foreign pure or_else from "flick:Result" "flickOrElse"
+  retention call
+  owned 1
 
 /// `Ok None`.
 succeed_none : Result e (Option a)

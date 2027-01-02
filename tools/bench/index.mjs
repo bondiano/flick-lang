@@ -57,7 +57,12 @@ export const discoverBenchPrograms = (dir) => {
         input: [join(dir, entry.name)],
         go: ["--allow-tool", "go"],
       });
-    } else if (entry.isDirectory() && existsSync(join(dir, entry.name, "flick.toml"))) {
+    } else if (
+      entry.isDirectory() &&
+      entry.name !== "fp" &&
+      entry.name !== "llvm" &&
+      existsSync(join(dir, entry.name, "flick.toml"))
+    ) {
       found.push({
         name: entry.name,
         kind: "project",

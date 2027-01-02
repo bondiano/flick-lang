@@ -1,19 +1,117 @@
 //! Export path converting [`ColdObject`] entries on [`super::FlatHeap`] back to
 //! Reference [`Heap`]/[`Value`]/[`Data`].
 
-use crate::causes::{CauseData, DefectSpec, StoredReason};
+use crate::causes::{CauseData, CauseToken, DefectSpec, StoredReason};
 use crate::heap::{
-    ArenaHandle, Data, DictionaryValue, Error, GraphData, GraphEdge, GraphNode, GraphWalkerData,
-    Heap, IteratorState, LayerData, LazyState, RecordFields, SeqData, Value,
+    ArenaHandle, Data, Error, GraphData, GraphEdge, GraphNode, GraphWalkerData, Heap,
+    IteratorState, LayerData, LazyState, ObjectId, RecordFields, SeqData, Value,
 };
 
-use super::cold::{
-    ColdObject, FlatDictVal, FlatIteratorState, FlatLayerData, FlatLazyState, FlatSeqData,
-    FlatStoredReason,
-};
+use super::cold::{ColdObject, FlatLayerData, FlatLazyState, FlatSeqData, FlatStoredReason};
 use super::heap::FlatHeap;
+use super::layout::{OBJ_CELL, word0_kind};
 use super::marshal::{MarshalOutState, alloc_cold_tagged, export_val_slice, export_value};
 use super::marshal_export_cold::{clone_leaf_data, export_cli_spec, export_exit, export_queue};
+
+pub(super) fn export_cell(
+    flat: &FlatHeap,
+    cold: &mut Heap,
+    ptr: u32,
+    state: &mut MarshalOutState,
+) -> Value {
+    let open = flat.cell_contents(ptr);
+    let (handle, allocated) = cold.allocate_ref(open.map_or(usize::MAX, |(owner, _)| owner), None);
+    fill_later(flat, ptr, &allocated, &handle, state);
+    state.owned_slots.insert(ptr, allocated);
+    handle
+}
+
+/// Remembers `copy`, which values name by `handle`, and that it is empty.
+pub(super) fn fill_later(
+    flat: &FlatHeap,
+    ptr: u32,
+    copy: &Value,
+    handle: &Value,
+    state: &mut MarshalOutState,
+) {
+    let id = copy.object_id().expect("an owned object");
+    state.seen.insert(ptr, handle.representation());
+    state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
+    state.empty.push((ptr, id));
+}
+
+/// Gives the copy `id` of the object at `ptr`, exported empty, its contents.
+pub(super) fn fill_export(
+    flat: &FlatHeap,
+    cold: &mut Heap,
+    ptr: u32,
+    id: ObjectId,
+    state: &mut MarshalOutState,
+) -> Result<(), Error> {
+    let (w0, w1) = (flat.word0(ptr), flat.word1(ptr));
+    let Some(obj) = FlatHeap::cold_idx_of_header(w0, w1).and_then(|idx| flat.cold_get(idx)) else {
+        if word0_kind(w0) == OBJ_CELL && flat.cell_contents(ptr).is_none() {
+            return Ok(());
+        }
+        let inner = export_value(flat, cold, flat.slot(ptr, 0), state)?;
+        if let Data::Cell { contents, .. } | Data::Var { contents, .. } =
+            &mut cold.object_mut(id)?.data
+        {
+            *contents = Some(inner);
+        }
+        return Ok(());
+    };
+    match obj {
+        ColdObject::LocalArray { fields, .. }
+        | ColdObject::Arena {
+            contents: fields, ..
+        } => {
+            let out = export_val_slice(flat, cold, fields, state)?;
+            if let Data::LocalArray { fields, .. }
+            | Data::Arena {
+                contents: fields, ..
+            } = &mut cold.object_mut(id)?.data
+            {
+                *fields = out;
+            }
+        }
+        ColdObject::Lazy {
+            state: Some(lazy), ..
+        } => {
+            let out = export_lazy_state(flat, cold, lazy, state)?;
+            if let Data::Lazy { state, .. } = &mut cold.object_mut(id)?.data {
+                *state = Some(out);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn export_lazy_state(
+    flat: &FlatHeap,
+    cold: &mut Heap,
+    lazy: &FlatLazyState,
+    state: &mut MarshalOutState,
+) -> Result<LazyState, Error> {
+    Ok(match lazy {
+        FlatLazyState::Pending(v) => LazyState::Pending(export_value(flat, cold, *v, state)?),
+        FlatLazyState::DoneOk(v) => LazyState::DoneOk(export_value(flat, cold, *v, state)?),
+        FlatLazyState::DoneCause(v) => {
+            let cause = export_value(flat, cold, *v, state)?;
+            LazyState::DoneCause(CauseToken::from_cause_value(cold, cause)?)
+        }
+        FlatLazyState::Running { task, owner } => LazyState::Running {
+            task: export_value(flat, cold, *task, state)?,
+            owner: *owner,
+        },
+        FlatLazyState::RunningLocal { task } => LazyState::RunningLocal {
+            task: task
+                .map(|t| export_value(flat, cold, t, state))
+                .transpose()?,
+        },
+    })
+}
 
 #[inline(never)]
 #[expect(
@@ -27,56 +125,23 @@ pub(crate) fn export_cold(
     obj: &ColdObject,
     state: &mut MarshalOutState,
 ) -> Result<Value, Error> {
-    let val = match obj {
+    Ok(match obj {
         ColdObject::String { text, ascii, .. } => {
             cold.allocate_with_ascii_state(Data::String(text.clone()), *ascii)
         }
         ColdObject::Utf16(u) => cold.allocate(Data::Utf16(u.clone())),
-        ColdObject::Bytes(b) => cold.allocate(Data::Bytes(b.bytes()?.to_vec())),
+        ColdObject::Bytes(b) => cold.allocate(Data::Bytes(b.bytes()?.clone())),
         ColdObject::BigInt(s) => cold.allocate(Data::BigInt(s.clone())),
-        ColdObject::LocalArray { execution, fields } => {
+        ColdObject::LocalArray { execution, .. } => {
             let allocated = cold.allocate(Data::LocalArray {
                 execution: *execution,
                 fields: Vec::new(),
             });
-            let Value::Object(tok) = &allocated else {
-                unreachable!()
-            };
-            let id = tok.id;
-            let flat_self = flat.ptr_val_at(ptr);
-            state.seen.insert(ptr, allocated.representation());
-            state.reverse_seen.insert(id, flat_self);
-            let out = export_val_slice(flat, cold, fields, state)?;
-            if let Data::LocalArray { fields: dst, .. } = &mut cold.object_mut(id)?.data {
-                *dst = out;
-            }
+            fill_later(flat, ptr, &allocated, &allocated, state);
             return Ok(allocated);
         }
-        ColdObject::Cell {
-            execution,
-            contents,
-        } => {
-            let allocated = cold.allocate(Data::Cell {
-                execution: *execution,
-                contents: None,
-            });
-            let id = allocated.object_id().expect("cell object id");
-            let handle = Heap::cell_handle(id, *execution);
-            state.seen.insert(ptr, handle.representation());
-            state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
-            state.owned_slots.insert(ptr, allocated);
-            if let Some(c) = contents {
-                let cv = export_value(flat, cold, *c, state)?;
-                if let Data::Cell { contents: dst, .. } = &mut cold.object_mut(id)?.data {
-                    *dst = Some(cv);
-                }
-            }
-            return Ok(handle);
-        }
         ColdObject::Arena {
-            execution,
-            contents,
-            block,
+            execution, block, ..
         } => {
             let allocated = cold.allocate(Data::Arena {
                 execution: *execution,
@@ -85,19 +150,14 @@ pub(crate) fn export_cold(
             });
             let id = allocated.object_id().expect("arena object id");
             let handle = Value::Arena(ArenaHandle::from_raw(id, *execution));
-            state.seen.insert(ptr, handle.representation());
-            state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
+            fill_later(flat, ptr, &allocated, &handle, state);
             state.owned_slots.insert(ptr, allocated);
-            let out = export_val_slice(flat, cold, contents, state)?;
-            if let Data::Arena { contents: dst, .. } = &mut cold.object_mut(id)?.data {
-                *dst = out;
-            }
             return Ok(handle);
         }
         ColdObject::Lazy {
             execution,
             local_owner,
-            state: lst,
+            ..
         } => {
             let allocated = cold.allocate(Data::Lazy {
                 execution: *execution,
@@ -106,54 +166,16 @@ pub(crate) fn export_cold(
             });
             let id = allocated.object_id().expect("lazy object id");
             let handle = Heap::lazy_handle(id, *execution);
-            state.seen.insert(ptr, handle.representation());
-            state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
+            fill_later(flat, ptr, &allocated, &handle, state);
             state.owned_slots.insert(ptr, allocated);
-            let est = match lst {
-                Some(FlatLazyState::Pending(v)) => {
-                    Some(LazyState::Pending(export_value(flat, cold, *v, state)?))
-                }
-                Some(FlatLazyState::DoneOk(v)) => {
-                    Some(LazyState::DoneOk(export_value(flat, cold, *v, state)?))
-                }
-                Some(FlatLazyState::DoneCause(v)) => {
-                    let cv = export_value(flat, cold, *v, state)?;
-                    Some(LazyState::DoneCause(crate::CauseToken::from_cause_value(
-                        cold, cv,
-                    )?))
-                }
-                Some(FlatLazyState::Running { task, owner }) => Some(LazyState::Running {
-                    task: export_value(flat, cold, *task, state)?,
-                    owner: *owner,
-                }),
-                Some(FlatLazyState::RunningLocal { task }) => Some(LazyState::RunningLocal {
-                    task: task
-                        .map(|t| export_value(flat, cold, t, state))
-                        .transpose()?,
-                }),
-                None => None,
-            };
-            if let Data::Lazy { state: dst, .. } = &mut cold.object_mut(id)?.data {
-                *dst = est;
-            }
             return Ok(handle);
         }
-        ColdObject::Iterator {
-            execution,
-            state: ist,
-        } => {
-            let ei = match ist {
-                FlatIteratorState::List { backing, next, end } => IteratorState::List {
-                    backing: export_value(flat, cold, *backing, state)?,
-                    next: *next,
-                    end: *end,
-                },
-                FlatIteratorState::Generator { id } => IteratorState::Generator { id: *id },
-                FlatIteratorState::Exhausted => IteratorState::Exhausted,
-            };
+        ColdObject::Iterator { execution, id } => {
             let out = cold.allocate(Data::Iterator {
                 execution: *execution,
-                state: ei,
+                state: id.map_or(IteratorState::Exhausted, |id| IteratorState::Generator {
+                    id,
+                }),
             });
             if let Some(id) = out.object_id() {
                 state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
@@ -306,21 +328,6 @@ pub(crate) fn export_cold(
                 refs: rv,
             })
         }
-        ColdObject::Dictionary { entries } => {
-            let mut out = Vec::with_capacity(entries.len());
-            for (lbl, fdv) in entries {
-                let dv = match fdv {
-                    FlatDictVal::Value(v) => {
-                        DictionaryValue::Value(export_value(flat, cold, *v, state)?)
-                    }
-                    FlatDictVal::Getter(v) => {
-                        DictionaryValue::Getter(export_value(flat, cold, *v, state)?)
-                    }
-                };
-                out.push((*lbl, dv));
-            }
-            cold.allocate(Data::Dictionary(out))
-        }
         ColdObject::BoxedAgg { layout, value } => {
             let v = export_value(flat, cold, *value, state)?;
             cold.allocate(Data::BoxedAggregate {
@@ -339,14 +346,6 @@ pub(crate) fn export_cold(
                 ordinary_fields: *ordinary_fields,
                 fields: out,
             }
-        }
-        ColdObject::LargeTagged {
-            tag,
-            ordinary_fields,
-            fields,
-        } => {
-            let out = export_val_slice(flat, cold, fields, state)?;
-            alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
         }
         ColdObject::CStruct(data) => {
             let fields = data.fields().ok_or(Error::ExpectedObject)?;
@@ -382,7 +381,11 @@ pub(crate) fn export_cold(
                 captures: caps,
             })
         }
-        ColdObject::HamtLeaf { hash, entries } => {
+        ColdObject::HamtLeaf {
+            hash,
+            edit_token,
+            entries,
+        } => {
             let mut out = Vec::with_capacity(entries.len());
             for &(k, v) in entries {
                 out.push((
@@ -392,15 +395,26 @@ pub(crate) fn export_cold(
             }
             cold.allocate(Data::HamtLeaf {
                 hash: *hash,
+                edit_token: *edit_token,
                 entries: out,
             })
         }
-        ColdObject::HamtBranch { bitmap, children } => {
+        ColdObject::HamtBranch {
+            bitmap,
+            edit_token,
+            children,
+        } => {
             let out = export_val_slice(flat, cold, children, state)?;
             cold.allocate(Data::HamtBranch {
                 bitmap: *bitmap,
+                edit_token: *edit_token,
                 children: out,
             })
+        }
+        ColdObject::TransientSession(_) => {
+            return Err(Error::UnsupportedPrimitive(
+                "cannot export live transient collection session".into(),
+            ));
         }
         ColdObject::Queue(q) => {
             let eq = export_queue(flat, cold, q, state)?;
@@ -450,9 +464,7 @@ pub(crate) fn export_cold(
             DefectSpec::from_code(spec.code().clone()).with_span(spec.span()),
         )),
         ColdObject::Leaf(d) => cold.allocate(clone_leaf_data(d)?),
-    };
-    state.seen.insert(ptr, val.representation());
-    Ok(val)
+    })
 }
 
 fn export_stored_reason(

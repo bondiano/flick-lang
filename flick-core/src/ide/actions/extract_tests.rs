@@ -73,27 +73,32 @@ let answer () =
         action(&f, at, at, "inline `saved`").is_none(),
         "must not inline `Ref.get r` even into the immediately next statement"
     );
+}
 
-    // `Stage::Sync` call (e.g. `Atom.get`) must also not be inlined across a write.
+#[test]
+fn inline_refuses_sync_reads_and_effectful_expressions() {
+    // `Stage::Sync` call must also not be inlined across a write.
     let sync_call = "\
 module App.Main exposing (answer)
 
-import Atom
+@sync reader
+service Read =
+  get : Unit -> Int
 
-counter : Atom.Atom Int
-let counter = Atom.make 1
+service Write =
+  set : Int -> Unit
 
-answer : Unit ->{} Int
+answer : Unit ->{Read, Write} Int
 let answer () =
-  let saved = Atom.get counter
-  Atom.set counter 9
+  let saved = Read.get ()
+  Write.set 9
   saved
 ";
     let (f, _) = main(sync_call);
     let at = f.at("App.Main", "saved =", 0);
     assert!(
         action(&f, at, at, "inline `saved`").is_none(),
-        "must not inline `Stage::Sync` call `Atom.get`"
+        "must not inline `Stage::Sync` call `Read.get`"
     );
 
     // `echo`, `await`, `lazy`, and `?` carry observable effects / control flow.
@@ -229,7 +234,7 @@ let trivial_multi n =
 fn extract_keeps_a_clause_guard_at_the_final_application() {
     // At construction this value must return a function, even when testing the guard would diverge.
     let src = "module App.Main exposing (choose)\n\n\
-        probe : Unit -> Bool\nlet rec probe () = probe ()\n\n\
+        probe : Unit -> Bool\nlet probe () = probe ()\n\n\
         choose : Bool -> Bool -> Bool\nlet choose =\n  fun\n    | true, true when probe () -> true\n    | _, _ -> false\n";
     let (f, _) = main(src);
     let at = f.at("App.Main", "probe () -> true", 0);

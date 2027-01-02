@@ -1,0 +1,6 @@
+---
+source: flick-core/tests/compiler/searches/values.rs
+expression: found
+---
+any: inconclusive: the states are too large to keep them all: raise `max_states` for more room, or give a `max_depth`
+1 inputs, 24 states, 23 steps, 23 deep, Size

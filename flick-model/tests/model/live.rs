@@ -208,13 +208,20 @@ fn strip_scheme(s: &Scheme, outer: &BTreeSet<Name>) -> Scheme {
     }
 }
 
-/// The modules of the `ui` package.
+/// The modules of the package `ui`, by the ids they have in it.
 fn ui_modules() -> Vec<Compiled> {
-    let files = fixture_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src"),
-        "fl",
-    );
-    run::compile_files(&files).expect("the ui package compiles")
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/ui/src");
+    let mut source = "module Main exposing (main)\n\n".to_owned();
+    for file in fixture_files(&dir, "fl") {
+        let path = file
+            .strip_prefix(&dir)
+            .expect("a module")
+            .with_extension("");
+        let module = path.to_str().expect("a module path").replace('/', ".");
+        source.extend(["import ", &module, "\n"]);
+    }
+    source += "\nmain : Unit -> Unit\nlet main () = ()\n";
+    run::compile_source(&source).expect("the ui package compiles")
 }
 
 /// The values of the built-in modules (std and core) and `ui` the model rejects:
@@ -279,4 +286,4 @@ fn live_on_std() {
 const NEEDS_EMPTY: &[&str] = &["OwnedArray.try_parallel_chunks"];
 
 /// The values of std, core and `ui` the model cannot type (`live_on_std`).
-const UNTYPED: &[&str] = &["Atom.local", "HttpApi.http_error", "Ui.element"];
+const UNTYPED: &[&str] = &["HttpApi.http_error"];

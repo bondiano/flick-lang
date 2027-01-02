@@ -14,6 +14,13 @@ formal/Formal/Live/ElideStdSchemes.lean linguist-generated=true
 formal/FormalCert/GenSig.lean linguist-generated=true
 formal/FormalCert/Gen/Golden.lean linguist-generated=true
 formal/FormalCert/Gen/Kept.lean linguist-generated=true
+# just formal-proofs writes the evidence of index induction and the arithmetic certificates from the compiler's kernel
+formal/FormalCert/Gen/Induction.lean linguist-generated=true
+formal/FormalCert/Gen/Lists.lean linguist-generated=true
+formal/FormalCert/Gen/Omega.lean linguist-generated=true
+formal/FormalCert/Gen/Contract.lean linguist-generated=true
+formal/FormalCert/Gen/Machine.lean linguist-generated=true
+formal/FormalCert/Gen/Revision.lean linguist-generated=true
 # tools/rt-exports.mjs generates the native export manifests
 runtime/rt_exports.txt linguist-generated=true
 runtime/rt_export_files.txt linguist-generated=true
@@ -29,7 +36,7 @@ tools/bench/ownership/extra-samples.json linguist-generated=true
 tools/perf/quantified/results/baseline.json linguist-generated=true
 # Results `just perf-sections` writes
 tools/perf/sections/results/sections.json linguist-generated=true
-# Compiler-emitted v52..v58 .iface fixtures for quantified superclass compatibility tests
+# Compiler-emitted v52..v62 .iface fixtures for quantified superclass compatibility tests
 tests/compat/quantified/iface_v52_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v53_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v54_quantified.json linguist-generated=true
@@ -38,3 +45,36 @@ tests/compat/quantified/iface_v56_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v57_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v58_quantified.json linguist-generated=true
 tests/compat/quantified/iface_v59_quantified.json linguist-generated=true
+tests/compat/quantified/iface_v60_quantified.json linguist-generated=true
+tests/compat/quantified/iface_v61_quantified.json linguist-generated=true
+tests/compat/quantified/iface_v62_quantified.json linguist-generated=true
+# Portable MVU sources vendored from bondiano/flick-ui (see packages/ui/README.md)
+packages/ui/js/commands.mjs linguist-vendored=true
+packages/ui/js/dom.mjs linguist-vendored=true
+packages/ui/js/history.mjs linguist-vendored=true
+packages/ui/js/server.mjs linguist-vendored=true
+packages/ui/js/state.mjs linguist-vendored=true
+packages/ui/js/tree.mjs linguist-vendored=true
+packages/ui/src/Form.fl linguist-vendored=true
+packages/ui/src/Ui/Command.fl linguist-vendored=true
+packages/ui/src/Ui/Component.fl linguist-vendored=true
+packages/ui/src/Ui/Core.fl linguist-vendored=true
+packages/ui/src/Ui/Effects.fl linguist-vendored=true
+packages/ui/src/Ui/Form.fl linguist-vendored=true
+packages/ui/src/Ui/Host.fl linguist-vendored=true
+packages/ui/src/Ui/Html.fl linguist-vendored=true
+packages/ui/src/Ui/Kit.fl linguist-vendored=true
+packages/ui/src/Ui/Kit/Choice.fl linguist-vendored=true
+packages/ui/src/Ui/Kit/Controls.fl linguist-vendored=true
+packages/ui/src/Ui/Kit/Field.fl linguist-vendored=true
+packages/ui/src/Ui/Kit/Overlay.fl linguist-vendored=true
+packages/ui/src/Ui/Log.fl linguist-vendored=true
+packages/ui/src/Ui/Node.fl linguist-vendored=true
+packages/ui/src/Ui/Query.fl linguist-vendored=true
+packages/ui/src/Ui/Router.fl linguist-vendored=true
+packages/ui/src/Ui/Router/Load.fl linguist-vendored=true
+packages/ui/src/Ui/Store.fl linguist-vendored=true
+packages/ui/src/Ui/Tree.fl linguist-vendored=true
+packages/ui/src/Ui/Url.fl linguist-vendored=true
+packages/ui/src/Ui/Web.fl linguist-vendored=true
+packages/ui/src/Ui/Web/Root.fl linguist-vendored=true

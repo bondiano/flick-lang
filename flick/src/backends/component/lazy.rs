@@ -9,7 +9,7 @@ use std::io::Read;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flick_backend::command::Dependency;
 use flick_backend::host::{Budget, WasmBackend};
@@ -23,13 +23,22 @@ use sha2::{Digest, Sha256};
 
 use super::super::{foreign, options, runtimes};
 use crate::cache::verified;
-use crate::{component, timings};
+use crate::{component, saved, timings};
 
 /// The kind of a kept answer, which a checksum binds to its component and input.
 const ANSWER_RECORD: &str = "backend-packages-cbor-v1";
 
 /// The size past which a file is no answer of a component.
 const ANSWER_LIMIT: usize = 256 << 20;
+
+/// The directory of a backend's answers, in the one named by its digest.
+const ANSWERS: &str = "packages";
+
+/// How many answers of one backend are kept: each state of a project's files leaves one.
+const KEPT_ANSWERS: usize = 256;
+
+/// How many backends keep their answers: a new Flick brings new ones.
+const KEPT_BACKENDS: usize = 8;
 
 /// Where the bytes of a component are, until a call needs them.
 pub(crate) enum Source {
@@ -55,7 +64,7 @@ impl Lazy {
         let descriptor = if let Some(descriptor) = described {
             descriptor
         } else {
-            let backend = load(&pin, &source).map_err(|why| refusal(&pin, &why))?;
+            let backend = load(&pin, &source, None).map_err(|why| refusal(&pin, &why))?;
             let descriptor = backend.describe();
             options::save_descriptor(&pin.sha256, &descriptor);
             let _ = loaded.set(Ok(backend));
@@ -76,7 +85,7 @@ impl Lazy {
     /// The loaded component: read, checked against its pin and compiled once.
     pub(crate) fn wasm(&self) -> Result<&Arc<WasmBackend>, String> {
         self.loaded
-            .get_or_init(|| load(&self.pin, &self.source))
+            .get_or_init(|| load(&self.pin, &self.source, Some(self.descriptor.clone())))
             .as_ref()
             .map_err(|why| refusal(&self.pin, why))
     }
@@ -87,13 +96,22 @@ impl Lazy {
         fuel: Option<NonZeroU64>,
     ) -> Result<Arc<dyn Backend>, Vec<Diagnostic>> {
         match fuel {
-            Some(fuel) => Ok(Arc::new(
-                self.wasm()
-                    .map_err(Self::refused)?
-                    .with_generation_fuel(fuel),
-            )),
+            Some(_) => Ok(Arc::new(self.for_build(fuel)?)),
             None => Ok(self.clone()),
         }
+    }
+
+    /// The loaded component for one build, with `fuel` for each of its
+    /// generations.
+    pub(super) fn for_build(
+        &self,
+        fuel: Option<NonZeroU64>,
+    ) -> Result<WasmBackend, Vec<Diagnostic>> {
+        let backend = self.wasm().map_err(Self::refused)?;
+        Ok(fuel.map_or_else(
+            || backend.for_build(),
+            |fuel| backend.with_generation_fuel(fuel),
+        ))
     }
 
     fn refused(why: String) -> Vec<Diagnostic> {
@@ -113,9 +131,13 @@ fn refusal(pin: &BackendPin, why: &str) -> String {
     format!("backend {}@{}#{}: {why}", id.id, id.version, pin.sha256)
 }
 
-/// The component of `pin` in `source`: read, checked against its pin and
-/// compiled, once a process.
-fn load(pin: &BackendPin, source: &Source) -> Result<Arc<WasmBackend>, String> {
+/// The component of `pin` in `source`: verified against its pin once and
+/// compiled once a process (reusing a cached verified descriptor when present).
+fn load(
+    pin: &BackendPin,
+    source: &Source,
+    cached_descriptor: Option<Descriptor>,
+) -> Result<Arc<WasmBackend>, String> {
     if let Some(loaded) = runtimes::find(pin) {
         return Ok(loaded);
     }
@@ -127,19 +149,23 @@ fn load(pin: &BackendPin, source: &Source) -> Result<Arc<WasmBackend>, String> {
             &read
         }
     };
-    let digest = timings::timed("backend component digest", || flick_backend::sha256(bytes));
-    if digest != pin.sha256 {
-        return Err("backend component digest does not match its project pin".into());
+    let started = timings::enabled().then(Instant::now);
+    let (loaded, digest_took) = WasmBackend::load_with_descriptor(
+        component::engine()?,
+        pin.clone(),
+        bytes,
+        cached_descriptor,
+        Budget::default(),
+        component::cancellation()?.clone(),
+    )?;
+    if let Some(started) = started {
+        let total = started.elapsed();
+        timings::phase("backend component digest", digest_took);
+        timings::phase(
+            "backend component init (wasmtime load)",
+            total.saturating_sub(digest_took),
+        );
     }
-    let loaded = timings::timed("backend component init (wasmtime load)", || {
-        WasmBackend::load_with_cancellation(
-            component::engine()?,
-            pin.clone(),
-            bytes,
-            Budget::default(),
-            component::cancellation()?.clone(),
-        )
-    })?;
     let loaded = Arc::new(loaded);
     runtimes::loaded(pin, &loaded);
     Ok(loaded)
@@ -170,7 +196,7 @@ fn answer_action(
     options: &[OptionValue],
 ) -> Option<String> {
     let key = answer_key(files, dependencies, options)?;
-    Some(format!("{sha256}/packages/{key}"))
+    Some(format!("{sha256}/{ANSWERS}/{key}"))
 }
 
 /// The SHA-256 of a `packages` input, every part framed by its length: the
@@ -319,6 +345,12 @@ impl Backend for Lazy {
         {
             // a store that cannot be written only costs the next build a call
             let _ = verified::write(&path, ANSWER_RECORD, &action, bytes);
+            if let Some(answers) = path.parent() {
+                saved::keep_newest(answers, KEPT_ANSWERS);
+            }
+            if let Some(backends) = path.ancestors().nth(3) {
+                saved::keep_newest_dirs(backends, ANSWERS, KEPT_BACKENDS);
+            }
         }
         answer
     }

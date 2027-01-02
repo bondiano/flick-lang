@@ -1,0 +1,39 @@
+---
+source: plugins/machine/tests/spec.rs
+expression: "said.join(\"\\n\")"
+---
+temporal shut = always true
+  refused `shut`: expected a name in quotes
+temporal "one" always true
+  refused `always`: expected `=` and what holds of every run
+temporal "one" =
+  refused `temporal`: expected `always P`, `eventually P` or `P leads_to Q`
+temporal "one" = state.opened > 1
+  refused `state.opened > 1`: expected `always P`, `eventually P` or `P leads_to Q`
+temporal "one" = always
+  refused `temporal`: expected `always P`, `eventually P` or `P leads_to Q`
+temporal "one" = always eventually phase Open
+  refused `eventually`: `always`, `eventually` and `leads_to` are of a whole run and do not stand in one another
+temporal "one" = phase Open leads_to phase Closed leads_to phase Open
+  refused `leads_to`: `always`, `eventually` and `leads_to` are of a whole run and do not stand in one another
+temporal "one" = always phase Open leads_to phase Closed
+  refused `always`: `always`, `eventually` and `leads_to` are of a whole run and do not stand in one another
+temporal "one" = phase Open leads_to (eventually phase Closed)
+  refused `eventually`: `always`, `eventually` and `leads_to` are of a whole run and do not stand in one another
+temporal "one" = phase Open leads_to
+  refused `temporal`: expected `always P`, `eventually P` or `P leads_to Q`
+temporal "one" = phase Open && true leads_to phase Closed
+  refused `&& true`: expected `or`, `leads_to` or the end after the state: a condition with more in it says `state.phase == …`
+temporal "one" = eventually (phase Open or )
+  refused `temporal`: expected a condition on `state`
+temporal "one" = always true
+  invariant "one" on state = true
+  refused `"one"`: the spec already has a condition "one"
+fairness Push
+  refused `Push`: expected `weak` or `strong` and an action, as `fairness weak Deliver`
+fairness weak
+  refused `fairness weak`: expected an action, as `Deliver`, or `Deliver _` with whatever value
+fairness weak push
+  refused `push`: expected an action, as `Deliver`, or `Deliver _` with whatever value
+fairness strong House.Push +
+  refused ` +`: expected the end of an action, as `Deliver`, or `Deliver _` with whatever value

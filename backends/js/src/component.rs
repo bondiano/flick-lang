@@ -12,10 +12,13 @@ mod library;
 mod manifest;
 mod mapper;
 mod optimize;
+mod options;
 mod pack;
 mod packages;
 mod session;
+mod spans;
 mod templates;
+mod units;
 mod value_abi;
 
 use flick_backend::{
@@ -97,25 +100,12 @@ fn options() -> Vec<OptionDescriptor> {
                 kind: ValueKind::Text,
                 multiple: false,
                 required: false,
-                help: "Send spans and atom logs to DevTools listening at this URL.".into(),
+                help: "Send spans and debug logs to DevTools listening at this URL.".into(),
             },
             default: None,
             implicit_value: Some("ws://localhost:34437".into()),
             choices: vec![],
             verbs: vec![Verb::Run, Verb::Dev],
-        },
-        OptionDescriptor {
-            parameter: Parameter {
-                name: "ui".into(),
-                kind: ValueKind::Text,
-                multiple: false,
-                required: false,
-                help: "Module specifier that renders and mounts views instead of React.".into(),
-            },
-            default: None,
-            implicit_value: None,
-            choices: vec![],
-            verbs: vec![Verb::Build, Verb::Run, Verb::Dev, Verb::Test],
         },
     ];
     all.extend(library_options());
@@ -191,6 +181,7 @@ fn storage_capabilities() -> Vec<flick_backend::Capability> {
     flick_ir::PRIVATE_STORAGE_CAPABILITIES
         .into_iter()
         .chain([
+            flick_ir::STORAGE_REUSE_CAPABILITY,
             flick_ir::STORAGE_PUBLICATION_CAPABILITY,
             flick_ir::STORAGE_PUBLICATION_GC_STRATEGY,
             flick_ir::ATOMIC_PROGRESS_COOPERATIVE,
@@ -200,6 +191,12 @@ fn storage_capabilities() -> Vec<flick_backend::Capability> {
             version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
         })
         .collect()
+}
+
+fn capabilities() -> Vec<flick_backend::Capability> {
+    let mut all = storage_capabilities();
+    all.extend(units::capabilities());
+    all
 }
 
 impl Backend for Javascript {
@@ -297,7 +294,7 @@ impl Backend for Javascript {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.35.0", "0.36.0"),
+            ir: range("0.37.0", "0.38.0"),
             language: range("0.5.0", "0.6.0"),
             runtime_abis: runtime_abis(),
             environments: ["node", "browser", "bun", "cloudflare"]
@@ -324,7 +321,7 @@ impl Backend for Javascript {
             ],
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::PerModule, Mode::WholeProgram],
-            capabilities: storage_capabilities(),
+            capabilities: capabilities(),
             options: options(),
             launch_runtimes: vec!["node".into()],
             host_tools: vec!["node".into(), "pnpm".into()],
@@ -402,8 +399,11 @@ impl Backend for Javascript {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
-        let data = data::Data::read(request, inputs)?;
-        data.check(request)?;
+        let data = spans::read(inputs, |inputs| {
+            let data = data::Data::read(request, inputs)?;
+            data.check(request)?;
+            Ok(data)
+        })?;
         emit::generate(request, &data)
     }
 }

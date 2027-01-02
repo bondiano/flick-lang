@@ -3,10 +3,30 @@
 #[allow(dead_code, reason = "not every test file uses it")]
 pub mod postgres;
 
+use std::env;
 use std::env::consts::EXE_SUFFIX;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::{fs, path};
+
+/// Returns whether the pinned host LLVM native toolchain (`opt`, `llc`, `clang`)
+/// is installed on `PATH`, failing loudly when `FLICK_REQUIRE_LLVM_TESTS` is set.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn has_llvm_native_tools() -> bool {
+    let ok = ["opt", "llc", "clang"].iter().all(|tool| {
+        Command::new(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| out.status.success())
+    });
+    if !ok {
+        assert!(
+            env::var_os("FLICK_REQUIRE_LLVM_TESTS").is_none(),
+            "FLICK_REQUIRE_LLVM_TESTS is set but native LLVM host tools (opt, llc, clang) are missing"
+        );
+    }
+    ok
+}
 
 pub fn flick(args: &[&str]) -> Output {
     flick_in(concat!(env!("CARGO_MANIFEST_DIR"), "/.."), args)
@@ -348,3 +368,34 @@ pub fn build_seed_dir(
     .expect("write seed.json");
     seed_dir
 }
+
+/// The files the module cache under `cache`, a cache directory, keeps: the
+/// graphs of projects, or the values of their answers.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn module_cache_files(cache: &path::Path, part: &str) -> Vec<path::PathBuf> {
+    files_under(&cache.join("flick").join(part))
+}
+
+/// Every file below `dir`, sorted; none without the directory.
+#[allow(dead_code, reason = "not every test file uses it")]
+pub fn files_under(dir: &path::Path) -> Vec<path::PathBuf> {
+    fn files(dir: &path::Path, out: &mut Vec<path::PathBuf>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                files(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    files(dir, &mut out);
+    out.sort();
+    out
+}
+
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const GRAPHS: &str = "graphs";
+#[allow(dead_code, reason = "not every test file uses it")]
+pub const OBJECTS: &str = "cas/v1/objects";

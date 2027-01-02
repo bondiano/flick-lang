@@ -1,4 +1,4 @@
-//! A guard that is the bounds check of `List.get_proven` becomes one checked
+//! A guard that is the bounds check of `List.get` becomes one checked
 //! read; with any other guard the read keeps its own check.
 
 use super::eval_primitives_tests::emit_js_with_reviewed_primitives;
@@ -19,14 +19,15 @@ fn code(body: &str) -> String {
 #[test]
 fn a_guarded_read_checks_its_bounds_once() {
     for body in [
-        "if i >= 0 && i < List.length xs then List.get_proven i xs else j",
-        "if List.length xs > i && 0 <= i then List.get_proven i xs else j",
-        "\n  let n = List.length xs\n  if i >= 0 && i < n then List.get_proven i xs else j",
-        "if i >= 0 && i < List.length xs then List.get_proven i xs + List.get_proven i xs else j",
-        "if i >= 0 && i < List.length xs then (if j > 3 then List.get_proven i xs else j) else j",
+        "if i >= 0 && i < List.length xs then List.get i xs else j",
+        "if i >= 0 && i < List.length xs then xs[i] else j",
+        "if List.length xs > i && 0 <= i then List.get i xs else j",
+        "\n  let n = List.length xs\n  if i >= 0 && i < n then List.get i xs else j",
+        "if i >= 0 && i < List.length xs then List.get i xs + List.get i xs else j",
+        "if i >= 0 && i < List.length xs then (if j > 3 then List.get i xs else j) else j",
     ] {
         let js = code(body);
-        assert!(!js.contains("get_proven"), "{body}\n{js}");
+        assert!(!js.contains("$m_List$Core.get("), "{body}\n{js}");
         assert_eq!(js.matches("i < ").count(), 1, "{body}\n{js}");
         assert_eq!(js.matches("xs[i]").count(), 1, "{body}\n{js}");
     }
@@ -36,12 +37,12 @@ fn a_guarded_read_checks_its_bounds_once() {
 fn a_guard_of_another_form_keeps_the_check_of_the_read() {
     for body in [
         // one more condition, a stricter bound
-        "if i >= 0 && i < List.length xs && j > 0 then List.get_proven i xs else j",
-        "if i >= 1 && i < List.length xs then List.get_proven i xs else j",
+        "if i >= 0 && i < List.length xs && j > 0 then List.get i xs else j",
+        "if i >= 1 && i < List.length xs then List.get i xs else j",
         // two conditions, one after another
-        "if i < 0 then j else if i < List.length xs then List.get_proven i xs else j",
+        "if i < 0 then j else if i < List.length xs then List.get i xs else j",
     ] {
         let js = code(body);
-        assert!(js.contains("get_proven"), "{body}\n{js}");
+        assert!(js.contains("$m_List$Core.get("), "{body}\n{js}");
     }
 }

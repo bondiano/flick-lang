@@ -1,44 +1,66 @@
-//! Shared IR fusion for `List` combinator chains outside `for`:
-//! `List.{range, map, filter, filter_map, take, fold_left, length, sum, all, any, count_by}`
-//! and single-use `let` bindings chaining them.
+//! Shared IR fusion for `List`, `OwnedArray`/`Slice`, `Bytes`, and `Seq`
+//! iterator pipelines into single-pass allocation-free scalar loops
+//! (`#1053`, `#2120`, `#2478`, `#2561`).
 //!
-//! Two adjacent steps fuse only when interleaving their callbacks cannot
-//! change which exception or divergence the program observes (`prefix_total ||
-//! step_total`, and short-circuit steps `take`/`all`/`any` additionally require
-//! `prefix_total` so an earlier failing element is never skipped).
+//! Strict stages (`List`, `Bytes.to_list`, `OwnedArray`) fuse only when
+//! interleaving callbacks cannot alter observable mutation, aliasing, cleanup,
+//! or first failure (`prefix_total || step_total`, and `prefix_total` before
+//! short-circuit stages). Lazy `Seq` stages interleave per element by
+//! definition and fuse into strict consumers when pure and free of cleanup or
+//! sync-reader protocols.
 
+mod driver_seq;
+mod driver_views;
 mod lets;
+mod plan;
+mod producers;
 mod recognize;
+mod report;
 mod rewrite;
 mod rewrite_driver;
 mod rewrite_emit;
+mod safety;
+mod shared;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_pipelines;
+#[cfg(test)]
+mod tests_safety;
+#[cfg(test)]
+mod tests_shared;
 #[cfg(test)]
 mod tests_zip;
 mod zip;
 mod zip_emit;
 
+pub use report::{
+    FusedLoopKind, FusionDecision, FusionOutcome, FusionReport, FusionSkipReason,
+    PipelineProducerKind,
+};
+
 use super::walk::droppable;
 use crate::Known;
 use crate::ir::{Dict, Expr, ExprKind, Lang, Span, TypeRef};
 
-use lets::fuse_block_lets;
+use lets::fuse_block_lets_with_report;
+use plan::{Producer, classify_producer, segment_end, select_segment};
+use producers::{PipelineEval, match_effectful_pipeline_call, match_seq_step};
 pub(super) use recognize::some_ctor;
-use recognize::{
-    can_lower_sum, generated_total_ok, is_fusable_gen, is_fusable_take_gen, lambda1_total,
-    lambda2_total_with, list_elem_ty, match_range, match_step,
-};
-use rewrite::{emit_fused_segment, wrap_step_expr, wrap_unfused_step};
-use zip::{ZipMatch, ZipWithMatch, match_zip, match_zip_with};
+use recognize::{match_any_step, match_step, step_elem_out_ty};
+use rewrite::{emit_fused_segment, wrap_step_expr};
+use safety::{ExprSafety, classify_expr_safety, classify_lambda1_safety, classify_lambda2_safety};
+use shared::fuse_shared_with_report;
 
 /// Controls which chains fuse in a given pass:
-/// - `DeferKnownLists`: defers statically known lists (`[…]` or literal
-///   `List.range`) so `#808`'s compile-time evaluator can fold them first.
-/// - `All`: fuses every eligible chain (including single-step `List.range`).
-/// - `MultiStepRange`: requires `len >= 2` steps for `List.range` chains so
-///   single-step `range -> op` keeps the VM's native `ListRange` + `ListCallback`
-///   fast path while multi-stage pipelines fuse into one loop.
+/// - `DeferKnownLists`: defers statically known lists (`[…]`, literal
+///   `List.range`, or static `Bytes`) so `#808` can fold them first.
+/// - `All`: fuses every eligible chain (including single-step `List.range`,
+///   `Bytes`, `OwnedArray`, and `Seq` pipelines).
+/// - `MultiStepRange`: requires `len >= 2` steps for `List.range` / `List.zip`
+///   chains so single-step `range -> op` keeps the VM's native `ListRange` +
+///   `ListCallback` fast path while multi-stage pipelines and `Bytes` /
+///   `OwnedArray` / `Seq` pipelines fuse into one loop.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FuseMode {
     DeferKnownLists,
@@ -46,40 +68,58 @@ pub enum FuseMode {
     MultiStepRange,
 }
 
-/// Fuses `List` combinator chains throughout `e` top-down, including
-/// single-use `let` chains in blocks. Returns whether `e` changed.
+/// Fuses eligible pipelines throughout `e` top-down, including single-use
+/// `let` chains in blocks. Returns whether `e` changed.
 pub fn fuse(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
-    fuse_with(e, fresh, lang, FuseMode::All)
+    fuse_with_report(e, fresh, lang, FuseMode::All, None)
 }
 
 /// Like [`fuse`], parameterized by [`FuseMode`].
-///
-/// Visits `e` in pre-order, each node's children in evaluation order, with a
-/// stack of its own: single-use lets inlined into one expression nest it as
-/// deep as the chain is long, deeper than a component's stack allows.
 pub fn fuse_with(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode) -> bool {
+    fuse_with_report(e, fresh, lang, mode, None)
+}
+
+/// Like [`fuse_with`], optionally recording admitted loops and structured skip
+/// reasons into `report`.
+///
+/// Visits `e` in pre-order using an explicit heap stack so long inlined `let`
+/// chains never overflow component stacks.
+pub fn fuse_with_report(
+    e: &mut Expr,
+    fresh: &mut usize,
+    lang: &Known<'_>,
+    mode: FuseMode,
+    mut report: Option<&mut FusionReport>,
+) -> bool {
     let mut changed = false;
     let mut pending = vec![e];
     let mut children = Vec::new();
     while let Some(e) = pending.pop() {
-        changed |= fuse_here(e, fresh, lang, mode);
+        changed |= fuse_here(e, fresh, lang, mode, report.as_deref_mut());
         e.each_child_mut(&mut |c| children.push(c));
         pending.extend(children.drain(..).rev());
     }
     changed
 }
 
-/// Fuses the chains rooted at `e` itself until none is left.
-fn fuse_here(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode) -> bool {
+/// Fuses the pipelines rooted at `e` itself until none is left.
+fn fuse_here(
+    e: &mut Expr,
+    fresh: &mut usize,
+    lang: &Known<'_>,
+    mode: FuseMode,
+    mut report: Option<&mut FusionReport>,
+) -> bool {
     let mut changed = false;
     loop {
         if let ExprKind::Block(stmts, result) = &mut e.kind
-            && fuse_block_lets(stmts, result, lang)
+            && (fuse_block_lets_with_report(stmts, result, lang, report.as_deref_mut())
+                || fuse_shared_with_report(stmts, result, fresh, lang, mode, report.as_deref_mut()))
         {
             changed = true;
             continue;
         }
-        if fuse_chain(e, fresh, lang, mode) {
+        if fuse_chain(e, fresh, lang, mode, report.as_deref_mut()) {
             changed = true;
             continue;
         }
@@ -88,65 +128,64 @@ fn fuse_here(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode) 
     changed
 }
 
-enum Producer {
-    Range { start: Box<Expr>, until: Box<Expr> },
-    Zip(Box<ZipMatch>),
-    ZipWith(Box<ZipWithMatch>),
-    Gen(Expr),
-    Other(Expr),
-}
-
-fn is_static_list_expr(e: &Expr, lang: &Known<'_>) -> bool {
-    if matches!(e.kind, ExprKind::List(_)) {
-        return true;
-    }
-    match_range(e, lang).is_some_and(|(s, u)| {
-        matches!(s.kind, ExprKind::Lit(_)) && matches!(u.kind, ExprKind::Lit(_))
-    })
-}
-
-impl Producer {
-    fn is_known_static(&self, lang: &Known<'_>) -> bool {
-        match self {
-            Self::Range { start, until } => {
-                matches!(start.kind, ExprKind::Lit(_)) && matches!(until.kind, ExprKind::Lit(_))
-            }
-            Self::Zip(z) => {
-                is_static_list_expr(&z.left, lang) && is_static_list_expr(&z.right, lang)
-            }
-            Self::ZipWith(zw) => {
-                is_static_list_expr(&zw.left, lang) && is_static_list_expr(&zw.right, lang)
-            }
-            Self::Other(e) => matches!(e.kind, ExprKind::List(_)),
-            Self::Gen(_) => false,
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StepKind {
     Map,
     Filter,
     FilterMap,
     Take,
+    TakeWhile,
     FoldLeft,
     Length,
     Sum,
     All,
     Any,
     CountBy,
+    Find,
+    First,
+    SeqToList,
 }
 
 impl StepKind {
     pub(super) fn is_consumer(self) -> bool {
         matches!(
             self,
-            Self::FoldLeft | Self::Length | Self::Sum | Self::All | Self::Any | Self::CountBy
+            Self::FoldLeft
+                | Self::Length
+                | Self::Sum
+                | Self::All
+                | Self::Any
+                | Self::CountBy
+                | Self::Find
+                | Self::First
+                | Self::SeqToList
         )
     }
 
     pub(super) fn is_short_circuit(self) -> bool {
-        matches!(self, Self::Take | Self::All | Self::Any)
+        matches!(
+            self,
+            Self::Take | Self::TakeWhile | Self::All | Self::Any | Self::Find | Self::First
+        )
+    }
+
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Map => "map",
+            Self::Filter => "filter",
+            Self::FilterMap => "filter_map",
+            Self::Take => "take",
+            Self::TakeWhile => "take_while",
+            Self::FoldLeft => "fold_left",
+            Self::Length => "length",
+            Self::Sum => "sum",
+            Self::All => "all",
+            Self::Any => "any",
+            Self::CountBy => "count_by",
+            Self::Find => "find",
+            Self::First => "first",
+            Self::SeqToList => "to_list",
+        }
     }
 }
 
@@ -155,29 +194,40 @@ pub(super) struct Step {
     pub(super) args: Vec<Expr>,
     pub(super) sum_dict: Option<Dict>,
     pub(super) arg_first: bool,
+    pub(super) is_seq: bool,
     pub(super) span: Span,
     pub(super) out_ty: Option<TypeRef>,
     pub(super) elem_out_ty: Option<TypeRef>,
 }
 
 impl Step {
-    pub(super) fn is_total(&self, lang: &Known<'_>) -> bool {
+    fn safety(&self, lang: &Known<'_>) -> ExprSafety {
         match self.kind {
             StepKind::Map
             | StepKind::Filter
             | StepKind::FilterMap
+            | StepKind::TakeWhile
             | StepKind::All
             | StepKind::Any
-            | StepKind::CountBy => lambda1_total(&self.args[0]),
-            StepKind::Take | StepKind::Length => true,
-            StepKind::FoldLeft => lambda2_total_with(&self.args[0], lang),
-            StepKind::Sum => self.sum_dict.as_ref().is_some_and(|d| {
-                matches!(
-                    d,
-                    Dict::Instance { module, .. }
-                        if lang.get(Lang::Instances).is_some_and(|(m, _)| m == module)
-                )
-            }),
+            | StepKind::CountBy
+            | StepKind::Find => classify_lambda1_safety(&self.args[0], lang),
+            StepKind::Take => classify_expr_safety(&self.args[0], lang),
+            StepKind::Length | StepKind::First | StepKind::SeqToList => ExprSafety::Total,
+            StepKind::FoldLeft => classify_lambda2_safety(&self.args[0], lang),
+            StepKind::Sum => {
+                let is_canonical = self.sum_dict.as_ref().is_some_and(|d| {
+                    matches!(
+                        d,
+                        Dict::Instance { module, .. }
+                            if lang.get(Lang::Instances).is_some_and(|(m, _)| m == module)
+                    )
+                });
+                if is_canonical {
+                    ExprSafety::Total
+                } else {
+                    ExprSafety::PartialPure
+                }
+            }
         }
     }
 
@@ -186,175 +236,139 @@ impl Step {
     }
 }
 
-fn collect_chain_steps<'a>(e: &'a Expr, lang: &Known<'_>) -> (Vec<Step>, &'a Expr) {
-    let mut rev_steps = Vec::new();
+fn collect_chain_steps<'a>(
+    e: &'a Expr,
+    lang: &Known<'_>,
+) -> (Vec<Step>, &'a Expr, PipelineEval, Option<FusionSkipReason>) {
+    let mut rev_steps: Vec<Step> = Vec::new();
     let mut cur: &Expr = e;
-    while let Some(m) = match_step(cur, lang) {
-        if !rev_steps.is_empty() && m.kind.is_consumer() {
+    let mut in_seq = false;
+    let mut arg_order_skip = None;
+
+    loop {
+        let matched = if rev_steps.is_empty() {
+            match_any_step(cur, lang)
+        } else if in_seq {
+            match_seq_step(cur, lang)
+        } else if let Some(m) = match_step(cur, lang) {
+            Some(m)
+        } else {
+            match_seq_step(cur, lang).filter(|m| m.kind == StepKind::SeqToList)
+        };
+        let Some(m) = matched else {
             break;
+        };
+        if !rev_steps.is_empty() && m.kind.is_consumer() && m.kind != StepKind::SeqToList {
+            break;
+        }
+        if rev_steps.is_empty() {
+            in_seq = m.is_seq;
+        } else if m.kind == StepKind::SeqToList {
+            in_seq = true;
         }
         let elem_out_ty = if m.kind.is_consumer() {
             None
         } else {
-            list_elem_ty(cur.ty.as_ref(), lang)
+            step_elem_out_ty(cur.ty.as_ref(), m.is_seq, lang)
         };
         let step = Step {
             kind: m.kind,
             args: m.args.into_iter().cloned().collect(),
             sum_dict: m.sum_dict,
             arg_first: m.arg_first,
+            is_seq: m.is_seq,
             span: cur.span,
             out_ty: cur.ty.clone(),
             elem_out_ty,
         };
         if !step.arg_first_safe() {
+            arg_order_skip = Some(FusionSkipReason::ArgumentEvaluationOrder);
             break;
         }
         rev_steps.push(step);
         cur = m.inner;
     }
     rev_steps.reverse();
-    (rev_steps, cur)
-}
-
-fn classify_producer(cur: &Expr, lang: &Known<'_>) -> (Producer, bool, bool) {
-    if let Some((start, until)) = match_range(cur, lang) {
-        (
-            Producer::Range {
-                start: Box::new(start),
-                until: Box::new(until),
-            },
-            true,
-            true,
-        )
-    } else if let Some(z) = match_zip(cur, lang) {
-        (Producer::Zip(Box::new(z)), true, true)
-    } else if let Some(zw) = match_zip_with(cur, lang) {
-        let total = lambda2_total_with(&zw.func, lang);
-        (Producer::ZipWith(Box::new(zw)), total, true)
-    } else if is_fusable_gen(cur) {
-        let gt = generated_total_ok(cur);
-        (Producer::Gen(cur.clone()), gt, true)
+    let eval = if rev_steps.last().is_some_and(|s| s.is_seq) {
+        PipelineEval::Lazy
     } else {
-        (Producer::Other(cur.clone()), true, false)
-    }
+        PipelineEval::Strict
+    };
+    (rev_steps, cur, eval, arg_order_skip)
 }
 
-fn segment_end(
-    producer: &Producer,
-    steps: &[Step],
-    start_idx: usize,
-    cur_from_rg: bool,
-    prefix_total: bool,
-    lang: &Known<'_>,
-) -> usize {
-    let mut p_total = if cur_from_rg { prefix_total } else { true };
-    let mut k = start_idx;
-    let mut gen_short_ok = true;
-    while k < steps.len() {
-        let step = &steps[k];
-        let s_total = step.is_total(lang);
-        let ok = if cur_from_rg || k > start_idx {
-            if step.kind.is_short_circuit() {
-                let gen_ok = !cur_from_rg
-                    || !matches!(producer, Producer::Gen(g) if !is_fusable_take_gen(g));
-                if !gen_ok {
-                    gen_short_ok = false;
-                }
-                p_total && gen_ok && gen_short_ok
-            } else {
-                p_total || s_total
-            }
-        } else {
-            true
-        };
-        if !ok {
-            break;
-        }
-        if step.kind == StepKind::FilterMap && some_ctor(lang, step.elem_out_ty.as_ref()).is_none()
-        {
-            break;
-        }
-        if step.kind == StepKind::Sum && !can_lower_sum(step, lang) {
-            break;
-        }
-        p_total = p_total && s_total;
-        k += 1;
-    }
-    k
+fn step_names(steps: &[Step]) -> Vec<String> {
+    steps.iter().map(|s| s.kind.as_str().to_owned()).collect()
 }
 
-fn select_segment(
-    mut producer: Producer,
-    mut prefix_total: bool,
-    from_range_or_gen: bool,
-    steps: &[Step],
+fn fuse_chain(
+    e: &mut Expr,
+    fresh: &mut usize,
     lang: &Known<'_>,
     mode: FuseMode,
-) -> Option<(Producer, usize, usize)> {
-    let mut start_idx = 0usize;
-    loop {
-        let cur_from_rg = start_idx == 0 && from_range_or_gen;
-        let end_idx = segment_end(&producer, steps, start_idx, cur_from_rg, prefix_total, lang);
-        let len = end_idx - start_idx;
-        let enough = if cur_from_rg {
-            match &producer {
-                Producer::Range { .. } => {
-                    let skip_single =
-                        mode == FuseMode::MultiStepRange || steps[start_idx].kind == StepKind::Map;
-                    if skip_single { len >= 2 } else { len >= 1 }
-                }
-                Producer::Zip(_) => {
-                    if mode == FuseMode::MultiStepRange {
-                        len >= 2
-                    } else {
-                        len >= 2 || (len == 1 && steps[start_idx].kind.is_consumer())
-                    }
-                }
-                Producer::ZipWith(_) => {
-                    len >= 2 || (len == 1 && steps[start_idx].kind.is_consumer())
-                }
-                Producer::Gen(_) => len >= 1,
-                Producer::Other(_) => len >= 2,
-            }
-        } else {
-            len >= 2
-        };
-        if enough {
-            return Some((producer, start_idx, end_idx));
-        }
-        if start_idx + 1 >= steps.len() {
-            return None;
-        }
-        producer = wrap_unfused_step(producer, &steps[start_idx], lang);
-        prefix_total = true;
-        start_idx += 1;
-    }
-}
-
-fn fuse_chain(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode) -> bool {
-    let (steps, cur) = collect_chain_steps(e, lang);
+    report: Option<&mut FusionReport>,
+) -> bool {
+    let (steps, cur, eval, arg_order_skip) = collect_chain_steps(e, lang);
     if steps.is_empty() {
+        if let Some(rep) = report {
+            if let Some(reason) = arg_order_skip {
+                rep.record_skipped(e.span, PipelineProducerKind::ListValue, Vec::new(), reason);
+            } else if let Some((pk, stage, reason)) = match_effectful_pipeline_call(e, lang) {
+                rep.record_skipped(e.span, pk, vec![stage.to_owned()], reason);
+            }
+        }
         return false;
     }
-    let (producer, prefix_total, from_range_or_gen) = classify_producer(cur, lang);
+    let first_is_seq = steps[0].is_seq;
+    let (producer, prefix_safety, from_known) = classify_producer(cur, first_is_seq, lang);
+    let prod_kind = producer.producer_kind(eval);
+    if eval == PipelineEval::Lazy && !steps.last().is_some_and(|s| s.kind.is_consumer()) {
+        return false;
+    }
     if mode == FuseMode::DeferKnownLists && producer.is_known_static(lang) {
+        if let Some(rep) = report {
+            rep.record_skipped(
+                e.span,
+                prod_kind,
+                step_names(&steps),
+                FusionSkipReason::DeferredByMode,
+            );
+        }
         return false;
     }
-    let Some((producer, start_idx, end_idx)) = select_segment(
+    let selected = select_segment(
         producer,
-        prefix_total,
-        from_range_or_gen,
+        prefix_safety,
+        from_known,
+        eval,
         &steps,
         lang,
         mode,
-    ) else {
-        return false;
+    );
+    let (producer, start_idx, end_idx) = match selected {
+        Ok(sel) => sel,
+        Err(reason) => {
+            if let Some(rep) = report {
+                let candidate = steps.len() >= 2
+                    || from_known
+                    || matches!(prod_kind, PipelineProducerKind::SeqValue);
+                if candidate {
+                    rep.record_skipped(e.span, prod_kind, step_names(&steps), reason);
+                }
+            }
+            return false;
+        }
     };
 
+    let loop_kind = producer.loop_kind();
+    let fused_stage_names = step_names(&steps[start_idx..end_idx]);
     let mut iter = steps.into_iter().skip(start_idx);
     let fused_steps: Vec<Step> = iter.by_ref().take(end_idx - start_idx).collect();
     let tail_steps: Vec<Step> = iter.collect();
+
+    if let Some(rep) = report {
+        rep.record_fused(e.span, prod_kind, fused_stage_names, loop_kind);
+    }
 
     let mut fused_expr = emit_fused_segment(producer, fused_steps, fresh, lang);
     for tail in tail_steps {

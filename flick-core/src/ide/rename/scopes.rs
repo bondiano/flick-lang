@@ -6,7 +6,6 @@ use super::{Ide, tree};
 use crate::iface::{Entity, Interface, Namespace};
 use crate::project::Analyzed;
 use crate::resolve::declarations;
-use crate::resolve::import_entries;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::{SyntaxKind as K, keyword};
 use crate::types::{OpClass, Ref};
@@ -89,7 +88,7 @@ impl Ide<'_> {
         m.tree
             .nodes()
             .filter(|n| n.kind == K::ImportDecl)
-            .flat_map(|import| import_entries(import, text))
+            .flat_map(|import| m.import_entries(import, text))
             .any(|entry| {
                 self.interface(&entry.module).is_some_and(|interface| {
                     super::super::complete::exposed(entry.owner(), interface, text).any(|export| {
@@ -216,7 +215,7 @@ impl Ide<'_> {
         let parts: Vec<_> = path.split('.').collect();
         if let Some(local) = parts
             .iter()
-            .try_fold(&m.interface, |i, part| i.modules.get(*part))
+            .try_fold(&*m.interface, |i, part| i.modules.get(*part))
         {
             return Some(local);
         }

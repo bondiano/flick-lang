@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "issue": 2548,
+  "linkedSuites": {
+    "llvmLane": "tools/bench/llvm_lane.mjs",
+    "llvmWorkloads": "tools/bench/llvm/workloads.json",
+    "crossEngine": "tools/backend-conformance/cross_engine.mjs",
+    "buildPairs": "tools/perf/build-pairs/run.mjs"
+  },
+  "uncertaintyRule": {
+    "minRuns": 3,
+    "relativeNoiseBand": 0.05,
+    "maxSpreadRatio": 0.25,
+    "description": "Reports median, p95, min-max spread ratio, and peak RSS. Any target refusal is recorded explicitly as unsupported rather than silently dropped or rewritten."
+  },
+  "workloads": [
+    {
+      "name": "adt_closure_transform",
+      "category": "adt-closure-pattern-match",
+      "title": "ADT transformed by a capturing closure and pattern match",
+      "flick": "flick/adt_closure_transform.fl",
+      "project": null,
+      "goDir": "go/adt_closure_transform",
+      "control": "control/adt_closure_transform.fl",
+      "inputSize": 2000,
+      "effectRow": "pure (main: {IO})",
+      "expectedStdout": "checksum=7488 evals=2666 pulse=1333 pair=667 scale=666\n",
+      "expectedWasmChecksum": 7488,
+      "invariants": {
+        "evals": 2666,
+        "branches": { "pulse": 1333, "pair": 667, "scale": 666 }
+      },
+      "abstractionFocus": [
+        "adt-allocation",
+        "capturing-closure",
+        "recursive-pattern-match",
+        "intermediate-list"
+      ],
+      "requiredPatterns": [
+        "type Signal",
+        "make_transform",
+        "match sig with",
+        "| Pulse ",
+        "| Pair ",
+        "| Scale ",
+        "List.initialize",
+        "List.map",
+        "List.fold_left"
+      ],
+      "expectedNativeGap": null,
+      "expectedWasmGaps": {
+        "directWasm": null,
+        "llvmWasm32": null
+      }
+    },
+    {
+      "name": "strict_pipeline_chain",
+      "category": "strict-list-pipeline",
+      "title": "Strict map/filter/fold chain over immutable List",
+      "flick": "flick/strict_pipeline_chain.fl",
+      "project": null,
+      "goDir": "go/strict_pipeline_chain",
+      "control": "control/strict_pipeline_chain.fl",
+      "inputSize": 4000,
+      "effectRow": "pure (main: {IO})",
+      "expectedStdout": "checksum=836356 kept=2664 inputs=4000\n",
+      "expectedWasmChecksum": 836356,
+      "invariants": {
+        "kept": 2664,
+        "inputs": 4000
+      },
+      "abstractionFocus": [
+        "intermediate-collections",
+        "list-pipeline-closures",
+        "tuple-accumulator"
+      ],
+      "requiredPatterns": [
+        "List.range",
+        "List.map",
+        "List.filter",
+        "List.fold_left",
+        "|>"
+      ],
+      "expectedNativeGap": null,
+      "expectedWasmGaps": {
+        "directWasm": null,
+        "llvmWasm32": null
+      }
+    },
+    {
+      "name": "persistent_map_retained",
+      "category": "persistent-map-snapshot",
+      "title": "Persistent HashMap updates with midpoint snapshot retained unchanged",
+      "flick": "flick/persistent_map_retained.fl",
+      "project": null,
+      "goDir": "go/persistent_map_retained",
+      "control": null,
+      "inputSize": 512,
+      "effectRow": "pure (main: {IO})",
+      "expectedStdout": "snap_size=256 snap_checksum=617406 snap_unchanged=256 final_size=448 final_checksum=981104 final_present=448\n",
+      "expectedWasmChecksum": 598507,
+      "invariants": {
+        "snapSize": 256,
+        "snapUnchanged": 256,
+        "finalSize": 448,
+        "finalPresent": 448
+      },
+      "abstractionFocus": [
+        "persistent-hamt-structural-sharing",
+        "snapshot-retention",
+        "hash-witness-dispatch"
+      ],
+      "requiredPatterns": [
+        "HashMap.empty",
+        "HashMap.insert",
+        "HashMap.remove",
+        "HashMap.lookup",
+        "HashMap.size",
+        "snapshot"
+      ],
+      "expectedNativeGap": null,
+      "expectedWasmGaps": {
+        "directWasm": "FLICK-P012: unsupported Wasm seed foreign binding `Instances.hash_prim`",
+        "llvmWasm32": null
+      }
+    },
+    {
+      "name": "polymorphic_callback",
+      "category": "polymorphic-higher-order-dispatch",
+      "title": "Polymorphic higher-order callbacks across multiple types and dynamic branches",
+      "flick": "flick/polymorphic_callback.fl",
+      "project": null,
+      "goDir": "go/polymorphic_callback",
+      "control": null,
+      "inputSize": 3000,
+      "effectRow": "pure (main: {IO})",
+      "expectedStdout": "int_sum=737976 vec_sum=670341 tag_sum=461322 evals=6000\n",
+      "expectedWasmChecksum": 869636,
+      "invariants": {
+        "evals": 6000,
+        "instantiations": ["Int", "Vec2", "Tagged"]
+      },
+      "abstractionFocus": [
+        "polymorphic-higher-order-specialization",
+        "dynamic-branch-closure-dispatch",
+        "boxing-and-record-adt-passing"
+      ],
+      "requiredPatterns": [
+        "apply_twice : (a -> a) -> a -> a",
+        "map_and_fold : (a -> b) -> (Int -> b -> Int) -> Int -> List a -> (Int, Int)",
+        "apply_twice",
+        "map_and_fold",
+        "pick_int_step",
+        "type alias Vec2",
+        "type Tagged"
+      ],
+      "expectedNativeGap": null,
+      "expectedWasmGaps": {
+        "directWasm": null,
+        "llvmWasm32": null
+      }
+    },
+    {
+      "name": "local_control_handler",
+      "category": "local-control-effect",
+      "title": "Locally handled control effect with branched resume, return clause, and abort probe",
+      "flick": "flick/local_control_handler.fl",
+      "project": null,
+      "goDir": "go/local_control_handler",
+      "control": null,
+      "inputSize": 4096,
+      "effectRow": "{Policy} / {Halt} (main: {IO})",
+      "expectedStdout": "result=8425 handled=4096 returned=29371 aborted=521\n",
+      "expectedWasmChecksum": 38317,
+      "invariants": {
+        "handled": 4096,
+        "returned": 29371,
+        "aborted": 521
+      },
+      "abstractionFocus": [
+        "local-control-handler-inlining",
+        "return-clause-lowering",
+        "non-resuming-abort-handler"
+      ],
+      "requiredPatterns": [
+        "effect Policy",
+        "control adjust",
+        "effect Halt",
+        "control stop",
+        "try drive",
+        "Policy.adjust",
+        "resume",
+        "| return "
+      ],
+      "expectedNativeGap": null,
+      "expectedWasmGaps": {
+        "directWasm": "FLICK-P012: unsupported effectful application in Wasm seed",
+        "llvmWasm32": null
+      }
+    },
+    {
+      "name": "suspended_handler",
+      "category": "non-tail-suspended-handler",
+      "title": "Genuinely non-tail suspended effect handler with post-resume work and abort cut",
+      "flick": "flick/suspended_handler.fl",
+      "project": null,
+      "goDir": "go/suspended_handler",
+      "control": null,
+      "inputSize": 2048,
+      "effectRow": "{Trace} (main: {IO})",
+      "expectedStdout": "checksum=809104 captures=2048 abort_val=119\n",
+      "expectedWasmChecksum": 809223,
+      "invariants": {
+        "captures": 2048,
+        "abortVal": 119
+      },
+      "abstractionFocus": [
+        "non-tail-continuation-capture",
+        "selective-cps-frame-allocation",
+        "post-resume-unwind-order"
+      ],
+      "requiredPatterns": [
+        "effect Trace",
+        "control step",
+        "try walk",
+        "let after = resume",
+        "| return ",
+        "run_abort_cut"
+      ],
+      "expectedNativeGap": null,
+      "expectedWasmGaps": {
+        "directWasm": "FLICK-P012: unsupported Wasm seed expression: handler",
+        "llvmWasm32": null
+      }
+    },
+    {
+      "name": "scoped_parallel_stream",
+      "category": "scoped-resource-parallel-stream",
+      "title": "Scoped resource with LIFO cleanup in a bounded parallel stream and error teardown",
+      "flick": "flick/scoped_parallel_stream.fl",
+      "project": "flick.toml",
+      "goDir": "go/scoped_parallel_stream",
+      "control": null,
+      "inputSize": 144,
+      "effectRow": "{IO, Async, Scope s; StreamAbort} (main: {IO, Async; AppError})",
+      "expectedStdout": "open:pool\ndefer:pool:succeeded\nclose:pool:succeeded\nstream checksum=676901 kept=65\nopen:guarded\nclose:guarded:failed\ncaught=5\n",
+      "expectedWasmChecksum": null,
+      "invariants": {
+        "lifoCleanupOrder": ["open:pool", "defer:pool:succeeded", "close:pool:succeeded"],
+        "errorTeardownOrder": ["open:guarded", "close:guarded:failed", "caught=5"],
+        "concurrencyBound": 4
+      },
+      "abstractionFocus": [
+        "scoped-resource-lifo-finalizers",
+        "bounded-parallel-stream-scheduling",
+        "typed-error-cancellation-teardown"
+      ],
+      "requiredPatterns": [
+        "Resource.make",
+        "Scope.defer",
+        "scope {",
+        "Stream.map_effect_par",
+        "concurrency = Some 4",
+        "Stream.filter",
+        "Stream.run_fold",
+        "Fail.fail (StreamAbort"
+      ],
+      "expectedNativeGap": null,
+      "expectedWasmGaps": {
+        "directWasm": "FLICK-P012: Stream / Async / Scope unsupported on wasm/node",
+        "llvmWasm32": "FLICK-P012: Stream / Async / Scope unsupported on freestanding wasm32"
+      }
+    }
+  ],
+  "negativeFixtures": [
+    {
+      "name": "hidden_effect_pure_cb",
+      "file": "negative/hidden_effect_pure_cb.fl",
+      "description": "Hidden service effect passed into a pure callback parameter",
+      "expectedCodes": ["FLICK-E002"]
+    },
+    {
+      "name": "illegal_capture",
+      "file": "negative/illegal_capture.fl",
+      "description": "Closure capturing a scoped handle escaping its lexical `scope` region",
+      "expectedCodes": ["FLICK-G002"]
+    },
+    {
+      "name": "leaked_mutable_state",
+      "file": "negative/leaked_mutable_state.fl",
+      "description": "`Local` mutable storage handle escaping its `mut {}` region",
+      "expectedCodes": ["FLICK-G002"]
+    },
+    {
+      "name": "invalid_continuation_use",
+      "file": "negative/invalid_continuation_use.fl",
+      "description": "`resume` escaping handler region into an outer `Ref` and `control` op in detached `parallel` child",
+      "expectedCodes": ["FLICK-G002", "FLICK-E017"]
+    }
+  ]
+}

@@ -15,6 +15,7 @@ mod atomic_ref;
 mod binary;
 mod effects;
 mod exit;
+mod hashmap;
 pub mod host;
 mod lazy;
 mod list_initialize;
@@ -80,10 +81,28 @@ natives! {
     RT, "toFloat32", 1 => numbers::to_float32;
     RT, "toFloat64", 1 => numbers::number;
     RT, "toBigInt", 1 => numbers::bigint;
-    RT, "bytesLength", 1 => list_length;
-    RT, "bytesGet", 2 => list_get;
+    RT, "bigintFromNumber", 1 => numbers::bigint_from_number;
+    RT, "bytesLength", 1 => list_ops::length;
+    RT, "bytesGet", 2 => list_ops::get;
+    RT, "bytesSlice", 3 => binary::bytes_slice;
     RT, "bytesFromList", 1 => binary::bytes_from_list;
     RT, "bytesToList", 1 => binary::bytes_to_list;
+    RT, "bytesEncodeUtf8", 1 => binary::bytes_encode_utf8;
+    RT, "bytesDecodeUtf8", 1 => binary::bytes_decode_utf8;
+    RT, "bytesEqualConstantTime", 2 => binary::bytes_equal_constant_time;
+    RT, "eqHashWith", 3 => hashmap::eq_hash_with;
+    RT, "eqHashCanonical", 1 => hashmap::eq_hash_canonical;
+    RT, "hashMapWith", 1 => hashmap::hash_map_with;
+    RT, "hashMapEmpty", 1 => hashmap::hash_map_empty;
+    RT, "hashMapInsert", 3 => hashmap::hash_map_insert;
+    RT, "hashMapRemove", 2 => hashmap::hash_map_remove;
+    RT, "hashMapGet", 2 => hashmap::hash_map_get;
+    "flick:HashMap", "flickHas", 2 => hashmap::hash_map_has;
+    RT, "hashMapSize", 1 => hashmap::hash_map_size;
+    RT, "hashMapToList", 1 => hashmap::hash_map_to_list;
+    MODEL, "eqHashPack", 2 => hashmap::eq_hash_pack;
+    MODEL, "hashMapInsertStep", 5 => hashmap::hash_map_insert_step;
+    MODEL, "hashMapRemoveStep", 4 => hashmap::hash_map_remove_step;
     RT, "bitAnd", 2 => binary::bit_and;
     RT, "bitOr", 2 => binary::bit_or;
     RT, "bitXor", 2 => binary::bit_xor;
@@ -98,6 +117,7 @@ natives! {
     RT, "int64ShiftLeft", 2 => numbers::int64_shift_left;
     RT, "int64ShiftRight", 2 => numbers::int64_shift_right;
     RT, "int64ShiftRightUnsigned", 2 => numbers::int64_shift_right_unsigned;
+    RT, "identity", 1 => |args, _| Ok(args[0].clone());
     RT, "stdoutLine", 1 => stdout_line;
     RT, "stderrLine", 1 => host::stderr_line;
     RT, "stdoutWrite", 1 => host::stdout_write;
@@ -116,14 +136,15 @@ natives! {
     RT, "numberStrictEqual", 2 => number_strict_equal;
     RT, "numberSameValue", 2 => number_same_value;
     RT, "intParse", 1 => numbers::int_parse;
-    RT, "listEquals", 3 => list_equals;
+    RT, "listEquals", 3 => list_ops::equals;
     RT, "listCompare", 3 => show::list_compare;
-    RT, "listMap", 2 => list_map;
-    RT, "listMapEffect", 2 => list_map;
-    RT, "listEachEffect", 2 => list_each;
+    RT, "listMap", 2 => list_ops::map;
+    RT, "listMapIndexed", 2 => list_ops::map_indexed;
+    RT, "listMapEffect", 2 => list_ops::map;
+    RT, "listEachEffect", 2 => list_ops::each;
     RT, "listFoldEffect", 3 => list_ops::fold;
-    RT, "listLength", 1 => list_length;
-    RT, "listGet", 2 => list_get;
+    RT, "listLength", 1 => list_ops::length;
+    RT, "listGet", 2 => list_ops::get;
     RT, "listReverse", 1 => list_ops::reverse;
     RT, "listConcat", 1 => list_ops::concat;
     RT, "listRepeat", 2 => list_ops::repeat;
@@ -132,13 +153,15 @@ natives! {
     RT, "listAll", 2 => list_ops::all;
     RT, "listAny", 2 => list_ops::any;
     RT, "listFilter", 2 => list_ops::filter;
+    RT, "listFind", 2 => list_ops::find;
+    RT, "listPartition", 2 => list_ops::partition;
     RT, "listSortBy", 2 => list_ops::sort_by;
     RT, "listSlice", 3 => list_slice::slice;
-    RT, "listFlatMap", 2 => list_flat_map;
+    RT, "listFlatMap", 2 => list_ops::flat_map;
     RT, "listFold", 3 => list_ops::fold;
     RT, "listFoldRight", 3 => list_ops::fold_right;
-    RT, "listMap2", 3 => list_map2;
-    RT, "listRange", 2 => list_range;
+    RT, "listMap2", 3 => list_ops::map2;
+    RT, "listRange", 2 => list_ops::range;
     RT, "seqOfList", 1 => seq::of_list;
     RT, "seqFrom", 1 => seq::from;
     RT, "seqRange", 2 => seq::range;
@@ -219,6 +242,8 @@ natives! {
     RT, "ownedArraySplitAt", 2 => owned_array::split_at;
     RT, "ownedArrayJoin", 2 => owned_array::join;
     RT, "ownedArrayIntoList", 1 => owned_array::into_list;
+    RT, "ownedArrayStorageLength", 1 => owned_array::storage_length;
+    RT, "ownedArrayShare", 1 => owned_array::into_list;
     RT, "ownedArrayAsSlice", 1 => owned_array::as_slice;
     RT, "ownedArraySliceLength", 1 => owned_array::slice_length;
     RT, "ownedArraySliceOffset", 1 => owned_array::slice_offset;
@@ -381,25 +406,6 @@ fn floats(args: &[Term]) -> Result<(f64, f64), String> {
     }
 }
 
-fn list_length(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let values = list(&args[0])?;
-    Ok(Term::Lit(Lit::Int(
-        values.iter().fold(0_i32, |n, _| n.wrapping_add(1)),
-    )))
-}
-
-/// `Some` of the element at the index, or `None` out of range.
-fn list_get(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let Term::Lit(Lit::Int(i)) = &args[0] else {
-        return Err(format!("{args:?}"));
-    };
-    let values = list(&args[1])?;
-    Ok(match usize::try_from(*i).ok().and_then(|i| values.get(i)) {
-        Some(x) => data(prelude("Option", "Some", 1), vec![x.clone()]),
-        None => data(prelude("Option", "None", 0), Vec::new()),
-    })
-}
-
 /// JS `===`: `NaN` differs from itself, `0` equals `-0`.
 fn number_strict_equal(args: &[Term], _: &mut String) -> Result<Term, String> {
     let (a, b) = floats(args)?;
@@ -418,67 +424,6 @@ fn number_same_value(args: &[Term], _: &mut String) -> Result<Term, String> {
 fn equals(args: &[Term], _: &mut String) -> Result<Term, String> {
     let same = equal(&args[0], &args[1]).ok_or("values without `==`")?;
     Ok(Term::bool(same))
-}
-
-/// `eq x₁ y₁ && (eq x₂ y₂ && …)`, when the lengths agree.
-fn list_equals(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let (xs, ys) = (list(&args[1])?, list(&args[2])?);
-    if xs.len() != ys.len() {
-        return Ok(Term::bool(false));
-    }
-    let pairs = xs.iter().zip(ys).rev();
-    Ok(pairs.fold(Term::bool(true), |rest, (x, y)| {
-        cond(
-            Term::apps(args[0].clone(), [x.clone(), y.clone()]),
-            rest,
-            Term::bool(false),
-        )
-    }))
-}
-
-fn list_map(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let calls = list(&args[1])?
-        .iter()
-        .map(|x| Term::app(args[0].clone(), x.clone()));
-    Ok(Term::List(calls.collect()))
-}
-
-/// `f` on each element, one after another, for what it does.
-fn list_each(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let xs = list(&args[1])?;
-    Ok(xs.iter().rev().fold(Term::unit(), |rest, x| {
-        let call = Term::app(args[0].clone(), x.clone());
-        Term::Let("_".into(), None, Rc::new(call), Rc::new(rest))
-    }))
-}
-
-fn list_flat_map(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let calls = list(&args[1])?
-        .iter()
-        .map(|x| Term::app(args[0].clone(), x.clone()));
-    Ok(calls
-        .rev()
-        .reduce(|acc, x| Term::apps(Term::prim(Prim::ListConcat), [x, acc]))
-        .unwrap_or_else(|| Term::List(Rc::from([]))))
-}
-
-/// Every pair, the first list outermost.
-fn list_map2(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let (xs, ys) = (list(&args[1])?, list(&args[2])?);
-    let calls = xs.iter().flat_map(|x| {
-        ys.iter()
-            .map(|y| Term::apps(args[0].clone(), [x.clone(), y.clone()]))
-    });
-    Ok(Term::List(calls.collect()))
-}
-
-fn list_range(args: &[Term], _: &mut String) -> Result<Term, String> {
-    match args {
-        [Term::Lit(Lit::Int(from)), Term::Lit(Lit::Int(until))] => Ok(Term::List(
-            (*from..*until).map(|x| Term::Lit(Lit::Int(x))).collect(),
-        )),
-        _ => Err(format!("{args:?}")),
-    }
 }
 
 fn option_map2(args: &[Term], _: &mut String) -> Result<Term, String> {

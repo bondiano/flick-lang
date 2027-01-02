@@ -9,7 +9,7 @@ import String
 
 /// `++` in a loop: a string that grows by a piece per step.
 grow : Int -> Int -> String -> String
-let rec grow i n acc = if i == n then acc else grow (i + 1) n (acc ++ show i ++ ";")
+let grow i n acc = if i == n then acc else grow (i + 1) n (acc ++ show i ++ ";")
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =

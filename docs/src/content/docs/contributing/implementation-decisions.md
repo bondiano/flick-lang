@@ -135,7 +135,7 @@ projections or target artifacts emitted from that analysis.
 
 Leaf subsystems that do not depend on type checking live in standalone crates
 (`flick-diagnostics`, `flick-syntax`, `flick-pretty`, `flick-ffi`, `flick-ir`,
-`flick-plugin`, `flick-wasmtime-host`), keeping rebuilds narrow and letting emitters compile without
+`flick-spec`, `flick-explore`, `flick-plugin`, `flick-wasmtime-host`), keeping rebuilds narrow and letting emitters compile without
 linking the frontend. Inside `flick-core`, `src/layer_tests.rs` statically
 parses every non-test `crate::` import on each test run and enforces a strict
 seven-layer directed acyclic graph (`L0` through `L6`), alongside import fences
@@ -288,7 +288,7 @@ once in the frontend rather than re-implementing them inside every backend.
   <rect class="arch-bar-violet" x="14" y="156" width="4" height="122"/>
   <text class="arch-title" x="26" y="176">flick/js Target</text>
   <text class="arch-sub" x="26" y="195">Multi-stage ESM/CJS functions</text>
-  <text class="arch-sub" x="26" y="212">rt (default): fibers, owners, atoms</text>
+  <text class="arch-sub" x="26" y="212">rt (default): fibers, owners, commands</text>
   <text class="arch-sub" x="26" y="229">effect opt-in: Effect 4.1.2 adapter</text>
   <text class="arch-mono" x="26" y="248">6 KB pure-rt · 80 KB counter-rt</text>
   <text class="arch-muted" x="26" y="266">Zero Effect imports in rt mode</text>
@@ -375,7 +375,7 @@ The native compiler gives local bodies, closed code groups and backend actions d
   <rect class="arch-bar-amber" x="14" y="20" width="4" height="182"/>
   <text class="arch-title" x="26" y="40">1. Multi-Level Cache</text>
   <text class="arch-mono" x="26" y="61">~/.cache/flick/ (user)</text>
-  <text class="arch-sub" x="26" y="78">packages/ &amp; modules/ (1024)</text>
+  <text class="arch-sub" x="26" y="78">packages/, graphs/, cas/v1/</text>
   <text class="arch-sub" x="26" y="95">wasmtime/ &amp; descriptors/</text>
   <text class="arch-mono" x="26" y="121">.flick/cache/ (project)</text>
   <text class="arch-sub" x="26" y="138">128-bit labeled FNV key</text>
@@ -419,7 +419,7 @@ The native compiler gives local bodies, closed code groups and backend actions d
   <text class="arch-sub" x="28" y="309">flick-wasm prepare_emit -&gt; backend.worker.ts executes the same backends/js component.wasm -&gt; finish_emit</text>
 </svg>
 </div>
-<figcaption><b>Pure component emission and persistent caches.</b> User-level caches store checked dependency packages (<code>PackageCache</code>), up to 1,024 recent project modules (<code>ModuleStore</code>) and compiled Wasmtime components, while <code>.flick/cache/</code> short-circuits whole builds. On a miss, the backend guest runs twice in fresh instances to prove exact byte determinism before caching.</figcaption>
+<figcaption><b>Pure component emission and persistent caches.</b> User-level caches store checked dependency packages (<code>PackageCache</code>), the graph of each project's checks with its values (<code>ModuleStore</code>) and compiled Wasmtime components, while <code>.flick/cache/</code> short-circuits whole builds. On a miss, the backend guest runs twice in fresh instances to prove exact byte determinism before caching.</figcaption>
 </figure>
 
 - **Plugin sandbox (`flick:plugin@0.7.0`):** External WASM plugins
@@ -529,7 +529,7 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   `Update`) and projects scalar or small-aggregate `ValueRep` values inline
   without boxing.
 - **Tiers, structural verification and live hot swap:** `flick-vm` packages closed
-  module `.iface`s, memory IR and optional prepared metadata into self-framing
+  module `.iface`s and memory IR with its digest into self-framing
   `FLKM` (`.fvm`) images. Header `compiler_hash` and `memory_ir_hash` digests
   guard version compatibility, while `verify_image` and `verify_bytecode` form
   the actual security boundary for untrusted images. The Engine is the default
@@ -566,13 +566,21 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   implementations are held to those models by `flick-model`, three-way kernel
   vectors (`just kernel`), cross-target conformance (`just language`) and
   bytecode/parser fuzzers.
+- **Proofs across representations:** an experiment in Cubical Agda (`cubical/`, no
+  part of any build) asked whether a law proved of one representation should move
+  to another one along a path between them. Relations in Lean needed less than
+  half the lines for the same laws and the same four changes, so they stay, and
+  the compiler gets no bridge to another prover. What may be erased, when a
+  chart may be replaced by its flat table, and how a theorem is bound to a
+  published machine is in
+  [`docs/formal/cubical.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/cubical.md).
 
 ## Decisions the specification leaves to the implementation
 
 | Question | Decision |
 | - | - |
 | Parser | Hand-written recursive descent with Pratt parsing for operators in `flick-syntax/src/syntax/`; a lossless CST (trivia kept) for `fmt` and the LSP, paired with `fln`/`fln-literals` (`flick/src/fln_files.rs`) and pure-Flick `std` `Fln` modules for `.fln` files |
-| Incrementality & caching | Persistent multi-level caches instead of a heavyweight query framework: user-level caches under `$XDG_CACHE_HOME/flick` (`~/.cache/flick` or `%LOCALAPPDATA%\flick`) keep checked dependency packages (`packages/`), up to 1,024 recent project modules (`modules/` + `module-inputs/` via `ModuleStore`, with `--timings` miss reasons), compiled Wasmtime components (`wasmtime/`) and fetched packages (`pkg/`), while project-local `.flick/cache/` caches complete target builds by a 128-bit labeled FNV key over all inputs (see [Outputs and the cache](../../reference/cli/#outputs-and-the-cache) and [Timings](../../reference/cli/#timings)). Native builds check independent DAG levels in parallel; `flick lsp` uses incremental document sync and a debounced background worker |
+| Incrementality & caching | A graph of queries of our own (`flick-core/src/query`), without a framework: the keys, the order of reads and the saved form are the compiler's. The check of a module records what it read, in order, with a fingerprint of each. Of a module it imports, that is each value its text names, and all that is no value, such as types, classes and instances; so a function added to a module leaves its importers alone. A later run compares the same reads and checks the module only from the first that differs; when the answer comes out as before, nothing that read it runs. Under `$XDG_CACHE_HOME/flick` (`~/.cache/flick` or `%LOCALAPPDATA%\flick`) each project has a graph for each kind of check (`graphs/`), and the values are in the content store (`cas/v1/`, at most 2 GB). A graph remembers three earlier answers of a module, for an undone edit or another branch, and an outline of each text, so a module without plugin blocks and `deriving` loads without a parse. `--timings` says why a module was checked again. Tests compare every reuse with a clean run over generated edit histories; nothing about it is proved. The same directory keeps the checked built-in modules (`builtins-*`, which a release also brings in `seed/builtins/`), checked dependency packages (`packages/`), compiled Wasmtime components (`wasmtime/`) and fetched packages (`pkg/`), while project-local `.flick/cache/` caches complete target builds by a 128-bit labeled FNV key over all inputs (see [Outputs and the cache](../../reference/cli/#outputs-and-the-cache) and [Timings](../../reference/cli/#timings)). Native builds check independent DAG levels in parallel; `flick lsp` uses incremental document sync and a debounced background worker |
 | Spans | UTF-8 byte ranges throughout compiler tables and JSON diagnostics (see [Streams and exit codes](../../reference/cli/#streams-and-exit-codes)); the LSP and browser playground translate them to UTF-16 code units |
 | Snapshot & differential tests | `insta` snapshots for diagnostics, IR and generated code, paired with differential execution across JS (`rt` and `effect`), Go (`flickrt`), `flick-vm` (the Engine and Reference) and `flick-model` (see [Testing](../testing/)) |
 | Node host | Node.js `24.18.0` is the minimum supported version for the JS target, owned by `backends/js` and checked by `flick js:doctor` |
@@ -584,12 +592,11 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
 | Fixed-width & arbitrary numbers | Portable IR preserves exact literal values (`Int`, `Float`, `BigInt` and fixed-width `Int8`…`Int64`, `UInt8`…`UInt64`, `Float32`) and dispatches arithmetic/conversions through the shared `flick.kernel@0.1.0` specification across JS, Go and VM (see [Primitive kernel](../../reference/kernel/)) |
 | Effect Node platform | Server HTTP and `Terminal`/`FileSystem`/`Path` on the Effect runtime come from `@effect/platform-node`, pinned to `4.1.2` alongside Effect in `@flick-lang/effect-ts`; the default `rt`, Go and VM targets implement their own native host services |
 | PostgreSQL driver | `pg` (`node-postgres`) on JS (optional peer of `@flick-lang/effect-ts`, bound in `Database.pg`) and native `database/sql` + PostgreSQL wire support on Go, sharing the same checked `sql { … }` queries |
-| React | React 19 and `react-dom/client` are optional peers of `@flick-lang/runtime` and `@flick-lang/effect-ts`: shared VDOM nodes, forms, router and DOM bridge live in `@flick-lang/runtime`, while the Effect adapter adds its own fiber mounting policy |
-| UI state | Flick's default runtime uses its own reactive atom registry in `runtime/src/rt/atoms/`; the Effect adapter uses `effect/reactivity` in `packages/effect-ts/src/atoms.ts`. Each mounted root or SSR request owns an isolated registry so hydration and concurrent requests never share state (see [User interfaces](../../reference/ui/)) |
-| UI handlers | Event handlers run tasks with row `{Atom.Write}` and error type `Void`, keeping `Ui`, `Action` and `View` free of viral service and error rows; an action that needs services or typed errors provides and handles them inside its own task, while unrecovered defects reach the root supervisor |
-| UI tracing & bundle budgets | Every UI action runs inside a named trace span and every `Atom.Write` logs its cause and compiler-injected `Module:line` at debug level. Tracing stays always-on (~4.4 KB gzip) inside tracked gzipped bundle budgets enforced by `tools/bundle-size/programs.mjs` (Effect: `pure` 13 KB, `counter` 118 KB, `atoms` 117 KB, `playground` 150 KB, `rpc` 56 KB, `email` 48 KB, `fullstack` 56 KB; Effect-free `rt`: `pure-rt` 6 KB, `rpc-rt` 8 KB, `email-rt` 12 KB, `counter-rt` 80 KB, `atoms-rt` 80 KB, `playground-rt` 150 KB; docs `codemirror` chunk 109 KB) |
+| UI state | Each instance of `Ui.Core.Program` owns its model. A pure `update` consumes messages and returns the next model and commands. |
+| UI handlers | A handler maps an event snapshot to a message. The host starts command effects after commit. |
+| Web | `Ui.Html` escapes server markup. `Ui.Browser` attaches a root to the DOM. |
 | Entry points | Apps declare named executables in `entries` (`entry` is shorthand for `main`), emitting one `flick-<name>.js` runner (or per-entry Go binary / `.fvm` entry) alongside shared compiled modules. Re-exporting `main` is a valid entry that resolves to the defining module, whereas re-exporting `tests` does not duplicate test discovery. Browser pages are imported directly by bundlers (such as `@flick-lang/astro` or Vite) rather than wrapped in CLI entry runners |
-| Development of pages | `flick dev` restarts server entries on source changes and drives Vite HMR for browser entries: `Runner.Browser`'s `hotDispose` snapshots labelled top-level atoms and form drafts before interrupting fibers and unmounting roots, and `hotCarry` seeds matching labels in the replacement module while re-running task atoms; for `.fvm` workloads, `flick-vm` also supports in-process safe-point `swap_definitions` with typed `Ref` migrations |
+| Development of pages | `flick dev` restarts server entries and uses Vite for browser updates. |
 | Documentation bundles | Interactive playground and course widgets are written in Flick, compiled to ESM workers and checked against per-chunk lazy-loading and gzip budgets by `docs/scripts/chunks.mjs`. A standalone Starlight 404 page provides English and Russian recovery links without entering navigation or search |
 | Run generation locks | `flick run` reserves `.flick/run/<pid>-<n>/` atomically before spawning a child lock; Unix probes owner/child liveness without sending signals and preserves malformed or unreadable locks conservatively |
 | Foreign type inspection | `js:ffi` resolves `.d.ts` surfaces through TypeScript in `@flick-lang/dts-importer` (JSON over stdio); `go:ffi` resolves Go package exports and struct layouts through an embedded `go/types` inspector inside `backends/go` (see [FFI](../../reference/ffi/)) |

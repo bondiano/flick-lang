@@ -8,6 +8,7 @@ use flick_ir::{
 };
 use wasmtime::{Engine, Instance, Store};
 
+mod optimize;
 mod ownership_evidence;
 
 use super::emit;
@@ -75,6 +76,7 @@ fn program(entries: Vec<(&str, Expr)>) -> Program {
                     dict_constraints: vec![],
                     ty: body.ty.clone(),
                     inline: None,
+                    optimize: None,
                     body,
                 },
                 span: span(),
@@ -426,6 +428,7 @@ fn independently_allocated_records_compare_by_contents() {
     assert_eq!(f.call(&mut store, (-17, 5)).expect("unequal"), 0);
 }
 
+mod byte_match;
 mod heap;
 mod kernels;
 mod managed_values;

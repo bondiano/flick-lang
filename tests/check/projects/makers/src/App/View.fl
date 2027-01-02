@@ -1,12 +1,10 @@
 module App.View exposing (view)
 
 import App.State
-import Atom
-import Ui exposing (plugin ui)
+import Ui.Node as N
 
-view : Ui.View Float
-let view =
-  Ui.view (fun n -> ui {
-    text (show (Atom.value (App.State.fresh n) + Atom.value (App.State.pick true)))
-  })
-//~ ui/U006 @10:29-10:44 `App.State.fresh` while rendering
+view : Float -> N.Node Unit
+let view n =
+  let _ = App.State.fresh n
+//        ^^^^^^^^^^^^^^^^^ FLICK-E001 this expression requires service `Alloc`, but `view` is pure
+  N.text (show (App.State.pick true))

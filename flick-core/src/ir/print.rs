@@ -14,7 +14,7 @@ pub fn print(module: &Module) -> String {
     for preamble in &module.preambles {
         let _ = writeln!(out, "foreign module inline {:?}", preamble.code);
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     for export in &module.exports.host {
         let _ = writeln!(out, "export {:?} = {}", export.export_name, export.name);
     }
@@ -22,6 +22,9 @@ pub fn print(module: &Module) -> String {
         let _ = writeln!(out, "no_alloc {}", demand.item);
     }
     for item in &module.items {
+        if let Some(mode) = item.optimize_mode() {
+            let _ = writeln!(out, "@optimize({})", mode.argument());
+        }
         let line = match &item.kind {
             ItemKind::Value {
                 name, dicts, body, ..

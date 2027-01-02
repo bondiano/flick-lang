@@ -1,0 +1,63 @@
+/// A router model is also the server's view of a requested URL.
+module Ui.Router exposing (
+  Model,
+  Msg(..),
+  Command(..),
+  History,
+  request,
+  update,
+  perform,
+  link,
+  push,
+)
+
+import Route
+import Ui.Core as Core
+import Ui.Node as N
+
+/// An unmatched location is visible to the application's not-found view.
+type alias Model page = { address : String; page : Option page }
+  deriving Schema
+
+/// Commands are confirmed by a Location message from the host. This keeps
+/// browser traversal and server rendering on the same parser.
+type Msg page = Navigate page | Replace page | Back | Forward | Location String
+
+type Command = Push String | ReplaceUrl String | Go Int
+  deriving Eq, Show
+
+type alias History a = { push : String -> a; replace : String -> a; go : Int -> a }
+
+/// Decode parameters and query through the same derived Url used by links.
+request : Url page -> String -> Model page
+let request routes address =
+  let page = Route.parse routes address
+  let canonical = Option.map (Route.print routes) page |> Option.with_default address
+  { address = canonical; page }
+
+push : Url page -> page -> Command
+let push routes page = Push (Route.print routes page)
+
+update : Url page -> Model page -> Msg page -> Core.Next (Model page) Command
+let update routes model = fun
+  | Navigate page -> Core.with_cmd model (push routes page)
+  | Replace page -> Core.with_cmd model (ReplaceUrl (Route.print routes page))
+  | Back -> Core.with_cmd model (Go (-1))
+  | Forward -> Core.with_cmd model (Go 1)
+  | Location address -> Core.stay (request routes address)
+
+/// Interpret a command without passing constructor tags to the host.
+perform : History a -> Command -> a
+let perform history = fun
+  | Push address -> history.push address
+  | ReplaceUrl address -> history.replace address
+  | Go delta -> history.go delta
+
+/// A normal hyperlink is still usable before hydration and with modifiers.
+link : Url page -> page -> List (N.Node msg) -> N.Node msg
+let link routes page children =
+  N.element
+    N.Link
+    [{ name = "href"; value = Route.print routes page }, { name = "data-ui-route"; value = "" }]
+    []
+    children

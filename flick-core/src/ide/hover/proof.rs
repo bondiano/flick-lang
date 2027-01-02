@@ -4,13 +4,13 @@ use std::fmt::Write as _;
 use std::ptr;
 use std::sync::atomic::AtomicBool;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 use super::super::proofs::show_goal;
 use super::super::{Ide, proof_symbols::proof_name, tree};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use super::super::{ProofView, Symbol};
 use crate::doc;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::logic::ProofStep;
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
@@ -20,7 +20,7 @@ use crate::{
 };
 
 impl Ide<'_> {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     #[inline(never)]
     pub(super) fn proof_hover(
         &self,
@@ -119,7 +119,7 @@ impl Ide<'_> {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(slim)]
     #[inline(never)]
     pub(super) fn proof_hover(
         &self,
@@ -171,7 +171,7 @@ fn proof_site(root: &Node, offset: u32) -> Option<(Vec<&Node>, usize, Token)> {
     Some((path, at, token))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 struct Site<'a> {
     path: &'a [&'a Node],
     text: &'a str,
@@ -180,7 +180,7 @@ struct Site<'a> {
     steps: &'a [ProofStep],
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 impl Site<'_> {
     fn note(&self, view: &ProofView<'_>) -> Option<String> {
         self.bundle(view)
@@ -325,7 +325,7 @@ fn goal_note(goal: &Node, token: Token, text: &str) -> Option<&'static str> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn application<'a>(path: &[&'a Node], range: Range) -> Option<&'a Node> {
     path.iter().rev().copied().find(|node| {
         node.kind == K::AppExpr
@@ -336,7 +336,7 @@ fn application<'a>(path: &[&'a Node], range: Range) -> Option<&'a Node> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn application_details(
     shown: &mut String,
     apply: &Node,
@@ -390,12 +390,12 @@ fn declaration_docs(path: &[&Node], text: &str) -> Option<String> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn inside((start, end): Range, step: &ProofStep) -> bool {
     start <= step.span.start && step.span.end <= end
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn contains((start, end): Range, offset: u32) -> bool {
     start <= offset && offset <= end
 }
@@ -416,7 +416,7 @@ fn signature(node: &Node, text: &str) -> String {
     format!("```flick\n{}\n```", header.trim())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn status(view: &ProofView<'_>) -> &'static str {
     use crate::types::ProofStatus;
     match view.status {
@@ -427,7 +427,7 @@ fn status(view: &ProofView<'_>) -> &'static str {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn append_note(mut shown: String, note: Option<&str>) -> String {
     if let Some(note) = note {
         let _ = write!(shown, "\n\n{note}");
@@ -435,7 +435,7 @@ fn append_note(mut shown: String, note: Option<&str>) -> String {
     shown
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn with_context(mut shown: String, view: &ProofView<'_>) -> String {
     if let Some(goal) = &view.goal {
         let _ = write!(shown, "\n\n**Goal** · `{goal}`");
@@ -466,7 +466,7 @@ fn with_context(mut shown: String, view: &ProofView<'_>) -> String {
     shown
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn rule(name: &str, argument: Option<usize>) -> Option<&'static str> {
     match (name, argument) {
         ("refl", None) => Some("Reflexivity. The two sides must normalize to the same term."),

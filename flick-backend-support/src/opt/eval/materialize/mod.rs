@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use flick_ir::{Constructor, Dict, Expr, ExprKind, Lang, Span, Stage};
 
-use self::closure::{CaptureTarget, can_emit_global, dict_value_to_ir, prepare_closure};
+use self::closure::{CaptureTarget, can_emit_global, can_name, dict_value_to_ir, prepare_closure};
 pub(super) use self::closure::{ClosureContext, contains_callable, global_key};
 pub(super) use self::cost::decode_utf16;
 pub use self::cost::{ExprCost, check_profitability, expr_cost};
@@ -25,6 +25,8 @@ use super::defs::join_nul;
 use super::value::{Callable, FIELD_BYTES, SLOT_BYTES, Value};
 use super::{EvalConfig, StopReason};
 use crate::Known;
+use crate::opt::inline::SHAPED;
+use crate::opt::walk::size;
 
 /// Result of successfully materializing a [`Value`] into portable Flick IR.
 #[derive(Debug, Clone)]
@@ -265,7 +267,9 @@ fn materialize_inner<'v>(
                 Value::Tuple(items) => Some((MatSeqKind::Tuple, items.as_slice(), 1_u32)),
                 Value::List(items) => Some((MatSeqKind::List, items.as_slice(), 1_u32)),
                 Value::Con { ctor, args, dicts } => {
-                    if args.len() != ctor.arity
+                    // A bare constructor is a function, as a closure is.
+                    let function = args.is_empty() && closure_ctx.is_some();
+                    if (args.len() != ctor.arity && !function)
                         || !dicts.is_empty()
                         || ctor.dicts != 0
                         || !ctx.can_emit_ctor(ctor)
@@ -308,13 +312,26 @@ fn materialize_inner<'v>(
                         return Err(StopReason::Unmaterializable);
                     };
                     match &**callable {
+                        // a large function is called, not copied
+                        Callable::Closure {
+                            named: Some(site),
+                            body,
+                            ..
+                        } if size(body) > SHAPED && can_name(site, ctx, cctx) => {
+                            acc.charge(1, 0)?;
+                            let mut function = (*site).clone();
+                            function.span = span;
+                            ready = Some(function);
+                            None
+                        }
                         Callable::Closure {
                             env,
                             dict_params,
                             params,
                             body,
                             rec_group,
-                            export_safe,
+                            copying,
+                            ..
                         } => {
                             let (lambda, mut targets, mut values) = prepare_closure(
                                 env,
@@ -322,7 +339,7 @@ fn materialize_inner<'v>(
                                 params,
                                 body,
                                 rec_group,
-                                *export_safe,
+                                *copying,
                                 span,
                                 ctx,
                                 cctx,
@@ -368,13 +385,7 @@ fn materialize_inner<'v>(
                             args,
                             ..
                         } => {
-                            if !can_emit_global(
-                                module,
-                                name,
-                                ctx.current_module,
-                                cctx.visible_external_globals,
-                                cctx.export_generics,
-                            ) {
+                            if !can_emit_global(module, name, ctx, cctx) {
                                 return Err(StopReason::Unmaterializable);
                             }
                             let mut ir_dicts = Vec::with_capacity(dicts.len());

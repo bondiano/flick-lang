@@ -2,9 +2,11 @@ use std::rc::Rc;
 
 use super::super::{
     Arm, ContractCert, ContractFailure, ContractSpec, INT_MAX, IntCmpOp, Pat, PathCert, Term,
-    TermKind, VerifiedContracts, check_contract_cert, prove_contract,
+    TermKind, Value, VerifiedContracts, check_contract_cert, prove_contract,
 };
-use super::{FakeProgram, lang, span_at, t, tadd, tcmp, tif, tint, tlam, tvar};
+use super::{
+    FakeProgram, check_and_lower, lang, span_at, t, tadd, tcmp, tif, tint, tlam, tlight, tvar,
+};
 use crate::diagnostics::codes;
 use crate::logic::{Ctor, DOMAIN_V2, Data, DataDecl, Ty};
 
@@ -235,7 +237,9 @@ fn prove_option_int_field_enforces_32bit_bounds() {
         panic!("expected Overflow, got {err:?}");
     };
     assert_eq!(err.diagnostic("inc_opt").code, codes::T089);
-    assert_eq!(ce.bindings, vec![("opt".into(), "Some 2147483647".into())]);
+    let most = Value::Con((*some_c).clone(), vec![Value::Int(INT_MAX)]);
+    assert_eq!(ce.bindings, vec![("opt".into(), most)]);
+    assert_eq!(ce.suffix(), ", e.g. when `opt = Some 2147483647`");
 
     let guarded_opt = t(TermKind::Match(
         Rc::new(tvar("opt")),
@@ -341,4 +345,39 @@ fn nested_parametric_adt_option_of_option_is_admitted_and_out_of_range_int_pat_r
     let err = prove_contract(&min_pat_spec, &big_lit, &data, &prog, &verified, &l)
         .expect_err("out-of-i32 IntLit in body must be refused cleanly");
     assert_eq!(err.diagnostic("bad_pat").code, codes::T082);
+}
+
+#[test]
+fn prover_and_checker_each_ask_the_program_for_a_type_that_only_a_helper_names() {
+    let source = "module App exposing (Light(..))\n\ntype Light = Red | Green\n";
+    let program = FakeProgram {
+        declaring: Some(check_and_lower("App.fl", source).1),
+        ..FakeProgram::default()
+    };
+    let spec = ContractSpec {
+        module: "App".into(),
+        name: "one".into(),
+        decl_span: span_at(0, 9),
+        contract_span: span_at(0, 9),
+        params: vec![],
+        result_ty: Ty::Int,
+        requires: vec![],
+        ensures: vec![(
+            tlam("r", tcmp(IntCmpOp::Eq, tvar("r"), tint(1))),
+            span_at(1, 2),
+        )],
+    };
+    let any = Arm {
+        pat: Pat::Wild,
+        body: tint(1),
+    };
+    let body = t(TermKind::Match(Rc::new(tlight("Red")), vec![any].into()));
+    let (none, verified, l) = (Data::new(), VerifiedContracts::new(), lang());
+
+    let cert = prove_contract(&spec, &body, &none, &program, &verified, &l).expect("proved");
+    let check = |program| check_contract_cert(&spec, &body, &cert, &none, program, &verified, &l);
+    check(&program).expect("accepted");
+    // the certificate has no types, so it does not stand in for the program
+    let unknown = check(&FakeProgram::default()).expect_err("no such type");
+    assert_eq!(unknown.diagnostic("one").code, codes::T082);
 }

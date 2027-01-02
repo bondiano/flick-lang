@@ -212,7 +212,7 @@ impl<'d> Gen<'_, 'd> {
     /// unconditional yield pre-allocates `new Array($n)` and writes by index,
     /// avoiding repeated array growth and iterator overhead.
     fn try_indexed_generate(&mut self, body: &Expr, into: Option<&str>) -> Option<Js<'d>> {
-        if !self.options.release {
+        if !self.optimize_body() {
             return None;
         }
         let ExprKind::Each {

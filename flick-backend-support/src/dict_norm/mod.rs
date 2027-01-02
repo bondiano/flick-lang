@@ -14,7 +14,7 @@
 
 use std::collections::BTreeSet;
 
-use flick_ir::{Dict, Expr, ExprKind, InstanceInfo, ItemKind, Module};
+use flick_ir::{Dict, Expr, ExprKind, InstanceInfo, Item, ItemKind, Module};
 
 mod reduce;
 mod subst;
@@ -159,18 +159,20 @@ fn is_pure_method_value(expr: &Expr) -> bool {
 
 /// Extracts an [`InstanceSummary`] for `instance_name` from `module`.
 pub fn instance_summary(module: &Module, instance_name: &str) -> Option<InstanceSummary> {
-    module.items.iter().find_map(|item| {
-        if let ItemKind::Instance { info, methods } = &item.kind
-            && info.name == instance_name
-        {
-            Some(InstanceSummary {
-                context: info.context.clone(),
-                supers: info.supers.clone(),
-                construction_pure: is_instance_construction_pure(info, methods),
-            })
-        } else {
-            None
-        }
+    (module.items.iter())
+        .find(|item| matches!(&item.kind, ItemKind::Instance { info, .. } if info.name == instance_name))
+        .and_then(summary_of)
+}
+
+/// The [`InstanceSummary`] of `item`, if it is an instance.
+pub fn summary_of(item: &Item) -> Option<InstanceSummary> {
+    let ItemKind::Instance { info, methods } = &item.kind else {
+        return None;
+    };
+    Some(InstanceSummary {
+        context: info.context.clone(),
+        supers: info.supers.clone(),
+        construction_pure: is_instance_construction_pure(info, methods),
     })
 }
 

@@ -9,10 +9,10 @@ import List
 import Platform
 
 chunk_or : Int -> Chunk.Chunk Int -> Int
-let chunk_or i c = if i >= 0 && i < Chunk.size c then Chunk.get_proven i c else -1
+let chunk_or i c = if i >= 0 && i < Chunk.size c then Chunk.get i c else -1
 
 buffer_or : Int -> Buffer.Buffer m n Int -> Int
-let buffer_or i b = if i >= 0 && i < Buffer.length b then Buffer.get_proven i b else -1
+let buffer_or i b = if i >= 0 && i < Buffer.length b then Buffer.get i b else -1
 
 around_ends : (Int -> Int) -> List Int
 let around_ends = List.map _ [-1, 0, 1, 2]
@@ -24,8 +24,8 @@ let sliced () =
     match Buffer.from_list bound [4, 5, 6, 7] with
     | Some whole ->
       match Buffer.slice 1 2 whole with
-      | Some view -> around_ends (buffer_or _ view)
-      | None -> []
+      | Ok view -> around_ends (buffer_or _ view)
+      | Err _ -> []
     | None -> []
   )
     orelse []

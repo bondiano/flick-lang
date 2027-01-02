@@ -1,3 +1,52 @@
+/// How far a run goes past checking.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Check,
+    /// Like `Check`, also retaining the information for optional edits.
+    #[cfg(feature = "ide")]
+    Fix,
+    /// Like [`Mode::Check`], also verifying contracts in selected roots.
+    Prove,
+    /// Like [`Mode::Compile`], also verifying contracts in selected roots: a
+    /// contract that fails is no error, its verdict is kept.
+    Evidence,
+    /// Also lowers every module to the IR when nothing has errors.
+    Compile,
+    #[cfg(feature = "ide")]
+    /// [`Mode::Compile`], keeping what editors need of each module.
+    Analyze,
+}
+
+impl Mode {
+    fn proves_contracts(self) -> bool {
+        self == Self::Prove || self.keeps_verdicts()
+    }
+
+    fn keeps_verdicts(self) -> bool {
+        self == Self::Evidence
+    }
+}
+
+struct Output {
+    diagnostics: Vec<Diagnostic>,
+    compilation: Compilation,
+    /// The modules of source packages to save, after a clean run.
+    fresh: Vec<Fresh>,
+    #[cfg(feature = "contracts")]
+    contracts: Vec<ir::CheckedContract>,
+    /// [`Loader::all_contracted`].
+    #[cfg(feature = "contracts")]
+    contracted: HashSet<(String, String)>,
+    #[cfg(feature = "ide")]
+    analyzed: Vec<Analyzed>,
+    #[cfg(all(feature = "ide", feature = "native-project"))]
+    ide_packages: BTreeMap<String, (Arc<Interface>, Option<PathBuf>)>,
+    #[cfg(feature = "ide")]
+    foreign_backend: types::ForeignBackendSpec,
+    #[cfg(feature = "ide")]
+    plugin_attributes: Arc<[types::PluginAttribute]>,
+}
+
 /// Checks `roots` (absolute `.fl` paths) and their transitive imports.
 pub fn check(
     host: &dyn Host,
@@ -35,6 +84,26 @@ pub fn check_for(
     cache: Option<&mut ModuleCache>,
 ) -> (Vec<Diagnostic>, Vec<Fresh>) {
     let output = run_in(host, sources, project, roots, Mode::Check, cache, packages, target);
+    (output.diagnostics, output.fresh)
+}
+
+/// Like [`check_for`], including optional source migrations for `check --fix`.
+#[cfg(feature = "ide")]
+pub fn check_for_fixes(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: Option<&Project>,
+    roots: &[PathBuf],
+    packages: Option<&PackageCache>,
+    target: Option<&TargetOverride>,
+    cache: Option<&mut ModuleCache>,
+) -> (Vec<Diagnostic>, Vec<Fresh>) {
+    let mut output = run_in(host, sources, project, roots, Mode::Fix, cache, packages, target);
+    for module in &output.analyzed {
+        if roots.contains(&module.path) {
+            module.add_recursion_fixes(sources, &mut output.diagnostics);
+        }
+    }
     (output.diagnostics, output.fresh)
 }
 

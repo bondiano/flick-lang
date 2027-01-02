@@ -1,0 +1,16 @@
+---
+source: flick-core/tests/compiler/charts.rs
+expression: "read(&editor(), RULES, |machine, reader, spec, sources|\n{\n    let mut out = String::new();\n    writeln!(out, \"{:?} {:?}\", machine.phases,\n    machine.initial_phase()).expect(\"text\");\n    write!(out, \"{}\",\n    scenarios(machine, reader, spec, sources)).expect(\"text\");\n    write!(out, \"{}\",\n    findings(machine, reader, spec, sources)).expect(\"text\"); out\n})"
+---
+["Open.Dirty", "Closed"] Some("Open.Dirty")
+a soft close saves, then notifies: passed
+  Close { force = false }: Open.Dirty -> Open.Dirty, emits [Saved, Notified]
+    Close { force = false }: Open.Dirty, waiting [Save, Notify]
+    Save: Open.Dirty, emits [Saved], waiting [Notify]
+    Notify: Open.Dirty, emits [Notified]
+  Refresh: Open.Dirty -> Open.Dirty, emits [Stop, Flush, Start]
+  Close { force = true }: Open.Dirty -> Closed, emits [Stop]
+  Refresh: refused as Terminal in Closed
+nothing is asked for twice: VerifiedFinite
+internal events settle: VerifiedFinite
+3 inputs, 2 states, 3 steps, 1 deep, Finished

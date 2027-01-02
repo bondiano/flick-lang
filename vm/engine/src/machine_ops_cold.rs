@@ -4,7 +4,7 @@
 //! loops stay compact in L1i cache and share one copy of cold opcode handling
 //! across `step_at` and `exec_batch_instr`.
 
-use flick_vm_core::flat::{FlatVal, patterns as flat_patterns};
+use flick_vm_core::flat::{DictShapeId, FlatVal, patterns as flat_patterns};
 use flick_vm_core::{Data, Error};
 
 use super::machine::Machine;
@@ -167,7 +167,10 @@ impl Machine<'_, '_> {
                 code: task_code,
                 captures,
             } => self.exec_task(*dst, *task_code, captures)?,
-            Instr::Dictionary { dst, entries } => self.exec_dictionary(*dst, entries)?,
+            Instr::Dictionary { dst, entries } => {
+                let shape = self.flat_tables().fn_aux[code][pc];
+                self.exec_dictionary(*dst, entries, DictShapeId::from_raw(shape))?;
+            }
             Instr::Structure {
                 dst,
                 object,
@@ -323,7 +326,13 @@ impl Machine<'_, '_> {
             }
             Instr::Die { src } => self.exec_die(*src)?,
             Instr::FailureRethrow { src } => self.exec_failure_rethrow(*src)?,
-            Instr::MatchFail => return Err(Error::NoMatch),
+            Instr::MatchFail => {
+                // nothing of a program whose code is gone may run on
+                let lost = self.image.functions.lost();
+                return Err(lost.map_or(Error::NoMatch, |why| {
+                    Error::VerificationFailed(why.to_owned())
+                }));
+            }
 
             // All hot opcodes are handled directly in `step_at` / `exec_batch_instr`.
             Instr::Literal { .. }

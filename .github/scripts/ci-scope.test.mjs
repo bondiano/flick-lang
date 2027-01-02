@@ -102,6 +102,13 @@ test("VM-only changes skip core, docs, backends, plugins, Go, JS, and cross-plat
   }
 });
 
+test("a heap crate edit runs the VM feature, wasm32 and memory checks", () => {
+  const { flags } = computeScope({ changedFiles: ["vm/heap/src/reserve.rs"], isPr: true, graph });
+  for (const flag of ["run_lint_features_vm", "run_lint_wasm32_vm", "run_features_vm", "run_vm_fast", "run_memory_contract"]) {
+    assert.equal(flags[flag], true, `expected ${flag} for a heap edit`);
+  }
+});
+
 test("Go backend edit runs targeted Rust + Go/backends checks and skips VM, JS, docs, plugins", () => {
   const scope = computeScope({
     changedFiles: ["backends/go/src/emit.rs"],
@@ -171,6 +178,12 @@ test("non-site docs markdown checks fences via docs_examples without launching P
   assert.equal(scope.flags.run_lint_rust, false);
 });
 
+test("an edit of the rewrite catalog runs the unit test that reads it", () => {
+  const scope = computeScope({ changedFiles: ["docs/formal/rewrite-catalog.md"], isPr: true, graph });
+  assert.equal(scope.flags.run_unit_core, true);
+  assert.equal(scope.flags.run_unit_flick, false);
+});
+
 test("editor-only and top-level doc-only edits skip unrelated suites", () => {
   const emacs = computeScope({ changedFiles: ["editors/emacs/flick-repl.el"], isPr: true, graph });
   assert.equal(emacs.flags.run_emacs, true);
@@ -181,7 +194,7 @@ test("editor-only and top-level doc-only edits skip unrelated suites", () => {
   assert.equal(zed.flags.run_zed, true);
   assert.equal(zed.flags.run_lint_rust, false);
 
-  const readme = computeScope({ changedFiles: ["README.md", "AGENTS.md"], isPr: true, graph });
+  const readme = computeScope({ changedFiles: ["README.md", "AGENTS.md", "cubical/src/Flick/Bags.agda"], isPr: true, graph });
   assert.ok(Object.values(readme.flags).every((v) => v === false));
 });
 
@@ -343,10 +356,10 @@ test("every workflow reference to needs.changes.outputs.* matches changes.output
   }
 });
 
-test("the fullstack browser job follows the starter, Vite integration and Void consumer", () => {
+test("the fullstack browser job follows the starter, Vite integration and installed server", () => {
   for (const file of [
-    "examples/void/src/App/Main.fl",
-    "packages/void-app/src/Void/Node.fl",
+    "flick/tests/cli/cli_fullstack/Main.fl",
+    "flick/tests/cli/cli_fullstack/server.test.mjs",
     "backends/js/src/component/templates/fullstack/Api.fl",
     "flick/tests/cli/cli_fullstack/browser.test.mjs",
     "tools/astro-flick/vite.mjs",

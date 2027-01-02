@@ -1,6 +1,6 @@
 //! `@no_alloc` of a top-level function: the demand a backend has to confirm.
 
-use flick_ir::{InlineHint, NoAlloc};
+use flick_ir::NoAlloc;
 
 use super::Checker;
 use crate::diagnostics::{Diagnostic, codes};
@@ -27,9 +27,7 @@ impl Checker<'_> {
             .with_related(self.span(first), "the first `@no_alloc`");
             self.diagnostic(diagnostic);
         }
-        let expanded = (self.typing.function_marks.inline.iter())
-            .any(|(hinted, hint)| *hinted == name && *hint != InlineHint::Never);
-        if expanded {
+        if self.requests_inlining(&name) {
             self.error(
                 codes::T144,
                 self.span(first),

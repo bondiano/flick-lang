@@ -10,16 +10,16 @@ use super::heap::FlatHeap;
 use super::interners::{FieldId, ShapeId, TAG_LIST, TAG_TUPLE, TagId};
 use super::layout::{
     HEADER_WORDS, OBJ_BIGINT, OBJ_FLAG_COLD_PAYLOAD, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING,
-    OBJ_TAGGED, OBJ_UTF16, word0_flags, word0_kind, word0_refcount, word1_aux_id,
+    OBJ_UTF16, word0_flags, word0_kind, word0_refcount, word1_aux_id,
 };
 use super::patterns::{
     BasePlace, CompiledConRep, CompiledFlatCon, CompiledFlatLit, CompiledFlatPat, Place, TaggedSrc,
-    Work, actual, tagged, tagged_fields_info,
+    Work, actual, item_slot, tagged, tagged_item,
 };
 use super::val::FlatVal;
 use crate::accounting::FuelCounter;
 use crate::bigint_norm;
-use crate::heap::{Error, charge_fuel_u64 as charge, tagged_boundary};
+use crate::heap::{Error, charge_fuel_u64 as charge};
 
 pub(super) fn check<'p>(
     flat: &FlatHeap,
@@ -32,7 +32,8 @@ pub(super) fn check<'p>(
     match pattern {
         CompiledFlatPat::Lit(lit) => literal_matches(flat, actual(flat, root, place)?, lit, fuel),
         CompiledFlatPat::Tuple(items) if items.is_empty() => {
-            if actual(flat, root, place)?.is_unit() {
+            let is_item = matches!(place.base, BasePlace::Item { .. });
+            if !is_item && actual(flat, root, place)?.is_unit() {
                 Ok(true)
             } else {
                 Err(Error::PatternKind("Unit"))
@@ -44,7 +45,7 @@ pub(super) fn check<'p>(
                 return Err(Error::PatternKind("tuple"));
             }
             layout(items.len(), len)?;
-            tagged_children(items, source, place, 0, fuel, work)?;
+            tagged_children(items, source, place, fuel, work)?;
             Ok(true)
         }
         CompiledFlatPat::List(items, rest) => {
@@ -64,8 +65,12 @@ pub(super) fn check<'p>(
                 }
                 CompiledConRep::Typeof(class) => {
                     layout(items.len(), 1)?;
-                    let val = actual(flat, root, place)?;
-                    if !class_matches(flat, val, *class) {
+                    let matches = if let BasePlace::Item { ptr, at } = place.base {
+                        item_class_matches(flat, ptr, at, *class)
+                    } else {
+                        class_matches(flat, actual(flat, root, place)?, *class)
+                    };
+                    if !matches {
                         return Ok(false);
                     }
                     work.push(Work::Check(&items[0], place.clone()));
@@ -116,6 +121,12 @@ pub(super) fn class_matches(flat: &FlatHeap, val: FlatVal, class: JsClass) -> bo
     }
 }
 
+/// [`class_matches`] for an item of a flat list.
+pub(super) fn item_class_matches(flat: &FlatHeap, ptr: u32, at: usize, class: JsClass) -> bool {
+    class == JsClass::Array
+        && tagged_item(flat, ptr, at, "tuple").is_ok_and(|(_, tag, _, _)| tag == TAG_TUPLE)
+}
+
 fn check_tagged_con<'p>(
     flat: &FlatHeap,
     root: FlatVal,
@@ -129,7 +140,7 @@ fn check_tagged_con<'p>(
     if !con_matches(con, items.len(), (tag, ord, len), fuel)? {
         return Ok(false);
     }
-    tagged_children(items, source, place, 0, fuel, work)?;
+    tagged_children(items, source, place, fuel, work)?;
     Ok(true)
 }
 
@@ -182,15 +193,14 @@ fn tagged_children<'p>(
     patterns: &'p [CompiledFlatPat],
     source: TaggedSrc,
     parent: &Place,
-    start: usize,
     fuel: &mut u64,
     work: &mut Vec<Work<'p>>,
 ) -> Result<(), Error> {
     charge(fuel, patterns.len())?;
     work.extend(patterns.iter().enumerate().rev().map(|(index, pat)| {
         let child = match source {
-            TaggedSrc::Object(ptr) => Place::tagged(ptr, start + index),
-            TaggedSrc::Agg => parent.agg_child(start + index),
+            TaggedSrc::Object(ptr, first) => Place::tagged(ptr, first + index),
+            TaggedSrc::Agg => parent.agg_child(index),
         };
         Work::Check(pat, child)
     }));
@@ -209,16 +219,9 @@ fn list<'p>(
     let (ptr, start, end) = if place.agg_path.is_empty()
         && let BasePlace::Tail { ptr, start, end } = place.base
     {
-        let w0 = flat.word0(ptr);
-        if word0_kind(w0) != OBJ_TAGGED {
-            return Err(Error::PatternKind("list"));
-        }
-        let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
-        tagged_boundary(tag.as_str(), ord, len)?;
-        if tag != TAG_LIST || end > len {
-            return Err(Error::PatternKind("list"));
-        }
         (ptr, start, end)
+    } else if let BasePlace::Item { .. } = place.base {
+        return Err(Error::PatternKind("list"));
     } else {
         let val = actual(flat, root, place)?;
         let (id, offset, len) = flat.list_view(val)?;
@@ -235,7 +238,13 @@ fn list<'p>(
             Place::tail(ptr, start + items.len(), end),
         ));
     }
-    tagged_children(items, TaggedSrc::Object(ptr), place, start, fuel, work)?;
+    if flat.items_header(ptr).is_some() {
+        charge(fuel, items.len())?;
+        let children = items.iter().enumerate().rev();
+        work.extend(children.map(|(at, pat)| Work::Check(pat, Place::item(ptr, start + at))));
+        return Ok(true);
+    }
+    tagged_children(items, TaggedSrc::Object(ptr, start), place, fuel, work)?;
     Ok(true)
 }
 
@@ -247,10 +256,16 @@ fn record<'p>(
     fuel: &mut u64,
     work: &mut Vec<Work<'p>>,
 ) -> Result<bool, Error> {
-    let (ptr, shape) = record_shape(flat, actual(flat, root, place)?)?;
+    let (ptr, first, shape) = if let BasePlace::Item { ptr, at } = place.base {
+        let (first, shape) = item_shape(flat, ptr, at)?;
+        (ptr, first, shape)
+    } else {
+        let (ptr, shape) = record_shape(flat, actual(flat, root, place)?)?;
+        (ptr, 0, shape)
+    };
     for (fid, pat) in patterns.iter().rev() {
         let index = field_index(shape, *fid, fuel)?;
-        work.push(Work::Check(pat, Place::record(ptr, index)));
+        work.push(Work::Check(pat, Place::record(ptr, first + index)));
     }
     Ok(true)
 }
@@ -271,6 +286,16 @@ pub(super) fn record_shape(flat: &FlatHeap, val: FlatVal) -> Result<(u32, ShapeI
         }
     };
     Ok((ptr, ShapeId::from_raw(shape_raw)))
+}
+
+/// The slot of the first field of an item of a flat list that is a record, and
+/// its shape.
+pub(super) fn item_shape(flat: &FlatHeap, ptr: u32, at: usize) -> Result<(usize, ShapeId), Error> {
+    let (first, [w0, w1]) = item_slot(flat, ptr, at);
+    if word0_kind(w0) != OBJ_RECORD {
+        return Err(Error::ExpectedRecord);
+    }
+    Ok((first, ShapeId::from_raw(word1_aux_id(w1))))
 }
 
 /// The place of `field` in a record of `shape`, charged for each name compared.
@@ -366,14 +391,6 @@ pub(super) fn materialize(
     if place.agg_path.is_empty()
         && let BasePlace::Tail { ptr, start, end } = place.base
     {
-        if word0_kind(flat.word0(ptr)) != OBJ_TAGGED {
-            return Err(Error::PatternKind("list"));
-        }
-        let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
-        tagged_boundary(tag.as_str(), ord, len)?;
-        if tag != TAG_LIST || end > len || start > end {
-            return Err(Error::PatternKind("list"));
-        }
         charge(fuel, 1)?;
         let slice_len = end - start;
         let tail = if slice_len == 0 {
@@ -383,6 +400,9 @@ pub(super) fn materialize(
             flat.alloc_list_slice(backing, start, slice_len)
         };
         scratch.push(tail);
+    } else if let BasePlace::Item { ptr, at } = place.base {
+        charge(fuel, 1)?;
+        scratch.push(flat.item(ptr, at)?);
     } else {
         charge(fuel, 1)?;
         let value = actual(flat, root, place)?;
@@ -468,9 +488,10 @@ pub fn update_fields(
         flat.drop_values(overwritten)?;
         return Ok(base_owned);
     }
+    // Charged before `next` takes any value: exhaustion leaves them all in `operands`.
+    charge(fuel, replacement_for_slot.len())?;
     let mut next = Vec::with_capacity(replacement_for_slot.len());
     for (slot_idx, maybe_rep) in replacement_for_slot.into_iter().enumerate() {
-        charge(fuel, 1)?;
         if let Some(rep_idx) = maybe_rep {
             next.push(mem::replace(&mut operands[rep_idx], FlatVal::UNIT));
         } else {

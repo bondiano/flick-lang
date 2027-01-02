@@ -1,0 +1,6 @@
+do_nothing 1 0
+upsert [5] [] [2]
+partial ["v1"] ["v2"]
+read ["fp:5", "sql:2"]
+deletes 0 1 1
+unsafe_execute 1

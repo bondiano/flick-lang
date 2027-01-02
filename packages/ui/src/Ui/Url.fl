@@ -1,0 +1,17 @@
+/// URL checks for markup and the browser host without a dependency on rendering.
+module Ui.Url exposing (safe_url)
+
+url_char : String -> Bool
+let url_char char =
+  match String.char_code_at 0 char with
+  | None -> false
+  | Some code -> code > 32 && code != 127 && char != "\\"
+
+safe_url : String -> Bool
+let safe_url value =
+  let lower = String.to_lower value
+  let allowed =
+    String.starts_with "https://" lower
+      || String.starts_with "http://" lower
+      || not (String.contains ":" value)
+  allowed && not (String.starts_with "//" value) && List.all url_char (String.chars value)

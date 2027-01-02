@@ -38,6 +38,8 @@ pub trait ResourceHost {
     fn rs_take_opt_failure(&mut self) -> Option<Self::Cause>;
     fn rs_clear_failure_elected(&mut self);
     fn rs_skip_interrupted_handler(&mut self) -> Result<bool, Error>;
+    /// Fails the fiber when an interruption waits for the end of a mask.
+    fn rs_check_active_interrupt(&mut self) -> Result<bool, Error>;
     fn rs_raise_defect(&mut self, spec: DefectSpec) -> Result<(), Error>;
 
     fn rs_await_acquire_register(
@@ -132,7 +134,8 @@ pub fn start_uninterruptible<H: ResourceHost>(
 }
 
 /// Completes normal `AcquireRegister`: duplicates resource for finalizer registration
-/// and delivers the resource to `binding`.
+/// and delivers the resource to `binding`. An interruption that waited for the
+/// end of the acquisition comes after both, so the resource is released.
 pub fn deliver_acquire_register<H: ResourceHost>(
     host: &mut H,
     owner: usize,
@@ -159,10 +162,12 @@ pub fn deliver_acquire_register<H: ResourceHost>(
             services,
         },
     );
-    host.rs_store_value(binding, value)
+    host.rs_store_value(binding, value)?;
+    host.rs_check_active_interrupt().map(drop)
 }
 
 /// Completes normal `BracketUse`: duplicates acquired resource and calls `use_fn(resource)`.
+/// An interruption that waited for the end of the acquisition ends that call.
 pub fn deliver_bracket_use<H: ResourceHost>(
     host: &mut H,
     use_fn: H::Val,
@@ -181,7 +186,8 @@ pub fn deliver_bracket_use<H: ResourceHost>(
             return Err(err);
         }
     };
-    host.rs_apply_bracket_release(use_fn, resource, saved, release_fn, binding)
+    host.rs_apply_bracket_release(use_fn, resource, saved, release_fn, binding)?;
+    host.rs_check_active_interrupt().map(drop)
 }
 
 /// Completes normal `BracketRelease`: masks interrupts and calls `release_fn(resource)`.
@@ -254,8 +260,12 @@ pub fn unwind_catch_defect<H: ResourceHost>(
     handler: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    if host.rs_skip_interrupted_handler()? {
-        return host.rs_drop_val(handler);
+    match host.rs_skip_interrupted_handler() {
+        Ok(false) => {}
+        skipped => {
+            host.rs_drop_val(handler)?;
+            return skipped.map(|_| ());
+        }
     }
     let defect_msg = host
         .rs_failure_ref()

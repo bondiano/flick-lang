@@ -1,0 +1,15 @@
+schema-version = 1
+
+[project]
+kind = "lib"
+source-dir = "."
+
+[target.js]
+runtime = "rt"
+
+[dependencies]
+std = "0.5.0"
+ui = { path = "../../../packages/ui" }
+site = { path = "../site" }
+js = "0.5.0"
+machine = { path = "../../../packages/machine" }

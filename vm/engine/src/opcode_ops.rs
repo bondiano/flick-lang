@@ -1,15 +1,13 @@
 //! Immediate scalar operands, value sources, and boxed instruction payloads
 //! shared by [`super::opcode::Instr`].
 
-#[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
 use flick_vm_core::Value;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 /// Copyable immediate scalar values stored directly in bytecode instructions.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Immediate {
     Unit,
     Bool(bool),
@@ -63,8 +61,7 @@ impl Immediate {
 }
 
 /// Source operand for fused arithmetic, comparison, and in-place cell updates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum ValueSource {
     Slot(usize),
     Cell(usize),
@@ -72,8 +69,7 @@ pub enum ValueSource {
 }
 
 /// One constructor arm in [`super::opcode::Instr::SwitchTag`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SwitchTagArm {
     pub tag: usize,
     pub arity: usize,
@@ -83,8 +79,7 @@ pub struct SwitchTagArm {
 
 /// Boxed payload for [`super::opcode::Instr::SwitchTag`], keeping
 /// `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SwitchTagOp {
     pub object: usize,
     pub arms: Vec<SwitchTagArm>,
@@ -93,8 +88,7 @@ pub struct SwitchTagOp {
 
 /// Boxed payload for [`super::opcode::Instr::CallDirect`] /
 /// [`super::opcode::Instr::TailCallDirect`], keeping `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirectCallOp {
     pub dsts: Vec<usize>,
     pub code: usize,
@@ -105,8 +99,7 @@ pub struct DirectCallOp {
 
 /// Boxed payload for [`super::opcode::Instr::ClosureSpec`], keeping
 /// `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClosureSpecOp {
     pub dst: usize,
     pub base_code: usize,
@@ -120,8 +113,7 @@ pub struct ClosureSpecOp {
 
 /// Boxed payload for [`super::opcode::Instr::TryCall`], keeping
 /// `size_of::<Instr>()` compact.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TryCallOp {
     pub dst: usize,
     pub body_code: usize,
@@ -135,8 +127,7 @@ pub struct TryCallOp {
 }
 
 /// Checked string-indexing variant lowered into `Instr::StringCharCodeAtBranch`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StringReadKind {
     /// `String.char_code_at`: non-negative UTF-16 code unit (`Int`).
     #[default]
@@ -175,6 +166,7 @@ pub struct PrepareOpts {
     pub direct_calls: bool,
     pub scalarize_calls: bool,
     pub join_calls: bool,
+    pub defunc_closures: bool,
     pub adt_fuse: bool,
     pub list_get_fuse: bool,
     pub seq_next_fuse: bool,
@@ -183,6 +175,12 @@ pub struct PrepareOpts {
     pub hamt_get_fuse: bool,
     pub switch_tag: bool,
     pub tagged_sum_returns: bool,
+    pub shared_tail_resume: bool,
+    /// Infers bounded per-frame scratch arenas for non-escaping allocations (`#2564`).
+    pub auto_arenas: bool,
+    /// Lets code a debugger has no names for become a part of its caller, as a
+    /// named helper does.
+    pub nameless_helpers: bool,
 }
 
 impl Default for PrepareOpts {
@@ -206,6 +204,7 @@ impl PrepareOpts {
             direct_calls: true,
             scalarize_calls: true,
             join_calls: true,
+            defunc_closures: true,
             adt_fuse: true,
             list_get_fuse: true,
             seq_next_fuse: true,
@@ -214,6 +213,9 @@ impl PrepareOpts {
             hamt_get_fuse: true,
             switch_tag: true,
             tagged_sum_returns: true,
+            shared_tail_resume: true,
+            auto_arenas: true,
+            nameless_helpers: true,
         }
     }
 
@@ -231,6 +233,7 @@ impl PrepareOpts {
             direct_calls: false,
             scalarize_calls: false,
             join_calls: false,
+            defunc_closures: false,
             adt_fuse: false,
             list_get_fuse: false,
             seq_next_fuse: false,
@@ -239,6 +242,9 @@ impl PrepareOpts {
             hamt_get_fuse: false,
             switch_tag: false,
             tagged_sum_returns: false,
+            shared_tail_resume: false,
+            auto_arenas: false,
+            nameless_helpers: false,
         }
     }
 

@@ -2,7 +2,7 @@
 title: Циклы с результатом
 description: "`break` завершает выполнение `loop` и задаёт значение цикла."
 tableOfContents: false
-source_hash: b2fef17b5698e059
+source_hash: "17709d743b92d462"
 ---
 
 import TourLesson from "../../../../components/TourLesson.astro";
@@ -15,11 +15,22 @@ import TourLesson from "../../../../components/TourLesson.astro";
 всего выражения `loop` имеет тип `Option Int` и служит результатом функции
 `binary_search`.
 
-На каждой итерации `let middle = …` создаёт новую локальную переменную.
-Переменные `low` и `high` задают границы диапазона поиска и сужают его.
+Строка `if low >= high then break None` обрабатывает обычный промах поиска,
+когда полуоткрытый диапазон `[low, high)` пуст. После неё компилятор знает,
+что `low < high`. Поскольку цикл сохраняет инвариант
+`0 <= low <= high <= List.length values` на обоих обновлениях
+(`low = middle + 1` и `high = middle`), а выражение
+`low + (high - low) / 2` не переполняет 32-битный `Int`, компилятор
+доказывает `0 <= low <= middle < high <= List.length values`. Благодаря
+доказательству `values[middle]` возвращает сам элемент `Int` напрямую (через
+`List.get`) без лишнего внутреннего `Option`; без доказательства
+`values[middle]` возвращает `Option Int`.
 
-**Попробуйте:** напишите `break 0` вместо первого `break None`. Компилятор
-сообщит `FLICK-T003`: значения во всех `break` одного цикла должны иметь
-один тип, здесь — `Option Int`.
+**Попробуйте:** уберите `=` в `if low >= high`, оставив `if low > high`.
+Пустой диапазон (`low == high == 0` на `[]`) теперь проходит проверку и
+доходит до индекса `0`, поэтому компилятор сообщает `FLICK-T142` прямо на
+`values[middle]`. Верните `=`, чтобы снова запустить пример.
+Можно также написать `break 0` вместо `break None` и увидеть `FLICK-T003`:
+все `break` одного цикла должны иметь один тип.
 
 </TourLesson>

@@ -5,16 +5,27 @@
 //! reserved up front, after which growth never moves a word: native code can
 //! then address the heap at a fixed base. A heap that outgrows the reservation,
 //! or a platform that cannot reserve, keeps a `Vec`, and code that needs a fixed
-//! base checks [`HeapWords::base_address`].
+//! base checks [`HeapWords::base_address`]. On `wasm32` the base is not fixed:
+//! `browser` says what replaces the range there.
 //!
 //! Every module of this crate forbids `unsafe_code` except `reserve`, the
 //! audited boundary whose invariant its documentation states.
 
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+pub mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod reserve;
+#[cfg(target_arch = "wasm32")]
+#[path = "browser.rs"]
 mod reserve;
 
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+use std::sync::Arc;
 
+#[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+use reserve::Range;
 use reserve::Reservation;
 
 /// The bytes [`HeapWords::pin`] reserves: the reach of a 32-bit WebAssembly
@@ -81,6 +92,16 @@ impl HeapWords {
         }
     }
 
+    /// The bytes the buffer has from the system: not those of a reservation
+    /// that no word has reached.
+    #[must_use]
+    pub fn held_bytes(&self) -> usize {
+        match &self.repr {
+            Repr::Moving(words) => words.capacity() * WORD,
+            Repr::Pinned { words, .. } => words.committed(),
+        }
+    }
+
     /// Resizes to `new_len` words, filling new ones with `value`, as
     /// [`Vec::resize`] does. A pinned buffer that would outgrow its
     /// reservation, or whose pages cannot be committed, moves back into a
@@ -105,6 +126,32 @@ impl HeapWords {
             unreachable!("unpinned above")
         };
         words.resize(new_len, value);
+    }
+
+    /// Whether there is memory for `more` words after those there are, which
+    /// [`Self::resize`] then finds ready.
+    pub fn try_reserve(&mut self, more: usize) -> bool {
+        let Some(len) = self.len().checked_add(more) else {
+            return false;
+        };
+        match &mut self.repr {
+            Repr::Moving(words) => words.try_reserve(more).is_ok(),
+            Repr::Pinned { words, len: used } => {
+                if len
+                    .checked_mul(WORD)
+                    .is_some_and(|bytes| words.commit(bytes))
+                {
+                    return true;
+                }
+                let mut moving = Vec::new();
+                if moving.try_reserve_exact(len).is_err() {
+                    return false;
+                }
+                moving.extend_from_slice(words.words(*used));
+                self.repr = Repr::Moving(moving);
+                true
+            }
+        }
     }
 
     /// Moves the words into a fresh reservation of
@@ -140,13 +187,47 @@ impl HeapWords {
         }
     }
 
+    /// Makes the first `len` words, which can be more than there are, ready for
+    /// native code to write, and returns how many are. `None` when the buffer is
+    /// not pinned or the platform gives no memory.
+    pub fn commit(&mut self, len: usize) -> Option<usize> {
+        let Repr::Pinned { words, .. } = &mut self.repr else {
+            return None;
+        };
+        let committed = words.commit(len.checked_mul(WORD)?);
+        committed.then(|| words.committed() / WORD)
+    }
+
+    /// Takes in the words up to `new_len` as native code left them.
+    ///
+    /// # Panics
+    ///
+    /// When [`Self::commit`] did not make them ready.
+    pub fn extend_committed(&mut self, new_len: usize) {
+        let Repr::Pinned { words, len } = &mut self.repr else {
+            panic!("only a pinned buffer has committed words");
+        };
+        assert!(*len <= new_len && new_len <= words.committed() / WORD);
+        *len = new_len;
+    }
+
     /// Whether the words sit at a fixed address.
     #[must_use]
     pub const fn is_pinned(&self) -> bool {
         matches!(self.repr, Repr::Pinned { .. })
     }
 
-    /// The fixed address of the first word while the buffer is pinned.
+    /// The range the words sit in while the buffer is pinned.
+    #[cfg(all(feature = "wasmtime", not(target_arch = "wasm32")))]
+    pub(crate) const fn range(&self) -> Option<&Arc<Range>> {
+        match &self.repr {
+            Repr::Moving(_) => None,
+            Repr::Pinned { words, .. } => Some(words.range()),
+        }
+    }
+
+    /// The address of the first word while the buffer is pinned, fixed but on
+    /// `wasm32`, where [`Self::commit`] and [`Self::resize`] can change it.
     #[must_use]
     pub fn base_address(&self) -> Option<usize> {
         match &self.repr {

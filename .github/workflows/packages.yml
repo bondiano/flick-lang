@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          # pack compares with the preceding release of this package.
+          fetch-depth: 0
       - name: Package and version of the tag
         id: tag
         run: |

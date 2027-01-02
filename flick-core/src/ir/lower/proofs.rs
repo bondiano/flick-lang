@@ -7,8 +7,10 @@ use std::sync::Arc;
 
 use super::{Expr, ExprKind, Item, ItemKind, Lit, Lower, Module};
 use crate::diagnostics::Diagnostic;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::diagnostics::Severity;
+#[cfg(feature = "contracts")]
+use crate::logic::contract::declaration;
 use crate::logic::{self, Failure};
 use crate::resolve;
 use crate::source::Span;
@@ -16,17 +18,19 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::record as record_of;
 use crate::types::{GoalSyntax, GoalType, ProofInfo, Range, Typing, goal_syntax};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 use crate::types::{ProofEvidence, ProofStatus};
+#[cfg(feature = "contracts")]
+use flick_ir::TypeDecl;
 use flick_ir::{Dict, InstanceInfo};
 
 pub use certificates::replay_certificates;
 
 mod bundles;
 mod certificates;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod evidence;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 mod lints;
 mod named;
 #[cfg(test)]
@@ -39,7 +43,7 @@ pub struct LoweredProof {
     pub at: Range,
     pub span: Span,
     /// Start of the proof's assignment token, after the statement.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     assignment: Option<u32>,
     /// The unique names of the parameters and premises, in order.
     pub params: Vec<String>,
@@ -152,7 +156,7 @@ impl Lower<'_> {
         LoweredProof {
             at: decl.range(),
             span,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             assignment: decl
                 .child_tokens()
                 .find(|token| token.kind == K::Eq)
@@ -208,8 +212,8 @@ pub type Proven = (LoweredProof, ProofInfo);
 
 /// What a proof or contract check reads: the built-in modules, the IR of the
 /// modules of the run, the proofs of its proof modules, every contracted
-/// function declared in the run, and the verified contract summaries of
-/// modules checked before this one.
+/// function declared in the run, and the contracts of modules checked before
+/// this one, of which only the verified ones may be assumed.
 pub struct Run<'p> {
     pub builtins: &'p dyn Fn() -> &'static [Module],
     /// The laws of the built-in classes.
@@ -217,7 +221,7 @@ pub struct Run<'p> {
     pub project: &'p dyn Fn(&str) -> Option<&'p Module>,
     pub proven: &'p dyn Fn(&str) -> Option<&'p [Proven]>,
     pub all_contracted: &'p HashSet<(String, String)>,
-    pub contracts: &'p dyn Fn(&str) -> &'p [super::contracts::ProvenContract],
+    pub contracts: &'p dyn Fn(&str) -> &'p [super::contracts::CheckedContract],
 }
 
 /// Each proof of `module`, which checked without errors, checked: what
@@ -226,19 +230,19 @@ pub fn check_proofs(
     module: &resolve::Module,
     typing: &Typing,
     run: &Run,
-    #[cfg(not(target_arch = "wasm32"))] evidence: Option<&mut Vec<ProofEvidence>>,
-    #[cfg(not(target_arch = "wasm32"))] unused_premises: bool,
-    #[cfg(not(target_arch = "wasm32"))] search: Option<&logic::ProofSearchRequest>,
+    #[cfg(not(slim))] evidence: Option<&mut Vec<ProofEvidence>>,
+    #[cfg(not(slim))] unused_premises: bool,
+    #[cfg(not(slim))] search: Option<&logic::ProofSearchRequest>,
 ) -> (Vec<Diagnostic>, Vec<Proven>) {
     check_proofs_with_reads(
         module,
         typing,
         run,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         evidence,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         unused_premises,
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         search,
         None,
     )
@@ -248,9 +252,9 @@ pub(crate) fn check_proofs_with_reads(
     module: &resolve::Module,
     typing: &Typing,
     run: &Run,
-    #[cfg(not(target_arch = "wasm32"))] evidence: Option<&mut Vec<ProofEvidence>>,
-    #[cfg(not(target_arch = "wasm32"))] unused_premises: bool,
-    #[cfg(not(target_arch = "wasm32"))] search: Option<&logic::ProofSearchRequest>,
+    #[cfg(not(slim))] evidence: Option<&mut Vec<ProofEvidence>>,
+    #[cfg(not(slim))] unused_premises: bool,
+    #[cfg(not(slim))] search: Option<&logic::ProofSearchRequest>,
     reads: Option<&RecordRead<'_>>,
 ) -> (Vec<Diagnostic>, Vec<Proven>) {
     if typing.proofs.is_empty() && typing.laws.is_empty() {
@@ -271,19 +275,19 @@ pub(crate) fn check_proofs_with_reads(
     };
     let mut lemmas = imported_lemmas(&proofs, run, 0);
     let of = |m: &str, c: &str| class_laws(run, module.name, &laws, m, c);
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let mut evidence =
         evidence.map(|out| evidence::Recording::new(module, run, &mut lemmas, out, search));
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     let mut lints = lints::Lints::new(module, typing, unused_premises);
     let diagnostics = prove_each(
         &proofs,
         &program,
         &mut lemmas,
         Some(&of),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         evidence.as_mut(),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         Some(&mut lints),
     );
     proofs.extend(laws);
@@ -292,7 +296,7 @@ pub(crate) fn check_proofs_with_reads(
 
 /// Observes a module with syntax or typing errors for editors. Only complete,
 /// independently checked certificates can contribute facts to later drafts.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 pub fn observe_proofs(
     module: &resolve::Module,
     typing: &Typing,
@@ -335,6 +339,7 @@ pub fn observe_proofs(
     for proof in &proofs {
         let (lowered, info) = proof;
         let mut evidence = recording.begin(lowered, &lemmas);
+        let before = assume(lowered, info, &mut lemmas);
         let target = recording.request_for(lowered, diagnostics, &mut evidence);
         if let Some(request) = target {
             recording.search(lowered, info, &program, &lemmas, &mut evidence, request);
@@ -369,6 +374,7 @@ pub fn observe_proofs(
                 &recording.aliases,
                 &mut evidence,
             );
+            lemmas.truncate(before);
         } else {
             let checked = verify(
                 lowered,
@@ -378,7 +384,7 @@ pub fn observe_proofs(
                 Some((&mut evidence, &recording.aliases)),
                 None,
             );
-            save_lemma(checked, lowered, &mut lemmas);
+            save_lemma(checked, lowered, &mut lemmas, before);
         }
         recording.out.push(evidence);
     }
@@ -431,8 +437,8 @@ fn prove_each(
     program: &dyn logic::Program,
     lemmas: &mut Vec<logic::Lemma>,
     laws: Option<bundles::Laws<'_, '_>>,
-    #[cfg(not(target_arch = "wasm32"))] mut recording: Option<&mut evidence::Recording<'_>>,
-    #[cfg(not(target_arch = "wasm32"))] mut lints: Option<&mut lints::Lints<'_>>,
+    #[cfg(not(slim))] mut recording: Option<&mut evidence::Recording<'_>>,
+    #[cfg(not(slim))] mut lints: Option<&mut lints::Lints<'_>>,
 ) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for proven in proofs {
@@ -440,9 +446,10 @@ fn prove_each(
         if info.class.is_some() {
             continue;
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let mut evidence = recording.as_ref().map(|r| r.begin(lowered, lemmas));
-        #[cfg(not(target_arch = "wasm32"))]
+        let before = assume(lowered, info, lemmas);
+        #[cfg(not(slim))]
         let target = recording
             .as_ref()
             .zip(evidence.as_mut())
@@ -453,7 +460,7 @@ fn prove_each(
                 }
                 target
             });
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         let candidate_scope = evidence
             .as_mut()
             .zip(recording.as_ref().map(|r| &r.aliases));
@@ -466,12 +473,12 @@ fn prove_each(
                     laws,
                     program,
                     lemmas,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     candidate_scope,
-                    #[cfg(not(target_arch = "wasm32"))]
+                    #[cfg(not(slim))]
                     target,
                 );
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 if found.is_empty()
                     && let Some(lints) = &mut lints
                 {
@@ -485,12 +492,12 @@ fn prove_each(
                 info,
                 program,
                 lemmas,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 candidate_scope,
-                #[cfg(not(target_arch = "wasm32"))]
+                #[cfg(not(slim))]
                 lints.as_deref_mut().map(|lints| (lints, &mut out)),
             );
-            if let Some(failure) = save_lemma(checked, lowered, lemmas) {
+            if let Some(failure) = save_lemma(checked, lowered, lemmas, before) {
                 out.push(
                     failure
                         .with_related(lowered.span, format!("proof `{}`", info.name))
@@ -498,7 +505,7 @@ fn prove_each(
                 );
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some((recording, evidence)) = recording.as_mut().zip(evidence) {
             recording.out.push(evidence);
         }
@@ -511,14 +518,8 @@ fn verify(
     info: &ProofInfo,
     program: &dyn logic::Program,
     lemmas: &[logic::Lemma],
-    #[cfg(not(target_arch = "wasm32"))] mut evidence: Option<(
-        &mut ProofEvidence,
-        &logic::LemmaAliases,
-    )>,
-    #[cfg(not(target_arch = "wasm32"))] lints: Option<(
-        &mut lints::Lints<'_>,
-        &mut Vec<Diagnostic>,
-    )>,
+    #[cfg(not(slim))] mut evidence: Option<(&mut ProofEvidence, &logic::LemmaAliases)>,
+    #[cfg(not(slim))] lints: Option<(&mut lints::Lints<'_>, &mut Vec<Diagnostic>)>,
 ) -> Result<logic::Statement, Failure> {
     let checked = statement(lowered, info).and_then(|statement| {
         let body = lowered.body.as_ref().ok_or_else(|| {
@@ -528,7 +529,7 @@ fn verify(
             })
         })?;
         let cert = logic::cert(body, lemmas)?;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         match &mut evidence {
             Some((e, aliases)) => {
                 logic::prove_with_suggestions(
@@ -543,16 +544,16 @@ fn verify(
             }
             None => logic::prove(&statement, &cert, &info.data, program, lemmas)?,
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(slim)]
         logic::prove(&statement, &cert, &info.data, program, lemmas)?;
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(slim))]
         if let Some((lints, out)) = lints {
             lints.premises(lowered.at, out);
             lints.steps(&cert, out);
         }
         Ok(statement)
     });
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(slim))]
     if let Some((evidence, aliases)) = evidence {
         evidence.verification_steps = evidence.steps.first().map(|step| step.normalization_steps);
         match &checked {
@@ -572,20 +573,41 @@ fn verify(
     checked
 }
 
+/// The proof `lowered` of `statement` as a lemma: of the later proofs, or of
+/// itself while it is checked.
+fn lemma(statement: logic::Statement, lowered: &LoweredProof, own: bool) -> logic::Lemma {
+    logic::Lemma {
+        statement,
+        order: (lowered.params.iter())
+            .zip(&lowered.premise)
+            .map(|(x, p)| (x.as_str().into(), *p))
+            .collect(),
+        own,
+    }
+}
+
+/// Adds the proof `lowered` to `lemmas` while it is checked, and gives their
+/// number before.
+fn assume(lowered: &LoweredProof, info: &ProofInfo, lemmas: &mut Vec<logic::Lemma>) -> usize {
+    let before = lemmas.len();
+    if matches!(info.goal, GoalType::Equal(_)) {
+        let statement = statement(lowered, info).ok();
+        lemmas.extend(statement.map(|s| lemma(s, lowered, true)));
+    }
+    before
+}
+
+/// Puts a proof that checked in the place of what it assumed of itself.
 fn save_lemma(
     checked: Result<logic::Statement, Failure>,
     lowered: &LoweredProof,
     lemmas: &mut Vec<logic::Lemma>,
+    before: usize,
 ) -> Option<Failure> {
+    lemmas.truncate(before);
     match checked {
         Ok(statement) => {
-            lemmas.push(logic::Lemma {
-                statement,
-                order: (lowered.params.iter())
-                    .zip(&lowered.premise)
-                    .map(|(x, p)| (x.as_str().into(), *p))
-                    .collect(),
-            });
+            lemmas.push(lemma(statement, lowered, false));
             None
         }
         Err(failure) => Some(failure),
@@ -630,9 +652,9 @@ fn replay_lemmas(modules: &[String], run: &Run, depth: u32) -> Vec<logic::Lemma>
             &program,
             &mut lemmas,
             None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             None,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(slim))]
             None,
         );
         out.extend(lemmas.drain(imported..).map(|mut l| {
@@ -776,5 +798,10 @@ impl logic::Program for Modules<'_, '_> {
             ItemKind::Instance { info, methods } => Some((info, methods)),
             _ => None,
         }
+    }
+
+    #[cfg(feature = "contracts")]
+    fn data(&self, module: &str, name: &str) -> Result<&TypeDecl, String> {
+        declaration(self.module(module), name)
     }
 }

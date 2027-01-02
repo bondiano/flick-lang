@@ -94,6 +94,7 @@ fn emit_body(body: Expr, result_ty: TypeRef) -> String {
                 dict_constraints: Vec::new(),
                 ty: Some(result_ty),
                 inline: None,
+                optimize: None,
                 body,
             },
             span,

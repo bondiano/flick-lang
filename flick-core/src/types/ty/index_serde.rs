@@ -108,18 +108,18 @@ impl<'de> Deserialize<'de> for Index {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn span_text([s, e]: [u32; 2]) -> Type {
     Type::Symbol(format!("{s}:{e}"))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn read_span_text(t: &Type) -> Option<[u32; 2]> {
     let (s, e) = symbol(t)?.split_once(':')?;
     Some([s.parse().ok()?, e.parse().ok()?])
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn body(b: &Body) -> Type {
     if b.at.is_none() && b.branches.is_empty() {
         form("Body", [all(&b.params, pat), term(&b.term)])
@@ -130,7 +130,7 @@ fn body(b: &Body) -> Type {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 fn body(b: &Body) -> Type {
     form("Body", [all(&b.params, pat), term(&b.term)])
 }
@@ -239,7 +239,7 @@ fn many<T>(t: &Type, f: impl Fn(&Type) -> Option<T>) -> Option<Vec<T>> {
     items(t)?.iter().map(f).collect()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(slim))]
 fn read_body(t: &Type) -> Option<Body> {
     let (tag, args) = parts(t)?;
     match (tag, &args[..]) {
@@ -248,6 +248,7 @@ fn read_body(t: &Type) -> Option<Body> {
             term: read_term(t)?,
             at: None,
             branches: Vec::new(),
+            calls: Vec::new(),
         }),
         ("Body", [params, t, at, branches]) => Some(Body {
             params: many(params, read_pat)?,
@@ -258,12 +259,13 @@ fn read_body(t: &Type) -> Option<Body> {
                 Some(read_span_text(at)?)
             },
             branches: many(branches, read_span_text)?,
+            calls: Vec::new(),
         }),
         _ => None,
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(slim)]
 fn read_body(t: &Type) -> Option<Body> {
     let (tag, args) = parts(t)?;
     match (tag, &args[..]) {
@@ -271,6 +273,7 @@ fn read_body(t: &Type) -> Option<Body> {
             params: many(params, read_pat)?,
             term: read_term(t)?,
             at: None,
+            calls: Vec::new(),
         }),
         _ => None,
     }
@@ -418,25 +421,17 @@ fn malformed<E: de::Error>() -> E {
     E::custom("a malformed type-level expression")
 }
 
-/// `#[serde(with)]` for the body a `type let` publishes.
+/// Serialization and decoding helpers for the body a `type let` publishes.
 pub(crate) mod body_option {
-    use super::{Arc, Body, Deserialize, Deserializer, Serialize, Serializer, Type};
+    use super::{Arc, Body, Serialize, Serializer, Type};
 
     #[allow(clippy::ref_option, reason = "serde passes the field by reference")]
     pub(crate) fn serialize<S: Serializer>(b: &Option<Arc<Body>>, s: S) -> Result<S::Ok, S::Error> {
         b.as_deref().map(super::body).serialize(s)
     }
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<Arc<Body>>, D::Error> {
-        Option::<Type>::deserialize(d)?
-            .map(|t| {
-                super::read_body(&t)
-                    .map(Arc::new)
-                    .ok_or_else(super::malformed)
-            })
-            .transpose()
+    pub(crate) fn decode_type(t: &Type) -> Option<Arc<Body>> {
+        super::read_body(t).map(Arc::new)
     }
 }
 
@@ -514,6 +509,7 @@ mod tests {
             term,
             at: Some([10, 14]),
             branches: vec![[20, 30], [31, 40]],
+            calls: Vec::new(),
         };
         let json = serde_json::to_string(&body(&written)).expect("a type");
         let back: Type = serde_json::from_str(&json).expect("a type");

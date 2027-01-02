@@ -35,18 +35,25 @@ import Formal.RecordFields
 import Formal.TypeLiterals
 import Formal.Axioms.MemoryModel
 import Formal.Axioms.Memory
+import Formal.Axioms.FlatLists
 import Formal.Axioms.Bytecode
+import Formal.Axioms.Simulation
 import Formal.Axioms.Refine
 import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
+import Formal.Axioms.Omega
+import Formal.Axioms.Contract
+import Formal.Axioms.Revision
 import Formal.Axioms.QuantSuper
 import Formal.Axioms.Leases
 import Formal.Axioms.QuantHeld
 import Formal.Axioms.ListFuse
+import Formal.Axioms.Specialize
 import Formal.Axioms.Transient
 import Formal.Axioms.LocalState
 import Formal.Axioms.Capabilities
 import Formal.Axioms.UnifiedEffects
+import Formal.Axioms.Representation
 import Formal.HotSwap
 import Formal.Ownership
 
@@ -325,10 +332,6 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.elabSwap_canonical' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.elabSwap_canonical
-
-/-- info: 'Flick.MemoryArena.close_balance' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms Flick.MemoryArena.close_balance
 
 /-- info: 'Flick.FixedWidth.wrap_inRange' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

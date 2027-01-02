@@ -4,13 +4,18 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::num::NonZeroU64;
+use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::builtins::PREPARE_COMMAND;
 
+mod agent;
+mod spec;
 mod tools;
 
+pub use agent::*;
+pub use spec::*;
 pub use tools::*;
 
 /// The Flick compiler and toolchain.
@@ -30,6 +35,9 @@ pub enum Commands {
     Check(CheckArguments),
     /// Verify proof modules and function contracts, with the code they name.
     Prove(ProveArguments),
+    /// Check state machines against the `spec` blocks written for them.
+    #[command(subcommand)]
+    Spec(SpecCommand),
     /// Compile the project, or the given files, with the selected target backend.
     Build(BuildArguments),
     /// Format Flick source files in place.
@@ -63,6 +71,9 @@ pub enum Commands {
     Deps(DepsArguments),
     /// Pack a deterministic Flick source tarball (and any artifact from the selected backend).
     Pack(PackArguments),
+    /// Manage a store of pinned programs.
+    #[command(subcommand)]
+    Store(StoreCommand),
     /// Show the plugins of the project's path, git and url dependencies, where
     /// each comes from, and whether `flick.lock` pins the build of its
     /// component.
@@ -87,11 +98,24 @@ pub enum Commands {
     /// Check the built-in modules and save their interfaces, for a language
     /// server that starts without them.
     #[command(name = PREPARE_COMMAND, hide = true)]
-    PrepareBuiltins,
+    PrepareBuiltins {
+        /// Also write what a release brings of them to this directory.
+        #[arg(long)]
+        seed: Option<PathBuf>,
+    },
+    /// Answer coding agents about the project's code.
+    Agent(AgentArguments),
     /// Run the language server.
     Lsp(LspArguments),
+    /// Answer coding agents from the language server over the Model Context
+    /// Protocol; it changes no files.
+    Mcp(McpArguments),
     /// Start an interactive Flick REPL session.
     Repl(Box<ReplArguments>),
+    /// Manage a bounded local compiler session that reuses warm built-ins,
+    /// backend images, and per-project module caches across invocations.
+    #[command(subcommand)]
+    Session(SessionCommand),
     /// A command the project's backend or one of its plugins adds, flat or
     /// as `contributor:command`.
     #[command(external_subcommand)]
@@ -161,6 +185,39 @@ pub struct GlobalArguments {
     /// outside a project; a project allows its tools in `[tools]`.
     #[arg(long = "allow-tool", global = true, value_name = "TOOL")]
     pub allow_tool: Vec<String>,
+
+    /// Optional Unix socket path of a running local compiler session
+    /// (`flick session serve`, or `FLICK_SESSION`); falls back to standalone CLI if unavailable.
+    #[arg(long, global = true, value_name = "SOCKET")]
+    pub session: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+pub enum SessionCommand {
+    /// Serve local `build` and `check` requests over a private Unix socket.
+    Serve {
+        /// Path of the Unix domain socket to bind.
+        #[arg(long, value_name = "SOCKET")]
+        socket: PathBuf,
+        /// Exit cleanly after this many idle seconds (default: 300).
+        #[arg(long, default_value_t = 300)]
+        idle_secs: u64,
+        /// Maximum distinct project module caches retained in memory (default: 16).
+        #[arg(long, default_value_t = 16)]
+        max_projects: usize,
+    },
+    /// Report status and cache telemetry of a running local compiler session.
+    Status {
+        /// Path of the Unix domain socket.
+        #[arg(long, value_name = "SOCKET")]
+        socket: PathBuf,
+    },
+    /// Ask a running local compiler session to shut down cleanly.
+    Stop {
+        /// Path of the Unix domain socket.
+        #[arg(long, value_name = "SOCKET")]
+        socket: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -200,12 +257,19 @@ pub struct ProveArguments {
     /// modules declaring contracts or proofs.
     pub paths: Vec<String>,
 
+    /// Compare the functions of this Git revision with those of the working
+    /// tree, by default of all source modules: whether each still takes what
+    /// it took, promises what it promised and gives the same result.
+    #[arg(long, value_name = "REV")]
+    pub against: Option<String>,
+
     /// Check again whenever a source file changes.
     #[arg(long)]
     pub watch: bool,
 }
 
 #[derive(Args)]
+#[expect(clippy::struct_excessive_bools, reason = "one per command-line flag")]
 pub struct BuildArguments {
     /// Files or directories to compile, with everything they import; by
     /// default the project's source root.
@@ -229,8 +293,9 @@ pub struct BuildArguments {
     #[arg(long, value_enum, value_name = "FORMAT", num_args = 0..=1, default_missing_value = "text")]
     pub memory_report: Option<ReportFormat>,
 
-    /// `debug`, the reference lowering, or `release`, optimized; by default
-    /// `build.profile` of the project.
+    /// Build profile: `debug` (reference), `dev` (VM bytecode, no LLVM),
+    /// `fast` (native `-O1`, no LTO), `release` (standard `-O2`), or `max`
+    /// (`-O3` + LTO); by default `build.profile` of the project.
     #[arg(long, value_enum)]
     pub profile: Option<ProfileArgument>,
 
@@ -256,6 +321,11 @@ pub struct BuildArguments {
     #[arg(long)]
     pub no_native_overrides: bool,
 
+    /// Run the IR plugins and write what each of them gives with evidence to
+    /// the file `frozen` of its table in `flick.toml`; other builds read it.
+    #[arg(long, conflicts_with_all = ["watch", "inputs"])]
+    pub freeze: bool,
+
     /// Backend-declared options parsed from the command line.
     #[arg(skip)]
     pub backend_options: BTreeMap<String, Vec<String>>,
@@ -264,7 +334,10 @@ pub struct BuildArguments {
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ProfileArgument {
     Debug,
+    Dev,
+    Fast,
     Release,
+    Max,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -418,6 +491,10 @@ pub struct TestArguments {
     /// closed its scopes.
     #[arg(long)]
     pub watch: bool,
+
+    /// Run the tests even if a run with all the same inputs has passed.
+    #[arg(long)]
+    pub no_cache: bool,
 
     /// `debug` or `release`; by default `build.profile` of the project.
     #[arg(long, value_enum)]

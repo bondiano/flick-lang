@@ -1,7 +1,7 @@
 //! Deterministic corpus builders and mutation harnesses for fuzzing
 //! [`crate::verify_bytecode`] from integration tests.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{
@@ -12,6 +12,7 @@ use flick_core::types::OpClass;
 
 use crate::block_table::compute_block_lengths;
 use crate::flat_tables::FlatPreparedTables;
+use crate::functions::Functions;
 use crate::opcode::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
     PreparedOp, ValueSource,
@@ -37,10 +38,12 @@ fn minimal_valid_prepared() -> Prepared {
             reserve: None,
             block_len: Box::from([1u16, 1]),
             debug: FunctionDebug::default(),
-        }],
+        }]
+        .into(),
         ir_codes: vec![0],
         code_indices: BTreeMap::from([(0, 0)]),
         globals: vec![0],
+        held: BTreeSet::new(),
         global_names: vec![Name::new("Test", "main")],
         entry: 0,
         root: None,
@@ -63,6 +66,9 @@ fn minimal_valid_prepared() -> Prepared {
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
         c_structs: Vec::new(),
+        sole_tags: Vec::new(),
+        arena_plans: BTreeMap::new(),
+        arena_report: super::opt_auto_arena::VmArenaReport::default(),
         flat_tables: FlatPreparedTables::default(),
     }
 }
@@ -103,7 +109,7 @@ pub fn malformed_bytecode_corpus() -> Vec<(&'static str, Prepared)> {
 
 fn push_structural_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
     let mut p = minimal_valid_prepared();
-    p.functions.clear();
+    p.functions = Functions::default();
     cases.push(("empty_functions", p));
 
     let mut p = minimal_valid_prepared();
@@ -474,6 +480,7 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         ir_codes: src.ir_codes.clone(),
         code_indices: src.code_indices.clone(),
         globals: src.globals.clone(),
+        held: src.held.clone(),
         global_names: src.global_names.clone(),
         entry: src.entry,
         root: src.root,
@@ -492,6 +499,9 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         pure_unit_arms: src.pure_unit_arms.clone(),
         binary_closures: src.binary_closures.clone(),
         c_structs: src.c_structs.clone(),
+        sole_tags: src.sole_tags.clone(),
+        arena_plans: src.arena_plans.clone(),
+        arena_report: src.arena_report,
         flat_tables: src.flat_tables.clone(),
     }
 }

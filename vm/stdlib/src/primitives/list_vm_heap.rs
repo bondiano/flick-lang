@@ -2,7 +2,7 @@
 //! across Reference [`Heap`]/[`Value`] and Engine [`FlatHeap`]/[`FlatVal`].
 
 use std::cmp::Ordering;
-use std::fmt;
+use std::{fmt, mem};
 
 use flick_vm_core::{Data, Error, Heap, ObjectId, Value, tagged_boundary};
 
@@ -13,6 +13,8 @@ pub trait ListVmHeap: Sized {
     type Val: fmt::Debug;
     type Id: Copy + Eq + fmt::Debug;
     type Rep: fmt::Debug;
+    /// A list in the making.
+    type Out: fmt::Debug;
 
     fn unit_val() -> Self::Val;
     fn bool_val(b: bool) -> Self::Val;
@@ -46,11 +48,65 @@ pub trait ListVmHeap: Sized {
         val: &Self::Val,
         allow_tuple: bool,
     ) -> Result<(Self::Id, usize, usize), Error>;
-    fn elem_dup(&mut self, backing: Self::Id, index: usize) -> Result<Self::Val, Error>;
+    /// The item at `index`, which the list keeps. A heap that has to make an
+    /// object for it can keep that in `spare` for the next item.
+    fn elem_dup(
+        &mut self,
+        backing: Self::Id,
+        index: usize,
+        spare: &mut Self::Val,
+    ) -> Result<Self::Val, Error>;
+    /// `list` in a form whose items [`Self::slice_reps`] can show.
+    fn list_of_objects(&mut self, list: Self::Val) -> Result<Self::Val, Error> {
+        Ok(list)
+    }
+    /// Whether nothing else has `list`, so that its items can change.
+    fn is_own_list(&self, _list: &Self::Val) -> Result<bool, Error> {
+        Ok(false)
+    }
+    /// Takes the item `at` out of an own list. The `spare` is that of
+    /// [`Self::elem_dup`].
+    fn take_item(
+        &mut self,
+        _list: &Self::Val,
+        _at: usize,
+        _spare: &mut Self::Val,
+    ) -> Result<Self::Val, Error> {
+        Err(Error::PatternKind("list"))
+    }
+    /// Whether an own list has the layout of a list that starts with `item`.
+    fn has_place_for(&self, _list: &Self::Val, _item: &Self::Val) -> bool {
+        true
+    }
+    /// Puts `item` in the place `at` of an own list, where an item was taken out.
+    fn put_item(
+        &mut self,
+        _list: &Self::Val,
+        _at: usize,
+        _item: Self::Val,
+        _spare: &mut Self::Val,
+    ) -> Result<(), Error> {
+        Err(Error::PatternKind("list"))
+    }
+
+    /// For a list of about `room` items.
+    fn new_out(room: usize) -> Self::Out;
+    fn push_out(&mut self, out: &mut Self::Out, item: Self::Val) -> Result<(), Error>;
+    /// Adds the item at `index`, which the list of `backing` keeps.
+    fn push_elem(
+        &mut self,
+        out: &mut Self::Out,
+        backing: Self::Id,
+        index: usize,
+    ) -> Result<(), Error>;
+    /// The list, and `out` is empty again.
+    fn finish_out(&mut self, out: &mut Self::Out) -> Result<Self::Val, Error>;
+    /// Moves the values of `out` to `roots`.
+    fn drain_out(out: &mut Self::Out, roots: &mut Vec<Self::Val>);
     fn append_flat_map_row(
         &mut self,
         row: Self::Val,
-        out: &mut Vec<Self::Val>,
+        out: &mut Self::Out,
         fuel: Fuel<'_>,
     ) -> Result<(), Error>;
 }
@@ -59,6 +115,7 @@ impl ListVmHeap for Heap {
     type Val = Value;
     type Id = ObjectId;
     type Rep = Value;
+    type Out = Vec<Value>;
 
     fn unit_val() -> Value {
         Value::Unit
@@ -287,7 +344,40 @@ impl ListVmHeap for Heap {
         }
     }
 
-    fn elem_dup(&mut self, backing: ObjectId, index: usize) -> Result<Value, Error> {
+    fn new_out(room: usize) -> Vec<Value> {
+        Vec::with_capacity(room)
+    }
+
+    fn push_out(&mut self, out: &mut Vec<Value>, item: Value) -> Result<(), Error> {
+        out.push(item);
+        Ok(())
+    }
+
+    fn push_elem(
+        &mut self,
+        out: &mut Vec<Value>,
+        backing: ObjectId,
+        index: usize,
+    ) -> Result<(), Error> {
+        let item = self.elem_dup(backing, index, &mut Value::Unit)?;
+        out.push(item);
+        Ok(())
+    }
+
+    fn finish_out(&mut self, out: &mut Vec<Value>) -> Result<Value, Error> {
+        self.construct_list(mem::take(out))
+    }
+
+    fn drain_out(out: &mut Vec<Value>, roots: &mut Vec<Value>) {
+        roots.append(out);
+    }
+
+    fn elem_dup(
+        &mut self,
+        backing: ObjectId,
+        index: usize,
+        _spare: &mut Value,
+    ) -> Result<Value, Error> {
         let rep = {
             let Data::Tagged { fields, .. } = &self.object(backing)?.data else {
                 return Err(Error::PatternKind("list"));
@@ -341,12 +431,9 @@ impl ListVmHeap for Heap {
         }
         out.reserve(len);
         for i in 0..len {
-            match self.elem_dup(backing, offset + i) {
-                Ok(v) => out.push(v),
-                Err(err) => {
-                    let _ = self.drop_value(row);
-                    return Err(err);
-                }
+            if let Err(err) = self.push_elem(out, backing, offset + i) {
+                let _ = self.drop_value(row);
+                return Err(err);
             }
         }
         self.drop_value(row)

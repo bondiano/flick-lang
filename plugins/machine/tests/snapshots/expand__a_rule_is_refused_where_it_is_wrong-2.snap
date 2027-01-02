@@ -1,0 +1,5 @@
+---
+source: plugins/machine/tests/expand.rs
+expression: "errors(&door(\"  on Closed + Pull -> Open\"))"
+---
+refused `Pull`: the machine has no event `Pull`

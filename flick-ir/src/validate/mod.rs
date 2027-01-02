@@ -8,11 +8,13 @@
 //! Missing (`None` / empty) type annotations stay valid for erased paths.
 
 mod agree;
+mod checker;
 mod decls;
 mod exprs;
 mod items;
 mod ownership;
 mod ownership_safety;
+mod part;
 mod patterns;
 mod records;
 mod scheme;
@@ -26,10 +28,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
 use crate::{
-    BUFFER_POOL_MODULE, Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span,
-    Stage, Stmt, TypeRef,
+    Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span, Stage, Stmt,
+    TypeRef, is_name,
 };
+pub use checker::ModuleChecker;
 use decls::TypeIndex;
+use part::Part;
 
 /// What is wrong with `program`, in order: module/form errors and type
 /// well-formedness or consistency errors.
@@ -48,48 +52,17 @@ pub fn validate_view(
     external: &dyn Fn(&str) -> bool,
     files: &BTreeSet<FileId>,
 ) -> Vec<String> {
-    let mut type_index = TypeIndex::build_view(program);
-    // a host that keeps its built-in modules outside the program names them
-    // external, and a module of the program's own by that name shadows it
-    type_index.buffer_pool |= external(BUFFER_POOL_MODULE)
-        && !(program.modules.iter()).any(|m| m.module.name == BUFFER_POOL_MODULE);
-    let identity = FileMap::Identity;
-    let mut v = Validator {
-        modules: program
-            .modules
-            .iter()
-            .map(|m| m.module.name.as_str())
-            .collect(),
-        external,
-        files,
-        file_map: &identity,
-        types: &type_index,
-        module: "",
-        scope: Vec::new(),
-        vars: Vec::new(),
-        local_types: Vec::new(),
-        var_types: Vec::new(),
-        loops: Vec::new(),
-        storage_regions: Vec::new(),
-        storage_lambda_entry: false,
-        storage_param_regions: Vec::new(),
-        gadt_depth: 0,
-        problems: Vec::new(),
-    };
+    let checker = ModuleChecker::new(program, external);
+    let mut problems = Vec::new();
     let mut seen = BTreeSet::new();
-    for view in &program.modules {
-        let module = view.module;
-        if !seen.insert(module.name.as_str()) {
-            v.problems
-                .push(format!("module `{}` is there twice", module.name));
+    for (at, view) in program.modules.iter().enumerate() {
+        let name = view.module.name();
+        if !seen.insert(name) {
+            problems.push(format!("module `{name}` is there twice"));
         }
-        v.module = &module.name;
-        v.file_map = &view.files;
-        v.check_module_decls(module);
-        v.check_module_items(module);
-        v.check_module_ownership(module);
+        problems.extend(checker.module(at, external, files));
     }
-    v.problems
+    problems
 }
 
 /// Invocation operands must be captured before installing contextual evidence.
@@ -112,7 +85,7 @@ struct LocalBinding {
 }
 
 struct Validator<'p> {
-    modules: BTreeSet<&'p str>,
+    modules: &'p BTreeSet<&'p str>,
     external: &'p dyn Fn(&str) -> bool,
     files: &'p BTreeSet<FileId>,
     file_map: &'p FileMap,
@@ -135,12 +108,14 @@ struct Validator<'p> {
     /// type variables may be refined by local equalities.
     gadt_depth: usize,
     problems: Vec<String>,
+    /// The part that is held to more, if there is one.
+    part: Option<Part<'p>>,
 }
 
 impl Validator<'_> {
     fn span(&mut self, span: Span) {
         let file = self.file_map.map(span.file);
-        if !self.files.contains(&file) {
+        if self.part.is_none() && !self.files.contains(&file) {
             let module = self.module;
             self.problems.push(format!(
                 "a span of `{module}` is in no file of the build: {file:?}"
@@ -149,6 +124,20 @@ impl Validator<'_> {
     }
 
     fn push_local(&mut self, name: String, ty: Option<TypeRef>, type_params: Vec<String>) {
+        self.check_name(&name);
+        self.push_known(name, ty, type_params);
+    }
+
+    fn check_name(&mut self, name: &str) {
+        if !is_name(name) {
+            let module = self.module;
+            self.problems
+                .push(format!("`{module}` binds `{name}`, which is no name"));
+        }
+    }
+
+    /// Also for a dictionary, whose name is its constraint.
+    fn push_known(&mut self, name: String, ty: Option<TypeRef>, type_params: Vec<String>) {
         self.scope.push(name.clone());
         self.local_types.push(LocalBinding {
             name,
@@ -172,7 +161,7 @@ impl Validator<'_> {
     fn within(&mut self, names: &[String], body: &Expr) {
         let mark = self.scope.len();
         for name in names {
-            self.push_local(name.clone(), None, Vec::new());
+            self.push_known(name.clone(), None, Vec::new());
         }
         self.expr(body);
         self.scope.truncate(mark);
@@ -220,6 +209,7 @@ impl Validator<'_> {
 
     #[allow(clippy::too_many_lines)]
     fn expr(&mut self, e: &Expr) {
+        let part = self.enters_part(e);
         self.span(e.span);
         let storage_lambda_entry = mem::take(&mut self.storage_lambda_entry);
         let storage_param_regions = mem::take(&mut self.storage_param_regions);
@@ -283,6 +273,11 @@ impl Validator<'_> {
             }
             ExprKind::Abstract(names, inner) => self.within(names, inner),
             ExprKind::Lambda { params, body } => {
+                if params.is_empty() {
+                    let module = self.module;
+                    self.problems
+                        .push(format!("`{module}` has a function that takes no argument"));
+                }
                 for p in params {
                     if let Some(ty) = &p.ty {
                         self.check_type_wf(ty, None);
@@ -427,11 +422,17 @@ impl Validator<'_> {
                     self.expect_agree(bt, &rt, "block result");
                 }
             }
-            ExprKind::Handle(handler) => self.handler(handler),
+            ExprKind::Handle(handler) => self.handler(handler, e.ty.as_ref()),
             _ => {
                 e.each_child(&mut |child| self.expr(child));
                 self.check_expr_consistency(e);
             }
+        }
+        if self.in_part() {
+            self.check_new(e);
+        }
+        if part {
+            self.leaves_part();
         }
         self.scope.truncate(mark);
         self.local_types.truncate(mark);
@@ -449,7 +450,7 @@ impl Validator<'_> {
         match_ty: Option<&TypeRef>,
     ) {
         let mark = self.scope.len();
-        let is_gadt = self.pat_is_gadt(pat);
+        let is_gadt = self.pat_is_gadt(pat) && !self.in_part();
         if is_gadt {
             self.gadt_depth += 1;
         }
@@ -472,7 +473,7 @@ impl Validator<'_> {
         self.local_types.truncate(mark);
     }
 
-    fn handler(&mut self, handler: &Handler) {
+    fn handler(&mut self, handler: &Handler, ty: Option<&TypeRef>) {
         for handled in &handler.effects {
             for op in &handled.operations {
                 self.expr(&op.function);
@@ -482,14 +483,15 @@ impl Validator<'_> {
         if let Some(ret) = &handler.ret {
             self.expr(ret);
         }
+        let error = self.in_part().then(|| self.error_type());
         for arm in &handler.errors {
             self.arm(
                 &arm.pat,
                 &arm.binder_types,
                 arm.guard.as_ref(),
                 &arm.body,
-                None,
-                None,
+                error.as_ref(),
+                ty.filter(|_| error.is_some()),
             );
         }
     }

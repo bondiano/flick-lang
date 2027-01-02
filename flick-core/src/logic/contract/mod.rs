@@ -4,10 +4,16 @@
 //! verification, and contract diagnostics (`T087`–`T089`, `T082`–`T084`).
 
 pub mod cert;
+mod closed;
 pub mod defs;
+mod domain;
+mod equality;
 pub mod eval;
+mod implication;
 mod state;
 pub mod term;
+mod value;
+mod verdict;
 pub mod verify;
 
 use std::collections::{HashMap, HashSet};
@@ -18,14 +24,28 @@ use crate::source::Span;
 
 use super::{DOMAIN_V2, Data, Program, Refused, Ty};
 
+use eval::display_param_name;
+
 pub use cert::{ContractCert, LeafCert, PathCert, RangeCert};
+pub use closed::{Closed, nameless};
 pub use defs::{
-    AdmittedV2, ContractDepNode, ContractOrder, admit_v2, collect_ir_contract_deps, order_contracts,
+    AdmittedV2, ContractDepNode, ContractOrder, admit_v2, admit_v2_for_module,
+    collect_ir_contract_deps, order_contracts,
 };
-pub use state::{Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS};
+pub use domain::{Context, Domain, domain, meets, prove};
+pub use equality::{Difference, same_value};
+pub use implication::{assume, follow};
+pub use state::{
+    Budgets, INT_MAX, INT_MIN, MAX_DEPTH, MAX_OMEGA_BUDGET, MAX_PATHS, MAX_STEPS, admit_term_ctors,
+    declaration,
+};
+#[cfg(not(slim))]
+pub use state::{declare_v1, declared_type};
 pub use term::{
     Arm, IntBinOp, IntCmpOp, LangTypes, Pat, PrimHint, Term, TermKind, extract, prim_hint_of_ty,
 };
+pub use value::Value;
+pub use verdict::{Breach, Verdict, breach};
 pub use verify::{check_contract_cert, check_contract_cert_with_budgets};
 
 /// The extracted specification of one contracted function in `PureTotalV2`.
@@ -53,6 +73,18 @@ pub struct ContractSpec {
     /// `ensure` predicate expressions (`Result -> Bool`) in declaration order,
     /// with source spans.
     pub ensures: Vec<(Term, Span)>,
+}
+
+impl ContractSpec {
+    /// The names of the parameters, each of its own, as a report shows them.
+    pub fn parameters(&self) -> Vec<String> {
+        let name = |(at, (name, _)): (usize, &(Rc<str>, Ty))| match display_param_name(name) {
+            Some(name) if !name.contains('$') => name.to_owned(),
+            // a pattern, or `_`
+            _ => format!("argument {}", at + 1),
+        };
+        self.params.iter().enumerate().map(name).collect()
+    }
 }
 
 /// Summary of a contract whose [`ContractCert`] passed
@@ -294,9 +326,9 @@ impl ArithOp {
 /// A concrete assignment verified against the path's linear constraints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counterexample {
-    /// `(display_name, rendered_value)` in parameter declaration order,
-    /// followed by any constrained call-result witness if relevant.
-    pub bindings: Vec<(String, String)>,
+    /// `(display_name, value)` in parameter declaration order, followed by
+    /// any constrained call-result witness if relevant.
+    pub bindings: Vec<(String, Value)>,
 }
 
 impl Counterexample {
@@ -326,6 +358,7 @@ pub enum ContractFailure {
     Precondition {
         span: Span,
         callee: String,
+        /// The `require` clause; `None` where an argument in a clause may be no `Int`.
         callee_require: Option<Span>,
         counterexample: Option<Counterexample>,
     },
@@ -343,7 +376,36 @@ pub enum ContractFailure {
     Exhausted { span: Span },
 }
 
+impl From<Refused> for ContractFailure {
+    fn from(refused: Refused) -> Self {
+        Self::Refused(refused)
+    }
+}
+
 impl ContractFailure {
+    pub(crate) fn each_span_mut(&mut self, f: &mut dyn FnMut(&mut Span)) {
+        match self {
+            Self::Postcondition {
+                span, decl_span, ..
+            } => {
+                f(span);
+                f(decl_span);
+            }
+            Self::Precondition {
+                span,
+                callee_require,
+                ..
+            } => {
+                f(span);
+                callee_require.iter_mut().for_each(f);
+            }
+            Self::Overflow { span, .. }
+            | Self::Refused(Refused { span, .. })
+            | Self::Invalid { span, .. }
+            | Self::Exhausted { span } => f(span),
+        }
+    }
+
     pub fn diagnostic(&self, function: &str) -> Diagnostic {
         let ce = |counterexample: &Option<Counterexample>| {
             counterexample
@@ -376,19 +438,26 @@ impl ContractFailure {
                 callee_require,
                 counterexample,
             } => {
-                let diag = Diagnostic::error(
+                let Some(req_span) = *callee_require else {
+                    return Diagnostic::error(
+                        codes::T088,
+                        format!(
+                            "an argument of `{callee}` may leave the range of `Int` \
+                             (`-2147483648..=2147483647`) at this call{}",
+                            ce(counterexample)
+                        ),
+                        *span,
+                    );
+                };
+                Diagnostic::error(
                     codes::T088,
                     format!(
                         "the precondition of `{callee}` is not established at this call{}",
                         ce(counterexample)
                     ),
                     *span,
-                );
-                if let Some(req_span) = *callee_require {
-                    diag.with_related(req_span, format!("required by `{callee}` here"))
-                } else {
-                    diag
-                }
+                )
+                .with_related(req_span, format!("required by `{callee}` here"))
             }
             ContractFailure::Overflow {
                 span,
@@ -427,5 +496,9 @@ impl ContractFailure {
     }
 }
 
+#[cfg(all(test, feature = "native-project"))]
+pub(crate) mod asked;
 #[cfg(test)]
-mod tests;
+pub(crate) mod lean;
+#[cfg(test)]
+pub(super) mod tests;

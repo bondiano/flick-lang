@@ -3,10 +3,10 @@
 The virtual machine for Flick's ownership IR (`flick-ir/src/memory/`), its C99
 and WebAssembly embedders, test fixtures, verification tools, and benchmarks.
 Public crate and binary names stay `flick-vm`, `flick-vm-c`, `flick-vm-wasm`,
-and `flick-test-vm-fixture`; `flick-vm` itself is a facade over six focused
-internal workspace crates (`flick-vm-core`, `flick-vm-stdlib`, `flick-vm-kernel`,
-`flick-vm-reference`, `flick-vm-engine`, `flick-vm-host`) with Cargo-enforced
-acyclic boundaries.
+and `flick-test-vm-fixture`; `flick-vm` itself is a facade over seven focused
+internal workspace crates (`flick-vm-heap`, `flick-vm-core`, `flick-vm-stdlib`,
+`flick-vm-kernel`, `flick-vm-reference`, `flick-vm-engine`, `flick-vm-host`)
+with Cargo-enforced acyclic boundaries.
 
 The VM splits into shared value/heap/sandbox data (`core`), a tier-neutral
 standard primitive/runtime/CLI library (`stdlib`), one shared semantic kernel
@@ -23,7 +23,9 @@ facade (`flick-vm`).
 ## Workspace crate graph
 
 ```text
-flick-scalar (../flick-scalar: no_std, no dependencies, verified with Anneal)
+flick-scalar (../flick-scalar: no_std, no dependencies, verified with Aeneas)
+flick-vm-alloc (no dependencies, wasm32-clean; unsafe strictly in system.rs)
+flick-vm-heap (wasm32-clean without `pinned`; unsafe strictly in reserve.rs)
   ▲
 flick-vm-core (forbid(unsafe_code), wasm32-clean)
   ▲
@@ -37,23 +39,33 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   ▲                       │
   └───────┬───────────────┘
           │ (non-wasm32, native-host)
-     flick-vm-host (only VM Rust crate permitting unsafe, strictly in ffi/raw.rs)
+     flick-vm-host (non-wasm32; unsafe strictly in ffi/raw.rs)
           ▲
      flick-vm (facade + standalone binary; forbid(unsafe_code))
 ```
 
 ## Layout
 
+- `alloc/` (`flick-vm-alloc`) — `Counting`, the system allocator with a count of
+  the bytes a process has. The `flick-vm` binary installs it, and only a run
+  with `FLICK_MEMORY` starts the count (`memory_log.rs` of the facade). `unsafe`
+  stays in `src/system.rs`, its `GlobalAlloc`.
+- `heap/` (`flick-vm-heap`) — the word buffer of the flat heap (`HeapWords`):
+  a `Vec` that `pin()` moves once into reserved address space, after which
+  growth never moves a word (`pinned` feature, 64-bit Unix and Windows).
+  `src/native.rs` (`wasmtime` feature) instantiates modules over those words.
+  `unsafe` stays in `src/reserve.rs`, whose documentation states its invariant.
 - `core/` (`flick-vm-core`) — shared value representation (`Value`, `ObjectId`,
   `ObjectToken`), reference-counted heap (`heap/*`), `causes`, `dict_labels`,
   `record_shapes`, heap graph snapshots (`heap_snap/`), tier-neutral debugger
-  state/hooks (`debug/`), sandbox capabilities and resource limits (`sandbox/`),
+  state/hooks (`debug/`), the contents of `Bytes` (`shared_bytes.rs`: slices of
+  at least half share them), sandbox capabilities and resource limits (`sandbox/`),
   accounting (`accounting.rs`), CLI spec data (`cli_data.rs`), safe
   `NativeHandle`/`NativeFinalizer`, `plugins_abi`, `RegionInvalidator`, and
   `outcome`. Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean.
   The NaN-boxed word (`flat::layout` tags, `make_tagged_bits`, the native
   `val_*` helpers) lives in `flick-scalar` and is re-exported there; change it
-  in that crate and keep its Anneal proof passing (`flick-scalar/AGENTS.md`).
+  in that crate and keep its Aeneas proof passing (`flick-scalar/AGENTS.md`).
 - `stdlib/` (`flick-vm-stdlib`) — tier-neutral shared primitive library,
   caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,
@@ -99,8 +111,11 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `native/` — native integer loop and pure region emitter/executor
   (`wasm-region-emit` pure-Rust `wasm-encoder`, `wasm32`-compatible;
   `native-regions` native `wasmtime` + Cranelift + `wasmparser` validation on
-  non-`wasm32`; hot plugin intrinsic splicing in `native/region/hot.rs`). Depends
-  only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel`; strictly
+  non-`wasm32`; hot plugin intrinsic splicing in `native/region/hot.rs`; regions
+  over the VM heap itself in `native/region/heap/`, which never write memory and
+  reject the module if an emitter does). Depends only on `flick-vm-core`,
+  `flick-vm-stdlib`, and `flick-vm-kernel` (`native-regions` adds
+  `flick-vm-heap`); strictly
   `#![forbid(unsafe_code)]`.
 - `host/` (`flick-vm-host`) — native OS host services (`host/*`), HTTP server
   (`host/http*.rs`, plus worker VM certification and execution in
@@ -126,7 +141,11 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   - `src/attach/` — opt-in authenticated REPL attach listener (`native-host`).
   - `src/session/`, `src/image/`, `src/sandbox/` — persistent `VmSession`
     hot-swap/migrations, `.fvm` image save/load/unload, and CBOR/image
-    verifiers.
+    verifiers. `image/prepared/` is the `.fvb` format of bytecode: a change of
+    an instruction or a table changes its version (`layout.rs`), and what
+    follows from the code is derived in `engine/src/restore.rs`, never read.
+    `--lazy-code` leaves code on a `Shelf` (`engine/src/functions.rs`): what
+    runs at a start asks `Functions::look`, since an index keeps the function.
   - `src/plugins/` (`vm-plugins` feature) — `flick:vm-plugin@0.1.0` component
     host and double-run verified preparation passes.
   - `tests/` — integration and audit suites (`kernel_primitives.rs`,
@@ -176,12 +195,12 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 ## Rules
 
 - Keep every `.rs` file across all VM crates
-  (`vm/{core,stdlib,kernel,reference,engine,host,flick-vm}`) at or below 20,000 bytes
+  (`vm/{alloc,heap,core,stdlib,kernel,reference,engine,host,flick-vm}`) at or below 20,000 bytes
   (`flick-vm/tests/c_ffi_safety.rs` enforces this); split at coherent module
   boundaries rather than growing monolithic files.
 - Keep `#![forbid(unsafe_code)]` across `vm/{core,stdlib,kernel,reference,engine,flick-vm}`.
-  Inside `vm/host/src/`, isolate all `unsafe` blocks strictly to
-  `vm/host/src/ffi/raw.rs` with an adjacent `// SAFETY:` comment
+  Isolate all `unsafe` strictly to `vm/host/src/ffi/raw.rs`,
+  `vm/heap/src/reserve.rs` and `vm/alloc/src/system.rs`, each block with an adjacent `// SAFETY:` comment
   (`flick-vm/tests/c_ffi_safety.rs` enforces this). In `vm/c/`, keep an adjacent
   `// SAFETY:` comment on every `unsafe` block, wrap every
   `#[unsafe(no_mangle)] pub extern "C" fn` in `catch_unwind` (`ffi_status`,
@@ -230,7 +249,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 
 - `cargo test -p flick-vm -- --include-ignored`
 - `cargo test -p flick-vm --all-features`
-- `cargo test -p flick-vm-core -p flick-vm-stdlib -p flick-vm-kernel -p flick-vm-reference -p flick-vm-engine -p flick-vm-host`
+- `cargo test -p flick-vm-heap -p flick-vm-core -p flick-vm-stdlib -p flick-vm-kernel -p flick-vm-reference -p flick-vm-engine -p flick-vm-host`
 - `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin`,
   and `just check-component vm-fixture` (`vm-bytes`) after changing
   `tests/plugin-fixture/plugin` (`tests/plugin-bytes/plugin`)
