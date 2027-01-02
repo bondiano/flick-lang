@@ -77,6 +77,7 @@ fn net_listener_program(module: &str, span: MemorySpan) -> (Program, Name) {
                         Operation::Handle {
                             body: 0,
                             effects: vec![HandlerEffect {
+                                record: false,
                                 effect: "Net".into(),
                                 operations: vec![HandlerOperation {
                                     name: "listen".into(),

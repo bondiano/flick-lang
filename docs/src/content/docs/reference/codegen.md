@@ -1170,6 +1170,11 @@ a `Writer` of bytes that the host reads or writes in place until the call return
 runtime, except that a loan to the runtime itself is `Lent` too: such a call needs
 no runtime, so it gives its result and no effect.
 
+IR 0.38 adds `Handled.record`: the operations of the handler are the fields of a
+record, as `provide S impl` gives them. They are `tail` arms that run with the
+evidence of the handler, and what one raises is raised where the program calls it.
+Without the flag it is raised where the handler is, and no `try` in the body sees it.
+
 The optional `optimize` field of `ItemKind::Value` carries a function's
 [optimization goal](../syntax/#optimization-goals). JS, Go and the VM use
 it in the shared optimizer. Direct Wasm runs simplification and inlining
@@ -1177,8 +1182,8 @@ for `speed` and `size` functions before layout specialization. Required
 lowering and ownership checks still apply to `none` functions. Go release
 builds also mark those functions with `//go:noinline`.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.37.0"`),
-checked against the `ir` version range (`[0.37.0, 0.38.0)`) in its descriptor.
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.38.0"`),
+checked against the `ir` version range (`[0.38.0, 0.39.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every

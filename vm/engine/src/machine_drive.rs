@@ -264,7 +264,8 @@ impl Machine<'_, '_> {
                 }
             }
             if self.attn.has_failure() && !self.failure_elected {
-                self.prepare_failure()?;
+                let res = self.prepare_failure();
+                self.handle_sandbox_step_result(res)?;
             }
             self.drain_dropped_continuations();
             if self.frames.is_empty() && !self.attn.has_discard() && !self.attn.has_ready() {

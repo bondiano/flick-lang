@@ -257,6 +257,7 @@ fn push_handler_and_record_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
                     class: OpClass::Tail,
                     dicts: 0,
                     arity: 1,
+                    record: false,
                     function: 0,
                 },
                 CompiledHandlerOp {
@@ -264,6 +265,7 @@ fn push_handler_and_record_corpus(cases: &mut Vec<(&'static str, Prepared)>) {
                     class: OpClass::Abort,
                     dicts: 0,
                     arity: 1,
+                    record: false,
                     function: 1,
                 },
             ],

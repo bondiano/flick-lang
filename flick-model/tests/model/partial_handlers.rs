@@ -26,6 +26,7 @@ fn operation(name: &str) -> Term {
 fn handled(ops: &[(&str, i32)], body: Term) -> Term {
     Term::Handler(Rc::new(Handler {
         effects: vec![Handled {
+            record: false,
             effect: effect(),
             ops: ops
                 .iter()

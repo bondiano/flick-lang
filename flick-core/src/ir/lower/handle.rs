@@ -201,6 +201,7 @@ impl Lower<'_> {
                 Some(handled) => handled.operations.push(entry),
                 None => effects.push(Handled {
                     effect: group.effect.clone(),
+                    record: false,
                     operations: vec![entry],
                 }),
             }
@@ -218,7 +219,8 @@ impl Lower<'_> {
     }
 
     /// `provide S impl { body }`: each operation of `S` by the field of
-    /// `impl`, evaluated before the body, as a `tail` arm.
+    /// `impl`, evaluated before the body, as a `tail` arm whose failure is
+    /// that of the call.
     fn record_handler(
         &mut self,
         node: &Node,
@@ -287,7 +289,11 @@ impl Lower<'_> {
             });
         }
         let handle = ExprKind::Handle(Box::new(Handler {
-            effects: vec![Handled { effect, operations }],
+            effects: vec![Handled {
+                effect,
+                record: true,
+                operations,
+            }],
             body: self.expr(body),
             ret: None,
             errors: Vec::new(),

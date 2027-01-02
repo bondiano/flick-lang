@@ -27,6 +27,7 @@ impl Lower<'_> {
             }
             effects.push(memory::HandlerEffect {
                 effect: effect.effect.clone(),
+                record: effect.record,
                 operations,
             });
         }

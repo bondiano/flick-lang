@@ -193,6 +193,7 @@ pub(super) fn build_hspec_tail_control_program() -> flick_ir::Program {
                         i.clone(),
                     ),
                     effects: vec![Handled {
+                        record: false,
                         effect: "Policy".into(),
                         operations: vec![adjust_arm],
                     }],

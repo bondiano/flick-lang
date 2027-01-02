@@ -184,6 +184,8 @@ effect/effect_instances
 effect/host_root
 codegen/service_dictionary
 codegen/service_place
+codegen/provide_failure
+codegen/provide_failure_fibers
 codegen/provider_lists
 codegen/private_recursion
 codegen/scope_run

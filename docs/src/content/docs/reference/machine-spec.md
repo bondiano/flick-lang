@@ -438,8 +438,8 @@ The search finds the values of `Choice` by itself and tries them in every state.
   `Service.operation_at` and `Service.choice_at` take an operation and a choice
   of one of them to its field. Services of one kind have a field each, so
   neither answers for the other.
-- An error of an operation goes to the `try` around the `provide`. A `try` inside
-  the client does not see it, unlike with a [layer](../services/#layers-and-provide).
+- An error of an operation comes to the client where it calls the service, as
+  with a [layer](../services/#layers-and-provide), so a `try` there sees it.
 - The same choices give the same results on every target, in a test as well as in
   a check, and the service itself is never called.
 - A claim depends on the code of the model as on that of the system, also when

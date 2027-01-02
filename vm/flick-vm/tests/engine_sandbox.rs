@@ -304,3 +304,101 @@ let main () = Platform.stdout_line (grow 16 \"abcdefgh\")
     heap.finish()
         .expect("zero leaks after reference heap limit");
 }
+
+type Tier<'a> = dyn Fn(&mut Heap, &SandboxConfig) -> (ProgramOutcome, String) + 'a;
+
+/// The frames that called an operation wait aside while it runs. The limit may
+/// fire where they come back, and the scopes in them still close.
+#[test]
+fn a_limit_at_the_end_of_an_operation_closes_the_scopes_around_its_call() {
+    let entry = Name::new("App.Main", "main");
+    let lowered = lower_source(
+        "\
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type error Bounced = Bounced Int
+
+service Mail =
+  send : Int ->{; Bounced} Int
+  limit : Unit -> Int
+
+upto : Int -> Mail.Impl
+let upto limit = {
+  send = fun n -> if n > limit then Fail.fail (Bounced n) else n
+  limit = fun () -> limit
+}
+
+main : Unit ->{Host.Console, Async} Unit
+let main () = provide Mail (upto 1) {
+  scope s {
+    Scope.add_finalizer (task { Platform.stdout_line \"closed\" })
+    Platform.stdout_line \"open\"
+    let kept = Mail.limit ()
+    let lost =
+      try Mail.send (kept + 4) with
+      | Bounced n -> n
+    Platform.stdout_line (show lost)
+  }
+}
+",
+        &entry,
+    );
+    let image = build_static_image(
+        lowered.program.clone(),
+        Vec::new(),
+        Some(entry.clone()),
+        lowered.root.clone(),
+    )
+    .expect("build static image");
+    let on_reference = |heap: &mut Heap, sandbox: &SandboxConfig| {
+        let mut sink = CaptureSink::default();
+        let report = execute_sandboxed_image_main_with_sink(
+            heap,
+            &image,
+            &entry,
+            HostMode::Deterministic,
+            Vec::new(),
+            &mut sink,
+            sandbox,
+        )
+        .expect("reference sandboxed image run");
+        (report.outcome, report.stdout + &sink.stdout)
+    };
+    let on_engine = |heap: &mut Heap, sandbox: &SandboxConfig| {
+        let report = run_engine_sandboxed(heap, &lowered, &entry, sandbox);
+        (report.outcome, report.stdout)
+    };
+    let tiers: [(&str, &Tier<'_>); 2] = [("reference", &on_reference), ("engine", &on_engine)];
+    for (tier, run) in tiers {
+        let with_fuel = |fuel| {
+            let mut heap = Heap::new();
+            let report = run(&mut heap, &SandboxConfig::unrestricted().with_fuel(fuel));
+            heap.finish().expect("no heap leaks");
+            report
+        };
+        let (mut closed, mut opened) = (0, 10_000);
+        while closed + 1 < opened {
+            let fuel = u64::midpoint(closed, opened);
+            if with_fuel(fuel).1.starts_with("open") {
+                opened = fuel;
+            } else {
+                closed = fuel;
+            }
+        }
+        for fuel in opened.. {
+            let (outcome, stdout) = with_fuel(fuel);
+            assert!(!matches!(outcome, ProgramOutcome::Returned(_)), "{tier}");
+            // both operations are over
+            if stdout.starts_with("open\n5\n") {
+                break;
+            }
+            assert!(
+                stdout.ends_with("closed\n"),
+                "{tier}, fuel {fuel}: the scope stays open: {stdout:?}"
+            );
+        }
+    }
+}

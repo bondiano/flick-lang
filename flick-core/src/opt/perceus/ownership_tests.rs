@@ -304,6 +304,7 @@ mod tests {
             Operation::Handle {
                 body: 0,
                 effects: vec![memory::HandlerEffect {
+                    record: false,
                     effect: "App.E".into(),
                     operations: vec![memory::HandlerOperation {
                         name: "op".into(),

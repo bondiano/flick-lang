@@ -264,6 +264,7 @@ fn a_new_part_handles_no_operation() {
     let handled = |operations| {
         typed(ExprKind::Handle(Box::new(Handler {
             effects: vec![Handled {
+                record: false,
                 effect: "Lights.Ask".into(),
                 operations,
             }],

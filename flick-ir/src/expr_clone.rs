@@ -67,6 +67,7 @@ fn clone_handler_shell(h: &Handler) -> Handler {
             .iter()
             .map(|e| Handled {
                 effect: e.effect.clone(),
+                record: e.record,
                 operations: e
                     .operations
                     .iter()

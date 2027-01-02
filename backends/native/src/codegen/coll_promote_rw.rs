@@ -195,6 +195,7 @@ pub(super) fn rewrite_expr(expr: &SpecExpr, ops: &BTreeMap<SymbolId, NativeOp>) 
                 .iter()
                 .map(|ef| SpecHandled {
                     effect: ef.effect.clone(),
+                    record: ef.record,
                     operations: ef
                         .operations
                         .iter()

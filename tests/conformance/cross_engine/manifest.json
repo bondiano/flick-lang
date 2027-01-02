@@ -64,6 +64,13 @@
         { "export": "ret_clause", "args": [5], "expected": 61 },
         { "export": "run_abort", "args": [7], "expected": 21 }
       ]
+    },
+    {
+      "name": "record_failure",
+      "file": "record_failure.fl",
+      "wasmFile": null,
+      "expectedStdout": "-489\n-408\n30\n200\n",
+      "wasmChecks": []
     }
   ],
   "expectedRefusals": [

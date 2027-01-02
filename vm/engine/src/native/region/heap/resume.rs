@@ -18,6 +18,8 @@ use super::super::layout::{
 };
 use super::counts::{NEW_POINTER, address, push};
 use super::emit::{FIRST_SLOT, SLOTS};
+use super::handlers::Arm;
+use super::left::LeftArm;
 use super::loops::NO_LOOP;
 use super::types::TY_APPLY;
 use super::{FN_ANSWER, FN_RELEASE, FN_SETTLE, IMP_KEEP};
@@ -58,25 +60,35 @@ pub(super) const fn class_number(class: OpClass) -> i32 {
     }
 }
 
-/// The word for an arm: the operation, then its class, the count of its arguments and
-/// what runs in the place of the handler.
-pub(super) fn pack_arm(op: usize, class: OpClass, arity: usize, last: usize) -> u64 {
-    let about = last << 8 | arity << 2 | class_number(class) as usize;
-    (about as u64) << 32 | op as u64
+/// A `tail` operation that fails at the call. Only [`unpack_arm`] tells it from others.
+const RECORD: i32 = 3;
+
+/// The word for an arm: the operation, then the number of its class, the count of its
+/// arguments and what runs in the place of the handler.
+pub(super) fn pack_arm(arm: &Arm) -> u64 {
+    let number = if arm.record {
+        RECORD
+    } else {
+        class_number(arm.class)
+    };
+    let about = arm.last.unwrap_or(0) << 8 | arm.arity << 2 | number as usize;
+    (about as u64) << 32 | arm.op as u64
 }
 
-/// The operation, its class and the count of its arguments.
-pub(super) const fn unpack_arm(arm: u64) -> (usize, OpClass, usize) {
-    let class = match (arm >> 32) & 3 {
-        0 => OpClass::Tail,
-        1 => OpClass::Abort,
-        _ => OpClass::Control,
-    };
-    (
-        (arm & 0xffff_ffff) as usize,
-        class,
-        ((arm >> 34) & 0x3f) as usize,
-    )
+/// What [`pack_arm`] tells of the arm with this closure.
+pub(super) const fn unpack_arm(about: u64, closure: FlatVal) -> LeftArm {
+    let number = ((about >> 32) & 3) as i32;
+    LeftArm {
+        op: (about & 0xffff_ffff) as usize,
+        class: match number {
+            1 => OpClass::Abort,
+            2 => OpClass::Control,
+            _ => OpClass::Tail,
+        },
+        record: number == RECORD,
+        arity: ((about >> 34) & 0x3f) as usize,
+        closure,
+    }
 }
 
 /// Leaves a pointer to the part at the address in the local `part`.

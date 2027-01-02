@@ -43,6 +43,7 @@ pub(super) fn sample_handle(
             class: OpClass::Control,
             dicts: if fuzz { seed } else { 0 },
             arity: if fuzz { usize::MAX } else { 1 },
+            record: fuzz,
             function: s2,
         }],
         ret: if fuzz { Some(s1) } else { None },

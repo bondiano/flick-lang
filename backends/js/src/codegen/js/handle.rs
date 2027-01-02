@@ -33,10 +33,11 @@ impl<'d> Gen<'_, 'd> {
                     aborts.push(self.string(&op.name));
                 }
             }
-            installs.push(array(
-                self.a,
-                &[tag, object(self.a, &fields, &parts), array(self.a, &aborts)],
-            ));
+            let mut install = vec![tag, object(self.a, &fields, &parts), array(self.a, &aborts)];
+            if handled.record {
+                install.push(self.leaf("true"));
+            }
+            installs.push(array(self.a, &install));
         }
         let body = self.gen_block(&h.body);
         let ret = match &h.ret {

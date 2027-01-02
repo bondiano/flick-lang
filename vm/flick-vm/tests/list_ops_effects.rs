@@ -44,6 +44,7 @@ fn tick_handle_op(body: u32, handler_op: u32) -> Operation {
     Operation::Handle {
         body,
         effects: vec![HandlerEffect {
+            record: false,
             effect: "Test".into(),
             operations: vec![HandlerOperation {
                 name: "tick".into(),

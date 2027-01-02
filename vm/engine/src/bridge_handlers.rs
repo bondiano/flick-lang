@@ -162,7 +162,7 @@ impl HandlerHost for Machine<'_, '_> {
         dict_count: usize,
         arg_count: usize,
     ) -> Result<PreparedArm<FlatVal>, Error> {
-        let (fn_rep, memo_slot) = {
+        let (fn_rep, memo_slot, record) = {
             let op = &self.activations[&hit.activation_id].operations[hit.op_index];
             let m_slot = (class == OpClass::Tail
                 && dict_count == 0
@@ -170,10 +170,14 @@ impl HandlerHost for Machine<'_, '_> {
                 && self.scratch.first().copied().is_some_and(FlatVal::is_unit)
                 && op.unit_memo.as_ref().is_some_and(|m| m.cached.is_none()))
             .then_some((hit.activation_id, hit.op_index));
-            (op.function, m_slot)
+            (op.function, m_slot, op.record)
         };
         let func = self.dup_reg(fn_rep)?;
-        Ok(PreparedArm { func, memo_slot })
+        Ok(PreparedArm {
+            func,
+            memo_slot,
+            record,
+        })
     }
 
     fn h_is_cutoff_cleanup_frame(&self, frame_index: usize) -> Result<bool, Error> {
@@ -382,6 +386,7 @@ impl Machine<'_, '_> {
                     class: op.class,
                     dicts: op.dicts,
                     arity: op.arity,
+                    record: op.record,
                     function,
                     scalar_arm,
                     unit_memo,

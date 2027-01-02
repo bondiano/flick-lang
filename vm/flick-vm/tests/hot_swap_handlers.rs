@@ -158,6 +158,7 @@ fn running_handle_render_program(v1_delta: i32) -> Program {
                         Operation::Handle {
                             body: 0,
                             effects: vec![HandlerEffect {
+                                record: false,
                                 effect: "UiEff".to_owned(),
                                 operations: vec![HandlerOperation {
                                     name: "draw".to_owned(),

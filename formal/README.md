@@ -958,7 +958,9 @@ signature and golden certificates.
   B1 elaborations directly into `T4'` (`SafeUse`).
 - **A handler of a record** (`Formal/RecordHandler.lean`): `T6c_tail`, a `tail` operation under
   a handler of a record of functions runs the field of the record, and `T6c_tail_kept` under the
-  frame a child keeps. A known layer of `succeed` and `merge` is a chain of such handlers:
+  frame a child keeps. What the field raises is raised at the operation, with the handler in place:
+  `T6c_tail_raise` and `T6c_tail_raise_kept` (`Formal/RecordFailure.lean`), for operations that
+  give a `Result` of the errors they name. A known layer of `succeed` and `merge` is a chain of such handlers:
   `chain_installs`, `layer_typ` (its outputs leave the row of the body) and `layer_answers` (an
   operation runs the field of the first binding of its effect).
 - **Call sites** (`Formal/Elab/CallSite.lean`): `site_given`, a `CallSite` at a place that is
@@ -1146,7 +1148,7 @@ operation, kept or not, and `c.at i` ranges over the main thread and the childre
 | §2.3 (FuncRef-In): a term that names no local at `FuncRef τ` of its type; `FuncRef.fun v →ₚ v` | `Ty.funcRef` (`TyBase.lean`), `Typ.funcRef` (`Rules.lean`) with `Tm.Closed` (`Closed.lean`); `LeOut.funcRef`, `LeOut.typ'` (`ErrorsIn.lean`); `FrameTy.funcRef` (`FrameTy.lean`); `Const.funcRefFun`, `PHead.funcRef` (`Semantics.lean`); `Typ.funcRef_val` (`CanonForms.lean`) |
 | §2.4 constructors of a GADT: the arguments of the type they build, fields that reach no more than the type built, (Branch-GADT) under every unifier ([not the most general one](../docs/formal/core.md#the-most-general-unifier-is-not-kept-by-substitution), [the free names of a dead branch](../docs/formal/core.md#a-dead-branch-keeps-no-typing-of-its-body)); `Exh` without the constructors that build no value | `Sig.res`, `Sig.ctorTyR` (`Syntax.lean`, `TyOps.lean`); `Sig.Holds`, `Sig.Inj`, `PatsTy`, `Sig.Builds` (`Typing.lean`); `Typ.aref` (`Rules.lean`); `Typ.aref_substT` (`TySubstBase.lean`), `Typ.aref_subst` (`SubstArm.lean`), `aref_match` (`SpineMatch.lean`) |
 | the checker's arm under the most general unifier, and a dropped dead arm | `Mgu`, `Typ.aref_mgu`, `Typ.aref_dead` (`ArefMgu.lean`) |
-| §1.4 `provide S impl`, `provide layer` | `recArms`, `T6c_tail`; `KnownLayer`, `chain`, `layer_typ`, `layer_answers` (`RecordHandler.lean`) |
+| §1.4 `provide S impl`, `provide layer` | `recArms`, `T6c_tail`; `failArms`, `T6c_tail_raise` (`RecordFailure.lean`); `KnownLayer`, `chain`, `layer_typ`, `layer_answers` (`RecordHandler.lean`) |
 | (Try), (Handle) | `HPat`, `Catches`, `HCov`; `tryR`, `tryP`, `handle` |
 | §3.6 `⊢ μ : Ψ`; §2.6 `Σ₀` | `StoreTy`, `CellTy` (`StoreTy.lean`), `RootTy` (`Rules.lean`) |
 | `lazy.md` §2 `Lazy ρ ε τ`, its reach with the errors it caches | `Ty.lazy`, `Ty.reach` (`TyBase.lean`) |
@@ -1373,6 +1375,8 @@ Each item narrows `core.md` or `regions.md` unless it says otherwise.
    it.
 8. **Services are effects.** A service is an effect whose operations are all `tail`, and
    `S.Impl` the record of functions its root gives. A handler for a record is `T6c_tail`.
+   An operation of a service has no errors of its own in `Sig`: one that names some gives a
+   `Result` of them, which the call reads, as `core.md` §1.4 says (`T6c_tail_raise`).
 9. **Allocation is deterministic:** `Ref.make v` takes `ℓ = μ.length`, `scope` takes
    `π = Λ.length`.
 10. **Programs** are closed terms typed in the empty store with no facts; modules

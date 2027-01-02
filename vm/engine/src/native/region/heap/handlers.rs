@@ -30,6 +30,7 @@ pub(super) type At = (usize, usize);
 pub(super) struct Arm {
     pub(super) op: usize,
     pub(super) class: OpClass,
+    pub(super) record: bool,
     pub(super) arity: usize,
     /// The slot with its closure.
     pub(super) slot: usize,
@@ -224,6 +225,7 @@ fn arm(
     Some(Arm {
         op: op.op_id,
         class: op.class,
+        record: op.record,
         arity: op.arity,
         slot: op.function,
         last,

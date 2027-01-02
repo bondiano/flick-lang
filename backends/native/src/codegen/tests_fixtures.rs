@@ -485,6 +485,7 @@ fn build_probe_score_item(i: &TypeRef, b: &TypeRef, ii_to_i: &TypeRef) -> Item {
                 body: Box::new(expr(
                     ExprKind::Handle(Box::new(Handler {
                         effects: vec![Handled {
+                            record: false,
                             effect: "Suite.Policy".into(),
                             operations: vec![OpArm {
                                 name: "adjust".into(),

@@ -273,6 +273,7 @@ pub(super) fn build_mutated_dense_probes() -> Program {
                 body: Box::new(expr(
                     ExprKind::Handle(Box::new(Handler {
                         effects: vec![Handled {
+                            record: false,
                             effect: "MutDense.Tick".into(),
                             operations: vec![OpArm {
                                 name: "bump".into(),

@@ -277,6 +277,7 @@ fn declines_escaping_opaque_recursive_partial_and_effectful() {
                 body: Box::new(ex(
                     ExprKind::Handle(Box::new(Handler {
                         effects: vec![Handled {
+                            record: false,
                             effect: "E".into(),
                             operations: vec![OpArm {
                                 name: "tick".into(),

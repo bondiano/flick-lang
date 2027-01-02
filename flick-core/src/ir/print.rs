@@ -357,7 +357,7 @@ fn pats(items: &[Pat], sep: &str) -> String {
     items.iter().map(pat).collect::<Vec<_>>().join(sep)
 }
 
-/// `(handle [E.op class f …] body [return f] arms)`.
+/// `(handle [[record] E.op class f …] body [return f] arms)`.
 fn handler(h: &Handler) -> String {
     let effects: Vec<String> = h
         .effects
@@ -366,7 +366,8 @@ fn handler(h: &Handler) -> String {
             let ops = e.operations.iter();
             ops.map(|o| {
                 format!(
-                    "{}.{} {:?} {}",
+                    "{}{}.{} {:?} {}",
+                    if e.record { "record " } else { "" },
                     e.effect,
                     o.name,
                     o.class,

@@ -31,6 +31,7 @@ impl Lowering<'_> {
                     class: op.class,
                     dicts: op.dicts,
                     arity: op.arity,
+                    record: effect.record,
                     function: tokens.take(op.function),
                 });
             }

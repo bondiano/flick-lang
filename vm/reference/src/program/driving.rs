@@ -69,7 +69,8 @@ impl Machine<'_, '_> {
                 if debugging && self.debug_stops_on_failure()? {
                     return Ok(SliceExit::Yielded);
                 }
-                self.prepare_failure()?;
+                let res = self.prepare_failure();
+                self.handle_sandbox_step_result(res)?;
                 if debugging {
                     self.debug_saw_failure();
                 }
@@ -229,7 +230,8 @@ impl Machine<'_, '_> {
             self.handle_sandbox_step_result(res)?;
             self.trace_finish_step(LeanRule::OpApply, snap);
         } else if self.failure.is_some() {
-            self.unwind()?;
+            let res = self.unwind();
+            self.handle_sandbox_step_result(res)?;
         } else if let Some(value) = self.top.take() {
             let snap = self.trace_snap();
             self.scratch.push(value);

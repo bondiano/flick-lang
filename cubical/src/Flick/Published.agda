@@ -1,7 +1,7 @@
 -- Made by `cubical/bind/bind.mjs --write`. Do not edit.
 --
 -- The decisions of the machine `Upload` of `Shop.Upload`, digest
--- ba939b1a9b204a1db384a6110098335e9094ebf8f214f7f64a83e8f9c939c296,
+-- 5abb113058e1c95fcb2bcfed40e8b549856c4303f6a9496252152ac760e5aad2,
 -- and what is claimed of an implementation with numbers.
 module Flick.Published where
 

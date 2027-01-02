@@ -62,6 +62,7 @@ fn handler_shell_eq(a: &Handler, b: &Handler) -> bool {
         && a.effects.len() == b.effects.len()
         && a.effects.iter().zip(&b.effects).all(|(e1, e2)| {
             e1.effect == e2.effect
+                && e1.record == e2.record
                 && e1.operations.len() == e2.operations.len()
                 && e1.operations.iter().zip(&e2.operations).all(|(o1, o2)| {
                     o1.name == o2.name

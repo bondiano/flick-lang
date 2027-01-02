@@ -28,6 +28,9 @@ pub struct Handler {
 #[derive(Clone, Debug)]
 pub struct Handled {
     pub effect: Path,
+    /// Whether the operations are the fields of a record: one of these fails
+    /// where it is called, and the arm of a `try` where its handler is.
+    pub record: bool,
     pub ops: Vec<Op>,
 }
 
@@ -59,6 +62,7 @@ impl Handler {
                 .iter()
                 .map(|h| Handled {
                     effect: h.effect.clone(),
+                    record: h.record,
                     ops: h
                         .ops
                         .iter()
@@ -84,9 +88,10 @@ impl Handler {
         ops.chain([&self.body]).chain(self.ret.as_ref())
     }
 
-    pub fn op(&self, effect: &Path, name: &str) -> Option<&Op> {
+    pub fn op(&self, effect: &Path, name: &str) -> Option<(&Handled, &Op)> {
         let handled = self.effects.iter().find(|h| h.effect == *effect)?;
-        handled.ops.iter().find(|op| &*op.name == name)
+        let op = handled.ops.iter().find(|op| &*op.name == name)?;
+        Some((handled, op))
     }
 }
 

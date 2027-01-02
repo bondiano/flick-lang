@@ -53,6 +53,10 @@ pub enum Error {
         effect: String,
         op: String,
     },
+    RecordOperationClass {
+        effect: String,
+        op: String,
+    },
     InCode {
         code: CodeId,
         error: Box<Error>,
@@ -142,6 +146,9 @@ impl fmt::Display for Error {
                 f,
                 "handler operation {effect}.{op} invocation arity overflows"
             ),
+            Self::RecordOperationClass { effect, op } => {
+                write!(f, "operation {effect}.{op} of a record is not `tail`")
+            }
             Self::InCode { code, error } => write!(f, "memory code {code}: {error}"),
         }
     }

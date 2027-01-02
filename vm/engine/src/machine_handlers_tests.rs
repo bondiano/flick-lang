@@ -76,6 +76,7 @@ fn const_handler(val: i32) -> Function {
 
 fn ask_effect(function: u32) -> Vec<HandlerEffect> {
     vec![HandlerEffect {
+        record: false,
         effect: "Ask".into(),
         operations: vec![HandlerOperation {
             name: "ask".into(),

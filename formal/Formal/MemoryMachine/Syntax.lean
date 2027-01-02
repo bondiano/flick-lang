@@ -109,7 +109,8 @@ structure HandlerOp where
   fnLocal : Local
   deriving DecidableEq, Repr, BEq, Inhabited
 
-/-- Handler effect group, matching `flick_ir::memory::HandlerEffect`. -/
+/-- Handler effect group: `flick_ir::memory::HandlerEffect` as if `record` were
+set, so a failure of each `tail` arm arrives at the call. -/
 structure HandlerEffect where
   effect : Nat
   ops : List HandlerOp

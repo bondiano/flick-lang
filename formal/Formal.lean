@@ -131,6 +131,7 @@ import Formal.Revision.Replayed
 import Formal.Revision.Symbolic
 import Formal.Revision.Unfolded
 import Formal.RecordHandler
+import Formal.RecordFailure
 import Formal.Examples
 import Formal.RowEquivExamples
 import Formal.ConversionExamples

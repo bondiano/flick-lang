@@ -56,6 +56,7 @@ fn entry() -> Name {
 }
 fn handled(operations: &[(&str, Local)]) -> Vec<HandlerEffect> {
     vec![HandlerEffect {
+        record: false,
         effect: "Pair".into(),
         operations: operations
             .iter()

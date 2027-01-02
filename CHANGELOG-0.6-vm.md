@@ -4,6 +4,9 @@ The VM part of the [changelog](CHANGELOG.md).
 
 ## Unreleased
 
+- When the fuel of a sandbox ends where an operation returns to its call, or where
+  its error starts to spread, the scopes around the call close. Before, their
+  finalizers did not run.
 - A release build for the VM refuses a generic `@no_alloc` function that
   allocates at the types it is called with, as a debug build does. Before, it
   checked only the function itself, which nothing called after the build made a
