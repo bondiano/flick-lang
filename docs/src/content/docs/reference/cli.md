@@ -48,8 +48,8 @@ and [Contributed commands](../commands/)).
 | `add <pkg>… [--dev]`, `remove <pkg>…`, `update [pkg]…` | manages Flick `[dependencies]` (`--path`, `--git`, `--url`) and delegates target-ecosystem package operations to the selected backend (`FLICK-P063` if the backend manages no packages of its own) |
 | `deps [--why <pkg>]` | shows the Flick dependency graph and delegates target package inspection to the selected backend |
 | `plugins` | the plugins of the project's path, git and url dependencies, the compiler's own first: where each comes from, the hash of its component and whether `flick.lock` pins that build |
-| `pack --out-dir <dir> [--target <name>]` | writes a deterministic Flick source tarball (printing `<sha256>  <path>` on stdout, installable via `flick add --url --sha256`) and any optional artifact from the selected backend's `pack` command; refuses `todo` and `echo` (`FLICK-P024`), and warns when the public API breaks importers since the latest tag |
-| `diff [ref]` | the public API changes since a git revision (the latest tag by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
+| `pack --out-dir <dir> [--target <name>]` | writes a deterministic Flick source tarball (printing `<sha256>  <path>` on stdout, installable via `flick add --url --sha256`) and any optional artifact from the selected backend's `pack` command; refuses `todo` and `echo` (`FLICK-P024`), and warns when the public API breaks importers since the previous package release |
+| `diff [ref]` | the public API changes since a git revision (the previous package release by default), each `MAJOR` (removed or changed) or `MINOR` (added), and the version they call for |
 | `doc --out-dir <dir> [--source-base-url <url>] [--check-examples] [--target <name>] [--std]` | Markdown pages of the public API: types, kinds, variances, constraints, effects, captures; with `--check-examples`, compiles and executes examples on the selected backend (or `--target <name>`) |
 | `explain <code>` | the explanation of a diagnostic code, a plugin's too, as `std/L001` |
 | `expand [paths]` | the code each [plugin](../plugins/) block of the project or of the files stands for |
@@ -415,7 +415,7 @@ documented under
 
 `pack` checks or release-builds the project for the selected target, refuses any
 `todo` or `echo` left in it (`FLICK-P024`), and warns when the public API breaks
-importers since the latest git tag. Whenever `flick.toml` declares `[package]`
+importers since the previous package release. Whenever `flick.toml` declares `[package]`
 (`name` and `version`), core writes a deterministic Flick source tarball
 `<name>-<version>.tgz` containing `flick.toml`, the source directory (excluding
 test companions), any declared `[package] plugin` component, and readme/license
@@ -427,6 +427,20 @@ selected backend also declares an optional `pack` command, core verifies emitted
 (if a backend artifact collides with the Flick source tarball filename, it is
 placed under `<out-dir>/<target>/`). Backends without a `pack` command run a
 target-aware frontend check and write only the Flick source tarball.
+
+## Comparing the public API
+
+`flick diff [ref]` checks both revisions. The suggested version starts from
+the version declared in the Git revision, even if you have already changed
+the working tree's version. Flick reads `[package].version` or, in its
+absence, the version reported by the backend.
+
+With no `ref`, both `diff` and `pack` use the highest stable SemVer tag
+reachable from `HEAD` for this package, such as `std-v0.5.0`. A standalone
+package at the repository root can use `v0.5.0` if it has no package tags.
+A clean tagged release compares with its predecessor. Local edits to the
+sources or manifest compare with the tag at `HEAD`. Use an explicit revision
+such as `flick diff HEAD` to choose another baseline.
 
 ## Checked package documentation
 

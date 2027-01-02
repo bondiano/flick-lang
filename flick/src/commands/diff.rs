@@ -1,5 +1,5 @@
 //! `flick diff [REF]`: the changes of the project's public API since a git
-//! revision (the latest tag by default), and the version they call for.
+//! revision (the previous package release by default), and the version they call for.
 //! Both must check without errors.
 
 use std::fmt::Write;
@@ -9,13 +9,13 @@ use flick_core::api_diff::{self, Bump, Change, ModuleChanges};
 use flick_core::iface::Interface;
 use flick_core::project::Project;
 
-use super::inspect::compile;
+use super::inspect::compile_on;
 use super::run::find_project;
 use crate::args::{DiffArguments, GlobalArguments};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::command::Outcome;
-use crate::revision::{Baseline, failure, latest_tag, working_tree};
+use crate::revision::{Baseline, failure, release_tag, working_tree};
 use crate::sources::FsHost;
 
 pub fn diff(options: &DiffArguments, global: &GlobalArguments) -> Outcome {
@@ -28,43 +28,66 @@ pub fn diff(options: &DiffArguments, global: &GlobalArguments) -> Outcome {
             };
         }
     };
-    let revision = match &options.git_ref {
-        Some(r) => r.clone(),
-        None => match latest_tag(&project.root) {
-            Some(tag) => tag,
-            None => {
-                return failure("no git tag to compare with; name a revision: `flick diff <ref>`")
-                    .into();
-            }
-        },
-    };
-    let changes = match changes_since(&project, &revision) {
+    let revision =
+        match &options.git_ref {
+            Some(r) => r.clone(),
+            None => match release_tag(&project) {
+                Ok(Some(tag)) => tag,
+                Ok(None) => return failure(
+                    "no previous release tag to compare with; name a revision: `flick diff <ref>`",
+                )
+                .into(),
+                Err(why) => return failure(why).into(),
+            },
+        };
+    let comparison = match changes_since(&project, &revision) {
         Ok(c) => c,
         Err(outcome) => return outcome,
     };
     print!(
         "{}",
-        report(&revision, &changes, version(&project).as_deref())
+        report(
+            &revision,
+            &comparison.changes,
+            comparison.previous.as_deref()
+        )
     );
     Outcome::default()
 }
 
-/// The API changes of `project` since `revision`.
-pub fn changes_since(project: &Project, revision: &str) -> Result<Vec<ModuleChanges>, Outcome> {
+pub(super) struct Comparison {
+    pub changes: Vec<ModuleChanges>,
+    previous: Option<String>,
+}
+
+/// The version and exports must come from the same checked revision.
+struct Api {
+    version: Option<String>,
+    interfaces: Vec<Interface>,
+}
+
+pub(super) fn changes_since(project: &Project, revision: &str) -> Result<Comparison, Outcome> {
     let baseline = Baseline::open(project, revision)?;
     let old = baseline.load(interfaces)?;
     let new = working_tree(&project.root, interfaces)?;
-    Ok(api_diff::diff(&old, &new))
+    Ok(Comparison {
+        changes: api_diff::diff(&old.interfaces, &new.interfaces),
+        previous: old.version,
+    })
 }
 
-/// The interfaces of the project's source modules, after a clean check.
-fn interfaces(host: &FsHost, root: &Path) -> Result<Vec<Interface>, Outcome> {
-    Ok(compile(host, root)?
-        .modules
-        .into_iter()
-        .filter(|m| !m.test && !m.interface.private)
-        .map(|m| m.interface.into_owned())
-        .collect())
+fn interfaces(host: &FsHost, root: &Path) -> Result<Api, Outcome> {
+    let explicit = root.to_string_lossy();
+    let (_, project, compilation) = compile_on(host, Some(&explicit), &[], &[], None)?;
+    Ok(Api {
+        version: project.as_ref().and_then(version),
+        interfaces: compilation
+            .modules
+            .into_iter()
+            .filter(|m| !m.test && m.package.is_none() && !m.interface.private)
+            .map(|m| m.interface.into_owned())
+            .collect(),
+    })
 }
 
 /// The changes, a line per change, and the version they call for.
