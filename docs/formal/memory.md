@@ -488,10 +488,10 @@ native builds (`native-regions` Cargo feature) without introducing `unsafe` in
 `VmSession`) into a self-framing binary container (`FLKM` magic, format version,
 exact `compiler_hash` and `memory_ir_hash`, explicit non-overlapping section
 directory with strict bounds checks) containing closed module interfaces
-(`flick_core::iface::Interface`), memory-IR slices (`flick_ir::memory::Program`),
-the SHA-256 of the memory-IR bytes, global table entries, a sharing- and cycle-preserving heap snapshot (`HeapSnapshot`), and
-the service requirements derived from reachable code. Version 2 requires
-this list and rejects version 1. See [module and session images](sessions.md).
+(`flick_core::iface::Interface`), the memory IR as parts that loading links
+(`flick_ir::memory::Program::link`), the SHA-256 of its bytes, the values of
+globals and a sharing- and cycle-preserving heap snapshot (`HeapSnapshot`). The
+service requirements are derived from reachable code. See [module and session images](sessions.md).
 
 - **Version and structural checks**: loading requires both `compiler_hash` and
   `memory_ir_hash` to match exactly (reporting both expected and found digests

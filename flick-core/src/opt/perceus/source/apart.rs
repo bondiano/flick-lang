@@ -11,7 +11,7 @@ use std::ptr;
 use std::sync::OnceLock;
 
 use flick_backend_support::specialize::apart::{Modules, Work};
-use flick_ir::{Item, ItemKind, LangItem};
+use flick_ir::{Exports, Item, ItemKind, LangItem};
 use serde::{Deserialize, Serialize};
 
 use super::c_abi::CTypeCatalog;
@@ -25,7 +25,6 @@ use super::{
 use crate::iface::Interface;
 use crate::ir::Module;
 use crate::ir::memory::{self, Name, Operation, Program, each_operation_mut};
-use crate::project::ModuleIr;
 use copies::{Copies, Own};
 use plans::{Exported, Summarized};
 
@@ -36,7 +35,7 @@ mod plans;
 pub trait Project: Sync {
     fn has(&self, module: &str) -> bool;
 
-    fn code(&self, module: &str) -> Option<&ModuleIr>;
+    fn exports(&self, module: &str) -> Option<&Exports>;
 }
 
 /// What definitions are lowered from.

@@ -61,7 +61,11 @@ impl Digests {
         let mut all = Self::of_exports(module.exports());
         let files = numbered(module.files());
         for name in index.names() {
-            all.set(name, Part::Head, digest(&index.head(module.name(), name)));
+            let head = digest(&InFiles {
+                part: &index.head(module.name(), name),
+                files: &files,
+            });
+            all.set(name, Part::Head, head);
         }
         for item in &module.items {
             let item_digest = digest(&InFiles {

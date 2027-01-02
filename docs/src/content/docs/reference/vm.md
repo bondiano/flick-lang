@@ -400,12 +400,12 @@ A `.fvm` image is a self-framing little-endian binary container (`flick_vm::imag
 
 ### Container layout and compatibility hashes
 
-An `.fvm` file begins with an 80-byte header followed by a directory of up to `16` non-overlapping CBOR sections (`20` bytes per directory entry):
+An `.fvm` file begins with an 80-byte header followed by a directory of up to `16` non-overlapping sections, CBOR except where the table says otherwise (`20` bytes per directory entry):
 
 | Offset | Field | Value / size | Role |
 | - | - | - | - |
 | `0..4` | `IMAGE_MAGIC` | `b"FLKM"` (`4` bytes) | Fixed container magic header. |
-| `4..8` | `IMAGE_FORMAT_VERSION` | `2` (`u32`, `4` bytes) | Container binary framing version. |
+| `4..8` | `IMAGE_FORMAT_VERSION` | `3` (`u32`, `4` bytes) | Container binary framing version. |
 | `8..40` | `compiler_hash` | `32` bytes (SHA-256) | Compiler version, `IFACE_VERSION` (`53`), `IMAGE_FORMAT_VERSION`, and optional `FLICK_COMPILER_REV`. |
 | `40..72` | `memory_ir_hash` | `32` bytes (SHA-256) | Memory-IR opcode/schema version, heap snapshot version, HTTP/C-FFI schema tags, and `IFACE_VERSION` (`53`). |
 | `72..76` | `section_count` | `u32` (`4` bytes, `<= 16`) | Number of `20`-byte directory entries (`tag: u32`, `offset: u64`, `length: u64`) starting at byte `80`. |
@@ -414,15 +414,15 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | Section tag | Name | Contents |
 | - | - | - |
 | `1` | `manifest` | Optional entry and root service layer, ordered module list, external import fingerprints, and `CodeId` ownership. |
-| `2` | `interfaces` | Closed `Interface` records, import fingerprints, and module-private `foreign_schemes` (validated as closed interfaces so embedders can check private `from "host"` bindings). |
-| `3` | `memory-ir` | Validated `flick_ir::memory::Program`. |
+| `2` | `interfaces` | Closed `Interface` records, one after another, import fingerprints, and module-private `foreign_schemes` (validated as closed interfaces so embedders can check private `from "host"` bindings). |
+| `3` | `memory-ir` | Parts of a `flick_ir::memory::Program`, one after another. Each counts its codes, loops and files from zero, so a definition that did not change has the same bytes in the next build; loading gives them numbers of their own and validates the whole. Types and fields are numbers, whose meaning belongs to the format version. |
 | `4` | `memory-ir-digest` | The SHA-256 of the `memory-ir` section: `32` bytes, not CBOR. Loading refuses an image whose code does not match it. |
-| `5` | `globals` | Global initializers and optional pre-initialized values for warm snapshots. |
-| `6` | `heap-snapshot` | DAG-sharing and cycle-preserving snapshot of heap values (closures, partial applications, ADTs, canonical/shaped records, `Ref` cycles, and `Lazy` cells with exact reference counts). |
+| `5` | `globals` (optional) | Values of the globals that have one in a warm snapshot. |
+| `6` | `heap-snapshot` (optional) | DAG-sharing and cycle-preserving snapshot of heap values (closures, partial applications, ADTs, canonical/shaped records, `Ref` cycles, and `Lazy` cells with exact reference counts). |
 | `7` | `repl-meta` (optional) | Session phrase metadata for REPL `:image save\|load`. |
-| `8` | `requirements` | One record per required service, with a reachable binding and its source span when available. |
+| `8` | `vm-plugins` (optional) | The components of the VM plugins that the build bundled. |
 
-All three runtimes share format v2. Rebuild v1 applications. Saved v1 sessions can no longer be loaded. The VM checks requirements against verified code reachable from the entry, including initializers. A warm image also requires the services used by every restored closure, task and generator, even if the selected entry never calls them. An unused import alone requires no service. Overriding the entry or linking partial images triggers a fresh check of reachable code before `main` or any change to the live session.
+All three runtimes share format v3. Rebuild applications of an earlier format; saved sessions of one can no longer be loaded. The VM finds the services a program needs in the verified code reachable from the entry, including initializers. A warm image also requires the services used by every restored closure, task and generator, even if the selected entry never calls them. An unused import alone requires no service. Overriding the entry or linking partial images triggers a fresh check of reachable code before `main` or any change to the live session.
 
 `VmImage::decode` requires both `compiler_hash` and `memory_ir_hash` to match the running build bit-for-bit, reporting `ImageError::CompilerHashMismatch` or `ImageError::MemoryIrHashMismatch` with both 64-hex digests (no cross-version binary migration is performed). **These digests are structural/ABI compatibility checks only — never cryptographic authentication or a security boundary.** Untrusted `.fvm` bytes are gated by CBOR depth/item budgets, `verify_image`, and `verify_bytecode`.
 

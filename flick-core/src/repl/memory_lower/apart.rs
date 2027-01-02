@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::LazyLock;
 
 use flick_backend_support::specialize::apart::ModuleIndex;
 pub use flick_backend_support::specialize::apart::{Work, is_copy};
@@ -12,7 +12,7 @@ use super::reachability::{Names, collect_interface_refs, collect_module_refs};
 use super::{combined_modules_from, reachable_builtins, root_layer};
 use crate::iface::Interface;
 use crate::ir::memory::Name as MemoryName;
-use crate::ir::{Module, lang_items};
+use crate::ir::{Exports, Module, lang_items};
 use crate::opt::perceus::LowerError;
 pub use crate::opt::perceus::apart::{Definition, Part, Read, too_many_copies};
 use crate::opt::perceus::apart::{Project, Sources, lower_apart, sole_tags};
@@ -62,42 +62,43 @@ pub type Code<'a> = LazyLock<ModuleIr, Box<dyn FnOnce() -> ModuleIr + Send + 'a>
 #[derive(Default)]
 pub struct Modules<'a>(pub HashMap<&'a str, Code<'a>>);
 
-impl Project for Modules<'_> {
-    fn has(&self, module: &str) -> bool {
-        self.0.contains_key(module)
-    }
-
+impl Modules<'_> {
     fn code(&self, module: &str) -> Option<&ModuleIr> {
         self.0.get(module).map(|code| &**code)
     }
 }
 
-/// What the definitions of a program are specialized by.
-pub struct Indices<'a> {
-    project: &'a dyn Project,
-    library: HashMap<&'a str, &'a Module>,
-    made: HashMap<&'a str, OnceLock<ModuleIndex<'a>>>,
+impl Project for Modules<'_> {
+    fn has(&self, module: &str) -> bool {
+        self.0.contains_key(module)
+    }
+
+    fn exports(&self, module: &str) -> Option<&Exports> {
+        Some(self.code(module)?.exports())
+    }
 }
+
+type Index<'a> = LazyLock<ModuleIndex<'a>, Box<dyn FnOnce() -> ModuleIndex<'a> + Send + 'a>>;
+
+/// What the definitions of a program are specialized by, of each module by
+/// its name.
+pub struct Indices<'a>(HashMap<&'a str, Index<'a>>);
 
 impl<'a> Indices<'a> {
     pub fn new<'p: 'a>(project: &'a Modules<'p>, library: &'a Library) -> Self {
-        let library = library.modules.iter().map(|m| (m.name.as_str(), &**m));
-        let library: HashMap<&str, &Module> = library.collect();
-        let names = library.keys().copied().chain(project.0.keys().copied());
-        Self {
-            made: names.map(|name| (name, OnceLock::new())).collect(),
-            project,
-            library,
+        let mut all: HashMap<&str, Index<'_>> = HashMap::new();
+        for module in &library.modules {
+            let index = Index::new(Box::new(|| ModuleIndex::new(module)));
+            all.insert(&module.name, index);
         }
+        for (name, code) in &project.0 {
+            all.insert(name, Index::new(Box::new(|| ModuleIndex::new(code))));
+        }
+        Self(all)
     }
 
     fn of(&self, name: &str) -> Option<&ModuleIndex<'a>> {
-        let made = self.made.get(name)?;
-        let module = || match self.project.code(name) {
-            Some(code) => code,
-            None => self.library[name],
-        };
-        Some(made.get_or_init(|| ModuleIndex::new(module())))
+        self.0.get(name).map(|index| &**index)
     }
 }
 

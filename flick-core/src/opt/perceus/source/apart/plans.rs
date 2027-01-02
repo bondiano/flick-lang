@@ -43,14 +43,14 @@ impl<'a> Exported<'a> {
         reads: &RefCell<BTreeSet<Read>>,
     ) -> Option<OwnershipSummary> {
         let name = source_of(name);
-        let exports = match self.project.code(module) {
-            Some(code) => {
+        let exports = match self.project.exports(module) {
+            Some(exports) => {
                 reads.borrow_mut().insert(Read {
                     module: module.to_owned(),
                     name: name.to_owned(),
                     of: Part::Ownership,
                 });
-                code.exports()
+                exports
             }
             None => self.library.get(module)?,
         };
