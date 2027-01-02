@@ -432,6 +432,8 @@ mod hints_tests;
 #[cfg(test)]
 mod hover_tests;
 #[cfg(test)]
+mod import_completion_tests;
+#[cfg(test)]
 mod kind_hover_tests;
 #[cfg(test)]
 mod let_else_tests;
