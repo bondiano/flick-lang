@@ -53,7 +53,7 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   used and can be deleted.
 - The editor asks the disk about each file and directory once after an edit, not
   up to seven times, and hashes only the text that changed. In a project of 22k
-  lines diagnostics come 42 ms after an edit in a function body, not 51; 15 ms of
+  lines diagnostics come 37 ms after an edit in a function body, not 44; 15 ms of
   both wait for the next key.
 - `flick build --timings` shows where a
   [generation of the backend](docs/src/content/docs/reference/cli.md#timings)
