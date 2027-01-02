@@ -9,9 +9,10 @@ use std::process::ExitCode;
 use semver::Version;
 use serde_json::{Value, json};
 
-use flick_core::api_diff::{self, Bump, Change, ModuleChanges};
+use flick_core::api_diff::{self, Bump, Change, ModuleChanges, PackageApi};
 use flick_core::iface::Interface;
 use flick_core::project::Project;
+use flick_core::types::NativeOverrideEnv;
 
 use super::inspect::compile_on;
 use super::run::find_project;
@@ -58,13 +59,25 @@ struct Comparison {
 struct Api {
     version: Option<String>,
     interfaces: Vec<Interface>,
+    when: Option<String>,
+    environment: Option<NativeOverrideEnv>,
+}
+
+impl Api {
+    fn package(&self) -> PackageApi<'_> {
+        PackageApi {
+            interfaces: &self.interfaces,
+            when: self.when.as_deref(),
+            environment: self.environment.as_ref(),
+        }
+    }
 }
 
 fn changes_since(project: &Project, revision: &str) -> Result<Comparison, Outcome> {
     let baseline = Baseline::open(project, revision)?;
     let old = baseline.load(interfaces)?;
     let new = working_tree(&project.root, interfaces)?;
-    let changes = api_diff::diff(&old.interfaces, &new.interfaces);
+    let changes = api_diff::diff_packages(old.package(), new.package());
     let bump = api_diff::bump(&changes);
     let required = old.version.as_deref().and_then(|v| {
         let version = Version::parse(v).ok()?;
@@ -88,6 +101,8 @@ fn interfaces(host: &FsHost, root: &Path) -> Result<Api, Outcome> {
     let (_, project, compilation) = compile_on(host, Some(&explicit), &[], &[], None)?;
     Ok(Api {
         version: project.as_ref().and_then(version),
+        when: compilation.own_package_when.map(|(_, condition)| condition),
+        environment: compilation.native_overrides,
         interfaces: compilation
             .modules
             .into_iter()
