@@ -62,6 +62,7 @@ impl Shift {
                     *id = format!("{LOOP}{number}");
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Operation::ForeignCall { spec, .. } => {
                 if let Some(span) = &mut spec.decl_span {
                     self.span(span)?;

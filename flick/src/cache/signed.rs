@@ -24,7 +24,7 @@ pub struct Signed {
 
 impl Signed {
     /// `key` of a build with `settings` that reads `files`.
-    pub(super) fn new(key: Key, settings: &str, files: Vec<PathBuf>) -> Self {
+    pub fn new(key: Key, settings: &str, files: Vec<PathBuf>) -> Self {
         let (key, parts) = key.signed();
         Self {
             key,

@@ -67,12 +67,13 @@ pub(super) fn image(request: Request<'_>) -> Result<Option<Vec<u8>>, ImageError>
             Project::of_release(compilation, &keys, packs.as_ref())
         })
     };
-    let project = match request.release {
-        true => match optimized() {
+    let project = if request.release {
+        match optimized() {
             Some(project) => project,
             None => return Ok(None),
-        },
-        false => Project::of_debug(compilation, &keys),
+        }
+    } else {
+        Project::of_debug(compilation, &keys)
     };
     let lowered = timings::timed("vm parts: lower", || {
         let mut build = Build::new(compilation, &project, &keys, packs.as_ref())?;
@@ -111,6 +112,9 @@ struct Build<'a, 'p> {
 
 /// Which definitions of each part the program uses, by the place of both.
 type Reached = Vec<Vec<bool>>;
+
+/// The place of a part, of a definition in it and of one of its asks.
+type Ask = (usize, usize, usize);
 
 /// A definition by its name, with the work that gives it when it is a copy of
 /// a function.
@@ -240,9 +244,8 @@ impl<'a, 'p> Build<'a, 'p> {
         }
         // each with a definition that asks for it
         let mut missing = HashMap::new();
-        let mut waiting: Vec<((&str, &str), Option<(usize, usize, usize)>)> = (roots.iter())
-            .map(|root| ((root.module.as_str(), root.name.as_str()), None))
-            .collect();
+        let roots = (roots.iter()).map(|root| (root.module.as_str(), root.name.as_str()));
+        let mut waiting: Vec<(_, Option<Ask>)> = roots.map(|root| (root, None)).collect();
         while let Some((name, asker)) = waiting.pop() {
             let Some(&(at, i)) = places.get(&name) else {
                 missing.insert(name, asker);

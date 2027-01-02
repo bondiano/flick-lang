@@ -19,7 +19,7 @@ fn binary_artifacts_survive_the_build_cache_with_their_executable_kind() {
         .expect("canonical temporary directory")
         .join(format!("flick-cache-binary-{}", process::id()));
     let _ = fs::remove_dir_all(&root);
-    let key = Signed::from(Key::default());
+    let key = Signed::new(Key::default(), "", Vec::new());
     let files = vec![Artifact {
         path: "program.wasm".into(),
         contents: vec![0, 255, 128, 10],
@@ -272,10 +272,10 @@ fn build_artifacts_are_bound_to_their_action_and_verified_before_decode() {
     use flick_core::project::store::cache_dir;
 
     let root = env::temp_dir().join(format!("flick-cache-integrity-{}", process::id()));
-    let first = Signed::from(Key::default());
+    let first = Signed::new(Key::default(), "", Vec::new());
     let mut other = Key::default();
     other.add("source", "different");
-    let other = Signed::from(other);
+    let other = Signed::new(other, "", Vec::new());
     let contents = format!("the file of {}", process::id());
     let files = [Artifact::source("out.js".into(), contents.clone())];
     let said = Said::default();

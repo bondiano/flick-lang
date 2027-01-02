@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use super::{Operation, Program, each_operation_mut};
+use super::Program;
+#[cfg(not(target_arch = "wasm32"))]
+use super::{Operation, each_operation_mut};
 
 impl Program {
     /// Numbers the files that the spans name by their first use, from zero.

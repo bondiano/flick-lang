@@ -15,6 +15,7 @@ use super::{
     GlobalEntry, ImageError, ImageManifest, ModuleRecord, VmImage, compiler_hash, memory_ir_hash,
 };
 use crate::session::VmSession;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::session::program::collect_block_codes;
 
 /// Selects which modules of a [`VmSession`] to capture in an image.
