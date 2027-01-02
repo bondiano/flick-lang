@@ -19,9 +19,10 @@ use super::machines::{FoundMachine, FoundSpec, Marked};
 #[serde(deny_unknown_fields)]
 pub struct Opened {
     pub text: String,
-    /// Which of its records to go through.
+    /// Which of its records to go through: without one the first that says that
+    /// something does not hold.
     #[serde(default)]
-    pub at: usize,
+    pub at: Option<usize>,
 }
 
 /// A value of the program.
@@ -218,13 +219,15 @@ impl<'a> Specs<'a> {
         &self,
         reader: &mut Reader<'_>,
         report: &Report,
-        at: usize,
+        at: Option<usize>,
         picked: Option<&Named>,
         hides: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Reading<'a>, String> {
         let unread = report.unread.iter();
         let unread = unread.map(|one| format!("{}: {}", one.spec, one.why));
         let unread: Vec<_> = unread.collect();
+        let broken = || (report.records.iter()).position(|one| one.evidence.is_against());
+        let at = at.or_else(broken).unwrap_or(0);
         let Some(record) = report.records.get(at) else {
             return Err(if unread.is_empty() {
                 "the file has no such record".to_owned()

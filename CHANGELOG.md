@@ -8,9 +8,13 @@ break programs.
 
 What changes in the VM, in its native code and for Rust hosts that embed it is
 in [CHANGELOG-0.6-vm.md](CHANGELOG-0.6-vm.md), and what is new in state machines
-and `flick spec` is in [CHANGELOG-0.6-machine.md](CHANGELOG-0.6-machine.md).
-How fast the tools check, build and start, and the caches they keep, are in
-[CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md). Add such entries there.
+and `flick spec` is in [CHANGELOG-0.6-machine.md](CHANGELOG-0.6-machine.md); add
+such entries there.
+
+What changes in how fast the tools check, build and start, and in the caches
+they keep, is in [CHANGELOG-0.6-build.md](CHANGELOG-0.6-build.md), and what
+changes in memory, buffers and the storage that a host gets is in
+[CHANGELOG-0.6-memory.md](CHANGELOG-0.6-memory.md); add such entries there.
 
 - A [proof](docs/src/content/docs/reference/proofs.md) that uses a lemma gives it
   values of the types of its parameters; any other argument is refused with
@@ -39,62 +43,8 @@ How fast the tools check, build and start, and the caches they keep, are in
   host refuses that with `AttachConfig::with_control(false)`.
 - In a REPL focused on a module `:break` takes the name of its function, and a
   breakpoint on a function replaced with `:redef` stops in the new code.
-- On Go a [local array](docs/src/content/docs/reference/regions.md#local-arrays)
-  keeps numbers and `Bool` in their own width: 1024 `UInt8` take 1 KB, not 16,
-  and 16,384 reads or writes 0.02 ms, not 2.4 to 5. A release build for JS does
-  so for 40 or more numbers of up to 4 bytes: 1 KB, not 8.
-- On Go a loop over a lent slot of a
-  [`BufferPool`](docs/src/content/docs/reference/regions.md) allocates nothing
-  and is 2 to 3 times faster. A lease that was returned is refused when it is
-  returned again, also after its slot was lent to another holder.
-- On JS, elements of a lent slot and of a `Local.Array` are read and written up to
-  15 times faster in a release build. A function over local state that calls
-  itself last is a loop, on Go too; before, some 6,000 calls ended in
-  `RangeError` on JS. The refusal of a returned lease holds here as well.
 - A function with a parameter marked `~` takes a task also where another module
   passes it on: a call through that module no longer ends in `FLICK-E003`.
-- `FLICK_MEMORY=run.json` makes a Go program write what its run took: objects,
-  heap, arenas and static areas. `flick build --memory-report`
-  [shows it](docs/src/content/docs/reference/codegen.md#what-is-known-about-memory-on-go)
-  for that very file, with the Go compiler, its settings and every
-  `Static.area`. A `Buffer.Stack` gives one error there, not several.
-  On JS [a preload](docs/src/content/docs/reference/codegen.md#what-a-run-took)
-  writes it: blocks, views, leases, copies and what the engine still holds.
-- Mutable buffers have [the same conversions](docs/src/content/docs/reference/ownership.md#copying-freezing-and-thawing-buffers):
-  `snapshot`, `freeze` and `thaw` for elements that cannot change, `clone` for
-  another mutable buffer. `OwnedArray.freeze` takes the only owner.
-  `Buffer.Local.freeze` took none and is `Buffer.Local.to_list` now.
-- `OwnedArray.freeze_unique` and `thaw_unique` [keep the storage](docs/src/content/docs/reference/ownership.md#reusing-the-storage).
-  On JavaScript `share` and `freeze_zero_copy` make it a list without a copy;
-  other targets refuse them.
-- A Go function can [read or write the bytes of a pool's slot in place](docs/src/content/docs/reference/ffi.md#bytes-in-place),
-  as a `[]byte` that is exactly the lent range, or take the whole slot and
-  return it later.
-- **What JavaScript gets changes:** `Bytes` at a foreign call are a
-  [`Uint8Array`](docs/src/content/docs/reference/ffi.md#bytes-on-javascript),
-  copied both ways. Before, a host got an object of the runtime and could return
-  only such an object. `flick ffi import` reads `Uint8Array` as `Bytes`.
-- `Js.Buffer` owns one `ArrayBuffer`. A JavaScript function reads and writes it in
-  place, and `Js.Buffer.transfer` gives its memory to a worker without a copy.
-- `Js.Shared` has [`Int` cells that several JavaScript workers](docs/src/content/docs/reference/ffi.md#cells-that-workers-share)
-  read and change at once, each operation in one step for all of them.
-- A `native/wasm32` module runs `scope`, arenas, buffer pools and static areas in
-  [its linear memory](docs/src/content/docs/reference/regions.md#storage-of-a-nativewasm32-module),
-  also behind WIT. A stack that is too deep stops it; before, it wrote over
-  data. Debug builds of `flick/native` run a loop over a `mut` region in
-  constant stack.
-- **Refused now:** `flick/native` counts a call of a function of its runtime that
-  is not known to take no memory as an allocation, so it refuses some
-  `@no_alloc` functions it let pass before.
-  `--memory-report` shows the stack of a `native` WebAssembly module, the
-  `Static.area` values of a library and what
-  [the adapters of a component](docs/src/content/docs/reference/cli.md#memory-profile-and-report)
-  copy.
-- **Refused now:** a foreign function that takes a `Range` or a `Writer` with a
-  wider row than `mut u`, such as `{mut u | r}` or `{IO, mut u}`, or without
-  `retention call` and `reviewed`, is `FLICK-F001`. Some of these compiled before.
-  A JavaScript function that takes a `Lease` of `UInt8` is `FLICK-F013`; a program
-  for a VM host needs `[build] target = "vm"`.
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.

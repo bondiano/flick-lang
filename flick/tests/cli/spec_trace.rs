@@ -10,7 +10,7 @@ use super::spec_policy::described;
 use crate::common::{example, flick_in};
 
 /// What the program prints when it is told the digest of the machine.
-fn record(dir: &Path, digest: &str) -> String {
+pub fn record(dir: &Path, digest: &str) -> String {
     let out = flick_in(dir, &["run", "--target", "vm", "--", digest]);
     assert!(out.status.success(), "{out:?}");
     String::from_utf8(out.stdout).expect("a text")

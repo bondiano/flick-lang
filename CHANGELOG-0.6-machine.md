@@ -38,4 +38,20 @@ and the tools for state machines.
   with its states or, with `--symbolic`, with
   [the rules of the program](docs/src/content/docs/reference/machine-spec.md#rules-in-place-of-states),
   and `flick spec verify --backend tlc` has TLC check it. `flick inspect --emit system`
-  prints what a spec is checked on.
+  prints what a spec is checked on. **Flick: Open Result in Statechart** in VS Code
+  [leads through what was found](docs/src/content/docs/reference/machine-spec.md#opening-what-was-found-on-the-chart)
+  on the chart of the machine.
+- `flick spec verify --backend proof` looks for
+  [a proof of an invariant](docs/src/content/docs/reference/machine-spec.md#proving-it-for-every-run):
+  of runs of any length and of all numbers, with no `event_domain`. It uses the
+  prover of `flick prove`.
+- `examples/traced-upload` checks
+  [every run of a program that follows a machine](docs/src/content/docs/reference/machine-spec.md#every-run-of-a-program-that-follows-a-machine),
+  not only a recorded one, and names what it assumes of the disk.
+- A release build takes a known machine apart. `Machine.step` of a `model` changed by
+  `Machine.map_command` is a call of the block's own `step`, and with a known event
+  only the rules of that event are left: a step in Go takes 21 ns, not 1,151, and in
+  JS 18 ns, not 37. This comes from two rules for
+  [every program](docs/src/content/docs/reference/codegen.md): a call that names the
+  case of a parameter is expanded where that adds little code, and a large function
+  taken from a known record is called, not copied.

@@ -32,7 +32,7 @@ typedef uint8_t pthread_mutex_t;
 #define pthread_mutex_lock(mu) ((void)(mu))
 #define pthread_mutex_unlock(mu) ((void)(mu))
 #define flick_rc_enable_mt() ((void)0)
-#define calloc flick_wasm_calloc
+#define calloc flick_wasm_try_calloc
 #define free flick_wasm_free
 #define abort __builtin_trap
 

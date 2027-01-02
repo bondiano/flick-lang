@@ -7,6 +7,7 @@
 #include "flick_native_ext.h"
 
 #ifdef __wasm__
+#define abort __builtin_trap
 static void *jb_alloc(size_t n) { return flick_wasm_calloc(1u, n); }
 static void jb_free(void *p) { flick_wasm_free(p); }
 static void jb_copy_u16(uint16_t *d, const uint16_t *s, uint32_t n) {
@@ -23,17 +24,21 @@ static void jb_copy_u16(uint16_t *d, const uint16_t *s, uint32_t n) {
 }
 #endif
 
+/* Every caller writes what it asked for, so a buffer that cannot grow ends the
+ * program. */
 static void jbuf_grow(flick_json_buf_t *b, uint32_t extra) {
-    uint32_t need = b->len + extra + 1u;
+    uint64_t need = (uint64_t)b->len + extra + 1u;
     if (need <= b->cap) return;
-    uint32_t next_cap = b->cap < 256u ? 256u : b->cap * 2u;
+    uint64_t next_cap = b->cap < 256u ? 256u : (uint64_t)b->cap * 2u;
     while (next_cap < need) next_cap *= 2u;
+    if (next_cap > (uint64_t)INT32_MAX) next_cap = (uint64_t)INT32_MAX;
+    if (next_cap < need) abort();
     uint16_t *next = (uint16_t *)jb_alloc((size_t)next_cap * sizeof(uint16_t));
-    if (next == NULL) return;
+    if (next == NULL) abort();
     if (b->len > 0u) jb_copy_u16(next, b->data, b->len);
     if (b->heap_owned) jb_free(b->data);
     b->data = next;
-    b->cap = next_cap;
+    b->cap = (uint32_t)next_cap;
     b->heap_owned = 1u;
 }
 

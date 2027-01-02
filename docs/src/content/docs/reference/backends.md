@@ -115,6 +115,53 @@ The Wasm backend supports `storage.local` for `mut` regions, local records with 
 
 Checking covers the code reachable from entries and exports. `FLICK-P012` identifies operations outside the current profile. These include `BigInt` arithmetic, floating-point power and remainder, `Show` for floats and strings, open records, runtime type-class dictionaries whose concrete types have been erased, streaming generators, suspension and effect handlers, and arbitrary FFI. Plugins can use synchronous WIT imports. [Writing a plugin in Flick](../plugins/#writing-one-in-flick)
 
+### Bytes at the boundary of a module
+
+A module and its host share only the memory of the module. A component copies `Bytes` on both sides of each crossing. The host of a core module that `flick/native` builds reads them where they are:
+
+| | From the module to its host | From the host to the module |
+| - | - | - |
+| Core module (`native/wasm32-node`, `native/wasm32-browser`) | No copy | One copy, by the host |
+| Component, as `list<u8>` | Two copies: the adapter makes a buffer, the host reads it | Two copies: the host fills a buffer, the adapter makes a value |
+
+A core module is `module.wasm` and its loader `program.mjs`. The loader exports `bytesOf`, which checks each access:
+
+```js
+import { bytesOf, instantiate } from "./dist/program.mjs";
+
+// foreign write from "wit:host" "write"
+const write = (at) => bytes.borrow(at, (view) => file.writeSync(view.bytes));
+const guest = await instantiate(wasm, { "wit:host": { write } });
+const bytes = bytesOf(guest);
+
+const input = bytes.copy(data);
+const result = bytes.own(guest["App.encode"](bytes.give(input)));
+console.log(result.bytes.length);
+result.release();
+```
+
+Each call moves its values. An argument of an import and a result of an export belong to the host, which has to release them. An argument of an export and a result of an import belong to the module.
+
+| Function | Use it for | Who owns the bytes then |
+| - | - | - |
+| `own(address)` | A result of an export, or an argument of an import that the host keeps | The host, until `release` |
+| `borrow(address, use)` | An argument of an import that the host only reads | Nobody: the view is released when `use` returns or throws, and a promise that `use` returns does not extend it |
+| `copy(source)` | A `Uint8Array` of the host, or a view of any module | The host, until `release` |
+| `give(view)` | An argument of an export, or a result of an import | The module, and the view ends |
+| `lend(view)` | The same, when the host needs the bytes again | Both: the view stays valid |
+
+- A view has `memory`, `offset`, `length` and `bytes`, a `Uint8Array` of exactly this range. Each use of a view that has ended is a `TypeError`. An address where no live `Bytes` are, or a length that reaches past the end of the memory, is a `RangeError`.
+- Keep the view and not the array. Memory that grows leaves its arrays empty, and the next read of `view.bytes` gives another. An array that you use after `release` shows what the module put there since, which nothing can check.
+- Only read the array. Other values of the module may have the same bytes.
+- Use `own` or `borrow` once for each address that a call gives: each ends one ownership, and a second one would end that of another holder.
+- `lend` and `give` refuse a view of another module, and `give` and `release` refuse one inside `borrow`. The refused view stays valid.
+- When a function of the host throws, its loans end. What the interrupted call held stays allocated, so go on with a new instance. The same holds after a trap, which also ends a call for which the host gives no more memory.
+- A module without imports exports what `bytesOf` needs only when it is built with `--wasm-cabi`.
+
+This is only for `Bytes` that are an argument or a result themselves. Any other value with a heap object, such as a record, a list or an `Option` with `Bytes` inside, or a mutable buffer, crosses as an address with no described layout. The host can pass it back or end its ownership with `flick_release`, and cannot read it.
+
+A module cannot lend a part of mutable storage to its host: an import that takes a `Range` or a `Writer` is `FLICK-P012`, and nothing is written. `wasm/node` and `wasm/browser` refuse an `owned` argument as well, and their loader has no `bytesOf`.
+
 ## Storage capability negotiation matrix
 
 Every backend component advertises its verified mutable-storage capabilities in `describe` and re-checks the reached program in both `check-target` and `generate`. Unsupported operations are refused with `FLICK-P012` before output publication; a component never accepts an explicit atomic or zero-copy requirement by substituting a blocking or copying implementation.

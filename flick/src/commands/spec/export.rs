@@ -10,7 +10,8 @@ use flick_explore::tla::{Exported, FORMAT, Map, VERSION, module_name};
 use flick_spec::Place;
 use serde::Serialize;
 
-use super::{Report, extent, title};
+use super::extent::extent;
+use super::{Report, title};
 use crate::artifact::Artifact;
 use crate::publish::commit_if;
 
@@ -139,9 +140,9 @@ impl Report<'_> {
                     let (system, exported, found) = known.exported(&mut reader, self.sources)?;
                     (system, exported, Some(found))
                 };
-                Ok((known.spec, system, exported, found))
+                Ok((known.machine, known.spec, system, exported, found))
             });
-            let (spec, system, exported, found) = match exported {
+            let (machine, spec, system, exported, found) = match exported {
                 Ok(exported) => exported,
                 Err(why) => {
                     println!("  no module: {}", self.say(&why, &Place::default()));
@@ -153,7 +154,7 @@ impl Report<'_> {
             publish(out, &map.module, &files(&system, &exported))?;
             println!("  {}", out.join(format!("{}.tla", map.module)).display());
             if let Some(found) = found {
-                extent(&found, &spec);
+                extent(&found, machine, &spec);
             }
             for input in &map.untried {
                 println!("  `{input}` was never given");

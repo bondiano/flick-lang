@@ -22,6 +22,12 @@ pub mod lock;
 mod machine_claims;
 #[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_drawing;
+#[cfg(all(
+    feature = "machines",
+    feature = "native-project",
+    feature = "contracts"
+))]
+pub mod machine_induction;
 #[cfg(all(feature = "machines", feature = "ide"))]
 mod machine_review;
 #[cfg(all(feature = "machines", feature = "ide"))]

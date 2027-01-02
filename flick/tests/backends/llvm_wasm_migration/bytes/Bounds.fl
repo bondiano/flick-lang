@@ -1,0 +1,54 @@
+/// Bytes that cross the boundary of a module in each direction.
+module Bounds exposing (filled, short, tail, relay, shown, taken, sent, sum)
+
+import Bytes exposing (Bytes)
+import List
+import Option
+
+see : Bytes -> Int -> Int
+foreign pure see from "wit:host" "see"
+
+given : Int -> Bytes
+foreign pure given from "wit:host" "given"
+
+keep : Bytes -> Int
+foreign pure keep from "wit:host" "keep"
+
+@export "filled"
+filled : Int -> Bytes
+let filled count =
+  match Bytes.from_list (List.initialize count (% 251)) with
+  | Ok bytes -> bytes
+  | Err _ -> Bytes.empty
+
+// three bytes of many
+@export "short"
+short : Int -> Bytes
+let short count = Option.with_default Bytes.empty (Bytes.slice 1 4 (filled count))
+
+@export "tail"
+tail : Bytes -> Bytes
+let tail bytes = Option.with_default Bytes.empty (Bytes.slice 1 (Bytes.length bytes) bytes)
+
+@export "relay"
+relay : Int -> Bytes
+let relay count = given count
+
+@export "shown"
+shown : Bytes -> Int -> Int
+let shown bytes depth = see bytes depth + sum bytes
+
+@export "taken"
+taken : Int -> Int
+let taken count = sum (given count)
+
+// the host has its reference to the bytes, and this function still has its own
+@export "sent"
+sent : Int -> Int
+let sent count =
+  let bytes = short count
+  keep bytes + sum bytes
+
+@export "sum"
+sum : Bytes -> Int
+let sum bytes = List.sum (Bytes.to_list bytes)
