@@ -1,7 +1,11 @@
-use flick_core::ir::memory::{HostServiceIntrinsic, Instruction, Intrinsic, Name, Operation};
+use flick_core::ir::memory::{
+    HostServiceIntrinsic, Instruction, Intrinsic, Name, Operation, Program,
+};
 
+use super::format::{cbor_encode, encode_around, framed};
 use super::tests::adder_module_program;
 use super::{VmImage, build_static_image};
+use crate::runtime::Service;
 use crate::session::VmSession;
 
 fn image_with_listener(entry: &str) -> VmImage {
@@ -35,23 +39,14 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
 }
 
-fn read_offset(bytes: &[u8], at: usize) -> usize {
-    usize::try_from(u64::from_le_bytes(
-        bytes[at..at + 8].try_into().expect("offset"),
-    ))
-    .expect("usize")
-}
-
-fn requirements_at(bytes: &[u8]) -> usize {
-    let last = 80 + (read_u32(bytes, 72) as usize - 1) * 20;
-    assert_eq!(read_u32(bytes, last), 8, "service requirements section");
-    last
+fn last_section(bytes: &[u8]) -> usize {
+    80 + (read_u32(bytes, 72) as usize - 1) * 20
 }
 
 #[test]
-fn section_directory_checks_tags_and_ranges_before_reading_requirements() {
+fn section_directory_checks_tags_and_ranges_before_reading_sections() {
     let bytes = image_with_listener("make_adder").encode().expect("encode");
-    let last = requirements_at(&bytes);
+    let last = last_section(&bytes);
     for (tag, reason) in [(0_u32, "unknown"), (u32::MAX, "unknown"), (1, "duplicate")] {
         let mut bad = bytes.clone();
         bad[last..last + 4].copy_from_slice(&tag.to_le_bytes());
@@ -71,40 +66,42 @@ fn section_directory_checks_tags_and_ranges_before_reading_requirements() {
 }
 
 #[test]
-fn image_requires_the_exact_services_reachable_from_its_entry() {
-    let mut bytes = image_with_listener("make_adder").encode().expect("encode");
-    assert_eq!(read_u32(&bytes, 4), 2);
-    VmImage::decode(&bytes).expect("verified image");
-    let last = requirements_at(&bytes);
-    let at = read_offset(&bytes, last + 4);
-    let pure = image_with_listener("tag").encode().expect("encode pure");
+fn a_read_image_requires_the_services_its_entry_reaches() {
+    let read = |entry| {
+        let bytes = image_with_listener(entry).encode().expect("encode");
+        assert_eq!(read_u32(&bytes, 4), 3);
+        VmImage::decode(&bytes).expect("verified image")
+    };
+    let services: Vec<_> = (read("make_adder").requirements().iter())
+        .map(|required| required.service)
+        .collect();
+    assert_eq!(services, [Service::HttpListener]);
+    assert!(read("tag").requirements().is_empty());
+}
+
+#[test]
+fn an_image_reads_the_programs_of_its_parts_as_one() {
+    let image = image_with_listener("tag");
+    let other = adder_module_program("Other");
+    let mut parts = framed(image.program(), "memory-ir").expect("encode");
+    let interfaces = (image.interfaces().iter())
+        .flat_map(|record| cbor_encode(record, "interfaces").expect("encode"))
+        .collect();
+    parts.append(&mut framed(&other, "memory-ir").expect("encode"));
+    let bytes = encode_around(&image, interfaces, parts).expect("encode");
+    let read = VmImage::decode(&bytes).expect("decode");
+    let codes = |program: &Program| program.functions.len();
     assert_eq!(
-        &pure[read_offset(&pure, requirements_at(&pure) + 4)..],
-        &[0x80]
+        codes(read.program()),
+        codes(image.program()) + codes(&other)
     );
-    assert_ne!(&bytes[at..], &[0x80]);
-    let mut unknown = bytes[at..].to_vec();
-    let service = b"http-listener";
-    let index = unknown
-        .windows(service.len())
-        .position(|w| w == service)
-        .expect("listener service");
-    unknown[index] = b'x';
-    for forged in [&[0x80][..], unknown.as_slice()] {
-        bytes.truncate(at);
-        bytes.extend_from_slice(forged);
-        bytes[last + 12..last + 20].copy_from_slice(&(forged.len() as u64).to_le_bytes());
-        let err = VmImage::decode(&bytes).expect_err("forged requirements");
-        assert!(err.to_string().contains("requirements"), "{err}");
-    }
-    let count = read_u32(&bytes, 72);
-    bytes[72..76].copy_from_slice(&(count - 1).to_le_bytes());
-    assert!(
-        VmImage::decode(&bytes)
-            .expect_err("missing requirements")
-            .to_string()
-            .contains("requirements")
-    );
+    let names: Vec<_> = (read.program().globals.iter())
+        .map(|global| (global.name.module.as_str(), global.name.name.as_str()))
+        .collect();
+    let adder = [("App", "make_adder"), ("App", "tag")];
+    assert!(adder.iter().all(|name| names.contains(name)), "{names:?}");
+    assert!(names.contains(&("Other", "tag")), "{names:?}");
+    assert_eq!(read.globals.len(), names.len());
 }
 
 #[test]
@@ -240,7 +237,7 @@ fn initialized_layers_and_snapshotted_closures_are_admission_roots() {
 
 #[test]
 fn mobile_rejects_desktop_services_even_in_a_dev_build() {
-    use crate::runtime::{Distribution, Runtime, Service};
+    use crate::runtime::{Distribution, Runtime};
     use HostServiceIntrinsic as H;
     let mobile = Runtime::select(Distribution::Mobile).expect("mobile");
     for (host, service) in [
@@ -263,7 +260,7 @@ fn mobile_rejects_desktop_services_even_in_a_dev_build() {
 
 #[test]
 fn graphics_requirements_survive_image_roundtrip_and_server_rejects_before_main() {
-    use crate::runtime::{Distribution, Runtime, Service};
+    use crate::runtime::{Distribution, Runtime};
     use HostServiceIntrinsic as H;
     for (host, expected) in [
         (H::GraphicsClose, vec![Service::Graphics]),

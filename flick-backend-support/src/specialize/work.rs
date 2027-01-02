@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 
 use flick_ir::{Constructor, Dict, Expr, ExprKind, TypeRef, default_method};
+use serde::{Deserialize, Serialize};
 
 use crate::layout::{TypeLayout, TypeRepr};
 
 use super::SpecializeError;
-use super::classify::{ItemEntry, ProgramIndex};
 use super::engine::Specializer;
+use super::index::{ItemEntry, ProgramIndex};
 use super::ir::{SpecDict, SpecExpr, SpecExprKind, count_expr};
 use super::lower::{LowerCtx, LowerMode, coerce};
 use super::type_util::{is_concrete_layout_type, respan_expr, subst_dict, subst_type};
@@ -20,6 +21,7 @@ use super::types::{
 use crate::dict_norm::{NormLimits, normalize_dict};
 
 /// One pending work item processed deterministically in FIFO order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) enum WorkItem {
     SpecializedValue {
         symbol: SymbolId,
@@ -82,7 +84,7 @@ impl Specializer<'_> {
             optimize,
             body,
             span,
-        }) = self.index.items.get(&def).copied()
+        }) = self.index.item_with_code(&def)
         else {
             return Ok(None);
         };
@@ -134,7 +136,7 @@ impl Specializer<'_> {
         let rep = lowered_body.rep.clone();
         self.check_output_budget(&def, &lowered_body)?;
 
-        let ownership = self.index.ownership_summaries.get(&def).map(|&s| s.clone());
+        let ownership = self.index.ownership(&def).cloned();
         Ok(Some(SpecializedDef {
             symbol,
             source: def,
@@ -166,7 +168,7 @@ impl Specializer<'_> {
             body,
             span,
             ..
-        }) = self.index.items.get(&def).copied()
+        }) = self.index.item_with_code(&def)
         else {
             return Ok(None);
         };
@@ -180,7 +182,7 @@ impl Specializer<'_> {
             return Ok(None);
         }
 
-        let ownership = self.index.ownership_summaries.get(&def).map(|&s| s.clone());
+        let ownership = self.index.ownership(&def).cloned();
         Ok(Some(SpecializedDef {
             symbol,
             source: def,
@@ -207,7 +209,7 @@ impl Specializer<'_> {
             info,
             methods,
             span,
-        }) = self.index.items.get(&req.instance).copied()
+        }) = self.index.item_with_code(&req.instance)
         else {
             return Ok(None);
         };
@@ -258,7 +260,7 @@ impl Specializer<'_> {
             info,
             methods,
             span,
-        }) = self.index.items.get(def).copied()
+        }) = self.index.item_with_code(def)
         else {
             return Ok(());
         };
@@ -401,19 +403,13 @@ impl Specializer<'_> {
             return;
         }
         let concrete_result = result_ty
-            .filter(|t| is_concrete_layout_type(t, &self.index))
+            .filter(|t| is_concrete_layout_type(t))
             .cloned()
             .or_else(|| {
-                if !boxed
-                    && ctor
-                        .type_args
-                        .iter()
-                        .all(|a| is_concrete_layout_type(a, &self.index))
-                {
+                if !boxed && ctor.type_args.iter().all(|a| is_concrete_layout_type(a)) {
                     let decl_arity = self
                         .index
-                        .type_decls
-                        .get(&(ctor.module.clone(), ctor.ty.clone()))
+                        .type_decl(&ctor.module, &ctor.ty)
                         .map_or(ctor.type_args.len(), |d| d.params.len());
                     if decl_arity == ctor.type_args.len() {
                         Some(self.interner.named(
@@ -451,7 +447,7 @@ pub(crate) fn can_specialize_direct_method(
     index: &ProgramIndex<'_>,
     req: &DirectMethodReq,
 ) -> bool {
-    let Some(ItemEntry::Instance { info, methods, .. }) = index.items.get(&req.instance) else {
+    let Some(ItemEntry::Instance { info, methods, .. }) = index.item(&req.instance) else {
         return false;
     };
     if let Some((_, body)) = methods.iter().find(|(m, _)| m == &req.method) {
@@ -467,7 +463,7 @@ pub(crate) fn can_specialize_direct_method(
         );
         if let Some(ItemEntry::Value {
             dicts: def_dicts, ..
-        }) = index.items.get(&def_key)
+        }) = index.item(&def_key)
         {
             return 1 + extra_dicts.len() + req.method_dict_specs.len() == def_dicts.len();
         }
@@ -515,7 +511,7 @@ fn resolve_direct_method_body(
         dicts: def_dicts,
         body: def_body,
         ..
-    }) = index.items.get(&def_key).copied()
+    }) = index.item_with_code(&def_key)
     else {
         return None;
     };

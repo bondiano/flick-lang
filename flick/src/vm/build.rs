@@ -2,6 +2,7 @@
 //! with `--prepared` also to `.fvb` images that start without preparation, or
 //! to self-contained Quickbin executables (`--exe`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::{env, slice, thread};
 
@@ -9,18 +10,17 @@ use flick_backend::ArtifactKind;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{Decl, Interface, Namespace};
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::parallel::drop_apart;
+use flick_core::parallel::{drop_apart, parallel};
 use flick_core::project::{self, Compilation, Project};
 use flick_core::repl::memory_lower::warm_reachable_builtins;
 use flick_core::world::{current_world, enter_world};
-use flick_vm::image::{PreparedImage, VmImage, static_image_of_lowered};
+use flick_vm::image::{ImageError, PreparedImage, VmImage, static_image_of_lowered};
 use flick_vm::quickbin::{VmExecTier, pack_quickbin};
 use flick_vm::runtime::{Runtime, Service};
 use flick_vm::sandbox::SandboxConfig;
 
 use super::descriptor::{parse_exec_tier, parse_sandbox_config};
-use super::file_numbers::number_files;
-use super::{RuntimeBinary, extensions, lower};
+use super::{RuntimeBinary, extensions, lower, parts};
 use crate::artifact::Artifact;
 use crate::backends::Selected;
 use crate::commands::build::{BuildPlan, Emission};
@@ -99,11 +99,10 @@ pub(crate) fn artifacts(
                 project,
                 compilation,
                 &roots,
-                Some(entry.clone()),
-                output.release,
+                Some(entry),
+                output,
                 entry_name,
                 runtime,
-                output.options.flag("prepared"),
             ) {
                 Ok(artifacts) => built.extend(artifacts),
                 Err(diagnostic) => {
@@ -129,10 +128,9 @@ pub(crate) fn artifacts(
         compilation,
         &roots,
         None,
-        output.release,
+        output,
         &file_stem,
         runtime,
-        output.options.flag("prepared"),
     ) {
         Ok(artifacts) => Emission {
             artifacts,
@@ -170,12 +168,12 @@ fn emit_executables(
         let image_bytes = match encode_image(
             project,
             compilation,
-            slice::from_ref(&entry),
-            Some(entry.clone()),
-            output.release,
+            slice::from_ref(&entry.clone()),
+            Some(entry),
+            output,
             binary.runtime,
         ) {
-            Ok((image, bytes)) => {
+            Ok((bytes, image)) => {
                 drop_apart(image);
                 bytes
             }
@@ -214,26 +212,49 @@ fn emit_executables(
     }
 }
 
-/// The image of a program with the bytes of its file.
+fn image_failed(what: &str, err: &ImageError) -> Diagnostic {
+    Diagnostic::new(
+        codes::P012,
+        Severity::Error,
+        format!("VM image {what} failed: {err}"),
+    )
+}
+
+/// The bytes of the file of an image, with the image itself when the whole
+/// program was made for it.
 fn encode_image(
     project: Option<&Project>,
     compilation: &Compilation,
     roots: &[MemoryName],
     entry: Option<MemoryName>,
-    release: bool,
+    output: &BuildPlan,
     runtime: Runtime,
-) -> Result<(VmImage, Vec<u8>), Diagnostic> {
-    let mut lowered = timings::timed("vm lower & specialize", || {
-        lower::lower_for_run(compilation, roots, release, false)
-    })
-    .map_err(|err| super::check::lowering_failed(&err))?;
-    super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
-    number_files(&mut lowered.program);
+) -> Result<(Vec<u8>, Option<VmImage>), Diagnostic> {
     let bundled_plugins = if runtime.has(Service::VmPlugins) {
         extensions::bundle(project)?
     } else {
         Vec::new()
     };
+    let request = parts::Request {
+        project,
+        compilation,
+        roots,
+        entry: entry.clone(),
+        runtime,
+        vm_plugins: bundled_plugins.clone(),
+        release: output.release,
+        keeps: output.cacheable,
+    };
+    let bytes = parts::image(request).map_err(|err| image_failed("encoding", &err))?;
+    if let Some(bytes) = bytes {
+        return Ok((bytes, None));
+    }
+    let mut lowered = timings::timed("vm lower & specialize", || {
+        lower::lower_for_run(compilation, roots, output.release, false)
+    })
+    .map_err(|err| super::check::lowering_failed(&err))?;
+    super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
+    lowered.program.number_files();
     let declarations: Vec<&Interface> = compilation
         .modules
         .iter()
@@ -247,57 +268,51 @@ fn encode_image(
         })
         .collect();
     timings::timed("vm image encode", || {
-        let interfaces = (compilation.modules.iter())
-            .map(|m| m.interface.as_ref().clone())
-            .collect();
+        // one kept from an earlier build is decoded here
+        let all: Vec<usize> = (0..compilation.modules.len()).collect();
+        let interfaces = parallel(&all, |i| compilation.modules[i].interface.as_ref().clone());
         let image = static_image_of_lowered(lowered.program, interfaces, entry, lowered.root)
             .and_then(|img| img.with_declaration_foreign_schemes(&declarations))
             .map(|img| {
                 img.with_vm_plugins(bundled_plugins)
                     .with_static_areas(areas)
             })
-            .map_err(|err| {
-                Diagnostic::new(
-                    codes::P012,
-                    Severity::Error,
-                    format!("VM image build failed: {err}"),
-                )
-            })?;
-        let bytes = image.encode().map_err(|err| {
-            Diagnostic::new(
-                codes::P012,
-                Severity::Error,
-                format!("VM image encoding failed: {err}"),
-            )
-        })?;
-        Ok((image, bytes))
+            .map_err(|err| image_failed("build", &err))?;
+        let bytes = image
+            .encode()
+            .map_err(|err| image_failed("encoding", &err))?;
+        Ok((bytes, Some(image)))
     })
 }
 
 /// The image `<stem>.fvm` and, when `prepared`, the same program as the Engine
 /// runs it, `<stem>.fvb`.
-#[expect(clippy::too_many_arguments, reason = "single VM image emit inputs")]
 fn emit_one(
     project: Option<&Project>,
     compilation: &Compilation,
     roots: &[MemoryName],
     entry: Option<MemoryName>,
-    release: bool,
+    output: &BuildPlan,
     stem: &str,
     runtime: Runtime,
-    prepared: bool,
 ) -> Result<Vec<Artifact>, Diagnostic> {
-    let (image, bytes) = encode_image(project, compilation, roots, entry, release, runtime)?;
+    let (bytes, image) = encode_image(project, compilation, roots, entry, output, runtime)?;
     let object = |extension: &str, contents: Vec<u8>| Artifact {
         path: format!("{stem}.{extension}"),
         contents,
         kind: ArtifactKind::Object,
     };
-    let mut artifacts = vec![object("fvm", bytes)];
-    if prepared {
-        let bytes = timings::timed("vm image prepare", || {
+    let prepared = output.options.flag("prepared").then(|| {
+        timings::timed("vm image prepare", || {
+            let image = match &image {
+                Some(image) => Cow::Borrowed(image),
+                None => Cow::Owned(VmImage::decode(&bytes)?),
+            };
             PreparedImage::build(&image).and_then(|prepared| prepared.encode())
-        });
+        })
+    });
+    let mut artifacts = vec![object("fvm", bytes)];
+    if let Some(bytes) = prepared {
         let bytes = bytes.map_err(|err| {
             Diagnostic::new(
                 codes::P012,

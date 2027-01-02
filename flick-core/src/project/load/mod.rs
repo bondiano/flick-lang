@@ -15,6 +15,8 @@ use flick_plugin::{PluginMetadata, ProjectionFact};
 
 use crate::sort::{sort_dyn, sort_unstable_dyn};
 
+#[cfg(all(feature = "contracts", feature = "native-project"))]
+mod certified;
 mod checking;
 #[cfg(test)]
 mod checking_tests;

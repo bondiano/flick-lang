@@ -20,7 +20,17 @@ use flick_ir::{
 };
 
 pub use dest_slot::{ScratchSlotPlan, scalarize_private_scratch_slots};
-pub use provenance::{ExclusiveUpdatePlan, ReadLoanPlan};
+pub use provenance::{ExclusiveUpdatePlan, ModuleOwnership, ReadLoanPlan};
+
+/// What lies between the name of a function and the rest of the name that its
+/// copy for certain types and instances has.
+pub(crate) const COPY_MARK: &str = "$s_";
+
+/// The function that `name` is a copy of, or else `name` itself.
+pub fn source_of(name: &str) -> &str {
+    name.split_once(COPY_MARK)
+        .map_or(name, |(source, _)| source)
+}
 
 /// Deterministic per-module acceptance and decline counters for ownership analysis.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -103,16 +113,7 @@ impl ModuleOwnershipPlan {
         module: &Module,
         imported: &dyn Fn(&str, &str) -> Option<OwnershipSummary>,
     ) -> Self {
-        let mut masks = BTreeMap::new();
-        for exported in &module.exports.values {
-            if let Some(summary) = &exported.ownership {
-                let mask: Vec<bool> = summary.params.iter().map(|p| p.non_duplicable).collect();
-                if mask.iter().any(|&b| b) {
-                    masks.insert(exported.name.clone(), mask);
-                }
-            }
-        }
-        Self::analyze_module(module, imported, &masks)
+        Self::analyze_module(module, imported, &non_duplicable_params(module))
     }
 
     /// Returns the exclusive update plan for `expr` if proven exclusive.
@@ -147,6 +148,20 @@ impl ModuleOwnershipPlan {
             self.evidence.push(claim);
         }
     }
+}
+
+/// The parameters that the exported values of `module` may not duplicate.
+fn non_duplicable_params(module: &Module) -> BTreeMap<String, Vec<bool>> {
+    let mut masks = BTreeMap::new();
+    for exported in &module.exports.values {
+        if let Some(summary) = &exported.ownership {
+            let mask: Vec<bool> = summary.params.iter().map(|p| p.non_duplicable).collect();
+            if mask.iter().any(|&b| b) {
+                masks.insert(exported.name.clone(), mask);
+            }
+        }
+    }
+    masks
 }
 
 /// Stable pointer identity key for an immutable IR expression node.

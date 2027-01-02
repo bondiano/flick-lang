@@ -13,6 +13,8 @@ mod exports;
 pub mod identity;
 mod lower;
 mod print;
+#[cfg(all(feature = "contracts", feature = "native-project", not(slim)))]
+pub mod region;
 #[cfg(any(not(slim), feature = "native-project"))]
 pub(crate) use flick_backend_support::reach;
 
@@ -21,12 +23,12 @@ pub use exports::keep_lowered_evidence;
 pub use exports::{exports, fill_exports};
 pub use flick_ir::{
     Adapter, AdapterArg, Arm, BackendAdapter, BinOp, Binding, Constraint, ConstructorDecl, Copies,
-    EnumLit, Expr, ExprKind, Foreign, ForeignMode, Handled, Handler, IrType, Item, ItemKind,
-    JsClass, Label, LangItem, Lit, Module, OWNERSHIP_EVIDENCE_VERSION, OpArm, OwnershipCapability,
-    OwnershipEvidence, OwnershipFact, OwnershipSite, OwnershipSummary, Param, ParamOwnership,
-    ParamRetention, Pat, Rep, ResultAdapter, ResultOwnership, Shape, Stage, Stmt, SubobjectPath,
-    SubobjectStep, TypeDecl, TypeInterner, TypeName, TypeRef, cbor, memory, operation_arity,
-    vm_profile,
+    EnumLit, Exports, Expr, ExprKind, Foreign, ForeignMode, Handled, Handler, IrType, Item,
+    ItemKind, JsClass, Label, LangItem, Lit, Module, OWNERSHIP_EVIDENCE_VERSION, OpArm,
+    OwnershipCapability, OwnershipEvidence, OwnershipFact, OwnershipSite, OwnershipSummary, Param,
+    ParamOwnership, ParamRetention, Pat, Rep, ResultAdapter, ResultOwnership, Shape, Stage, Stmt,
+    SubobjectPath, SubobjectStep, TypeDecl, TypeInterner, TypeName, TypeRef, cbor, memory,
+    operation_arity, vm_profile,
 };
 pub use lower::contracts::{CheckedContract, check_contracts};
 #[cfg(feature = "contracts")]

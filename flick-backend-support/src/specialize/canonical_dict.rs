@@ -1,11 +1,12 @@
 //! Canonical statically known dictionary evidence representation.
 
 use flick_ir::Dict;
+use serde::{Deserialize, Serialize};
 
 use crate::dict_norm::{InstanceLookup, NoInstanceLookup, NormLimits, normalize_dict};
 
 /// Canonical, `Ord`-implementing projection of a statically known [`Dict`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum CanonicalDict {
     Instance {
         module: String,

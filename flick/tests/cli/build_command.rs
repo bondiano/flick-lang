@@ -7,6 +7,8 @@ mod capabilities;
 use crate::common;
 #[path = "build_command/ir.rs"]
 mod ir;
+#[path = "build_command/memory.rs"]
+mod memory;
 #[path = "build_command/modules.rs"]
 mod modules;
 #[path = "build_command/relink.rs"]
@@ -17,6 +19,8 @@ mod replay;
 mod schema_aot;
 #[path = "build_command/target_preflight.rs"]
 mod target_preflight;
+#[path = "build_command/timings.rs"]
+mod timings;
 #[path = "build_command/warnings.rs"]
 mod warnings;
 

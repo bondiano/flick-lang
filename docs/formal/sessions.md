@@ -222,26 +222,29 @@ live `VmSession` into a self-framing `FLKM` binary container:
 
 1. **Contents**: an 80-byte little-endian header (`FLKM` magic, format version,
    32-byte `compiler_hash`, 32-byte `memory_ir_hash`, section count) and a
-   bounds-checked directory of non-overlapping CBOR sections:
+   bounds-checked directory of non-overlapping sections, CBOR except for the
+   digest:
    - `manifest`: optional entry module and root service layer, ordered module
      list, external import fingerprints, and `CodeId` ownership;
    - `interfaces`: closed `flick_core::iface::Interface` records and import
      fingerprints;
-   - `memory-ir`: `flick_ir::memory::Program`;
+   - `memory-ir`: parts of a `flick_ir::memory::Program`, each of which counts
+     its codes, loops and files from zero. Loading links them in their order,
+     which gives them numbers of their own, and validates the whole;
    - `memory-ir-digest`: the SHA-256 of the bytes of `memory-ir`, which loading
      compares;
-   - `globals`: global initializers and snapshotted persistent values;
-   - `heap-snapshot`: a DAG-sharing and cycle-preserving snapshot of heap
+   - `globals` (optional): snapshotted persistent values;
+   - `heap-snapshot` (optional): a DAG-sharing and cycle-preserving snapshot of heap
      values (closures, partial applications, ADTs, canonical/shaped records,
      `Ref` cycles, and `Lazy` cells with exact reference counts);
    - `repl-meta` (optional): session phrase metadata for `:image save|load`.
-   - `requirements` (required in format v2) records one reachable binding
-     per service, with its source span when available. The loader recomputes
-     this list from verified code and compares the deterministic CBOR bytes.
-     It rejects v1 images. Before mutating a live session, it also checks
-     dependencies resolved by the link, the selected entry and any code
-     referenced by the restored heap against the active runtime. Sandbox
-     permissions apply separately.
+   - `vm-plugins` (optional): the components of bundled VM plugins.
+
+   No section lists the services of a program: the loader derives them from
+   verified code and checks them against the active runtime. Before mutating a
+   live session, it also checks dependencies resolved by the link, the selected
+   entry and any code referenced by the restored heap. Sandbox permissions apply
+   separately. It rejects images of earlier formats.
 2. **Exact-hash compatibility rule vs. security boundary**: `VmImage::decode`
    requires both `compiler_hash` and `memory_ir_hash` to match the running build
    bit-for-bit, failing with `ImageError::CompilerHashMismatch` or

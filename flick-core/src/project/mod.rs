@@ -10,7 +10,7 @@ pub mod cache;
 pub mod comparison;
 pub mod config;
 #[cfg(feature = "native-project")]
-mod deep_json;
+pub(crate) mod deep_json;
 pub mod environment;
 #[cfg(feature = "native-project")]
 mod inherit;
@@ -115,6 +115,8 @@ pub use machines::{
     published as published_machine,
 };
 pub use module_ir::ModuleIr;
+#[cfg(feature = "native-project")]
+pub(crate) use module_ir::{decode_all, encode_all};
 #[cfg(feature = "native-project")]
 pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]

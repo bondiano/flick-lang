@@ -7,6 +7,7 @@ use flick_ir::IrType;
 /// The ownership plans of the modules whose definitions update records, each
 /// made when the first of those is lowered.
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
 struct OwnershipPlans<'a> {
     modules: HashMap<&'a str, (&'a Module, OnceLock<ModuleOwnershipPlan>)>,
 }
@@ -22,9 +23,9 @@ impl<'a> OwnershipPlans<'a> {
 
     fn of(&self, module: &str) -> Option<&ModuleOwnershipPlan> {
         let (module, plan) = self.modules.get(module)?;
-        let imported = |module: &str, item: &str| {
-            let exported = &self.modules.get(module)?.0.exports.values;
-            (exported.iter().find(|value| value.name == item))?.ownership.clone()
+        let imported = |other: &str, item: &str| {
+            let exports = &self.modules.get(other)?.0.exports;
+            (exports.values.iter().find(|value| value.name == item))?.ownership.clone()
         };
         Some(plan.get_or_init(|| ModuleOwnershipPlan::for_module(module, &imported)))
     }
@@ -68,9 +69,8 @@ impl Lower<'_> {
         #[cfg(not(target_arch = "wasm32"))]
         if self.cx.enable_reuse && self.optimize_body()
             && let Some(owner_name) = self.debug_owner.clone()
-            && let Some(plan) = self.cx
-                .ownership_plans
-                .of(&owner_name.module)
+            && let Some(plan) = (self.plan.as_ref())
+                .or_else(|| self.cx.ownership_plans.of(&owner_name.module))
                 .and_then(|p| p.exclusive_update(expr))
                 .cloned()
             && let Some(IrType::Record {

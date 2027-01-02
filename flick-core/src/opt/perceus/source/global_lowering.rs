@@ -122,6 +122,11 @@ impl Lower<'_> {
                 span,
             });
         };
+        self.define(name, item)
+    }
+
+    /// Adds `item`, which is the definition of `name`.
+    fn define(&mut self, name: &Name, item: &Item) -> Result<(), LowerError> {
         let code = self.reserve(item.span)?;
         // Register before visiting the body: recursive functions refer to
         // a global symbol, never capture their own global root.
@@ -146,7 +151,7 @@ impl Lower<'_> {
         let mut block = Code::new(vec![]);
         let entry = matches!(&item.kind, ItemKind::Value { dicts, body, .. }
             if dicts.is_empty() && matches!(body.kind, ExprKind::Lambda { .. }));
-        let saved_owner = self.enter_debug_owner(name, entry);
+        let saved_owner = self.enter_debug_owner(name, item.optimize_mode(), entry);
         let prev_in_fallback = self.current_in_fallback;
         self.current_in_fallback = self.cx
             .aggregates
@@ -217,15 +222,7 @@ impl Lower<'_> {
                 name: name.clone(),
                 span: Some(span),
             })?;
-        let shared = Name::new(
-            &name.module,
-            &format!(
-                "$destructure:{}:{}:{}",
-                span.file.index(),
-                span.start,
-                span.end
-            ),
-        );
+        let shared = Name::new(&name.module, &format!("$destructure:{}", bindings[0]));
         if !self.initializers.contains_key(&shared) {
             let shared_code = self.reserve(span)?;
             self.initializers.insert(shared.clone(), shared_code);

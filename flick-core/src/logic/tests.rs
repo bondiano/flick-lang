@@ -213,6 +213,31 @@ fn functions_are_equal_by_their_values() {
     );
 }
 
+/// A base type such as `String` is declared without constructors, and has
+/// values.
+#[test]
+fn a_split_without_cases_proves_nothing() {
+    let mut data = data();
+    let base = DataDecl {
+        params: vec![],
+        constructors: vec![],
+        recursive: false,
+    };
+    data.insert(("M".into(), "Text".into()), base);
+    let text = Ty::Data {
+        module: "M".into(),
+        name: "Text".into(),
+        args: vec![],
+    };
+    let vars = vec![("s", text.clone()), ("t", text.clone())];
+    let goal = equal(vars, text, var("s"), var("t"));
+    let split = |arms| cert(Rule::Case("s".into(), arms));
+    let none = prove(&goal, &split(vec![]), &data, &Nothing, &[]);
+    assert_eq!(code(&none), "T083");
+    let any = split(vec![(Pat::Wild, refl())]);
+    assert_eq!(code(&prove(&goal, &any, &data, &Nothing, &[])), "T081");
+}
+
 #[test]
 fn a_split_proves_each_case() {
     // match v with None -> None | Some x -> Some x  =  v

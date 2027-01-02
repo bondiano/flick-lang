@@ -200,6 +200,7 @@ pub(super) fn maybe_optimize_program<'p>(
                 primitives: &primitives,
                 inline_cost: &inline_cost,
                 instances: &instances,
+                spans: &|_| {},
             };
             let mut out_mod = module.clone();
             let telem = opt::optimize_with_telemetry(&mut out_mod, &ctx);
