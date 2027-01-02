@@ -47,6 +47,13 @@ impl Machine<'_, '_> {
         returned: FlatVal,
     ) -> Result<(), Error> {
         let step = self.next_callback(&mut end, returned)?;
+        if let End::ListCb { state, .. } = &mut end
+            && let FlatDirectCbStep::Call2 { arg0, arg1 } = &step
+            && !self.has_native_region_for(callback.code)
+            && let Some(capture) = state.take_kept_capture()
+        {
+            return self.push_call(callback.code, [capture, *arg0, *arg1], end);
+        }
         self.run_callbacks(callback, end, step)
     }
 

@@ -256,3 +256,49 @@ fn map_indexed_filter_map_partition_flat_map_and_drain_roots_leak_nothing() {
     heap.drop_values(roots).expect("drop drained");
     heap.finish().expect("no leaks");
 }
+
+#[test]
+fn fold_keeps_one_reference_to_the_exact_captured_list_until_unwind() {
+    use super::{FlatListCbStep, start_list_cb_on};
+    use flick_vm_core::flat::{FlatHeap, FlatVal};
+
+    for execution in [0, usize::from(u16::MAX) + 1] {
+        let mut heap = FlatHeap::new();
+        let item = FlatVal::from_int(42);
+        let table = heap.alloc_list(&[item]);
+        let other = heap.alloc_list(&[item]);
+        let cb = heap.alloc_closure(execution, 0, &[table]);
+        let indices = heap.alloc_list(&[FlatVal::from_int(0)]);
+        let mut fuel = 100;
+        let FlatListCbStep::Call {
+            callee,
+            arg,
+            mut state,
+        } = start_list_cb_on(
+            &mut heap,
+            ListCallbackIntrinsic::FoldRight,
+            cb,
+            Some(item),
+            indices,
+            &mut FuelCounter(&mut fuel),
+        )
+        .expect("start right fold")
+        else {
+            unreachable!()
+        };
+        heap.drop_values(vec![callee, arg])
+            .expect("drop initial arguments");
+        state.set_direct_entry(0, true);
+        assert!(!state.keep_list_capture(&heap, other));
+        heap.drop_val(other).expect("drop other list");
+        let first = heap.dup(table).expect("take list argument");
+        assert!(state.keep_list_capture(&heap, first));
+        let next = heap.dup(table).expect("take a second reference");
+        assert!(!state.keep_list_capture(&heap, next));
+        heap.drop_val(next).expect("drop extra reference");
+        let mut roots = Vec::new();
+        state.drain_roots(&mut roots);
+        heap.drop_values(roots).expect("drop state roots");
+        heap.finish().expect("no leaked captures");
+    }
+}

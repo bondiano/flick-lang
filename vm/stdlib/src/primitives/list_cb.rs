@@ -9,7 +9,7 @@
 use std::{mem, slice};
 
 use flick_core::ir::memory::ListCallbackIntrinsic;
-use flick_vm_core::flat::FlatHeap;
+use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 use super::list_cb_step::{advance_element, empty_result, next_direct_step, next_step};
 use super::list_vm_heap::ListVmHeap;
@@ -70,10 +70,40 @@ pub struct GenericListCbState<H: ListVmHeap> {
     pub(super) out_second: H::Out,
     pub(super) call: CallStage,
     pub(super) direct_entry: Option<(usize, bool)>,
+    /// An owned list consumed by a lookup, available for the next fold call.
+    kept_capture: Option<H::Val>,
 }
 
 pub type ListCbState = GenericListCbState<Heap>;
 pub type FlatListCbState = GenericListCbState<FlatHeap>;
+
+impl GenericListCbState<FlatHeap> {
+    /// Takes ownership only when this list can supply the entire environment
+    /// of the next direct call. The closure itself stays rooted throughout.
+    #[must_use]
+    pub fn keep_list_capture(&mut self, heap: &FlatHeap, list: FlatVal) -> bool {
+        if matches!(
+            self.op,
+            ListCallbackIntrinsic::Fold | ListCallbackIntrinsic::FoldRight
+        ) && matches!(self.direct_entry, Some((_, true)))
+            && self.kept_capture.is_none()
+            && heap.captures_only(self.cb, list)
+        {
+            self.kept_capture = Some(list);
+            return true;
+        }
+        false
+    }
+
+    #[must_use]
+    pub const fn has_kept_capture(&self) -> bool {
+        self.kept_capture.is_some()
+    }
+
+    pub const fn take_kept_capture(&mut self) -> Option<FlatVal> {
+        self.kept_capture.take()
+    }
+}
 
 impl<H: ListVmHeap> GenericListCbState<H> {
     /// Returns the cached `(code_id, has_captures)` entry when direct frame reuse is enabled.
@@ -134,6 +164,7 @@ impl<H: ListVmHeap> GenericListCbState<H> {
             roots.push(mem::replace(root, H::unit_val()));
         }
         roots.extend(self.acc.take());
+        roots.extend(self.kept_capture.take());
         H::drain_out(&mut self.out, roots);
         H::drain_out(&mut self.out_second, roots);
     }
@@ -283,6 +314,7 @@ pub fn start_list_cb_on<H: ListVmHeap>(
         out_second: H::new_out(0),
         call: CallStage::First,
         direct_entry: None,
+        kept_capture: None,
     });
     next_step(state.as_mut(), heap).map(|step| match step {
         StepOrDone::Done(val) => GenericListCbStep::Return(val),
