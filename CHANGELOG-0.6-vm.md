@@ -12,6 +12,10 @@ The VM part of the [changelog](CHANGELOG.md).
   them in the code. This is format 3; rebuild older images and save REPL
   sessions again. A program with `foreign` functions of its own, an HTTP server,
   `@no_alloc` or a module named like one of the library is lowered as a whole.
+- `flick build --target vm` and `flick run --target vm` no longer refuse a program
+  that uses `Effect.ignore_`, `Effect.ignore_cause`, `HashMap.json`,
+  `HashSet.json` or a function of `Scheduler` with an unknown global of the
+  library.
 - `flick build --target vm --prepared` also writes each program as an `.fvb`
   image with the bytecode of the Engine. `flick-vm run app.fvb` checks it and
   starts without preparing anything: a server of 380 KB loads in 2 ms instead of

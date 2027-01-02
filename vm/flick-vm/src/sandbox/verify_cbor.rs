@@ -9,7 +9,7 @@ use crate::image::ImageError;
 /// Maximum CBOR container nesting depth accepted before deserialization.
 pub const MAX_CBOR_DEPTH: usize = 96;
 
-/// Maximum CBOR data items accepted per value of a section.
+/// Maximum CBOR data items accepted per section.
 const MAX_CBOR_ITEMS: usize = 2_000_000;
 
 #[derive(Clone, Copy)]
@@ -25,7 +25,7 @@ enum CborFrame {
 /// Returns [`ImageError::Corrupt`] if the CBOR stream is malformed, truncated,
 /// or exceeds [`MAX_CBOR_DEPTH`] / item budgets.
 pub fn verify_cbor_budget(slice: &[u8], label: &str) -> Result<(), ImageError> {
-    let rest = slice.len() - verify_cbor_value(slice, label)?;
+    let rest = slice.len() - verify_cbor_value(slice, &mut 0, label)?;
     if rest != 0 {
         return Err(ImageError::Corrupt(format!(
             "{label} section has {rest} trailing CBOR bytes"
@@ -34,25 +34,25 @@ pub fn verify_cbor_budget(slice: &[u8], label: &str) -> Result<(), ImageError> {
     Ok(())
 }
 
-/// The values that a section holds one after another, each within the budget
+/// The values that a section holds one after another, all within one budget
 /// of [`verify_cbor_budget`].
 pub(crate) fn split_cbor_values<'a>(
     mut slice: &'a [u8],
     label: &str,
 ) -> Result<Vec<&'a [u8]>, ImageError> {
-    let mut values = Vec::new();
+    let (mut values, mut items) = (Vec::new(), 0);
     while !slice.is_empty() {
-        let (value, rest) = slice.split_at(verify_cbor_value(slice, label)?);
+        let (value, rest) = slice.split_at(verify_cbor_value(slice, &mut items, label)?);
         values.push(value);
         slice = rest;
     }
     Ok(values)
 }
 
-/// The length of the value at the start of `slice`.
-fn verify_cbor_value(slice: &[u8], label: &str) -> Result<usize, ImageError> {
+/// The length of the value at the start of `slice`, whose items it adds to
+/// those that the section had before.
+fn verify_cbor_value(slice: &[u8], items: &mut usize, label: &str) -> Result<usize, ImageError> {
     let mut pos = 0usize;
-    let mut items = 0usize;
     let mut stack: Vec<CborFrame> = Vec::new();
 
     if slice.is_empty() {
@@ -62,12 +62,12 @@ fn verify_cbor_value(slice: &[u8], label: &str) -> Result<usize, ImageError> {
     }
 
     while pos < slice.len() {
-        if items >= MAX_CBOR_ITEMS {
+        if *items >= MAX_CBOR_ITEMS {
             return Err(ImageError::Corrupt(format!(
                 "{label} section exceeds CBOR item budget ({MAX_CBOR_ITEMS})"
             )));
         }
-        items += 1;
+        *items += 1;
 
         let ib = slice[pos];
         pos += 1;
@@ -295,5 +295,22 @@ fn read_cbor_arg(
         _ => Err(ImageError::Corrupt(format!(
             "{label} section reserved CBOR additional info {ai}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_CBOR_ITEMS, split_cbor_values};
+
+    #[test]
+    fn the_values_of_a_section_share_its_budget() {
+        // an array of 65,536 numbers
+        let value: Vec<u8> = [0x9a, 0, 1, 0, 0].into_iter().chain([1; 1 << 16]).collect();
+        let fit = MAX_CBOR_ITEMS / ((1 << 16) + 1);
+        let section = value.repeat(fit + 1);
+        let within = &section[value.len()..];
+        let read = split_cbor_values(within, "test").expect("values within it");
+        assert_eq!(read, vec![&*value; fit]);
+        assert!(split_cbor_values(&section, "test").is_err());
     }
 }

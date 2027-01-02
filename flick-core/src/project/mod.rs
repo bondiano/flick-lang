@@ -10,7 +10,7 @@ pub mod cache;
 pub mod comparison;
 pub mod config;
 #[cfg(feature = "native-project")]
-mod deep_json;
+pub(crate) mod deep_json;
 pub mod environment;
 #[cfg(feature = "native-project")]
 mod inherit;

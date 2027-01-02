@@ -137,7 +137,7 @@ impl<'a, 'p> Build<'a, 'p> {
             if let Some(part) = kept {
                 return Some((module.name.clone(), part));
             }
-            let outline = outline(&project.modules.0[&*module.name], &module.declarations)?;
+            let outline = outline(&project.modules.0[&*module.name])?;
             let kept = Kept {
                 library: outline.library,
                 sole_tags: outline.sole_tags,

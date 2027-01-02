@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use flick_backend_support::specialize::apart::ModuleIndex;
 pub use flick_backend_support::specialize::apart::{Work, is_copy};
 
-use super::reachability::{Names, collect_interface_refs, collect_module_refs};
+use super::reachability::{Names, collect_module_refs};
 use super::{combined_modules_from, reachable_builtins, root_layer};
 use crate::iface::Interface;
 use crate::ir::memory::Name as MemoryName;
@@ -16,6 +16,7 @@ use crate::ir::{Exports, Module, lang_items};
 use crate::opt::perceus::LowerError;
 pub use crate::opt::perceus::apart::{Definition, Part, Read, too_many_copies};
 use crate::opt::perceus::apart::{Project, Sources, lower_apart, sole_tags};
+pub use crate::project::deep_json::read as read_json;
 use crate::project::{Compilation, ModuleIr};
 use crate::types::{self, NativeOverrideEnv};
 
@@ -24,6 +25,8 @@ pub use optimized::{Optimized, optimizer, read_optimized};
 
 mod digests;
 mod optimized;
+#[cfg(test)]
+mod tests;
 
 /// The modules of the library that a program reaches.
 pub struct Library {
@@ -102,9 +105,10 @@ impl<'a> Indices<'a> {
     }
 }
 
-/// What lowering definitions apart asks of a module only once.
+/// What lowering definitions apart asks of the code of a module only once.
 pub struct Outline {
-    /// The modules of the library it names.
+    /// The modules of the library it names. Those that only its types and
+    /// signatures name are not here: nothing runs what they have.
     pub library: Vec<String>,
     /// Its constructors with fields that are the only one of their type.
     pub sole_tags: Vec<String>,
@@ -112,14 +116,13 @@ pub struct Outline {
 
 /// The outline of `module`, which has no C types: a program with those is
 /// lowered as a whole.
-pub fn outline(module: &Module, declarations: &Interface) -> Option<Outline> {
+pub fn outline(module: &Module) -> Option<Outline> {
     let forms = module.types.iter().flat_map(|decl| &decl.foreign_forms);
     if forms.into_iter().any(|form| form.attr == "c") {
         return None;
     }
     let mut names = Names::default();
     collect_module_refs(module, &mut names);
-    collect_interface_refs(declarations, &mut names);
     let sources = types::builtin_sources().iter();
     let mut library: Vec<String> = (sources.filter(|(name, _)| names.0.contains(*name)))
         .map(|(name, _)| (*name).to_owned())

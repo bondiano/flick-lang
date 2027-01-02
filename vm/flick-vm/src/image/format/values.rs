@@ -28,7 +28,7 @@ pub(in crate::image) fn framed<T: Serialize>(
     Ok(out)
 }
 
-/// The values of a section that [`framed`] wrote, each within a budget of its own.
+/// The values of a section that [`framed`] wrote, all within one budget.
 pub(super) fn unframed<T: DeserializeOwned + Send>(
     mut slice: &[u8],
     label: &str,
@@ -48,7 +48,56 @@ pub(super) fn unframed<T: DeserializeOwned + Send>(
     if !slice.is_empty() {
         return Err(corrupt(&"it ends inside a length"));
     }
-    let all: Vec<usize> = (0..values.len()).collect();
-    let read = |i: usize| codec::read(values[i], &mut { MAX_VALUES }).map_err(|err| corrupt(&err));
-    parallel(&all, read).into_iter().collect()
+    let (mut read, mut budget) = (Vec::with_capacity(values.len()), MAX_VALUES);
+    while read.len() < values.len() {
+        // as many at once as the budget has a byte of theirs for, so that
+        // together they take at most twice what it allows
+        let mut bytes = 0;
+        let fits = values[read.len()..].iter().take_while(|value| {
+            bytes += value.len();
+            bytes <= MAX_VALUES
+        });
+        let next = fits.count().max(1);
+        let all: Vec<usize> = (read.len()..read.len() + next).collect();
+        for value in parallel(&all, |i| {
+            let mut left = budget;
+            codec::read(values[i], &mut left).map(|value| (value, budget - left))
+        }) {
+            let (value, used) = value.map_err(|err| corrupt(&err))?;
+            budget =
+                (budget.checked_sub(used)).ok_or_else(|| corrupt(&"it has too many values"))?;
+            read.push(value);
+        }
+    }
+    Ok(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_VALUES, framed, unframed};
+
+    #[test]
+    fn the_values_of_a_section_share_its_budget() {
+        let of = |lengths: &[usize]| {
+            let values = lengths.iter().map(|&length| vec![1_u8; length]);
+            let framed = values.map(|value| framed(&value, "test").expect("bytes"));
+            let section: Vec<u8> = framed.flatten().collect();
+            let read = unframed::<Vec<u8>>(&section, "test").map_err(|err| err.to_string());
+            read.map(|values| values.iter().map(Vec::len).collect::<Vec<_>>())
+        };
+        // as many small ones as there are, in their order
+        let lengths: Vec<usize> = (0..100).collect();
+        assert_eq!(of(&lengths), Ok(lengths));
+        assert_eq!(of(&[]), Ok(Vec::new()));
+        let most = [MAX_VALUES / 2; 2].map(|length| length - 10);
+        assert_eq!(of(&most), Ok(most.to_vec()));
+        for too_many in [
+            &[MAX_VALUES + 1][..],
+            &[MAX_VALUES / 2 + 10; 2],
+            &[MAX_VALUES / 10; 11],
+        ] {
+            let refused = of(too_many).expect_err("too many values");
+            assert!(refused.contains("values"), "{refused}");
+        }
+    }
 }

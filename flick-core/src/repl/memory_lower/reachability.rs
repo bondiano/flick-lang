@@ -17,7 +17,7 @@ use crate::types;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::world::PerWorld;
 
-use super::edges::push_template_edges;
+use super::edges::{of_function, push_template_edges};
 
 /// Names of modules, each once: code names a few modules many times.
 #[derive(Default)]
@@ -437,7 +437,12 @@ fn collect_item_refs(item: &Item, out: &mut Names) {
 
 fn collect_expr_refs(expr: &Expr, out: &mut Names) {
     match &expr.kind {
-        ExprKind::Global { module, .. } => out.push(module),
+        ExprKind::Global { module, name, .. } => {
+            out.push(module);
+            if let Some(module) = of_function(module, name) {
+                out.push(module);
+            }
+        }
         ExprKind::Method { dict, .. } => push_dict_refs(dict, out),
         ExprKind::Dicts(_, dicts) => {
             for dict in dicts {

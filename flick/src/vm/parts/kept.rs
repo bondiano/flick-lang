@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use flick_core::project::cache::Key;
 use flick_core::project::{Compilation, Compiled};
-use flick_core::repl::memory_lower::apart::{Definition, Work};
+use flick_core::repl::memory_lower::apart::{Definition, Work, read_json};
 use flick_vm::image::IMAGE_FORMAT_VERSION;
 use flick_vm::runtime::Service;
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,8 @@ fn aside((_, aside): &Code<'_>) -> Aside {
     if aside.is_empty() {
         return Aside::default();
     }
-    serde_json::from_slice(aside).expect("what this compiler kept")
+    // the types of a work nest as deep as the program writes them
+    read_json(aside).expect("what this compiler kept")
 }
 
 impl<'a> Part<'a> {

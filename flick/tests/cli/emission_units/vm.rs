@@ -217,3 +217,60 @@ fn a_copy_in_a_release_image_follows_the_chosen_method_and_its_size() {
     assert_eq!(edit("n / 4.0", &large), [2, 2, 4]);
     assert_eq!(edit(&large, "n / 8.0"), [2, 2, 3]);
 }
+
+#[test]
+fn a_type_alone_brings_nothing_of_the_library_into_an_image() {
+    let main = "module App.Main exposing (main)
+
+import Duration
+
+main : Unit -> Unit
+let main () = ()
+";
+    let files = [("app/flick.toml", APP), ("app/src/App/Main.fl", main)];
+    let root = project("emission-units-vm-alias", &files);
+    for profile in ["debug", "release"] {
+        let profile = ["--profile", profile];
+        fs::write(root.join("app/src/App/Main.fl"), main).expect("write");
+        let (before, _) = build_with(&root, "cache", &profile);
+        // the code is what it was, so is what the program reaches
+        let alias = format!("{main}type alias Wait = Duration.Duration\n");
+        fs::write(root.join("app/src/App/Main.fl"), alias).expect("write");
+        let (after, _) = build_with(&root, "cache", &profile);
+        let none = Vec::<PathBuf>::new();
+        assert_eq!(differing(&after, &clean(&root, &profile)), none);
+        assert_eq!(differing(&after, &before), none);
+    }
+}
+
+#[test]
+fn a_release_image_has_copies_for_types_that_nest_deep() {
+    const DEEP: usize = 60;
+    let shape = "module App.Shape exposing (shown)
+
+shown : Show a => a -> String
+let shown value = \"\\{show value}!\"
+";
+    let main = format!(
+        "module App.Main exposing (main)
+
+import App.Shape exposing (shown)
+import Host
+import Platform
+
+main : Unit ->{{Host.Console; AppError}} Unit
+let main () = Platform.stdout_line (shown ({}2.0{}))
+",
+        "Some (".repeat(DEEP),
+        ")".repeat(DEEP)
+    );
+    let files = [
+        ("app/flick.toml", APP),
+        ("app/src/App/Shape.fl", shape),
+        ("app/src/App/Main.fl", &main),
+    ];
+    let root = project("emission-units-vm-deep", &files);
+    let after = release_edits(&root);
+    after("Shape.fl", &shape.replace('!', "?"));
+    assert!(printed(&root).ends_with("))?\n"), "{}", printed(&root));
+}
