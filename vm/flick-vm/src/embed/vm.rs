@@ -32,6 +32,9 @@ pub(super) struct ActiveEmbedCall {
 pub struct EmbeddedVm {
     pub(super) session: VmSession,
     pub(super) host_registry: HostRegistry,
+    // Qualified entry whose static graph checks passed for this VM. Invalidate
+    // before changing the linked program, sandbox or available host bindings.
+    pub(super) checked_entry: Option<Name>,
     pub(super) active_call: Option<ActiveEmbedCall>,
     pub(super) next_call_id: u64,
     pub(super) last_stdout: String,
@@ -51,6 +54,7 @@ impl EmbeddedVm {
         Self {
             session: VmSession::with_sandbox(host_mode, sandbox),
             host_registry: HostRegistry::new(),
+            checked_entry: None,
             active_call: None,
             next_call_id: 1,
             last_stdout: String::new(),
@@ -66,6 +70,7 @@ impl EmbeddedVm {
 
     /// Replaces the active [`SandboxConfig`] for subsequent loads and calls.
     pub fn set_sandbox(&mut self, sandbox: SandboxConfig) {
+        self.checked_entry = None;
         self.session.set_sandbox(sandbox);
     }
 
@@ -159,6 +164,7 @@ impl EmbeddedVm {
         F: FnMut(&mut HostCallContext<'_>, &[EmbedValue]) -> Result<HostCallOutcome, String>
             + 'static,
     {
+        self.checked_entry = None;
         self.host_registry
             .register(from.into(), name.into(), signature.into(), callback)
     }
@@ -192,6 +198,7 @@ impl EmbeddedVm {
             }
             services.push(MEMORY);
         }
+        self.checked_entry = None;
         self.host_registry.offer(&services);
         Ok(())
     }
@@ -219,6 +226,7 @@ impl EmbeddedVm {
         }
         let host_bindings = collect_image_host_bindings(image, &self.session.modules);
         self.host_registry.validate_image_bindings(&host_bindings)?;
+        self.checked_entry = None;
         let report = match entry {
             Some(entry) => self.session.load_image_for_entry(image, entry),
             None => self.session.load_image(image),
@@ -312,6 +320,7 @@ impl EmbeddedVm {
     /// Abandons any active call, releases all persistent heap roots, and
     /// verifies zero leaked heap slots.
     pub fn shutdown(&mut self) -> Result<(), EmbedError> {
+        self.checked_entry = None;
         let abandon_res = self.abandon_call();
         let session_res = self.session.shutdown().map_err(EmbedError::Vm);
         abandon_res.and(session_res)

@@ -11,6 +11,7 @@
 pub mod device;
 mod error;
 mod host;
+pub mod int_columns;
 mod marshal;
 pub mod memory;
 #[cfg(feature = "dist-mobile")]

@@ -570,6 +570,35 @@ loop {
 vm.shutdown()?;
 ```
 
+### Packed integer columns
+
+Repeated calls to the same export reuse the successful static checks of its
+reachable functions. Loading an image, setting a sandbox or manifest, changing
+a host binding or shutting down invalidates this result. The VM still checks
+arguments and enforces execution limits on each call.
+
+To process many integers without a callback per element, call
+`flick_vm::embed::int_columns::register(&mut vm)?` before loading the image.
+If you set a manifest, include `int_columns::SERVICE`. Existing hosts need
+no changes. This optional Rust service uses `foreign pure` bindings from
+`"host:int-columns"` in Flick. Each column is a `Bytes` value containing
+up to 65,536 consecutive little-endian signed 32-bit integers.
+
+| Binding | Flick type | Operation |
+| --- | --- | --- |
+| `range` | `Int -> Int -> Bytes` | Ascending from the first bound up to the exclusive second bound |
+| `add`, `multiply`, `remainder` | `Int -> Bytes -> Bytes` | Apply Flick integer arithmetic to each element with the scalar as right operand |
+| `sort` | `Bytes -> Bytes` | Sort in ascending signed order |
+| `select` | `Bytes -> Bytes -> Bytes` | Keep elements of the second column where the first is nonzero |
+| `sum` | `Bytes -> Int` | Add all elements with wrapping, starting at zero |
+| `decimal_pairs` | `Bytes -> Bytes -> Bytes` | Zip keys and values into a byte stream of four-byte keys, each followed by a one-byte length and that many ASCII digits including any minus sign |
+
+Malformed, oversized or unequal-length inputs to paired operations fault
+the call. Each synchronous host operation runs to completion within one VM
+step. The interpreter's fuel counter does not meter individual elements.
+The VM accounts for returned bytes on its heap. Temporary host buffers are
+outside that heap. The service does not change ordinary list execution.
+
 ### C99 embedding ABI (`flick-vm-c`)
 
 `flick-vm-c` builds as `cdylib`, `staticlib`, and `rlib` with header [`vm/c/include/flick_vm.h`](https://github.com/bondiano/flick-lang/blob/main/vm/c/include/flick_vm.h) (see [`examples/embed-c`](https://github.com/bondiano/flick-lang/tree/main/examples/embed-c)):
