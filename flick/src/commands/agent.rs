@@ -44,7 +44,7 @@ pub(crate) struct Failure {
     pub outcome: Outcome,
     /// What the target could have meant.
     pub candidates: Vec<String>,
-    pub sources: SourceMap,
+    pub sources: Box<SourceMap>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -53,7 +53,7 @@ impl Failure {
         Self {
             outcome: Outcome::of(&diagnostics),
             candidates: Vec::new(),
-            sources,
+            sources: sources.into(),
             diagnostics,
         }
     }

@@ -1,6 +1,7 @@
 //! Source files, UTF-8 byte spans and line index: diagnostics carry UTF-8 byte
 //! ranges; editors convert them to their own position encoding.
 
+use std::collections::HashMap;
 use std::iter;
 use std::sync::OnceLock;
 
@@ -16,6 +17,7 @@ pub struct SourceFile {
     /// Read off the text when someone asks for a line: most files of a run
     /// have nothing to show.
     line_starts: OnceLock<Vec<u32>>,
+    digest: OnceLock<[u8; 16]>,
 }
 
 impl SourceFile {
@@ -24,7 +26,13 @@ impl SourceFile {
             path,
             text,
             line_starts: OnceLock::new(),
+            digest: OnceLock::new(),
         }
+    }
+
+    /// The hash of the text, which `hash` gives the first time.
+    pub fn digest(&self, hash: impl FnOnce(&str) -> [u8; 16]) -> [u8; 16] {
+        *self.digest.get_or_init(|| hash(&self.text))
     }
 
     /// 0-based line and 0-based byte column of a byte offset.
@@ -66,12 +74,15 @@ impl SourceFile {
 #[derive(Debug, Default)]
 pub struct SourceMap {
     files: Vec<SourceFile>,
+    /// The file added last under each path.
+    last: HashMap<String, FileId>,
 }
 
 impl SourceMap {
     pub fn add(&mut self, path: impl Into<String>, text: impl Into<String>) -> FileId {
-        let id = FileId::new(offset(self.files.len()));
-        self.files.push(SourceFile::new(path.into(), text.into()));
+        let (id, path) = (FileId::new(offset(self.files.len())), path.into());
+        self.last.insert(path.clone(), id);
+        self.files.push(SourceFile::new(path, text.into()));
         id
     }
 
@@ -111,11 +122,10 @@ impl SourceMap {
         bytes: Vec<u8>,
     ) -> (FileId, Option<Diagnostic>) {
         let path = path.into();
-        let same = (self.files.iter().enumerate().rev())
-            .find(|(_, f)| f.path == path)
-            .filter(|(_, f)| f.text.as_bytes() == bytes.as_slice());
+        let last = self.last.get(&path);
+        let same = last.filter(|id| self.get(**id).text.as_bytes() == bytes.as_slice());
         match same {
-            Some((index, _)) => (FileId::new(offset(index)), None),
+            Some(id) => (*id, None),
             None => self.add_bytes(path, bytes),
         }
     }

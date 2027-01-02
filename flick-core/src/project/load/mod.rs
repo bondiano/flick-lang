@@ -339,7 +339,8 @@ fn run_in(
     loader.init_plugin_metadata();
     let mut roots: Vec<(Root, PathBuf)> = roots
         .iter()
-        .map(|p| (loader.root_of(&normalize(p)), normalize(p)))
+        .map(|p| normalize(p))
+        .map(|p| (loader.root_of(&p), p))
         .collect();
     sort_unstable_dyn(&mut roots, &mut |a, b| a.cmp(b));
     roots.dedup();

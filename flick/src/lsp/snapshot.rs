@@ -1,7 +1,6 @@
 //! What the server knows of a file: the analysis of its project, or of the
 //! built-in module it is, over the documents open in the editor.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs;
@@ -38,6 +37,7 @@ use tracing::{debug, debug_span};
 #[cfg(feature = "wasm-backends")]
 use crate::backends;
 use crate::backends::options;
+use crate::lsp::paths::{Paths, canonical};
 use crate::{builtins, plugins, sources, stdlib};
 
 pub(super) static BUILTIN_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -45,30 +45,16 @@ pub(super) static BUILTIN_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
     temp.canonicalize().unwrap_or(temp).join("flick-lsp")
 });
 
-pub(crate) fn canonical(path: &Path) -> PathBuf {
-    path.canonicalize()
-        .unwrap_or_else(|_| match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) => canonical(parent).join(name),
-            _ => project::normalize(path),
-        })
-}
-
 /// Files read from the open buffers first.
 pub(crate) struct Overlay<'a> {
     docs: HashMap<PathBuf, (&'a Path, &'a str)>,
-    /// The canonical paths of the files a run read, which it then displays.
-    canonical: RefCell<HashMap<PathBuf, PathBuf>>,
+    paths: Paths,
 }
 
 impl Overlay<'_> {
     /// The open buffer of the file at `path`, however the path is written.
     fn doc(&self, path: &Path) -> Option<&(&Path, &str)> {
-        self.docs.get(path).or_else(|| {
-            let mut known = self.canonical.borrow_mut();
-            let path = known.entry(path.to_owned());
-            self.docs
-                .get(path.or_insert_with_key(|path| canonical(path)))
-        })
+        (self.docs.get(path)).or_else(|| self.docs.get(&self.paths.canonical(path)))
     }
 }
 
@@ -78,7 +64,7 @@ pub(crate) fn overlay(docs: &HashMap<PathBuf, String>) -> Overlay<'_> {
             .iter()
             .map(|(path, text)| (canonical(path), (path.as_path(), text.as_str())))
             .collect(),
-        canonical: RefCell::default(),
+        paths: Paths::default(),
     }
 }
 
@@ -86,7 +72,10 @@ impl Host for Overlay<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match self.doc(path) {
             Some((_, text)) => Ok(text.as_bytes().to_vec()),
-            None => fs::read(path),
+            None => match self.paths.error(path) {
+                Some(error) => Err(error),
+                None => fs::read(path),
+            },
         }
     }
 
@@ -175,16 +164,21 @@ pub enum Context {
 
 impl Context {
     pub(super) fn of(docs: &HashMap<PathBuf, String>, path: &Path) -> Self {
-        if builtin_index(path).is_some() {
-            return Self::Builtin(canonical(path));
+        Self::among(docs, path, &Paths::default())
+    }
+
+    /// [`Self::of`] one of many files, with what `paths` know of the others.
+    fn among(docs: &HashMap<PathBuf, String>, path: &Path, paths: &Paths) -> Self {
+        let at = paths.canonical(path);
+        if builtin_at(path, &at).is_some() {
+            return Self::Builtin(at);
         }
-        for dir in path.parent().unwrap_or(Path::new("/")).ancestors() {
-            let config = dir.join(project::CONFIG_FILE);
-            if docs.contains_key(&config) || config.is_file() {
-                return Self::Project(canonical(dir));
-            }
+        let dir = path.parent().unwrap_or(Path::new("/"));
+        let has = |manifest: &Path| docs.contains_key(manifest) || manifest.is_file();
+        match paths.home(dir, &has) {
+            Some(home) => Self::Project(paths.canonical(&home)),
+            None => Self::Standalone(at),
         }
-        Self::Standalone(canonical(path))
     }
 }
 
@@ -285,6 +279,10 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     let directories = found
         .as_ref()
         .map(|p| [p.source_root(), p.test_root(), p.proof_root()]);
+    for root in &roots {
+        let top = (directories.iter().flatten()).find(|dir| root.starts_with(dir));
+        host.paths.listed(root, top.unwrap_or(root));
+    }
     roots.extend(
         docs.keys()
             .filter(|p| p.extension().is_some_and(|e| e == "fl"))
@@ -293,12 +291,12 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     if path.extension().is_some_and(|e| e == "fl") {
         roots.push(path.to_path_buf());
     }
-    roots.retain(|root| Context::of(docs, root) == context);
+    roots.retain(|root| Context::among(docs, root, &host.paths) == context);
     // Aliases of one project must keep the same source/test module paths.
     if let Some(directories) = &directories {
-        let physical = directories.each_ref().map(|dir| canonical(dir));
+        let physical = directories.each_ref().map(|dir| host.paths.canonical(dir));
         for root in &mut roots {
-            let path = canonical(root);
+            let path = host.paths.canonical(root);
             for (dir, physical) in directories.iter().zip(&physical) {
                 if let Ok(relative) = path.strip_prefix(physical) {
                     *root = dir.join(relative);
@@ -309,7 +307,7 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     }
     roots.sort();
     let mut seen = HashSet::new();
-    roots.retain(|root| seen.insert(canonical(root)));
+    roots.retain(|root| seen.insert(host.paths.canonical(root)));
     let cache = caches.entry(context.clone()).or_default();
     let mut analysis = project::analyze_with(&host, &mut sources, found.as_ref(), &roots, cache);
     for module in &analysis.modules {
@@ -504,11 +502,15 @@ fn search_range(
 }
 
 pub(super) fn builtin_index(path: &Path) -> Option<usize> {
+    builtin_at(path, &canonical(path))
+}
+
+/// [`builtin_index`] of a path that leads to `at`.
+fn builtin_at(path: &Path, at: &Path) -> Option<usize> {
     if path.extension()? != "fl" {
         return None;
     }
-    let path = canonical(path);
-    let relative = path.strip_prefix(&*BUILTIN_DIR).ok()?;
+    let relative = at.strip_prefix(&*BUILTIN_DIR).ok()?;
     let mut parts = relative.components();
     parts.next()?;
     let module = parts.as_path().with_extension("");

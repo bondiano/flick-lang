@@ -45,6 +45,8 @@ pub(crate) use graph::{Past, Stood};
 #[cfg(feature = "native-project")]
 pub(crate) use saved::Edges;
 
+use crate::source::SourceFile;
+
 /// A kind of question over a context `C`, what a run knows beside the graph.
 /// A provider that takes from the context what no query it reads answers
 /// for gives stale answers in later revisions.
@@ -102,6 +104,11 @@ pub struct Fingerprint(pub(crate) [u8; 16]);
 impl Fingerprint {
     pub(crate) fn of(bytes: &[u8]) -> Self {
         Self::first_half(*blake3::hash(bytes).as_bytes())
+    }
+
+    /// Of the text of `source`, hashed once.
+    pub(crate) fn of_source(source: &SourceFile) -> Self {
+        Self(source.digest(|text| Self::of(text.as_bytes()).0))
     }
 
     /// Of several parts, told apart by their lengths.

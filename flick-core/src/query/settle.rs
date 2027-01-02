@@ -67,7 +67,7 @@ impl<C: ?Sized> Engine<'_, C> {
         if answer.outdated || node.running {
             return Look::Fails;
         }
-        let mut value = node.value.clone();
+        let mut value = None;
         if provider.kind == Kind::Input {
             let reads = Reads {
                 context,
@@ -83,7 +83,9 @@ impl<C: ?Sized> Engine<'_, C> {
             };
             let same = match made.told {
                 Told::By(now) => now == answer.fingerprint,
-                Told::ByComparing => value.is_some_and(|old| (provider.same)(&old, &made.value)),
+                Told::ByComparing => {
+                    (node.value.as_ref()).is_some_and(|old| (provider.same)(old, &made.value))
+                }
                 Told::ByReads => false,
             };
             if !same {
@@ -100,7 +102,9 @@ impl<C: ?Sized> Engine<'_, C> {
             }
         }
         let node = &mut state.nodes[id];
-        node.value = value;
+        if value.is_some() {
+            node.value = value;
+        }
         let answer = node.answer.as_mut().expect("the answer of before");
         (answer.verified, answer.idle) = (revision, 0);
         if provider.kind == Kind::Input {

@@ -43,12 +43,12 @@ use crate::project::config::Checked;
 use crate::project::{COMPANIONS, Project, ReplSchemes, companion_of};
 #[cfg(feature = "native-project")]
 use crate::query::Values;
-use crate::query::{Gave, Graph, Ran};
+use crate::query::{Fingerprint, Gave, Graph, Ran};
 use crate::resolve::{self, Interface, ModuleSyntax};
 use crate::resolve::{Header, Import, Item, ItemKind};
 use crate::sort::{sort_str_pairs, sort_strings, sort_unstable_dyn};
 use crate::source::Span;
-use crate::source::{FileId, SourceMap};
+use crate::source::{FileId, SourceFile, SourceMap};
 use crate::syntax::cst::{Element, Node};
 use crate::syntax::{HeadCatalog, Parse, kind::SyntaxKind as K, literal::string_value, when};
 use crate::types;
@@ -108,8 +108,9 @@ pub struct ModuleCache {
     /// What plugins gave in earlier runs: decoded call results, hole scans, and built expansions.
     #[cfg(feature = "native-project")]
     pub(super) plugins: super::plugins::PluginCache,
-    /// The parse of each module, its file, text, and active head catalog.
-    parses: HashMap<PathBuf, (FileId, String, Arc<HeadCatalog>, Parsed)>,
+    /// The parse of each module, its file, text, the text's fingerprint, and
+    /// active head catalog.
+    parses: HashMap<PathBuf, (FileId, String, Fingerprint, Arc<HeadCatalog>, Parsed)>,
     /// The outlines of the store, under their name, once a run asked for one.
     #[cfg(feature = "native-project")]
     outlines: Option<(String, Outlines)>,
@@ -279,7 +280,7 @@ impl ModuleCache {
         &mut self,
         path: &Path,
         file: FileId,
-        text: &str,
+        source: &SourceFile,
         catalog: &Arc<HeadCatalog>,
         root: Option<&Path>,
     ) -> Option<Parsed> {
@@ -291,33 +292,35 @@ impl ModuleCache {
                 let saved = (store.load)(&name).map_or_default(|saved| Outlines::restore(&saved));
                 (name, saved)
             });
-            let (tree, syntax) = outlines.take(text, file, catalog)?;
+            let (tree, syntax) =
+                outlines.take(Fingerprint::of_source(source), &source.text, file, catalog)?;
             return Some((Arc::new(tree), Arc::new(syntax)));
         }
-        self.parses
-            .get(path)
-            .filter(|(kept, kept_text, kept_catalog, _)| {
-                *kept == file && kept_text == text && kept_catalog == catalog
-            })
-            .map(|(_, _, _, parsed)| parsed.clone())
+        let (kept, text, of, kept_catalog, parsed) = self.parses.get(path)?;
+        if *kept != file || *text != source.text || kept_catalog != catalog {
+            return None;
+        }
+        source.digest(|_| of.0);
+        Some(parsed.clone())
     }
 
     pub(super) fn keep_parsed(
         &mut self,
         path: &Path,
         file: FileId,
-        text: &str,
+        source: &SourceFile,
         catalog: Arc<HeadCatalog>,
         parsed: Parsed,
     ) {
+        let of = Fingerprint::of_source(source);
         #[cfg(feature = "native-project")]
         if self.store.is_some() {
             if let Some((_, outlines)) = &mut self.outlines {
-                outlines.add(text, &parsed.0, &parsed.1);
+                outlines.add(of, &parsed.0, &parsed.1);
             }
             return;
         }
-        let entry = (file, text.to_owned(), catalog, parsed);
+        let entry = (file, source.text.clone(), of, catalog, parsed);
         self.parses.insert(path.to_path_buf(), entry);
     }
 }

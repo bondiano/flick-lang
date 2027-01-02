@@ -61,10 +61,10 @@ fn check_file_with(
     let sees_std = seen.contains(&STD);
     // a file on its own has the host's graph: `std` with its prelude when selected
     let prelude = types::std_prelude().filter(|_| sees_std && name != types::STD_PRELUDE);
-    let syntax = match prelude {
-        Some(_) => super::loader::with_std_prelude(&syntax, file),
-        None => Arc::new(syntax),
-    };
+    let mut syntax = Arc::new(syntax);
+    if prelude.is_some() {
+        syntax = super::loader::with_std_prelude(syntax, file);
+    }
     let syntax = syntax.with_ids(&|path| types::official_module(path).map(str::to_owned));
     let loaded = Loaded {
         path: PathBuf::from(&sources.get(file).path),
