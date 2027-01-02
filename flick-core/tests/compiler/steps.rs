@@ -25,6 +25,7 @@ use crate::simulations::UPLOAD;
 mod charts;
 mod frozen;
 mod hostile;
+mod mutants;
 
 /// Steps with an event that the code names, and what may not stand for them.
 const KNOWN: &str = "
@@ -132,13 +133,15 @@ let fetched_late state turn =
 ";
 
 struct Built {
+    sources: SourceMap,
     compilation: Compilation,
     program: Program,
 }
 
 impl Built {
     fn new(text: &str) -> Self {
-        let compilation = compiled(&[("Upload", text)], &mut SourceMap::default());
+        let mut sources = SourceMap::default();
+        let compilation = compiled(&[("Upload", text)], &mut sources);
         let modules = || compilation.modules.iter();
         let program = Program {
             ir_version: VERSION.into(),
@@ -148,6 +151,7 @@ impl Built {
             lang: lang_items_of(modules().map(|m| m.name.as_str())),
         };
         Self {
+            sources,
             compilation,
             program,
         }

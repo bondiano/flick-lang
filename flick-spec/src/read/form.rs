@@ -1,7 +1,5 @@
 //! What reading asks of code and of values before it computes anything.
 
-use std::collections::BTreeMap;
-
 use flick_ir::{Constructor, ConstructorDecl, Expr, ExprKind, Lit, Rep, Span};
 
 use super::Reader;
@@ -74,29 +72,6 @@ pub(super) fn numbers(given: &[Term]) -> Vec<Option<i64>> {
 /// that it may come to an end. One that does not takes more than a reading has.
 pub(super) fn moves(before: &[Option<i64>], now: &[Option<i64>]) -> bool {
     (before.iter().zip(now)).any(|(before, now)| now.is_some() && before != now)
-}
-
-/// The record with `fields` in place of its own.
-pub(super) fn overlaid(base: Term, fields: Vec<(String, Term)>, at: Span) -> Term {
-    match base {
-        Term::Record(own) => {
-            let mut all: BTreeMap<String, Term> = own.iter().cloned().collect();
-            all.extend(fields);
-            // what was computed for a field that is replaced has run too
-            Term::record(all.into_iter().collect()).after(&Term::Record(own))
-        }
-        unknown @ Term::Unsupported(_) => unknown,
-        _ => Term::unsupported("a record that is no record", at),
-    }
-}
-
-/// The record with the fields of another one in place of its own.
-pub(super) fn overlay(base: Term, over: Term, at: Span) -> Term {
-    match over {
-        Term::Record(fields) => overlaid(base, fields, at),
-        unknown @ Term::Unsupported(_) => unknown,
-        _ => Term::unsupported("fields that one branch chooses", at),
-    }
 }
 
 /// What a call at `at` gives. A place in another file says nothing to who
