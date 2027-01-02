@@ -86,6 +86,12 @@ impl<'d> Gen<'_, 'd> {
     /// `v;`.
     pub(super) fn expr_stmt(&self, v: Js<'d>) -> Stmt<'d> {
         let a = self.a;
+        // an object, not a block
+        let v = if v.lead() == Head::Brace {
+            v.in_parens()
+        } else {
+            v
+        };
         let doc = docvec![a, v.at(a, Before::Statement, After::Semicolon), ";"];
         Stmt::new(doc, v.flags)
     }

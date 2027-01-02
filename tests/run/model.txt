@@ -64,6 +64,7 @@ codegen/counted_patterns
 codegen/composition
 codegen/accessor_fields
 codegen/accessors
+codegen/discarded_values
 codegen/accessor_projections
 codegen/accessor_shapes
 codegen/optional_paths
