@@ -29,43 +29,72 @@ fn aliases_subject(p: &Pat, name: &Name) -> bool {
     }
 }
 
+/// The constructor that the application `e` saturates.
+fn built(e: &Term) -> Option<Rc<Con>> {
+    let mut head = e;
+    let mut n = 0;
+    while let Term::App(f, _) = head {
+        head = f;
+        n += 1;
+    }
+    let Term::Apply(Head::Con(c), args) = head else {
+        return None;
+    };
+    (n + args.len() == c.arity).then(|| c.clone())
+}
+
 impl Checker<'_> {
     fn local_index(&self, x: &Name) -> Option<usize> {
         self.locals.iter().rposition(|(name, _)| name == x)
     }
 
-    fn variant_of(&self, e: &Term, shadowed: &mut Vec<Name>) -> Option<Rc<Con>> {
-        match e {
-            Term::Var(x) if !shadowed.contains(x) => {
-                let i = self.local_index(x)?;
-                self.variants
-                    .iter()
-                    .rev()
-                    .find(|(j, _)| *j == i)
-                    .map(|(_, c)| c.clone())
+    fn local_variant(&self, x: &Name) -> Option<Rc<Con>> {
+        let i = self.local_index(x)?;
+        let (_, c) = self.variants.iter().rfind(|(j, _)| *j == i)?;
+        Some(c.clone())
+    }
+
+    /// What `e` builds. `inner` holds the names bound between the locals and
+    /// `e`, with what each of them builds.
+    fn variant_of(
+        &self,
+        mut e: &Term,
+        inner: &mut Vec<(Name, Option<Rc<Con>>)>,
+    ) -> Option<Rc<Con>> {
+        let outer = inner.len();
+        // a loop, as a block has as many `let`s as it likes
+        while let Term::Let(x, _, value, body) | Term::LetRec(x, _, value, body) = e {
+            let known = self.variant_of(value, inner);
+            inner.push((x.clone(), known));
+            e = body;
+        }
+        let known = match e {
+            Term::Var(x) => {
+                if let Some((_, known)) = inner.iter().rfind(|(y, _)| y == x) {
+                    known.clone()
+                } else {
+                    self.local_variant(x)
+                }
             }
             Term::Match(_, arms) => common(arms.iter().map(|arm| {
                 // Arm bindings are out of scope when joining the result heads.
-                let saved = shadowed.len();
-                binders(&arm.pat, shadowed);
-                let result = self.variant_of(&arm.body, shadowed);
-                shadowed.truncate(saved);
+                let saved = inner.len();
+                let head = pattern_head(&arm.pat);
+                let mut names = Vec::new();
+                binders(&arm.pat, &mut names);
+                inner.extend(names.into_iter().map(|x| {
+                    let whole = aliases_subject(&arm.pat, &x);
+                    (x, head.clone().filter(|_| whole))
+                }));
+                let result = self.variant_of(&arm.body, inner);
+                inner.truncate(saved);
                 result
             })),
-            Term::App(..) | Term::Apply(..) => {
-                let mut head = e;
-                let mut n = 0;
-                while let Term::App(f, _) = head {
-                    head = f;
-                    n += 1;
-                }
-                let Term::Apply(Head::Con(c), args) = head else {
-                    return None;
-                };
-                (n + args.len() == c.arity).then(|| c.clone())
-            }
+            Term::App(..) | Term::Apply(..) => built(e),
             _ => None,
-        }
+        };
+        inner.truncate(outer);
+        known
     }
 
     fn ordinary_variant(&self, c: &Con, t: &Type) -> bool {
