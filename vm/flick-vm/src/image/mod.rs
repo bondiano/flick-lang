@@ -104,7 +104,7 @@ pub fn compiler_hash() -> ImageHash {
 /// The digest of the names of all types, fields and variants in the memory IR,
 /// of which an image has only the numbers. A test computes it.
 pub(crate) const IMAGE_FORMS: &str =
-    "bc97c48b005b109114aa2dcf3dc961266af0965dea27167a160785d058a298d4";
+    "3714b8a66ce44497928649e3715d5a808ce4d8bf609f8dd7b8a2c61d422f82b7";
 
 /// Computes the exact memory-IR and heap-snapshot schema hash for this build.
 #[must_use]
