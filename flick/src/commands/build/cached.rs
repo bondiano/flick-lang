@@ -180,10 +180,12 @@ impl BuildCommand {
         {
             super::hooks::emit(project, emitted);
         }
+        emitted.artifacts.extend(extra);
+        // the report names a program by its files as they are written
+        super::publication::seal(emitted);
         emitted
             .diagnostics
             .extend(self.check_memory(output, &emitted.artifacts));
-        emitted.artifacts.extend(extra);
         let root = project.filter(|_| !self.generation).map(state_root);
         super::publication::publish_if(output, emitted, progress, root.as_deref(), validate);
     }
