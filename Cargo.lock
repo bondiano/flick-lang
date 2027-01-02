@@ -1240,6 +1240,7 @@ dependencies = [
  "flick-test-backend",
  "flick-wasmtime-host",
  "insta",
+ "rustix 1.1.6",
  "semver",
  "serde",
  "serde_json",
@@ -1602,7 +1603,9 @@ version = "0.1.0"
 name = "flick-test-meta"
 version = "0.1.0"
 dependencies = [
+ "flick-ir",
  "flick-plugin",
+ "sha2",
 ]
 
 [[package]]

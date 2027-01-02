@@ -182,8 +182,7 @@ impl<'a> PassCtx<'a, '_> {
             Copying::Anywhere,
             &mut budget,
         );
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        res.ok()
+        self.learned(&budget, res)
     }
 
     fn bind_rec_group_in_env<'e>(&mut self, group: &'e [Stmt], env: &Env<'e>) -> Option<Env<'e>>
@@ -192,8 +191,7 @@ impl<'a> PassCtx<'a, '_> {
     {
         let mut budget = self.new_trial_budget()?;
         let res = bind_rec_group(group, env, &mut budget);
-        *self.module_steps_remaining = budget.module_steps_remaining;
-        res.ok()
+        self.learned(&budget, res)
     }
 }
 

@@ -564,6 +564,16 @@ interface session {
   emit-phrase: func(request: phrase-request) -> result<phrase-output, list<diagnostic>>;
 }
 
+interface spans {
+  begin: func(phases: list<string>, counters: list<string>) -> bool;
+
+  enter: func(phase: u32);
+
+  leave: func();
+
+  count: func(counter: u32, amount: u64);
+}
+
 interface units {
   use types.{artifact, build-request, build-result, diagnostic};
 
@@ -627,6 +637,7 @@ world backend {
   import flick:command/types@0.1.0;
   import types;
   import inputs;
+  import spans;
   use types.{descriptor, target-request, target-support, build-request, build-result, diagnostic, project-file, packages, option-value};
   use flick:command/types@0.1.0.{dependency};
 

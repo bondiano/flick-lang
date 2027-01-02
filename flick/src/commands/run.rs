@@ -258,6 +258,7 @@ pub fn build_into_generation_for(
             watch: false,
             inputs: false,
             no_native_overrides: options.no_native_overrides,
+            freeze: false,
             backend_options: options.backend_options.clone(),
         },
         project: Some(project.root.to_string_lossy().into_owned()),

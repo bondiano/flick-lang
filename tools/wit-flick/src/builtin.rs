@@ -21,10 +21,16 @@ const PLUGIN: &[(&str, &str)] = &[
         include_str!("../../../flick-plugin/wit/compiler.wit"),
     ),
 ];
-const BACKEND: &[(&str, &str)] = &[(
-    "backend.wit",
-    include_str!("../../../flick-backend/wit/backend.wit"),
-)];
+const BACKEND: &[(&str, &str)] = &[
+    (
+        "backend.wit",
+        include_str!("../../../flick-backend/wit/backend.wit"),
+    ),
+    (
+        "spans.wit",
+        include_str!("../../../flick-backend/wit/spans.wit"),
+    ),
+];
 const COMMAND: &[(&str, &str)] = &[(
     "command.wit",
     include_str!("../../../flick-backend/wit/deps/command/command.wit"),

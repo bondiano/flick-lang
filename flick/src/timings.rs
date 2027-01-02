@@ -23,9 +23,13 @@ use crate::args::{DiagnosticsFormat, GlobalArguments};
 use crate::child;
 use written::Report;
 
+#[cfg_attr(not(feature = "wasm-backends"), allow(dead_code))]
+pub mod generation;
 #[cfg(test)]
 mod tests;
 mod written;
+
+use generation::Generation;
 
 /// How the command that a report is of ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -62,6 +66,7 @@ struct Records {
     /// Numeric counters collected inside stages: `(label, value, take_max)`.
     counters: Vec<(String, u64, bool)>,
     specializations: Vec<(String, String, usize, usize)>,
+    generations: Vec<Generation>,
     /// Modules checked, in microseconds.
     modules: Vec<(String, u64)>,
     /// What the module cache did with each module, sorted by name.
@@ -84,6 +89,7 @@ static RECORDS: Mutex<Records> = Mutex::new(Records {
     metrics: Vec::new(),
     counters: Vec::new(),
     specializations: Vec::new(),
+    generations: Vec::new(),
     modules: Vec::new(),
     reasons: Vec::new(),
     checks: Vec::new(),
@@ -146,6 +152,12 @@ pub fn timed<T>(label: &str, work: impl FnOnce() -> T) -> T {
 #[cfg(feature = "wasm-backends")]
 pub fn specialization(name: String, key: String, hits: usize, builds: usize) {
     records().specializations.push((name, key, hits, builds));
+}
+
+/// One generation of a backend, with the time of its phases.
+#[cfg(feature = "wasm-backends")]
+pub fn generation(run: Generation) {
+    records().generations.push(run);
 }
 
 /// What a check of a project did.
