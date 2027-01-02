@@ -11,12 +11,13 @@ use flick_ir::{
 };
 use serde::Serialize;
 
-use super::classify::Classification;
+use super::classify::{Classification, reason_of_type};
 use super::lower::forwarded;
+use super::outside::Definitions;
 use super::type_util::{is_method_fn, mentions_any_free_var, subst_dict};
 use super::types::{CanonicalDict, DefKey, FallbackReason};
 use crate::dict_norm::{
-    InstanceLookup, InstanceSummary, NormLimits, is_instance_construction_pure,
+    InstanceLookup, InstanceSummary, NormLimits, is_instance_construction_pure, summary_of,
 };
 use crate::fast_hash::{FastMap, FastSet};
 use crate::reach;
@@ -80,15 +81,11 @@ impl<'p> Tables<'p> {
                 if !names_type && !keep(m_idx, i_idx) {
                     continue;
                 }
-                if let ItemKind::Instance { info, methods } = &item.kind {
-                    tables.instance_summaries.insert(
-                        (module.name.clone(), info.name.clone()),
-                        InstanceSummary {
-                            context: info.context.clone(),
-                            supers: info.supers.clone(),
-                            construction_pure: is_instance_construction_pure(info, methods),
-                        },
-                    );
+                if let ItemKind::Instance { info, .. } = &item.kind
+                    && let Some(summary) = summary_of(item)
+                {
+                    let key = (module.name.clone(), info.name.clone());
+                    tables.instance_summaries.insert(key, summary);
                 }
                 index_item(&module.name, item, &mut tables.items);
             }
@@ -230,6 +227,8 @@ pub struct Asked {
 
 enum Source<'p> {
     Whole(Tables<'p>, Classification),
+    /// One module, and what tells of the others.
+    Beside(Tables<'p>, Classification, &'p dyn Definitions),
     ByModule {
         modules: &'p Modules<'p>,
         asked: RefCell<BTreeSet<Asked>>,
@@ -257,6 +256,21 @@ impl<'p> ProgramIndex<'p> {
         }
     }
 
+    /// The index of `module` with the definitions of others in `outside`.
+    pub(crate) fn beside(
+        module: &'p Module,
+        roots: &[DefKey],
+        outside: &'p dyn Definitions,
+    ) -> ProgramIndex<'p> {
+        let source = match Self::build_refs(&[module], roots).source {
+            Source::Whole(tables, classification) => {
+                Source::Beside(tables, classification, outside)
+            }
+            other => other,
+        };
+        Self { source }
+    }
+
     pub(crate) fn by_module(modules: &'p Modules<'p>) -> ProgramIndex<'p> {
         let asked = RefCell::default();
         Self {
@@ -267,7 +281,7 @@ impl<'p> ProgramIndex<'p> {
     /// What was asked so far, when the modules are looked into one by one.
     pub(crate) fn into_asked(self) -> BTreeSet<Asked> {
         match self.source {
-            Source::Whole(..) => BTreeSet::new(),
+            Source::Whole(..) | Source::Beside(..) => BTreeSet::new(),
             Source::ByModule { asked, .. } => asked.into_inner(),
         }
     }
@@ -275,7 +289,7 @@ impl<'p> ProgramIndex<'p> {
     /// The tables that have `name` of `module`, if they are at hand.
     fn tables(&self, module: &str, name: &str, code: bool) -> Option<&Tables<'p>> {
         match &self.source {
-            Source::Whole(tables, _) => Some(tables),
+            Source::Whole(tables, _) | Source::Beside(tables, ..) => Some(tables),
             Source::ByModule { modules, asked } => {
                 let (module, name) = (module.to_owned(), name.to_owned());
                 let index = modules(&module);
@@ -289,20 +303,37 @@ impl<'p> ProgramIndex<'p> {
     /// The definition of `key`. Of the code of one in another module only
     /// what [`ModuleIndex::head`] tells may be looked at.
     pub(crate) fn item(&self, key: &DefKey) -> Option<ItemEntry<'p>> {
-        let tables = self.tables(&key.0, &key.1, false)?;
-        tables.items.get(key).copied()
+        self.find(key, false)
     }
 
     /// The definition of `key` with its code.
     pub(crate) fn item_with_code(&self, key: &DefKey) -> Option<ItemEntry<'p>> {
-        let tables = self.tables(&key.0, &key.1, true)?;
-        tables.items.get(key).copied()
+        self.find(key, true)
+    }
+
+    fn find(&self, key: &DefKey, code: bool) -> Option<ItemEntry<'p>> {
+        let tables = self.tables(&key.0, &key.1, code)?;
+        (tables.items.get(key).copied())
+            .or_else(|| Some(entry(self.outside()?.item(&key.0, &key.1)?)))
+    }
+
+    /// What tells of the other modules, when this has one of them.
+    pub(crate) fn outside(&self) -> Option<&'p dyn Definitions> {
+        match &self.source {
+            Source::Beside(_, _, outside) => Some(*outside),
+            Source::Whole(..) | Source::ByModule { .. } => None,
+        }
+    }
+
+    /// Whether `key` belongs to another module than the one this has.
+    pub(crate) fn is_outside(&self, key: &DefKey) -> bool {
+        matches!(&self.source, Source::Beside(tables, ..) if !tables.items.contains_key(key))
     }
 
     /// The definitions of a program whose modules are all at hand.
     pub(crate) fn items(&self) -> impl Iterator<Item = (&DefKey, &ItemEntry<'p>)> {
         let items = match &self.source {
-            Source::Whole(tables, _) => Some(&tables.items),
+            Source::Whole(tables, _) | Source::Beside(tables, ..) => Some(&tables.items),
             Source::ByModule { .. } => None,
         };
         items.into_iter().flatten()
@@ -311,13 +342,15 @@ impl<'p> ProgramIndex<'p> {
     pub(crate) fn type_decl(&self, module: &str, name: &str) -> Option<&'p TypeDecl> {
         let tables = self.tables(module, name, false)?;
         let key = (module.to_owned(), name.to_owned());
-        tables.type_decls.get(&key).copied()
+        (tables.type_decls.get(&key).copied()).or_else(|| self.outside()?.type_decl(module, name))
     }
 
     /// The ownership of `key` in a program whose modules are all at hand.
     pub(crate) fn ownership(&self, key: &DefKey) -> Option<&'p flick_ir::OwnershipSummary> {
         match &self.source {
-            Source::Whole(tables, _) => tables.ownership_summaries.get(key).copied(),
+            Source::Whole(tables, _) | Source::Beside(tables, ..) => {
+                tables.ownership_summaries.get(key).copied()
+            }
             Source::ByModule { .. } => None,
         }
     }
@@ -325,7 +358,14 @@ impl<'p> ProgramIndex<'p> {
     /// Why `key` is compiled once over uniform cells, if it is.
     pub(crate) fn fallback_reason(&self, key: &DefKey) -> Option<FallbackReason> {
         match &self.source {
-            Source::Whole(_, classification) => classification.fallback_reason(key),
+            Source::Beside(_, _, outside) if self.is_outside(key) => {
+                let grows = || outside.grows(&key.0, &key.1);
+                reason_of_type(self.item(key)?)
+                    .or_else(|| grows().then_some(FallbackReason::PolymorphicRecursion))
+            }
+            Source::Whole(_, classification) | Source::Beside(_, classification, _) => {
+                classification.fallback_reason(key)
+            }
             Source::ByModule { modules, .. } => {
                 self.tables(&key.0, &key.1, false)?;
                 modules(&key.0)?.classification.fallback_reason(key)
@@ -429,7 +469,8 @@ impl InstanceLookup for ProgramIndex<'_> {
     fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
         let tables = self.tables(module, name, false)?;
         let key = (module.to_owned(), name.to_owned());
-        tables.instance_summaries.get(&key).cloned()
+        (tables.instance_summaries.get(&key).cloned())
+            .or_else(|| summary_of(self.outside()?.item(module, name)?))
     }
 }
 
@@ -455,9 +496,22 @@ fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> FastSet<(usize
 }
 
 fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey, ItemEntry<'p>>) {
+    let mut binders = Vec::new();
+    match &item.kind {
+        ItemKind::Value { name, .. } | ItemKind::Service { name, .. } => binders.push(&**name),
+        ItemKind::Foreign(foreign) => binders.push(&foreign.name),
+        ItemKind::Instance { info, .. } => binders.push(&info.name),
+        ItemKind::Constructor(ctor) => binders.push(&ctor.name),
+        ItemKind::Destructure { pattern, .. } => pattern.binders(&mut binders),
+    }
+    for name in binders {
+        items.insert((module_name.to_owned(), name.to_owned()), entry(item));
+    }
+}
+
+fn entry(item: &Item) -> ItemEntry<'_> {
     match &item.kind {
         ItemKind::Value {
-            name,
             type_params,
             dicts,
             ty,
@@ -465,54 +519,23 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
             optimize,
             body,
             ..
-        } => {
-            items.insert(
-                (module_name.to_owned(), name.clone()),
-                ItemEntry::Value {
-                    type_params,
-                    dicts,
-                    ty: ty.as_ref(),
-                    inline: *inline,
-                    optimize: *optimize,
-                    body,
-                    span: item.span,
-                },
-            );
-        }
-        ItemKind::Foreign(foreign) => {
-            items.insert(
-                (module_name.to_owned(), foreign.name.clone()),
-                ItemEntry::Foreign { foreign },
-            );
-        }
-        ItemKind::Instance { info, methods } => {
-            items.insert(
-                (module_name.to_owned(), info.name.clone()),
-                ItemEntry::Instance {
-                    info,
-                    methods,
-                    span: item.span,
-                },
-            );
-        }
-        ItemKind::Constructor(ctor) => {
-            items.insert(
-                (module_name.to_owned(), ctor.name.clone()),
-                ItemEntry::Constructor { ctor },
-            );
-        }
-        ItemKind::Destructure { pattern, .. } => {
-            let mut binders = Vec::new();
-            pattern.binders(&mut binders);
-            for b in binders {
-                items.insert(
-                    (module_name.to_owned(), b.to_owned()),
-                    ItemEntry::Destructure,
-                );
-            }
-        }
-        ItemKind::Service { name, .. } => {
-            items.insert((module_name.to_owned(), name.clone()), ItemEntry::Service);
-        }
+        } => ItemEntry::Value {
+            type_params,
+            dicts,
+            ty: ty.as_ref(),
+            inline: *inline,
+            optimize: *optimize,
+            body,
+            span: item.span,
+        },
+        ItemKind::Foreign(foreign) => ItemEntry::Foreign { foreign },
+        ItemKind::Instance { info, methods } => ItemEntry::Instance {
+            info,
+            methods,
+            span: item.span,
+        },
+        ItemKind::Constructor(ctor) => ItemEntry::Constructor { ctor },
+        ItemKind::Destructure { .. } => ItemEntry::Destructure,
+        ItemKind::Service { .. } => ItemEntry::Service,
     }
 }

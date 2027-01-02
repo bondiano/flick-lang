@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
 use super::encode;
+use crate::codegen::may_spawn;
 use crate::codegen::outline::outline;
 use crate::codegen::packages::go_code;
 
@@ -45,6 +46,8 @@ pub(super) struct ItemSummary {
     pub constructor: bool,
     /// Whether it is a foreign binding, which the plan looks at.
     pub foreign: bool,
+    /// Whether a program that reaches it may run more than one fiber.
+    pub spawns: bool,
     pub outline: Part,
 }
 
@@ -90,26 +93,30 @@ impl Names {
 }
 
 impl Summary {
-    pub(super) fn of(module: Module) -> Self {
+    /// Of a module as it is, or with the instances of a `release` build.
+    pub(super) fn of(module: Module, release: bool) -> Self {
         let mut names = Names {
             keys: Table(HashMap::new()),
             modules: Table(HashMap::new()),
         };
         let whole = names.named(&module);
         let go_code = go_code(&module);
-        let uses: Vec<_> = module.items.iter().map(|item| names.uses(item)).collect();
-        let mut declarations = outline(module);
+        let uses: Vec<_> = (module.items.iter())
+            .map(|item| (names.uses(item), may_spawn(item)))
+            .collect();
+        let mut declarations = outline(module, release);
         let outlines = mem::take(&mut declarations.items);
         let mut alone = Module {
             types: vec![],
             ..declarations.clone()
         };
         let items = (uses.into_iter().zip(outlines))
-            .map(|(uses, outline)| ItemSummary {
+            .map(|((uses, spawns), outline)| ItemSummary {
                 defined: reach::defined(&outline),
                 uses,
                 constructor: matches!(outline.kind, ItemKind::Constructor(_)),
                 foreign: matches!(outline.kind, ItemKind::Foreign(_)),
+                spawns,
                 outline: item_part(outline, &mut alone, &mut names),
             })
             .collect();

@@ -361,8 +361,10 @@ impl<'a> Gen<'a> {
         self.fiber = fiber.then_some("fb");
         self.context = Some("fb");
         let mut cases = Vec::new();
-        for (k, (_, params, body)) in functions.iter().enumerate() {
-            self.optimize = items[self.groups[g].items[k]].optimize_mode();
+        for (k, (name, params, body)) in functions.iter().enumerate() {
+            let item = &items[self.groups[g].items[k]];
+            self.set_conv_item(name, Some(item.span));
+            self.optimize = item.optimize_mode();
             // local names are unique only within a definition
             self.go_types.clear();
             self.clear_schema_locals();

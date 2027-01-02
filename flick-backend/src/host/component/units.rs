@@ -157,9 +157,7 @@ impl BackendUnits for WasmBackend {
         })?;
         Ok(ModuleOutline {
             summary: outline.summary,
-            offers: (outline.offers.into_iter())
-                .map(|wire::Offer { name, value }| Offer { name, value })
-                .collect(),
+            offers: offers(outline.offers),
         })
     }
 
@@ -197,6 +195,7 @@ impl BackendUnits for WasmBackend {
             artifacts,
             needs: unit.needs,
             report: unit.report,
+            offers: offers(unit.offers),
         })
     }
 
@@ -223,6 +222,12 @@ impl BackendUnits for WasmBackend {
             wire::Conclusion::More(more) => Conclusion::More(plan(more)),
         })
     }
+}
+
+fn offers(offers: Vec<wire::Offer>) -> Vec<Offer> {
+    (offers.into_iter())
+        .map(|wire::Offer { name, value }| Offer { name, value })
+        .collect()
 }
 
 fn plan(plan: wire::EmissionPlan) -> EmissionPlan {

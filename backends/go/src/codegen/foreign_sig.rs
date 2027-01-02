@@ -7,7 +7,7 @@ use flick_ir::{Foreign, IrType, ItemKind, Lang, Module};
 
 use super::Unsupported;
 use super::arith::Native;
-use super::foreign::{Binding, Bindings};
+use super::bindings::{Binding, Bindings};
 use super::go_type::{GoType, OptPayload, OptRepr, TypeDecls, type_decls, unfold_head};
 use super::input::Input;
 use super::shape::Types;

@@ -25,6 +25,7 @@ mod known;
 mod lazy;
 #[cfg(feature = "native-project")]
 mod legacy_bare;
+mod modules;
 mod project;
 mod resort;
 mod round;
@@ -61,6 +62,7 @@ pub use fuse_list::{
 pub use inline::{exits, is_sensitive_foreign};
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
+pub use modules::{Body, Given, Modules};
 use round::{RoundState, run_round};
 pub use transient::{TransientCaps, TransientPlan, TransientStats};
 pub use walk::{Arity, arity, droppable, each_use, rename, size};

@@ -1,7 +1,7 @@
 //! A Go module per program, with the runtime beside it, and the host step
 //! that builds its executable.
 
-use flick_backend_support::specialize::templates::ARTIFACT_PREFIX;
+use flick_backend_support::reach::Key;
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_backend::{
@@ -18,17 +18,37 @@ use crate::codegen::packages;
 use crate::codegen::{
     GO_SUM, Output, PACKAGES, Package, RuntimeUse, Unsupported, go_mod_with_deps, merge_go_sum,
 };
+use crate::specialize::entry_roots;
 
 /// The name of the program that runs a project's tests.
 const TEST: &str = "test";
 /// The Go module directory name for source-only builds without a `main` entry.
 const LIB: &str = "lib";
 
+/// What the programs of a build start with, or `None` when it emits all of its
+/// modules or asks for one of them.
+fn roots(request: &BuildRequest, data: &Data) -> Option<Vec<Key>> {
+    if data.command == Command::Test {
+        let suites: Vec<_> = (request.test_roots.iter().map(|s| s.module.clone())).collect();
+        return Some(entry_roots("", &suites, true));
+    }
+    if data.command == Command::Inspect || request.entries.is_empty() {
+        return None;
+    }
+    let entries = request.entries.iter();
+    Some(
+        entries
+            .flat_map(|e| entry_roots(&e.symbol.module, &[], false))
+            .collect(),
+    )
+}
+
 pub(super) fn generate(
     request: &BuildRequest,
     mut data: Data,
 ) -> Result<BuildResult, Vec<Diagnostic>> {
-    let (is_own, inline_stats) = prepare_modules_in_place(request, &mut data);
+    let roots = roots(request, &data);
+    let (is_own, inline_stats) = prepare_modules_in_place(request, &mut data, roots.as_deref());
     // a built-in module has no source of the build to name
     let paths: BTreeMap<String, String> = (data.program.modules.iter())
         .zip(&is_own)
@@ -121,26 +141,7 @@ pub(super) fn generate(
             add(&mut result, &data, go, name, output.into());
         }
     }
-    finish_build(result, &data, unsupported)
-}
-
-fn finish_build(
-    mut result: BuildResult,
-    data: &Data,
-    unsupported: Vec<Unsupported>,
-) -> Result<BuildResult, Vec<Diagnostic>> {
     if unsupported.is_empty() {
-        for page in data.templates.pages() {
-            let mut bytes = vec![];
-            ciborium::into_writer(&(ciborium::Value::Bytes(page.bytes), page.uses), &mut bytes)
-                .expect("template result serializes");
-            result.artifacts.push(Artifact {
-                id: format!("{ARTIFACT_PREFIX}{}", page.module),
-                path: format!(".flick-templates/{}.cbor", page.module),
-                kind: ArtifactKind::Metadata,
-                bytes,
-            });
-        }
         Ok(result)
     } else {
         Err(unsupported.into_iter().map(diagnostic).collect())
@@ -327,12 +328,10 @@ mod tests {
 
     use super::*;
     use crate::codegen::Bindings;
-    use flick_backend_support::specialize::templates::Templates;
     use flick_ir::Program;
 
     fn test_data(go_deps: &[(&str, &str)], project_go_sum: Option<&str>) -> Data {
         Data {
-            templates: Templates::new(&[]),
             program: Program::new("test", vec![], vec![], &|_| String::new()),
             facts: BTreeMap::new(),
             lines: vec![],

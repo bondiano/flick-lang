@@ -2,17 +2,17 @@
 //! loaded backend component.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flick_backend::host::WasmBackend;
 use flick_backend::host::runtime::Cancellation;
-use flick_backend::{Backend, OperationCalls, StageTimings, command};
+use flick_backend::{Backend, BuildRequest, OperationCalls, StageTimings, cache_key, command};
 use flick_core::build::go::FILES;
 use flick_core::diagnostics::Diagnostic;
 use flick_core::project::{Compilation, Project, target};
 
 use super::super::launch;
-use super::super::request::Prepared;
+use super::super::request::{Prepared, record_sizes};
 use super::Package;
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission, Purpose};
@@ -90,9 +90,21 @@ pub(super) fn record_generation(request: &str, elapsed: Duration, calls: Vec<Ope
     timings::generation(Generation::of(request, at, elapsed, calls));
 }
 
+/// Records the generation of a whole program for `request`, and returns the
+/// time it took with the naming of it.
+pub(super) fn record_whole(request: &BuildRequest, stages: &StageTimings) -> Duration {
+    let recorded = record_stage_timings(stages);
+    let named = Instant::now();
+    record_generation(&cache_key(request), stages.total, stages.operations());
+    let recorded = recorded.saturating_add(named.elapsed());
+    let program = u64::try_from(request.program.len()).unwrap_or(u64::MAX);
+    record_sizes(program, &request.inputs);
+    recorded
+}
+
 /// Records the driver's phases and returns the time they take together:
 /// the whole call, since some of them run at once.
-pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
+fn record_stage_timings(stages: &StageTimings) -> Duration {
     // a generation whose result cannot be stored is not replayed
     let replay = [
         (

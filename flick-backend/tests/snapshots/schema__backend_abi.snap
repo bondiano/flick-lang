@@ -612,6 +612,7 @@ interface units {
     artifacts: list<artifact>,
     needs: list<string>,
     report: list<u8>,
+    offers: list<offer>,
   }
 
   variant conclusion {

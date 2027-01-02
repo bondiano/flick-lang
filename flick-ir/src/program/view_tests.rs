@@ -149,6 +149,10 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
             crate::from_cbor_slice::<Program>(&view_cbor),
             Ok(owned.clone())
         );
+        assert_eq!(
+            crate::from_cbor_slice::<Program>(&crate::to_cbor(&owned)),
+            Ok(owned.clone())
+        );
     }
 
     let valid_files: BTreeSet<FileId> = (0..u32::try_from(view.files.len()).expect("file count"))

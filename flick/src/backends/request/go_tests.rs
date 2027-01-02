@@ -240,11 +240,13 @@ fn prepared_go_attaches_direct_package_bindings_dependencies_and_go_sum() {
 }
 
 #[test]
-fn optional_go_templates_retry_the_valid_request_at_the_protocol_limit() {
+fn optional_native_templates_retry_the_valid_request_at_the_protocol_limit() {
     use flick_backend::Failure;
     use flick_backend_support::specialize::templates::INPUT_PREFIX;
     let root = temp_dir("templates_at_protocol_limit");
     let mut prepared = prepare_go_fixture(&root);
+    // the backend that takes them
+    prepared.request.backend.identity.id = "flick/native".into();
     let id = format!("{INPUT_PREFIX}{}/Geo", "4".repeat(64));
     let limit = prepared.request.program.len()
         + prepared.bytes.values().map(Vec::len).sum::<usize>()
@@ -252,7 +254,7 @@ fn optional_go_templates_retry_the_valid_request_at_the_protocol_limit() {
     prepared.input(id.clone(), InputKind::Resource, vec![0; limit + 1]);
     let mut attempts = 0;
     prepared
-        .with_optional_go_templates(|p| {
+        .with_optional_templates(|p| {
             attempts += 1;
             let mut inputs = DeclaredInputs::new(&p.request.inputs, |id| p.bytes.get(id).cloned())
                 .expect("verified inputs");

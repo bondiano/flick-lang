@@ -38,7 +38,6 @@ mod component_tests;
 mod edges;
 mod exports;
 mod go;
-mod go_templates;
 #[cfg(test)]
 mod go_tests;
 mod inline;
@@ -52,6 +51,7 @@ mod javascript_facts;
 mod memory_ir;
 #[cfg(test)]
 mod memory_ir_tests;
+mod native_templates;
 mod plugin_effects;
 #[cfg(test)]
 mod plugin_projection_tests;
@@ -320,7 +320,7 @@ impl Prepared {
             && output.release
             && let Some(project) = project
         {
-            self.go_templates(project, compilation, descriptor);
+            self.native_templates(project, compilation, descriptor);
         }
         if wants("flick.javascript") || wants("flick.typescript") {
             timings::timed("backend prepare: JavaScript facts", || {

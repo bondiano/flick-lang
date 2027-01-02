@@ -8,14 +8,14 @@ use flick_backend_support::specialize::templates::{
 use flick_core::project::{Compilation, Project, lock::LOCK_FILE, store};
 
 use super::Prepared;
-use crate::{cache::go_templates, component, fetch, toolchain};
+use crate::{cache::native_templates, component, fetch, toolchain};
 
 fn supports_templates(backend_id: &str) -> bool {
-    matches!(backend_id, "flick/go" | "flick/native")
+    backend_id == "flick/native"
 }
 
 impl Prepared {
-    pub(super) fn go_templates(
+    pub(super) fn native_templates(
         &mut self,
         project: &Project,
         compilation: &Compilation,
@@ -74,7 +74,7 @@ impl Prepared {
             if remaining < MAX_TEMPLATE_BYTES {
                 break;
             }
-            let bytes = go_templates::load(&action).unwrap_or_default();
+            let bytes = native_templates::load(&action).unwrap_or_default();
             remaining -= bytes.len();
             self.input(
                 format!("{INPUT_PREFIX}{action}/{}", module.name),
@@ -86,7 +86,7 @@ impl Prepared {
 
     /// Optional pages share the component's input, memory, output and file limits.
     /// Retry the verified component once without those pages, before any tool runs.
-    pub(in crate::backends) fn with_optional_go_templates<T>(
+    pub(in crate::backends) fn with_optional_templates<T>(
         &mut self,
         mut generate: impl FnMut(&mut Self) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
@@ -116,7 +116,7 @@ impl Prepared {
         generate(self)
     }
 
-    pub(in crate::backends) fn go_template_action<'a, 'b>(
+    pub(in crate::backends) fn template_action<'a, 'b>(
         &'a self,
         artifact: &'b Artifact,
     ) -> Option<(&'b str, &'a str)> {

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use flick_backend::{BuildRequest, ModuleRole};
 use flick_backend_support::Known;
 use flick_backend_support::dict_norm::{InstanceLookup, InstanceSummary, instance_summary};
-use flick_backend_support::opt;
+use flick_backend_support::opt::{self, Given, Modules};
 use flick_ir::Module;
 
 use super::data::Data;
@@ -100,6 +100,7 @@ pub(super) fn primitives(
     )
 }
 
+/// `module`, one of the whole program.
 pub(super) fn module(
     request: &BuildRequest,
     index: &OptimizeIndex<'_>,
@@ -108,71 +109,102 @@ pub(super) fn module(
     primitives: &dyn opt::eval::PrimitiveEval,
     inline_cost: &dyn opt::InlineCost,
 ) -> (Module, opt::ModuleInlineStats) {
-    let mut result = module.clone();
-    let mut local_exported: BTreeSet<&str> = index
-        .exports_by_mod
-        .get(module.name.as_str())
-        .cloned()
-        .unwrap_or_default();
-    local_exported.extend(module.exports.host.iter().map(|h| h.name.as_str()));
-    local_exported.extend(
-        request
-            .exports
-            .iter()
-            .filter(|e| e.symbol.module == module.name)
-            .map(|e| e.symbol.name.as_str()),
-    );
-    local_exported.extend(
-        module
-            .initialization
-            .prefixes
-            .iter()
-            .flat_map(|p| p.bindings.iter().map(String::as_str)),
-    );
-    let exported = |name: &str| local_exported.contains(name);
-    let generics = |owner: &str, name: &str| index.lookup_generic(owner, name);
-    let definitions = |owner: &str, name: &str| index.lookup_definition(owner, name);
-    let arity = |owner: &str, name: &str| index.arities.get(&(owner, name)).copied();
-    let builtin = |owner: &str| index.builtin_set.contains(owner);
-    let instances = GoInstanceLookup {
+    let exports = index.exports_by_mod.get(module.name.as_str());
+    let modules = Whole {
         index,
-        current_module: &module.name,
+        current: &module.name,
     };
+    module_among(
+        request,
+        module,
+        &|name| exports.is_some_and(|exports| exports.contains(name)),
+        &modules,
+        &Settings {
+            lang,
+            primitives,
+            inline_cost,
+        },
+    )
+}
+
+/// What decides how a module is optimized, apart from the other modules.
+pub(super) struct Settings<'a> {
+    pub lang: &'a Known<'a>,
+    pub primitives: &'a dyn opt::eval::PrimitiveEval,
+    pub inline_cost: &'a dyn opt::InlineCost,
+}
+
+/// `module`, which shows the others the names `shown` tells, optimized among
+/// `modules`.
+pub(super) fn module_among(
+    request: &BuildRequest,
+    module: &Module,
+    shown: &dyn Fn(&str) -> bool,
+    modules: &dyn Modules,
+    settings: &Settings<'_>,
+) -> (Module, opt::ModuleInlineStats) {
+    let mut result = module.clone();
+    let exported = |name: &str| {
+        shown(name)
+            || module.exports.host.iter().any(|h| h.name == name)
+            || (request.exports.iter())
+                .any(|e| e.symbol.module == module.name && e.symbol.name == name)
+            || (module.initialization.prefixes.iter()).any(|p| p.bindings.iter().any(|n| n == name))
+    };
+    let given = |copied| Given { modules, copied };
+    let (generics, definitions) = (given(true), given(false));
+    let arity = |owner: &str, name: &str| modules.arity(owner, name);
+    let builtin = |owner: &str| modules.builtin(owner);
     let config = opt::eval::EvalConfig::default();
     let ctx = opt::OptimizeContext {
         exported: &exported,
         generics: &generics,
         definitions: &definitions,
         arity: &arity,
-        lang,
+        lang: settings.lang,
         builtin: &builtin,
         eval_config: &config,
-        primitives,
-        inline_cost,
-        instances: &instances,
+        primitives: settings.primitives,
+        inline_cost: settings.inline_cost,
+        instances: modules,
         spans: &|_| {},
     };
     let report = opt::optimize_with_cost(&mut result, &ctx);
     (result, report.inline)
 }
 
-struct GoInstanceLookup<'a> {
+/// The whole program, for the optimization of `current`.
+struct Whole<'a> {
     index: &'a OptimizeIndex<'a>,
-    current_module: &'a str,
+    current: &'a str,
 }
 
-impl InstanceLookup for GoInstanceLookup<'_> {
+impl InstanceLookup for Whole<'_> {
     fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
         let target = self.index.modules_by_name.get(module)?;
         instance_summary(target, name)
     }
 
     fn is_value_reachable(&self, module: &str, name: &str) -> bool {
-        module == self.current_module
-            || self
-                .index
-                .exports_by_mod
-                .get(module)
-                .is_some_and(|exports| exports.contains(name))
+        module == self.current
+            || (self.index.exports_by_mod.get(module)).is_some_and(|exports| exports.contains(name))
+    }
+}
+
+impl Modules for Whole<'_> {
+    fn body(&self, owner: &str, name: &str, copied: bool) -> Option<opt::Generic> {
+        if copied {
+            self.index.lookup_generic(owner, name)
+        } else {
+            self.index.lookup_definition(owner, name)
+        }
+    }
+
+    fn arity(&self, owner: &str, name: &str) -> Option<usize> {
+        self.index.arities.get(&(owner, name)).copied()
+    }
+
+    fn builtin(&self, owner: &str) -> bool {
+        self.index.builtin_set.contains(owner)
     }
 }

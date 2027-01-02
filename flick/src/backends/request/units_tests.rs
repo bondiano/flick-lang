@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use flick_backend::{
-    Artifact, BuildResult, Limits, Policy, UnitCounts, UnitStore, generate, generate_units,
+    Artifact, BuildResult, Limits, Policy, Shared, UnitCounts, UnitStore, generate, generate_units,
 };
 use flick_backend_js::Javascript;
 
@@ -14,15 +14,15 @@ use super::component_tests::{compile_fixture, prepare_fixture};
 
 /// The answers of the builds before.
 #[derive(Default)]
-struct Kept(Mutex<HashMap<String, Vec<u8>>>);
+struct Kept(Mutex<HashMap<String, Shared>>);
 
 impl UnitStore for Kept {
-    fn load(&self, _: &str, key: &str) -> Option<Vec<u8>> {
+    fn load(&self, _: &str, key: &str) -> Option<Shared> {
         let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         kept.get(key).cloned()
     }
 
-    fn keep(&self, _: &str, key: &str, answer: Vec<u8>) {
+    fn keep(&self, _: &str, key: &str, answer: Shared) {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         kept.insert(key.to_owned(), answer);
     }

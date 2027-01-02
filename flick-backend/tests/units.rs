@@ -13,8 +13,8 @@ use flick_backend::units::{
 };
 use flick_backend::{
     Artifact, ArtifactKind, Backend, BuildRequest, BuildResult, Descriptor, Diagnostic, Failure,
-    Input, InputError, InputKind, Inputs, Limits, ModuleInput, ModuleRole, Policy, Profile, Source,
-    TargetSupport, UnitCounts, UnitStore, emits_units, generate_units, sha256,
+    Input, InputError, InputKind, Inputs, Limits, ModuleInput, ModuleRole, Policy, Profile, Shared,
+    Source, TargetSupport, UnitCounts, UnitStore, emits_units, generate_units, sha256,
 };
 use flick_ir::{FileId, ItemKind, Program};
 
@@ -156,6 +156,15 @@ impl BackendUnits for ByModule {
             let missing = inputs.read(&offer_input("Other", "third"));
             assert_eq!(missing, Err(InputError::Unavailable));
         }
+        let length = inputs.read(&request.sources[0].input).expect("the source");
+        let length = length.len().to_string().into_bytes();
+        if name == "Unused" {
+            let earlier = inputs.read(&offer_input("App", "length"));
+            bytes.extend(earlier.unwrap_or_else(|_| b"unknown".to_vec()));
+        } else {
+            let same_plan = inputs.read(&offer_input(name, "length"));
+            assert_eq!(same_plan, Err(InputError::Unavailable));
+        }
         if self.unstable {
             bytes.extend(self.calls.fetch_add(1, Ordering::Relaxed).to_le_bytes());
         }
@@ -172,12 +181,11 @@ impl BackendUnits for ByModule {
             } else {
                 vec![]
             },
-            report: (inputs
-                .read(&request.sources[0].input)
-                .expect("the source")
-                .len())
-            .to_string()
-            .into_bytes(),
+            report: length.clone(),
+            offers: vec![Offer {
+                name: "length".into(),
+                value: length,
+            }],
         })
     }
 
@@ -211,14 +219,14 @@ impl BackendUnits for ByModule {
 }
 
 #[derive(Default)]
-struct Kept(Mutex<HashMap<String, Vec<u8>>>);
+struct Kept(Mutex<HashMap<String, Shared>>);
 
 impl UnitStore for Kept {
-    fn load(&self, _: &str, key: &str) -> Option<Vec<u8>> {
+    fn load(&self, _: &str, key: &str) -> Option<Shared> {
         self.0.lock().expect("the answers").get(key).cloned()
     }
 
-    fn keep(&self, _: &str, key: &str, answer: Vec<u8>) {
+    fn keep(&self, _: &str, key: &str, answer: Shared) {
         let mut kept = self.0.lock().expect("the answers");
         kept.insert(key.into(), answer);
     }
@@ -415,6 +423,30 @@ fn a_closing_call_may_plan_more_units() {
 
     let endless = build(&backend(usize::MAX), TEXTS, &Kept::default(), |_| ());
     assert!(matches!(&endless, Err(Failure::Protocol(told)) if told.contains("without an end")));
+}
+
+#[test]
+fn a_later_plan_reads_what_the_earlier_emissions_offer() {
+    let backend = ByModule {
+        closes: true,
+        plans_more: 1,
+        ..ByModule::default()
+    };
+    let kept = Kept::default();
+    let built = |texts, kept: &Kept| {
+        let built = build(&backend, texts, kept, |_| ()).expect("no failure");
+        built.expect("units")
+    };
+    let (result, _) = built(TEXTS, &kept);
+    assert!(result.artifacts[2].bytes.ends_with(b"\n17"));
+    // the offer of another body of the same length is the same
+    let same = ["let main () = []\n", TEXTS[1], TEXTS[2]];
+    assert_eq!(built(same, &kept).1.emitted, 1);
+    let longer = ["let main () = [()]\n", TEXTS[1], TEXTS[2]];
+    let (warm, counts) = built(longer, &kept);
+    assert_eq!(counts.emitted, 2);
+    assert!(warm.artifacts[2].bytes.ends_with(b"\n19"));
+    assert_eq!(warm, built(longer, &Kept::default()).0);
 }
 
 #[test]

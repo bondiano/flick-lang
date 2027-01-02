@@ -406,9 +406,10 @@ fn a_fold_of_a_typed_list_through_its_foldable_instance_runs_the_slice_fold() {
                let main () = Platform.stdout_line (show (total [1, 2, 3]))\n";
     let (artifacts, diags) = build_go_program(src, true);
     assert!(diags.is_empty(), "{diags:?}");
-    // the instance is `std`'s, in `Std.Base`, not the language's `Instances`
-    let base = find_go(&artifacts, "m_Std_Base.go");
-    assert!(base.contains("flickrt.ListFoldSlice("), "{base}");
+    // the instance is `std`'s, in `Std.Base`, and the code of the method for
+    // `Int` belongs to the module that calls it
+    let main = find_go(&artifacts, "m_App_Main.go");
+    assert!(main.contains("flickrt.ListFoldSlice("), "{main}");
 }
 
 /// Issue #1843: an `Option` of a fixed-width scalar carries a boxed payload

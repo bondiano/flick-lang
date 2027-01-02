@@ -15,9 +15,9 @@ use flick_ir::{ModuleChecker, ProgramView};
 use super::{Failure, Generated, preflight_handshake, snapshot};
 use crate::call_stack::spawn_with_call_stack;
 use crate::request::{invalid_ir, program_files, validate_around, validate_source_spans_view};
+use crate::shared::Shared;
 use crate::units::{
-    BackendUnits, Conclusion, EmissionPlan, EmittedUnit, ModuleSummary, Remainder,
-    UNITS_CAPABILITY, UnitReport,
+    BackendUnits, Conclusion, EmissionPlan, ModuleSummary, Remainder, UNITS_CAPABILITY, UnitReport,
 };
 use crate::{
     BuildRequest, BuildResult, DeclaredInputs, Descriptor, Diagnostic, Policy, Profile, cache_key,
@@ -31,13 +31,16 @@ use split::{Split, Unit};
 /// More plans than this for one build are those of a backend that never ends.
 const PLANS: usize = 100;
 
+/// The bytes of a program past which its calls are long ones.
+const LARGE: usize = 96 << 10;
+
 /// Where a host keeps the answers of earlier builds. `module` only groups
 /// them; `key` is complete.
 pub trait UnitStore: Sync {
-    fn load(&self, module: &str, key: &str) -> Option<Vec<u8>>;
+    fn load(&self, module: &str, key: &str) -> Option<Shared>;
     /// Keeps `answer`, also one [`Self::load`] gave: what a build does not
     /// keep is of no use to the next.
-    fn keep(&self, module: &str, key: &str, answer: Vec<u8>);
+    fn keep(&self, module: &str, key: &str, answer: Shared);
 }
 
 /// How much of a build in units ran.
@@ -149,7 +152,7 @@ struct Answered<T> {
 
 /// The units of a build by the place of their module in the program, each
 /// with its module.
-type Emitted = BTreeMap<usize, (String, Answered<EmittedUnit>)>;
+type Emitted = BTreeMap<usize, (String, Answered<Traced>)>;
 
 impl Units<'_> {
     fn build(&self) -> Result<(BuildResult, UnitCounts), Stop> {
@@ -168,11 +171,13 @@ impl Units<'_> {
         counts.planned = first.ran;
         let outlines = outlines.into_iter().map(|outline| outline.value);
         let names = units.iter().map(|unit| unit.name.clone());
-        let offers = Offers::new(names.zip(outlines));
+        let mut offers = Offers::default();
+        offers.add(names.zip(outlines));
         let mut plan = first.value;
         let mut emitted = Emitted::new();
         for _ in 0..PLANS {
-            self.emissions(&units, &plan, &offers, &mut emitted)?;
+            let offered = self.emissions(&units, &plan, &offers, &mut emitted)?;
+            offers.add(offered);
             let mut result = match plan.rest {
                 Remainder::Known(result) => result,
                 Remainder::Closing(facts) => {
@@ -190,7 +195,7 @@ impl Units<'_> {
             counts.units = emitted.len();
             counts.emitted = emitted.values().filter(|(_, unit)| unit.ran).count();
             result.artifacts = (emitted.into_values())
-                .flat_map(|(_, unit)| unit.value.artifacts)
+                .flat_map(|(_, unit)| unit.value.unit.artifacts)
                 .chain(result.artifacts)
                 .collect();
             return Ok((result, counts));
@@ -237,8 +242,10 @@ impl Units<'_> {
                     let inputs = self.split.inputs(unit).map_err(protocol)?;
                     check(unit, &inputs).map_err(protocol)?;
                     let request = unit.call(self.program);
-                    self.call(|backend| backend.summarize(request, &mut inputs.clone()))
-                        .map(|outline| Outline::new(&outline))
+                    self.call_for(request, |backend| {
+                        backend.summarize(request, &mut inputs.clone())
+                    })
+                    .map(|outline| Outline::new(&outline))
                 },
             )
         });
@@ -252,7 +259,7 @@ impl Units<'_> {
     ) -> Result<Answered<EmissionPlan>, Stop> {
         let request = self.split.plan();
         let mut parts = vec!["plan".to_owned(), cache_key(&request)];
-        parts.extend(outlines.iter().map(|o| sha256(o.value.summary())));
+        parts.extend(outlines.iter().map(|o| o.value.summary_digest().to_owned()));
         self.answer(
             "",
             &key(&parts),
@@ -276,7 +283,7 @@ impl Units<'_> {
         let mut parts = vec!["conclude".to_owned(), cache_key(&request), sha256(facts)];
         for (module, unit) in emitted.values() {
             parts.push(sha256(module.as_bytes()));
-            parts.push(sha256(&unit.value.report));
+            parts.push(unit.value.report_digest.clone());
         }
         self.answer(
             "",
@@ -286,7 +293,7 @@ impl Units<'_> {
                 let reports: Vec<_> = (emitted.values())
                     .map(|(module, unit)| UnitReport {
                         module: module.clone(),
-                        report: unit.value.report.clone(),
+                        report: unit.value.report.to_vec(),
                     })
                     .collect();
                 let inputs = self.split.shared_inputs(&request).map_err(protocol)?;
@@ -298,14 +305,14 @@ impl Units<'_> {
     }
 
     /// Puts the units the roots of `plan` lead to in the place of those
-    /// `emitted` has of the modules it names.
+    /// `emitted` has of the modules it names, and gives what they offer.
     fn emissions(
         &self,
         units: &[Unit],
         plan: &EmissionPlan,
         offers: &Offers,
         emitted: &mut Emitted,
-    ) -> Result<(), Stop> {
+    ) -> Result<Vec<(String, Outline)>, Stop> {
         let units: HashMap<&str, &Unit> = units.iter().map(|u| (u.name.as_str(), u)).collect();
         let planned: HashMap<&str, usize> = (plan.units.iter().enumerate())
             .map(|(at, unit)| (unit.module.as_str(), at))
@@ -323,45 +330,43 @@ impl Units<'_> {
             let given = &plan.units[at];
             let answered = self.emission(units[given.module.as_str()], &given.facts, offers);
             let needs = (answered.iter())
-                .flat_map(|unit| &unit.value.needs)
+                .flat_map(|answered| &answered.value.unit.needs)
                 .filter_map(|module| planned.get(module.as_str()).copied())
                 .collect();
             (answered, needs)
         });
+        let mut offered = Vec::new();
         for (given, answered) in plan.units.iter().zip(reached) {
             let unit = units[given.module.as_str()];
             let earlier = emitted.remove(&unit.module);
             if let Some(mut answered) = answered.transpose()? {
                 answered.ran |= earlier.is_some_and(|(_, unit)| unit.ran);
+                let offers = Outline::decode(answered.value.offers.clone());
+                offered.extend(offers.map(|offers| (unit.name.clone(), offers)));
                 emitted.insert(unit.module, (unit.name.clone(), answered));
             }
         }
-        Ok(())
+        Ok(offered)
     }
 
-    /// The code of `unit`, whose answer is kept until an offer it read is
+    /// The code of `unit` and what it offers, kept until an offer it read is
     /// another.
     fn emission(
         &self,
         unit: &Unit,
         facts: &[u8],
         offers: &Offers,
-    ) -> Result<Answered<EmittedUnit>, Stop> {
+    ) -> Result<Answered<Traced>, Stop> {
         let key = key(&["emission", &unit.key, &sha256(facts)]);
         let holds = |kept: &Traced| kept.reads.hold(offers);
-        let Answered { value, ran } = self.answer(&unit.name, &key, holds, || {
+        self.answer(&unit.name, &key, holds, || {
             let reader = Reader::new(offers);
             let inputs = (self.split.inputs(unit).map_err(protocol)?).offering(reader.clone());
             let request = unit.call(self.program);
             let emit =
                 |backend: &dyn BackendUnits| backend.emit(request, facts, &mut inputs.clone());
-            let unit = self.call(emit)?;
-            let reads = reader.reads();
-            Ok(Traced { reads, unit })
-        })?;
-        Ok(Answered {
-            value: value.unit,
-            ran,
+            let unit = self.call_for(request, emit)?;
+            Ok(Traced::new(reader.reads(), unit))
         })
     }
 
@@ -381,16 +386,21 @@ impl Units<'_> {
             return Ok(Answered { value, ran: false });
         }
         let value = call()?;
-        self.store.keep(module, key, value.encode());
+        self.store.keep(module, key, value.encode().into());
         Ok(Answered { value, ran: true })
     }
 
-    /// One call and then its determinism replay, on a thread of the pool.
-    /// Starting a thread for each replay took longer than the replays.
-    fn call<T: PartialEq>(
+    /// One call for the unit of `request` and its determinism replay, which
+    /// only follows the call when the unit is small: starting a thread for each
+    /// of those took longer than the replays.
+    fn call_for<T: PartialEq + Send>(
         &self,
-        run: impl Fn(&dyn BackendUnits) -> Result<T, Vec<Diagnostic>>,
+        request: &BuildRequest,
+        run: impl Fn(&dyn BackendUnits) -> Result<T, Vec<Diagnostic>> + Sync,
     ) -> Result<T, Stop> {
+        if request.program.len() > LARGE {
+            return self.call_beside(run);
+        }
         let first = checked(self.backend, &run)?;
         match self.replay {
             Some(replay) => stable(first, &checked(replay, &run)?),

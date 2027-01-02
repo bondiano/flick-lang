@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use flick_ir::{Binding, Expr, ExprKind, Foreign, ItemKind, Module};
+use flick_ir::{Binding, Expr, ExprKind, Foreign, Item, ItemKind, Module};
 
 use super::Input;
 
@@ -18,33 +18,23 @@ pub(super) fn is_single_fiber_program(
     if !specialized || input.test || !input.suites.is_empty() {
         return false;
     }
-    for &(m, i) in reached {
-        let item = &modules[m].items[i];
-        match &item.kind {
-            ItemKind::Foreign(f) => {
-                if !is_single_fiber_foreign(f) {
-                    return false;
-                }
-                if let Some(catch) = &f.catch
-                    && expr_may_spawn_goroutine(catch)
-                {
-                    return false;
-                }
-            }
-            ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
-                if expr_may_spawn_goroutine(body) {
-                    return false;
-                }
-            }
-            ItemKind::Instance { methods, .. } => {
-                if methods.iter().any(|(_, b)| expr_may_spawn_goroutine(b)) {
-                    return false;
-                }
-            }
-            ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
+    !(reached.iter()).any(|&(m, i)| may_spawn(&modules[m].items[i]))
+}
+
+/// Whether a program that reaches `item` may run more than one fiber.
+pub(crate) fn may_spawn(item: &Item) -> bool {
+    match &item.kind {
+        ItemKind::Foreign(f) => {
+            !is_single_fiber_foreign(f) || f.catch.as_ref().is_some_and(expr_may_spawn_goroutine)
         }
+        ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
+            expr_may_spawn_goroutine(body)
+        }
+        ItemKind::Instance { methods, .. } => {
+            (methods.iter()).any(|(_, body)| expr_may_spawn_goroutine(body))
+        }
+        ItemKind::Constructor(_) | ItemKind::Service { .. } => false,
     }
-    true
 }
 
 /// Strict allowlist of foreign bindings that never spawn a goroutine that can

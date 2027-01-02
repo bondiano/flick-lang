@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use flick_core::ir::memory::Name;
 use flick_core::parallel::parallel;
-use flick_core::project::cache::Key;
 use flick_core::project::{self, Compilation};
 use flick_core::repl::memory_lower::apart::{
     Indices, Library, Work, is_copy, lower_definitions, outline, stands_apart, too_many_copies,
@@ -55,9 +54,8 @@ pub(super) fn image(request: Request<'_>) -> Result<Option<Vec<u8>>, ImageError>
     };
     let packs = request.project.filter(|_| request.keeps).map(|project| {
         timings::timed("vm parts: read", || {
-            let mut key = Key::default();
-            key.add("release", [u8::from(request.release)]);
-            Packs::open(&project.root, key, |key| {
+            Packs::open(&project.root, |mut key| {
+                key.add("release", [u8::from(request.release)]);
                 key.action_key("flick/vm-definitions/v2")
             })
         })

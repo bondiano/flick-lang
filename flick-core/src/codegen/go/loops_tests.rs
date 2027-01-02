@@ -1,5 +1,6 @@
 //! Mutual tail-call loops in Go codegen.
 
+use super::specialize_tests::{build_go_program, find_go_file};
 use super::tests::app;
 
 #[test]
@@ -96,4 +97,65 @@ fn locals_of_one_grouped_member_do_not_leak_into_another() {
         !second_case.contains("flickrt.FieldAt(l_r,"),
         "{second_case}"
     );
+}
+
+/// A group has the instance of a library function that compares two `Option`s,
+/// whose lines are those of another file.
+#[test]
+fn each_member_of_a_group_names_the_lines_of_its_own_module() {
+    let src = "module App.Main exposing (main)
+
+import Host
+import List
+import Platform
+
+type Tree (f : Type -> Type) a = Node a (f (Tree f a))
+
+instance (Eq a, forall b. Eq b => Eq (f b)) => Eq (Tree f a) =
+  let eq (Node x xs) (Node y ys) = eq x y && eq xs ys
+
+main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
+let main () =
+  let value = List.length (Platform.args ())
+  let leaf : Tree Option Int = Node value None
+  Platform.stdout_line (show (Node value (Some leaf) == leaf))
+";
+    let (artifacts, diagnostics) = build_go_program(src, true);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let go = find_go_file(&artifacts, "m_App_Main.go");
+    assert!(go.contains("switch state {"), "{go}");
+    let marks: Vec<_> = (go.lines())
+        .filter_map(|mark| mark.split_once("/App/Main.fl:"))
+        .collect();
+    assert!(!marks.is_empty(), "{go}");
+    for (path, line) in marks {
+        let line: usize = line.parse().expect("a number");
+        assert!(line <= src.lines().count(), "{path} {line}\n{go}");
+    }
+}
+
+#[test]
+fn a_line_is_named_once_for_what_begins_on_it() {
+    let src = "module App.Main exposing (main)
+
+import Host
+import Platform
+
+count : Int ->{Host.Console; AppError} Int
+let count n =
+  Platform.stdout_line (show n)
+  n + 1
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  ignore (count 1)
+  ignore (count 2)
+";
+    let (artifacts, diagnostics) = build_go_program(src, true);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let go = find_go_file(&artifacts, "m_App_Main.go");
+    let lines: Vec<&str> = go.lines().collect();
+    assert!(go.contains("/App/Main.fl:14\n"), "{go}");
+    let twice = |pair: &[&str]| pair[0].starts_with("//line ") && pair[0] == pair[1];
+    assert!(!lines.windows(2).any(twice), "{go}");
 }

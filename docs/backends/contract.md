@@ -786,9 +786,8 @@ diagnostics are the ones reported.
 
 The CLI keeps the answers in its content store, in a few packs for each project
 and target. `--timings` counts the modules summarized and the units emitted. The
-official `flick/js` component emits applications in units, and `flick/go` their
-debug builds; TypeScript, declarations, libraries, `--schema-aot` and release
-builds on Go use the whole program.
+official `flick/js` and `flick/go` components emit applications in units;
+TypeScript, declarations, libraries and `--schema-aot` use the whole program.
 
 In a release build of `flick/js`, a module offers each of these by name, and the
 emission of another is kept until one it read changes:
@@ -804,6 +803,31 @@ emission of another is kept until one it read changes:
 
 The program's own modules come first. The library is planned from what their
 optimized code uses, in as many rounds as the optimizer finds new functions.
+
+A release build of `flick/go` emits a module in steps, each a plan of its own.
+What a step makes is an offer that the next one reads:
+
+| Step | What runs | What others read of it |
+| - | - | - |
+| optimize | the program's own modules, each with the functions it copies | the optimized generic functions |
+| specialize | every module that is reached: the code that the program reaches gets the instances it needs, which live in that module | nothing |
+| compile | every module, once the plan knows which names, types and dictionaries are live | nothing |
+| complete | a module whose code took a dictionary its facts did not have | nothing |
+
+When optimized code names a library function that the program did not reach
+before, its module is specialized again, in a plan of its own.
+
+So an edit runs the steps of its own module, and those of a module that copies
+or specializes a function it changed. These are the offers of a Go module:
+
+| Offer | What it says | Read for |
+| - | - | - |
+| `about` | whether it is one of the program's, its package, its path in the Go code | every module the code names |
+| `item <name>` | what defines a name, without the code of its functions; whether others may name or copy it | a call, a dictionary, the types of an instance |
+| `body <name>` | the code of a function, of a method or of a superclass | a copy of it, its evaluation at compile time, an instance of a library function |
+| `weight <name>` | the code of a function that no other module may copy | the size of a call to it |
+| `code <name>` | the optimized code of a generic function, or a whole instance | an instance of it |
+| `type <name>`, `labels <constructor>` | the declaration of a type, the fields of its constructors | the Go type of a value |
 
 Code of the host reaches the calls that read it. No provider tells which
 bindings of a file or a table a module uses, so an edit of one that nobody binds

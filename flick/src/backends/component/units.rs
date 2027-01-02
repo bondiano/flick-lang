@@ -1,6 +1,7 @@
 //! The build of a backend that emits in units: only what an edit changed
 //! runs again.
 
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::time::Instant;
 
@@ -9,7 +10,6 @@ use flick_backend::{
     BackendPin, Failure, Generated, OperationCalls, Policy, TargetRequest, UnitCounts, emits_units,
     generate_units,
 };
-use flick_core::project::cache::Key;
 use flick_core::project::lock::LockedBackend;
 use tracing::debug;
 
@@ -22,13 +22,14 @@ use crate::timings;
 
 impl Package {
     /// The generation of `prepared` in units, or `None` when the backend has
-    /// none for this build. A build that is not kept has nothing to reuse.
+    /// none for this build, with the answers still to save for the next one. A
+    /// build that is not kept has nothing to reuse.
     pub(super) fn units(
         &self,
         prepared: &Prepared,
         output: &BuildPlan,
         policy: &Policy,
-    ) -> Result<Option<Generated>, Failure> {
+    ) -> Result<Option<(Generated, Packs)>, Failure> {
         let request = &prepared.request;
         if !output.cacheable
             || output.purpose == Purpose::Inspect
@@ -36,8 +37,8 @@ impl Package {
         {
             return Ok(None);
         }
-        let backend =
-            (self.backend.for_build(output.options.backend_fuel)).map_err(Failure::Rejected)?;
+        let fuel = output.options.backend_fuel;
+        let backend = (self.backend.for_build(fuel)).map_err(Failure::Rejected)?;
         let replay = backend.for_build();
         let backend = if timings::enabled() {
             backend.listening()
@@ -45,7 +46,7 @@ impl Package {
             backend
         };
         let packs = timings::timed("backend units: read", || {
-            kept(&self.root, &self.pin, &request.target)
+            kept(&self.root, &self.pin, &request.target, fuel)
         });
         let started = Instant::now();
         let built = timings::timed("backend units: generate", || {
@@ -68,27 +69,27 @@ impl Package {
             record_generation(&counts.request, started.elapsed(), calls);
             report(&counts);
         }
-        timings::timed("backend units: write", || packs.save());
-        Ok(Some(generated))
+        Ok(Some((generated, packs)))
     }
 }
 
-/// What the last build that `target` and `pin` also describe kept. The
-/// capabilities a program needs change with an edit and say nothing more.
-fn kept(root: &Path, pin: &BackendPin, target: &TargetRequest) -> Packs {
+/// What the last build that `target`, `pin` and `fuel` also describe kept: one
+/// with less fuel may have to fail. The capabilities a program needs change
+/// with an edit and say nothing more.
+fn kept(root: &Path, pin: &BackendPin, target: &TargetRequest, fuel: Option<NonZeroU64>) -> Packs {
     let target = TargetRequest {
         required_capabilities: Vec::new(),
         ..target.clone()
     };
-    let mut inputs = Key::default();
-    inputs.add("target", format!("{target:?}"));
     let backend = LockedBackend {
         id: pin.identity.id.clone(),
         version: pin.identity.version.clone(),
         sha256: pin.sha256.clone(),
         url: String::new(),
     };
-    Packs::open(root, inputs, |key| {
+    Packs::open(root, |mut key| {
+        key.add("target", format!("{target:?}"));
+        key.add("fuel", format!("{fuel:?}"));
         key.backend_action_key("flick/emission-units/v1", &backend)
     })
 }

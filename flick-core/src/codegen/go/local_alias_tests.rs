@@ -247,7 +247,7 @@ let main () =
 
     let fln_fast = find_go(&rel_art, "m_Fln_Fast.go");
     assert!(
-        !fln_fast.contains("F_Option__with_default_x24_s_"),
+        !fln_fast.contains("__with_default_x24_s_"),
         "m_Fln_Fast.go must inline tiny Option.with_default$s_* helpers:\n{fln_fast}"
     );
 
@@ -257,14 +257,18 @@ let main () =
         "m_Fln_Lex.go must not emit alias variables for Fln.Lex.Text functions"
     );
 
-    let fln_parse = find_go(&rel_art, "m_Fln_Parse.go");
+    // the instances of `Fln.Parse` are in the module whose code needs them
+    let fln_parse = (rel_art.iter())
+        .map(|artifact| artifact.contents.as_str())
+        .find(|text| text.contains("l_read_rest"))
+        .expect("an instance of the parser");
     assert!(
         fln_parse.contains("F_Fln_Lex_Text__peek(") && !fln_parse.contains("V_Fln_Lex__peek"),
-        "m_Fln_Parse.go must call F_Fln_Lex_Text__peek directly"
+        "the parser must call F_Fln_Lex_Text__peek directly"
     );
     assert!(
         fln_parse.contains("var l_read_rest func(*flickrt.Fiber, R_"),
-        "m_Fln_Parse.go must uncurry l_read_rest with unboxed Cursor record"
+        "the parser must uncurry l_read_rest with unboxed Cursor record"
     );
 }
 

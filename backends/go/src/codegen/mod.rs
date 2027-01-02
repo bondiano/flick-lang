@@ -22,7 +22,9 @@ mod adt_ptr_tests;
 mod adt_slot;
 mod apply;
 mod arith;
+pub(crate) mod around;
 mod bigint;
+mod bindings;
 mod call;
 mod chains;
 mod closures;
@@ -94,6 +96,7 @@ mod local_fun_plan;
 mod local_fun_tests;
 mod loops;
 mod main_file;
+mod module_emit;
 pub(crate) mod names;
 mod once;
 mod operands;
@@ -150,12 +153,17 @@ mod tuple_subst;
 mod typed;
 pub mod units;
 
-pub(crate) use adt_derive::{DerivedInstances, derived_instances};
+pub(crate) use adt_derive::DerivedInstances;
+pub use bindings::Bindings;
 pub use compile::{go, go_release};
+#[cfg(feature = "component")]
+pub(crate) use const_inline::inline_value_hoisted_constants;
 pub use cost::{GO_MODULE_GROWTH_BUDGET_BYTES, GoInlineCost, ModuleSizeEntry, ModuleSizeReport};
 pub(crate) use derive_ops::is_native_derived_eq_ord_hash;
-pub use foreign::{Bindings, is_relative};
-pub(crate) use go_type::{TypeDecls, type_decls};
+pub use foreign::is_relative;
+#[cfg(feature = "component")]
+pub(crate) use go_type::TypeDeclInfo;
+pub(crate) use go_type::TypeDecls;
 pub use input::Input;
 pub use inspect::{go_module, go_module_release};
 pub use list_conv::{ListConvDirection, ListConversionSite};
@@ -166,6 +174,8 @@ pub use runtime::{
 };
 pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;
+#[cfg(feature = "component")]
+pub(crate) use single_fiber::may_spawn;
 pub use sources::{go_sources, go_sources_release};
 
 use std::cell::Cell;
@@ -175,6 +185,7 @@ use std::mem;
 use file_emit::{InitMode, emit_type_files};
 use flick_pretty::{Document, DocumentArena, Documentable};
 
+use crate::specialize::home;
 use flick_backend_support::opt::TransientPlan;
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_backend_support::reach::Key;
@@ -295,7 +306,7 @@ struct Gen<'a> {
     /// Type declarations across all modules, for typed `Option`, record, and ADT layout selection.
     decls: Option<&'a go_type::TypeDecls<'a>>,
     /// Derived `Eq`/`Ord`/`Hash`/`Show` instances across all modules.
-    derived: Option<&'a adt_derive::DerivedInstances>,
+    derived: Option<&'a adt_derive::DerivedInstances<'a>>,
     /// Closed record shapes referenced by the module's generated Go code.
     record_shapes: BTreeMap<record::RecordShape, adt::AdtOps>,
     /// Closed ADT shapes referenced by the module's generated Go code and requested helpers.
@@ -321,7 +332,7 @@ struct Gen<'a> {
     list_conversions: Vec<ListConversionSite>,
     /// Zero-context instance names in `self.module` whose dictionary variable
     /// and initializer are omitted because no live Go code references them.
-    skip_instance_dicts: Option<&'a HashSet<String>>,
+    skip_instance_dicts: Option<&'a BTreeMap<String, Vec<Key>>>,
     /// Zero-context instance dictionaries `(module, name)` referenced by
     /// emitted Go code in `self.module`.
     used_instance_dicts: HashSet<Key>,
@@ -495,12 +506,19 @@ impl<'a> Gen<'a> {
     /// A `//line` directive naming the Flick line of `span`, in a module
     /// with a source path.
     fn line_directive(&mut self, span: Span) -> Option<Document<'a>> {
-        let path = self.input.paths.get(self.module)?;
-        let starts = self.input.lines[span.file.index() as usize];
-        let line = starts.partition_point(|&start| start <= span.start);
+        // the code of an instance is that of the module of its function
+        let path = self.input.paths.get(home(self.module, &self.conv.item))?;
+        let line = line_in(self.input.lines[span.file.index() as usize], span);
         let line = u32::try_from(line).expect("fewer than 2^32 lines");
         self.lines += 1;
         Some(directive(self.a, path, line))
+    }
+
+    fn same_line(&self, a: Span, b: Span) -> bool {
+        let starts = self.input.lines.get(a.file.index() as usize);
+        a == b
+            || a.file == b.file
+                && starts.is_some_and(|starts| line_in(starts, a) == line_in(starts, b))
     }
 
     /// Notes that the code reads a top-level value of `module`.
@@ -540,4 +558,9 @@ impl Gen<'_> {
     fn expand_loops(&self) -> bool {
         self.optimize_body() && self.optimize != Some(flick_ir::OptimizeMode::Size)
     }
+}
+
+/// The line of `span` in the file whose lines begin at `starts`.
+fn line_in(starts: &[u32], span: Span) -> usize {
+    starts.partition_point(|&start| start <= span.start)
 }

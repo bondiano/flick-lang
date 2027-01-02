@@ -19,9 +19,9 @@ package flick:backend@0.1.0;
 interface units {
     use types.{artifact, build-request, build-result, diagnostic};
 
-    /// What the emission of a module may read of another one. It reads it as
-    /// the input `offer:<module>:<name>`, which is `unavailable` when the
-    /// module does not offer it.
+    /// What the emission of a module may read of another one, or of its own
+    /// earlier emission. It reads it as the input `offer:<module>:<name>`,
+    /// which is `unavailable` when the module does not offer it.
     record offer { name: string, value: list<u8> }
     /// What a plan needs to know of a module, and what the module offers.
     record module-outline { summary: list<u8>, offers: list<offer> }
@@ -50,6 +50,10 @@ interface units {
         needs: list<string>,
         /// What `conclude` needs to know of this code.
         report: list<u8>,
+        /// What the emissions of later plans may read beside the offers of the
+        /// outline; those of the same plan do not see it. An offer with the
+        /// name of an earlier one takes its place.
+        offers: list<offer>,
     }
     variant conclusion {
         finished(build-result),

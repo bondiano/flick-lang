@@ -4,15 +4,19 @@
 //! Every field and context dictionary is checked against its canonical derived
 //! or `Instances` origin so custom user-written instances are never bypassed.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use flick_backend_support::Known;
-use flick_ir::{Dict, ItemKind, Lang, Module, STRUCTURAL};
+use flick_backend_support::reach::Key;
+use flick_ir::{Dict, Item, ItemKind, Lang, Module, STRUCTURAL};
 
 pub(super) use super::adt_derive_match::{
     dict_matches_adt, dict_matches_list, dict_matches_opt, dict_matches_record, dict_matches_tuple,
 };
 use super::arith::Native;
+use super::around::Around;
 use super::tuple::prelude_mod;
 
 /// Recorded metadata for a compiler-derived `Eq`/`Ord`/`Hash`/`Show` instance.
@@ -26,41 +30,70 @@ pub(crate) struct DerivedEntry {
 
 /// All derived `Eq`/`Ord`/`Hash`/`Show` instances across the program, keyed by
 /// `(module, instance_name)`.
-pub(crate) type DerivedInstances = HashMap<(String, String), DerivedEntry>;
+#[derive(Default)]
+pub(crate) struct DerivedInstances<'a> {
+    known: RefCell<HashMap<Key, Option<Rc<DerivedEntry>>>>,
+    /// What knows the instances that were not asked for yet.
+    around: Option<(Rc<dyn Around + 'a>, &'a Known<'a>)>,
+}
 
-pub(crate) fn derived_instances(modules: &[&Module], lang: &Known) -> DerivedInstances {
-    let mut out = DerivedInstances::new();
-    for m in modules {
-        for item in &m.items {
-            let ItemKind::Instance { info, .. } = &item.kind else {
-                continue;
-            };
-            let Some((field_dicts, Some(ctors))) = &info.derived else {
-                continue;
-            };
-            let Some(&class) = STRUCTURAL
-                .iter()
-                .find(|&&role| lang.is(role, &info.class.0, &info.class.1))
-            else {
-                continue;
-            };
-            let constructors = ctors
-                .iter()
-                .map(|c| (c.module.clone(), c.ty.clone(), c.name.clone()))
-                .collect();
-            out.insert(
-                (m.name.clone(), info.name.clone()),
-                DerivedEntry {
-                    class,
-                    context: info.context.clone(),
-                    field_dicts: field_dicts.clone(),
-                    constructors,
-                    supers: info.supers.clone(),
-                },
-            );
+impl<'a> DerivedInstances<'a> {
+    /// The instances `around` a module.
+    pub(crate) fn among(around: Rc<dyn Around + 'a>, lang: &'a Known<'a>) -> Self {
+        Self {
+            around: Some((around, lang)),
+            ..Self::default()
         }
     }
-    out
+
+    pub(super) fn get(&self, key: &Key) -> Option<Rc<DerivedEntry>> {
+        if let Some(known) = self.known.borrow().get(key) {
+            return known.clone();
+        }
+        let (around, lang) = self.around.as_ref()?;
+        let item = around.item(&key.0, &key.1);
+        let entry = item.and_then(|item| derived_entry(item, lang)).map(Rc::new);
+        self.known.borrow_mut().insert(key.clone(), entry.clone());
+        entry
+    }
+}
+
+pub(crate) fn derived_instances<'a>(modules: &[&Module], lang: &Known) -> DerivedInstances<'a> {
+    let mut known = HashMap::new();
+    for m in modules {
+        for item in &m.items {
+            if let (ItemKind::Instance { info, .. }, Some(entry)) =
+                (&item.kind, derived_entry(item, lang))
+            {
+                let key = (m.name.clone(), info.name.clone());
+                known.insert(key, Some(Rc::new(entry)));
+            }
+        }
+    }
+    DerivedInstances {
+        known: RefCell::new(known),
+        around: None,
+    }
+}
+
+fn derived_entry(item: &Item, lang: &Known) -> Option<DerivedEntry> {
+    let ItemKind::Instance { info, .. } = &item.kind else {
+        return None;
+    };
+    let Some((field_dicts, Some(ctors))) = &info.derived else {
+        return None;
+    };
+    let mut structural = STRUCTURAL.iter();
+    let class = *structural.find(|&&role| lang.is(role, &info.class.0, &info.class.1))?;
+    Some(DerivedEntry {
+        class,
+        context: info.context.clone(),
+        field_dicts: field_dicts.clone(),
+        constructors: (ctors.iter())
+            .map(|c| (c.module.clone(), c.ty.clone(), c.name.clone()))
+            .collect(),
+        supers: info.supers.clone(),
+    })
 }
 
 pub(super) fn class_short_name<'a>(lang: &Known<'a>, class: Lang) -> Option<&'a str> {

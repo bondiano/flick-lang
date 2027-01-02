@@ -54,7 +54,7 @@ export function linkRuntime(root, runtime) {
 }
 
 // The lock and installed Geo library exercise the same cross-project candidate
-// as independent_projects_reuse_a_go_specialization_template in flick/tests/cli.
+// as independent_projects_reuse_a_native_specialization_template in flick/tests/cli.
 export function lockedCopies(root, manifest) {
   const lib = {
     "lib/flick.toml": 'schema-version = 1\n[package]\nname = "geo"\nversion = "1.0.0"\n[project]\nkind = "lib"\n',

@@ -14,15 +14,12 @@ mod templates;
 mod units;
 mod value_abi;
 
-use std::iter;
-
 use flick_backend::{
     Abi, AdapterArg, AdapterArgKind, AdapterWord, Backend, BackendId, BuildRequest, BuildResult,
-    Capability, Descriptor, Diagnostic, Environment, EnvironmentServices, Inputs, Mode, NamedRange,
+    Descriptor, Diagnostic, Environment, EnvironmentServices, Inputs, Mode, NamedRange,
     OptionDescriptor, OptionValue, Packages, Parameter, Profile, ProjectFile, Severity, TagAxis,
     TargetSupport, TypeFormAttribute, ValueKind, Verb, VersionRange, command,
 };
-use flick_backend_support::specialize::templates::CAPABILITY;
 
 /// The same implementation serves the component and development parity tests.
 #[derive(Default)]
@@ -36,13 +33,6 @@ pub(super) fn failure(code: &str, message: impl Into<String>) -> Vec<Diagnostic>
         span: None,
         notes: vec![],
     }]
-}
-
-fn template_capability() -> Capability {
-    Capability {
-        name: CAPABILITY.into(),
-        version: "1.0.0".into(),
-    }
 }
 
 fn go_options() -> Vec<OptionDescriptor> {
@@ -115,7 +105,6 @@ fn storage_capabilities() -> Vec<flick_backend::Capability> {
             name: name.into(),
             version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
         })
-        .chain(iter::once(template_capability()))
         .collect()
 }
 
@@ -196,7 +185,7 @@ impl Backend for Go {
             profiles: vec![Profile::Debug, Profile::Release],
             modes: vec![Mode::WholeProgram],
             capabilities: (storage_capabilities().into_iter())
-                .chain([units::capability()])
+                .chain(units::capabilities())
                 .collect(),
             options: go_options(),
             launch_runtimes: vec![],

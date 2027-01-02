@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use flick_backend::host::WasmBackend;
 use flick_backend::{
     Backend, BackendId, BackendPin, Descriptor, Failure, Generated, LAUNCH_RUNTIME_PLATFORM,
-    Limits, OptionValue, Policy, RuntimeDependency, cache_key,
+    Limits, OptionValue, Policy, RuntimeDependency,
 };
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::parallel::drop_apart;
@@ -26,7 +26,7 @@ use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::world::{current_world, enter_world};
 
-use super::request::{Prepared, record_sizes};
+use super::request::Prepared;
 use super::tools::{self, Tool};
 use super::{failure, launch, runtimes};
 use crate::artifact::Artifact;
@@ -37,9 +37,7 @@ use crate::component;
 use crate::sources::FsHost;
 use crate::static_areas::StaticAreas;
 use crate::timings;
-use support::{
-    host_preflight, record_generation, record_stage_timings, reserved_outputs, standalone_files,
-};
+use support::{host_preflight, record_whole, reserved_outputs, standalone_files};
 
 pub(crate) struct Package {
     pin: BackendPin,
@@ -265,7 +263,8 @@ impl Package {
         };
         let environment = tools::settable();
         component::cancel_on_signals();
-        let generation = prepared.with_optional_go_templates(|prepared| {
+        let mut answers = None;
+        let generation = prepared.with_optional_templates(|prepared| {
             let toolchains = prepared.request.toolchains.clone();
             let policy = Policy {
                 toolchains: &toolchains,
@@ -278,7 +277,8 @@ impl Package {
             let started = Instant::now();
             let in_units = self.units(prepared, output, &policy)?;
             attributed = attributed.saturating_add(started.elapsed());
-            if let Some(generated) = in_units {
+            if let Some((generated, packs)) = in_units {
+                answers = Some(packs);
                 return Ok(generated);
             }
             let backend = self
@@ -297,18 +297,8 @@ impl Package {
                     output.cacheable,
                 ) {
                     Ok((generated, stages)) => {
-                        attributed = attributed.saturating_add(record_stage_timings(&stages));
-                        let named = Instant::now();
-                        record_generation(
-                            &cache_key(&prepared.request),
-                            stages.total,
-                            stages.operations(),
-                        );
-                        attributed = attributed.saturating_add(named.elapsed());
-                        record_sizes(
-                            u64::try_from(prepared.request.program.len()).unwrap_or(u64::MAX),
-                            &prepared.request.inputs,
-                        );
+                        let recorded = record_whole(&prepared.request, &stages);
+                        attributed = attributed.saturating_add(recorded);
                         Ok(generated)
                     }
                     Err(err) => Err(err),
@@ -325,14 +315,20 @@ impl Package {
             }
         });
         let mut steps_dur = Duration::ZERO;
-        let mut emission = self.finish_generation(
-            generation,
-            &mut prepared,
-            output,
-            &descriptor,
-            project.is_some(),
-            &mut steps_dur,
-        );
+        // the tools of the build take longer than to save the answers
+        let mut emission = thread::scope(|scope| {
+            if let Some(answers) = answers {
+                scope.spawn(|| timings::timed("backend units: write", || answers.save()));
+            }
+            self.finish_generation(
+                generation,
+                &mut prepared,
+                output,
+                &descriptor,
+                project.is_some(),
+                &mut steps_dur,
+            )
+        });
         if timing {
             attributed = attributed.saturating_add(steps_dur);
             timings::phase("backend external tool steps", steps_dur);

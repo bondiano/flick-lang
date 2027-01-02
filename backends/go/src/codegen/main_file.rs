@@ -135,34 +135,42 @@ pub(super) fn initialization_order(
     index: &HashMap<Key, (usize, usize)>,
     reached: &HashSet<(usize, usize)>,
 ) -> Vec<(usize, usize)> {
+    let mut uses = |at: (usize, usize)| {
+        let mut used = Vec::new();
+        reach::uses(&modules[at.0].items[at.1], &mut used);
+        used.iter()
+            .filter_map(|key| index.get(key).copied())
+            .collect()
+    };
+    uses_first(&reached.iter().copied().collect(), &mut uses)
+}
+
+/// The `items`, which are all the program has, each after those it `uses`.
+pub fn uses_first(
+    items: &BTreeSet<(usize, usize)>,
+    uses: &mut dyn FnMut((usize, usize)) -> BTreeSet<(usize, usize)>,
+) -> Vec<(usize, usize)> {
     fn visit(
         at: (usize, usize),
-        modules: &[&Module],
-        index: &HashMap<Key, (usize, usize)>,
-        reached: &HashSet<(usize, usize)>,
+        items: &BTreeSet<(usize, usize)>,
+        uses: &mut dyn FnMut((usize, usize)) -> BTreeSet<(usize, usize)>,
         seen: &mut HashSet<(usize, usize)>,
         out: &mut Vec<(usize, usize)>,
     ) {
         if !seen.insert(at) {
             return;
         }
-        let mut used = Vec::new();
-        reach::uses(&modules[at.0].items[at.1], &mut used);
-        for key in used {
-            if let Some(&next) = index.get(&key)
-                && reached.contains(&next)
-            {
-                visit(next, modules, index, reached, seen, out);
+        for next in uses(at) {
+            if items.contains(&next) {
+                visit(next, items, uses, seen, out);
             }
         }
         out.push(at);
     }
-    let mut items: Vec<_> = reached.iter().copied().collect();
-    items.sort_unstable();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for at in items {
-        visit(at, modules, index, reached, &mut seen, &mut out);
+    for &at in items {
+        visit(at, items, uses, &mut seen, &mut out);
     }
     out
 }
@@ -182,8 +190,13 @@ pub(super) fn module_inits<'a>(
     order
         .iter()
         .filter(|m| deps.contains_key(*m) && has_init(m))
-        .map(|m| statement(a, docvec![a, names::init(m), "()"]))
+        .map(|m| init_call(a, names::init(m)))
         .collect()
+}
+
+/// The call of the initializer `name`.
+pub(super) fn init_call<'a>(a: &'a DocumentArena<'a>, name: String) -> Document<'a> {
+    statement(a, docvec![a, name, "()"])
 }
 
 fn init_order(

@@ -44,7 +44,13 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
   `F0`, not `f0`.
 - A release build for JS does so too, with the code it copies between modules:
   after the same edit it takes 0.4 s, not 1.1. A build of everything is no
-  slower. Release builds for Go still emit the whole program.
+  slower.
+- A release build for Go emits again only the modules that an edit reaches, and
+  those that copy or specialize a function it changed: after the same edit it
+  takes 1.0 s, not 2.4. An instance of a generic function is now in the module
+  whose code needs it, so two modules that sort a `List Int` have one each, and
+  the executable is 0.3 to 1.6 % larger. Go builds no longer share instances of
+  a fetched library between projects; native builds still do.
 - A build, in debug and in release, decodes from its cache only the modules it
   works on, not the whole project, and keeps its files in the store of the user
   cache: a project has a small record of them in `.flick/cache/`.

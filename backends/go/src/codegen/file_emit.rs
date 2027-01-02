@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem;
 
-use flick_backend_support::reach::Key;
-use flick_ir::{Binding, ItemKind, Module};
+use flick_backend_support::reach::{self, Key};
+use flick_ir::{Binding, Item, ItemKind, Module};
 use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::items::Decls;
 use super::layout::{block, call, named_again, print, statement};
-use super::main_file::{dedup, initialization_order, module_inits};
+use super::main_file::{dedup, init_call, initialization_order, module_inits};
 use super::order::{TypeShapes, has_initializer};
 use super::shape::Shape;
 use super::{
@@ -63,7 +63,7 @@ impl<'a> Gen<'a> {
                     let initializer = docvec![
                         a,
                         "func ",
-                        names::item_init(self.module, i),
+                        names::item_init(self.module, &named(&module.items[i])),
                         "() ",
                         block(a, statements)
                     ];
@@ -106,7 +106,7 @@ impl<'a> Gen<'a> {
                 let initializer = docvec![
                     a,
                     "func ",
-                    names::item_init(self.module, i),
+                    names::item_init(self.module, &named(&module.items[i])),
                     "() ",
                     block(a, statements)
                 ];
@@ -258,7 +258,10 @@ pub(super) fn init_calls<'a>(
                 !skipped_instance_dicts.contains(&(m, i))
                     && has_initializer(&modules[m].name, &modules[m].items[i].kind, shapes)
             })
-            .map(|(m, i)| statement(a, docvec![a, names::item_init(&modules[m].name, i), "()"]))
+            .map(|(m, i)| {
+                let item = named(&modules[m].items[i]);
+                init_call(a, names::item_init(&modules[m].name, &item))
+            })
             .collect()
     } else {
         module_inits(a, roots, deps, |m| has_init.contains(m))
@@ -292,6 +295,11 @@ pub(super) fn main_run_call<'a>(
         has_init,
     );
     run_call(a, inits, start)
+}
+
+/// The first name `item` defines, which its initializer has.
+fn named(item: &Item) -> String {
+    reach::defined(item).into_iter().next().unwrap_or_default()
 }
 
 /// The run of a program: its initializers, then `start`.

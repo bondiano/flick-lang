@@ -251,11 +251,11 @@ let main () =
 fn show_arg_elided_for_atoms_and_preserved_for_compound_and_custom() {
     let (rel_art, rel_diags) = build_go_program(SHOW_ARG_SRC, true);
     assert!(rel_diags.is_empty(), "{rel_diags:#?}");
-    let instances_go = find_go_file(&rel_art, "m_Instances.go");
+    let main_go = find_go_file(&rel_art, "m_App_Main.go");
     let mut elided_count = 0;
     let mut kept_count = 0;
-    for chunk in instances_go
-        .split("func F_Instances__Show_x20__x28_Option_x20_a_x29__x24_show_x24_m_")
+    for chunk in main_go
+        .split("func F_App_Main__Show_x20__x28_Option_x20_a_x29__x24_show_x24_m_")
         .skip(1)
     {
         let end = chunk.find("\n}\n").unwrap_or(chunk.len());
@@ -268,11 +268,11 @@ fn show_arg_elided_for_atoms_and_preserved_for_compound_and_custom() {
     }
     assert!(
         elided_count >= 5,
-        "expected specialized atomic Option Show copies to elide show_arg (elided={elided_count}, kept={kept_count}):\n{instances_go}"
+        "expected specialized atomic Option Show copies to elide show_arg (elided={elided_count}, kept={kept_count}):\n{main_go}"
     );
     assert!(
         kept_count >= 2,
-        "expected nested Option / compound ADT / custom Mood Show copies to keep show_arg (elided={elided_count}, kept={kept_count}):\n{instances_go}"
+        "expected nested Option / compound ADT / custom Mood Show copies to keep show_arg (elided={elided_count}, kept={kept_count}):\n{main_go}"
     );
 
     let (dbg_art, dbg_diags) = build_go_program(SHOW_ARG_SRC, false);

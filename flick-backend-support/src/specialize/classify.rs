@@ -32,18 +32,8 @@ impl Classification {
         let mut fallbacks: BTreeMap<DefKey, FallbackReason> = BTreeMap::new();
 
         for (key, entry) in &tables.items {
-            match *entry {
-                ItemEntry::Foreign { foreign } if is_polymorphic_foreign(foreign) => {
-                    fallbacks.insert(key.clone(), FallbackReason::PolymorphicForeign);
-                }
-                ItemEntry::Value { ty: Some(t), .. } => {
-                    if has_higher_rank_param(t) {
-                        fallbacks.insert(key.clone(), FallbackReason::HigherRankCallback);
-                    } else if contains_exists_or_module(t) {
-                        fallbacks.insert(key.clone(), FallbackReason::PackedOrExistential);
-                    }
-                }
-                _ => {}
+            if let Some(reason) = reason_of_type(*entry) {
+                fallbacks.insert(key.clone(), reason);
             }
         }
 
@@ -53,6 +43,22 @@ impl Classification {
 
     pub(crate) fn fallback_reason(&self, key: &DefKey) -> Option<FallbackReason> {
         self.fallbacks.get(key).copied()
+    }
+}
+
+/// Why the type of `entry` alone keeps it from being specialized.
+pub(crate) fn reason_of_type(entry: ItemEntry<'_>) -> Option<FallbackReason> {
+    match entry {
+        ItemEntry::Foreign { foreign } => {
+            is_polymorphic_foreign(foreign).then_some(FallbackReason::PolymorphicForeign)
+        }
+        ItemEntry::Value { ty: Some(t), .. } if has_higher_rank_param(t) => {
+            Some(FallbackReason::HigherRankCallback)
+        }
+        ItemEntry::Value { ty: Some(t), .. } => {
+            contains_exists_or_module(t).then_some(FallbackReason::PackedOrExistential)
+        }
+        _ => None,
     }
 }
 

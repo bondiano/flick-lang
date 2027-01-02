@@ -1,13 +1,14 @@
 //! Per-module release optimization, whole-program specialization, and `inspect`
 //! entry helpers for [`super::emit`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use flick_backend::{
     Artifact, ArtifactKind, BuildRequest, BuildResult, Diagnostic, ModuleRole, Profile,
 };
 use flick_backend_support::Known;
 use flick_backend_support::opt::ModuleInlineStats;
+use flick_backend_support::reach::{self, Key};
 use flick_ir::Module;
 
 use super::data::{Command, Data};
@@ -49,13 +50,12 @@ pub(super) fn inspect_module_output(
             let (own, builtins) = split_module_refs(&data.program.modules, is_own);
             specialize::inspect_roots(&own, &builtins, &module)
         };
-        let stats = specialize::specialize_in_place_with_templates(
+        let stats = specialize::specialize_in_place(
             &mut data.program.modules,
             is_own,
             &data.program.lang,
             &roots,
             &config,
-            Some(&data.templates),
         )
         .map_err(|u| vec![diagnostic(u)])?;
         let lang = Known::of(&data.program.lang);
@@ -126,9 +126,26 @@ pub(super) fn inspect_module_output(
     })
 }
 
+/// The modules of which a program from `roots` has a part. The optimizer makes
+/// code name only what it named, so no other module can come to have one.
+fn reached_modules(modules: &[Module], roots: &[Key]) -> HashSet<usize> {
+    let modules: Vec<&Module> = modules.iter().collect();
+    let prefixes =
+        (modules.iter()).flat_map(|m| m.initialization.prefixes.iter().map(move |p| (m, p)));
+    let initialized = prefixes.flat_map(|(m, prefix)| {
+        (prefix.bindings.iter()).map(|name| (m.name.clone(), name.clone()))
+    });
+    let roots: Vec<Key> = roots.iter().cloned().chain(initialized).collect();
+    let (reached, _) = reach::reachable(&modules, &reach::index(&modules), &roots);
+    reached.into_iter().map(|(module, _)| module).collect()
+}
+
+/// Keeps the modules the program may have, and in a release build optimizes
+/// its own: all, or those it has a part of from `roots`.
 pub(super) fn prepare_modules_in_place(
     request: &BuildRequest,
     data: &mut Data,
+    roots: Option<&[Key]>,
 ) -> (Vec<bool>, BTreeMap<String, ModuleInlineStats>) {
     let roles: BTreeMap<&str, ModuleRole> = request
         .modules
@@ -157,13 +174,18 @@ pub(super) fn prepare_modules_in_place(
         let (raw_own, builtins) = split_module_refs(&data.program.modules, &is_own);
         let prims = optimize::primitives(data, &opt_index, &lang);
         let cost = codegen::GoInlineCost::new(&lang, &raw_own, &builtins, &data.bindings);
+        let reached = roots.map(|roots| reached_modules(&data.program.modules, roots));
         data.program
             .modules
             .iter()
             .enumerate()
             .zip(&is_own)
             .filter_map(|((idx, m), &own)| {
-                if !own {
+                if !own
+                    || reached
+                        .as_ref()
+                        .is_some_and(|reached| !reached.contains(&idx))
+                {
                     return None;
                 }
                 let (opt_mod, stats) =
@@ -216,13 +238,12 @@ fn emit_in_place_release(
     let is_test = data.command == Command::Test;
     let config = SpecializeConfig::default();
     let roots = specialize::entry_roots(entry, suites, is_test);
-    let stats = match specialize::specialize_in_place_with_templates(
+    let stats = match specialize::specialize_in_place(
         &mut data.program.modules,
         is_own,
         &data.program.lang,
         &roots,
         &config,
-        Some(&data.templates),
     ) {
         Ok(s) => s,
         Err(u) => {
@@ -284,13 +305,12 @@ fn emit_shared_entry(
     let sources: Vec<&str> = data.sources.iter().map(String::as_str).collect();
     let (own, builtins) = split_module_refs(&data.program.modules, is_own);
     let output = if request.target.profile == Profile::Release {
-        let spec = match specialize::specialize_program_with_templates(
+        let spec = match specialize::specialize_program(
             &own,
             &builtins,
             &data.program.lang,
             &roots,
             &config,
-            Some(&data.templates),
         ) {
             Ok(s) => s,
             Err(u) => {
@@ -360,13 +380,12 @@ pub(super) fn emit_library_sources(
             let (own, _) = split_module_refs(&data.program.modules, is_own);
             specialize::own_roots(&own)
         };
-        let stats = match specialize::specialize_in_place_with_templates(
+        let stats = match specialize::specialize_in_place(
             &mut data.program.modules,
             is_own,
             &data.program.lang,
             &roots,
             &config,
-            Some(&data.templates),
         ) {
             Ok(s) => s,
             Err(u) => {
@@ -445,4 +464,37 @@ fn check_inline_size_report(
         }),
         "module inline growth exceeded configured budget: {size_report:?}"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use flick_ir::{Initialization, Prefix};
+
+    use super::super::session::tests::{global_expr, int_lit, sample_module, value_item};
+    use super::reached_modules;
+
+    #[test]
+    fn a_module_counts_when_the_program_or_its_start_reaches_it() {
+        let started = Initialization {
+            prefixes: vec![Prefix {
+                before: 0,
+                bindings: vec!["ready".into()],
+            }],
+        };
+        let mut modules = [
+            sample_module("Main", vec![value_item("main", global_expr("Near", "one"))]),
+            sample_module("Near", vec![value_item("one", global_expr("Far", "two"))]),
+            sample_module("Far", vec![value_item("two", int_lit(2))]),
+            sample_module(
+                "Other",
+                vec![value_item("three", global_expr("Far", "two"))],
+            ),
+            sample_module("Started", vec![value_item("ready", int_lit(3))]),
+        ];
+        modules[4].initialization = started;
+        let reached = reached_modules(&modules, &[("Main".into(), "main".into())]);
+        assert_eq!(reached, HashSet::from([0, 1, 2, 4]));
+    }
 }

@@ -9,13 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use super::answers::Answer;
 use crate::sha256;
+use crate::shared::Shared;
 use crate::units::{ModuleOutline, Offer};
 
 /// An answer of `summarize` as it is kept: in the bytes, its table and then
 /// the summary and the offers.
 pub(crate) struct Outline {
-    bytes: Vec<u8>,
+    bytes: Shared,
     summary: Range<usize>,
+    summary_digest: String,
     offers: HashMap<String, Range<usize>>,
     /// Of all offers with their names.
     digest: String,
@@ -24,6 +26,7 @@ pub(crate) struct Outline {
 #[derive(Serialize, Deserialize)]
 struct Table {
     summary: usize,
+    summary_digest: String,
     /// The names in the order of the offers, with the length of each.
     offers: Vec<(String, usize)>,
     digest: String,
@@ -40,6 +43,7 @@ impl Outline {
         signed.extend(offers.iter().flat_map(|o| &o.value));
         let table = Table {
             summary: outline.summary.len(),
+            summary_digest: sha256(&outline.summary),
             offers: names,
             digest: sha256(&signed),
         };
@@ -47,11 +51,15 @@ impl Outline {
         ciborium::into_writer(&table, &mut bytes).expect("a plain table encodes");
         bytes.extend(&outline.summary);
         bytes.extend(offers.iter().flat_map(|o| &o.value));
-        Self::decode(bytes).expect("an outline that was just made")
+        Self::decode(bytes.into()).expect("an outline that was just made")
     }
 
     pub fn summary(&self) -> &[u8] {
         &self.bytes[self.summary.clone()]
+    }
+
+    pub fn summary_digest(&self) -> &str {
+        &self.summary_digest
     }
 
     fn offer(&self, name: &str) -> Option<&[u8]> {
@@ -61,10 +69,10 @@ impl Outline {
 
 impl Answer for Outline {
     fn encode(&self) -> Vec<u8> {
-        self.bytes.clone()
+        self.bytes.to_vec()
     }
 
-    fn decode(bytes: Vec<u8>) -> Option<Self> {
+    fn decode(bytes: Shared) -> Option<Self> {
         let mut rest = &bytes[..];
         let table: Table = ciborium::from_reader(&mut rest).ok()?;
         let mut at = bytes.len() - rest.len();
@@ -79,6 +87,7 @@ impl Answer for Outline {
             .collect::<Option<_>>()?;
         (at == bytes.len()).then_some(Self {
             summary,
+            summary_digest: table.summary_digest,
             offers,
             digest: table.digest,
             bytes,
@@ -86,25 +95,30 @@ impl Answer for Outline {
     }
 }
 
-/// The offers of a build, by module.
-#[derive(Clone)]
-pub(crate) struct Offers(Arc<HashMap<String, Outline>>);
+/// The offers of a build by module, a part for each plan that was carried out.
+#[derive(Clone, Default)]
+pub(crate) struct Offers(Vec<Arc<HashMap<String, Outline>>>);
 
 impl Offers {
-    pub fn new(outlines: impl IntoIterator<Item = (String, Outline)>) -> Self {
-        Self(Arc::new(outlines.into_iter().collect()))
+    pub fn add(&mut self, outlines: impl IntoIterator<Item = (String, Outline)>) {
+        let outlines: HashMap<_, _> = outlines.into_iter().collect();
+        if !outlines.is_empty() {
+            self.0.push(Arc::new(outlines));
+        }
     }
 
     fn get(&self, module: &str, name: &str) -> Option<&[u8]> {
-        self.0.get(module)?.offer(name)
+        (self.0.iter().rev()).find_map(|part| part.get(module)?.offer(name))
     }
 
     fn digest(&self, module: &str, name: &str) -> Option<String> {
         self.get(module, name).map(sha256)
     }
 
-    fn all(&self, module: &str) -> Option<&str> {
-        Some(&self.0.get(module)?.digest)
+    /// The digests of all the module offered.
+    fn all(&self, module: &str) -> Vec<&str> {
+        let parts = self.0.iter().filter_map(|part| part.get(module));
+        parts.map(|outline| &*outline.digest).collect()
     }
 }
 
@@ -140,7 +154,9 @@ impl Reader {
         let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
         let of_module = |(module, names): (&String, &BTreeSet<String>)| ModuleReads {
             module: module.clone(),
-            all: self.offers.all(module).map(str::to_owned),
+            all: (self.offers.all(module).into_iter())
+                .map(str::to_owned)
+                .collect(),
             offers: (names.iter())
                 .map(|name| (name.clone(), self.offers.digest(module, name)))
                 .collect(),
@@ -156,9 +172,9 @@ pub(crate) struct Reads(Vec<ModuleReads>);
 #[derive(Clone, Serialize, Deserialize)]
 struct ModuleReads {
     module: String,
-    /// The digest of all the module offered: with the same one there is no
+    /// The digests of all the module offered: with the same ones there is no
     /// need to look at each.
-    all: Option<String>,
+    all: Vec<String>,
     /// Each offer that was read, with its digest or that there was none.
     offers: Vec<(String, Option<String>)>,
 }
@@ -167,7 +183,7 @@ impl Reads {
     /// Whether `offers` has all of it as it was.
     pub fn hold(&self, offers: &Offers) -> bool {
         self.0.iter().all(|of| {
-            offers.all(&of.module) == of.all.as_deref()
+            offers.all(&of.module) == of.all
                 || (of.offers.iter())
                     .all(|(name, digest)| offers.digest(&of.module, name) == *digest)
         })

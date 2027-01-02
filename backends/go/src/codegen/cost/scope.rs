@@ -120,25 +120,20 @@ impl GoInlineCost<'_> {
     }
 
     pub(super) fn own_held(&self, c: &Constructor) -> Option<Held> {
-        let own = own::is_owned_adt_type(self.own_modules.contains(&c.module), &c.module, &c.ty);
+        let own = own::is_owned_adt_type(self.around.is_own(&c.module), &c.module, &c.ty);
         if c.rep != Rep::Tagged || c.dicts > 0 || !own {
             return None;
         }
         if c.arity == 0 {
             return Some(Held::Zero);
         }
-        if c.arity == 1
-            && let Some(shape) = self.own_records.get(&(c.module.clone(), c.name.clone()))
-        {
-            return Some(Held::Record(shape.clone()));
+        let key = (c.module.clone(), c.ty.clone(), c.name.clone());
+        if let Some(known) = self.held.borrow().get(&key) {
+            return Some(known.clone());
         }
-        let slots = self
-            .own_fields
-            .get(&(c.module.clone(), c.ty.clone(), c.name.clone()))
-            .filter(|slots| slots.len() == c.arity)
-            .cloned()
-            .unwrap_or_else(|| vec![None; c.arity]);
-        Some(Held::Fields(slots))
+        let held = own::held(c, self.lang, &self.decls, &*self.around);
+        self.held.borrow_mut().insert(key, held.clone());
+        Some(held)
     }
 
     /// Pattern bindings guaranteed to receive a typed `GoType`, matching `predict.rs`.

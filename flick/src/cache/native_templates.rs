@@ -41,7 +41,7 @@ pub(crate) fn publish(module: &str, action: &str, packet: &[u8]) {
         let _ = verified::write(&path, KIND, action, page);
     }
     if timings::enabled() {
-        timings::bytes(&format!("Go templates for {module}"), page_len as u64);
+        timings::bytes(&format!("Templates for {module}"), page_len as u64);
         for ((def, key), (hits, builds)) in counts {
             timings::specialization(format!("{module}.{def}"), key, hits, builds);
         }

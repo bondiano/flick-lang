@@ -131,7 +131,7 @@ pub(crate) fn run_modules_streaming<'p>(
     Ok(out.stats)
 }
 
-fn run_with<'p>(
+pub(crate) fn run_with<'p>(
     index: ProgramIndex<'p>,
     layout_engine: Option<LayoutEngine<'p>>,
     roots: &[DefKey],

@@ -16,7 +16,7 @@ use super::super::{execute, failure, launch};
 use super::Package;
 use super::support::required_launches;
 use crate::artifact::Artifact;
-use crate::cache::go_templates;
+use crate::cache::native_templates;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::component;
 use crate::timings;
@@ -83,8 +83,7 @@ impl Package {
             .artifacts
             .iter()
             .filter(|artifact| {
-                artifact.id == WIT_COMPONENT_PACK_ID
-                    || prepared.go_template_action(artifact).is_some()
+                artifact.id == WIT_COMPONENT_PACK_ID || prepared.template_action(artifact).is_some()
             })
             .map(|a| a.id.as_str())
             .collect();
@@ -109,8 +108,8 @@ impl Package {
             if artifact.id == WIT_COMPONENT_PACK_ID {
                 continue;
             }
-            if let Some((module, action)) = prepared.go_template_action(artifact) {
-                go_templates::publish(module, action, &artifact.bytes);
+            if let Some((module, action)) = prepared.template_action(artifact) {
+                native_templates::publish(module, action, &artifact.bytes);
             } else {
                 prepared.shared.push(Artifact::from(artifact.clone()));
             }

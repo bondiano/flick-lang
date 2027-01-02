@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem;
 
 use flick_backend_support::reach::{self, Key};
-use flick_ir::{ExprKind, ItemKind, Module, STRUCTURAL};
+use flick_ir::{ExprKind, InstanceInfo, ItemKind, Module, STRUCTURAL};
 use serde::{Deserialize, Serialize};
 
 use super::adt::{AdtOps, AdtShape};
@@ -234,37 +234,40 @@ pub(super) fn is_prunable_instance(
         .all(|d| builds_settled(d, settled, shapes))
 }
 
-/// Transitively marks zero-context prunable instances referenced by other live
-/// prunable instances' superclasses, derived field dictionaries, or defaults.
+/// The instances without a context that the dictionary of `info` builds: its
+/// superclasses, derived field dictionaries and defaults.
+pub(super) fn built_dicts(info: &InstanceInfo) -> Vec<Key> {
+    let supers = info.supers.iter().map(|(_, d)| d);
+    let derived = info.derived.iter().flat_map(|(fields, _)| fields);
+    let defaults = info.defaults.iter().flat_map(|(_, _, extra)| extra);
+    let mut built = Vec::new();
+    for d in supers.chain(derived).chain(defaults) {
+        d.each_global(&mut |is_instance, module, name| {
+            if is_instance {
+                built.push((module.to_owned(), name.to_owned()));
+            }
+        });
+    }
+    built.sort();
+    built.dedup();
+    built
+}
+
+/// Adds to `live` the `prunable` dictionaries that its live ones build.
 pub(super) fn close_live_instance_dicts(
-    modules: &[&Module],
-    prunable_by_key: &HashMap<Key, (usize, usize)>,
-    live_dicts: &mut HashSet<Key>,
+    prunable: &HashMap<Key, Vec<Key>>,
+    live: &mut HashSet<Key>,
 ) {
-    let mut worklist: Vec<Key> = live_dicts
-        .iter()
-        .filter(|k| prunable_by_key.contains_key(*k))
-        .cloned()
+    let mut pending: Vec<&Key> = (live.iter())
+        .filter_map(|key| Some(prunable.get_key_value(key)?.0))
         .collect();
-    while let Some(key) = worklist.pop() {
-        let Some(&(m, i)) = prunable_by_key.get(&key) else {
-            continue;
-        };
-        let ItemKind::Instance { info, .. } = &modules[m].items[i].kind else {
-            continue;
-        };
-        let supers = info.supers.iter().map(|(_, d)| d);
-        let derived = info.derived.iter().flat_map(|(fields, _)| fields);
-        let defaults = info.defaults.iter().flat_map(|(_, _, extra)| extra);
-        for d in supers.chain(derived).chain(defaults) {
-            d.each_global(&mut |is_instance, module, name| {
-                if is_instance {
-                    let dep = (module.to_owned(), name.to_owned());
-                    if prunable_by_key.contains_key(&dep) && live_dicts.insert(dep.clone()) {
-                        worklist.push(dep);
-                    }
-                }
-            });
+    while let Some(key) = pending.pop() {
+        for built in &prunable[key] {
+            if let Some((built, _)) = prunable.get_key_value(built)
+                && live.insert(built.clone())
+            {
+                pending.push(built);
+            }
         }
     }
 }

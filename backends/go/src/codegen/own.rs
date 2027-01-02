@@ -22,6 +22,7 @@ use flick_backend_support::Known;
 use serde::{Deserialize, Serialize};
 
 use super::arith::Native;
+use super::around::Around;
 use super::go_type::TypeDecls;
 use super::record::{RecordShape, RecordSlot, equal_with_expr, layout_rank};
 use super::{Gen, names};
@@ -151,6 +152,36 @@ pub(super) fn records(modules: &[&Module], lang: &Known, decls: &TypeDecls) -> R
         }
     }
     out
+}
+
+/// How `c`, which has a Go type of its own and fields, holds them: what
+/// [`records`] and [`fields`] tell of it.
+pub(super) fn held(c: &Constructor, lang: &Known, decls: &TypeDecls, around: &dyn Around) -> Held {
+    let info = decls.get(&(&*c.module, &*c.ty));
+    let declared = info.and_then(|info| {
+        info.decl
+            .constructors
+            .iter()
+            .find(|ctor| ctor.name == c.name)
+    });
+    let record = match declared.map(|ctor| ctor.fields.as_slice()) {
+        Some([field]) => RecordShape::of_own_ctor(lang, decls, Some(field)),
+        Some(_) => None,
+        None => (around.record_labels(&c.module, &c.name))
+            .filter(|labels| !labels.is_empty())
+            .map(RecordShape::from_labels),
+    };
+    if c.arity == 1
+        && let Some(shape) = record
+    {
+        return Held::Record(shape);
+    }
+    let slots = declared.map(|ctor| {
+        let slots = (ctor.fields.iter()).map(|ty| Native::of_decls(lang, decls, Some(ty)));
+        slots.collect::<Vec<_>>()
+    });
+    let slots = slots.filter(|slots| slots.len() == c.arity);
+    Held::Fields(slots.unwrap_or_else(|| vec![None; c.arity]))
 }
 
 impl Gen<'_> {

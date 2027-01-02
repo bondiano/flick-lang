@@ -94,7 +94,7 @@ export async function runCliCase({ name, binary, alternateBackendsPath, root }) 
       const copy = path.join(root, "other-copy");
       writeSnapshot(copy, fixture.before);
       const other = run("other-copy", fixture.before, "go", copy);
-      if (other.specializations) {
+      if (other.specializations?.length) {
         const original = cold.specializations.find((row) => row.definition === "Geo.repeat");
         const restored = other.specializations.find((row) => row.definition === "Geo.repeat");
         assert.ok(original && restored, "both projects requested the locked generic");

@@ -49,6 +49,13 @@ impl Specializer<'_> {
         &mut self,
         item: WorkItem,
     ) -> Result<Option<SpecializedDef>, SpecializeError> {
+        if self.belongs_elsewhere(&item) {
+            // the module that defines such code counts it
+            if matches!(&item, WorkItem::FallbackValue { def, .. } if !self.index.is_outside(def)) {
+                self.dropped_fallbacks += 1;
+            }
+            return Ok(None);
+        }
         match item {
             WorkItem::SpecializedValue {
                 symbol,

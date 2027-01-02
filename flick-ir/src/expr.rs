@@ -103,6 +103,16 @@ impl Item {
             ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
         }
     }
+
+    /// [`Self::each_body`], mutably.
+    pub fn each_body_mut(&mut self, f: &mut impl FnMut(&mut Expr)) {
+        match &mut self.kind {
+            ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => f(body),
+            ItemKind::Instance { methods, .. } => methods.iter_mut().for_each(|(_, m)| f(m)),
+            ItemKind::Foreign(foreign) => foreign.catch.iter_mut().for_each(f),
+            ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -4,22 +4,46 @@
 
 use std::collections::BTreeMap;
 
-use flick_ir::{Exports, Expr, ExprKind, FileId, Item, ItemKind, Lit, Module, Span};
+use flick_ir::{
+    Exported, Exports, Expr, ExprKind, FileId, Item, ItemKind, Lit, Module, ParamOwnership,
+    ResultOwnership, Span,
+};
 
 use super::schema_resolve::global_call;
 
-/// `module` with only what the code of another module reads.
-pub fn outline(module: Module) -> Module {
+/// `module` with only what the code of another module reads; that of a release
+/// build also reads what its functions do with their arguments, if `release`.
+pub fn outline(module: Module, release: bool) -> Module {
     let mut outline = Module {
         preambles: Vec::new(),
         labels: BTreeMap::new(),
-        exports: Exports::default(),
+        exports: Exports {
+            values: (module.exports.values.into_iter())
+                .filter(|_| release)
+                .filter_map(ownership_alone)
+                .collect(),
+            ..Exports::default()
+        },
         ..module
     };
     outline.items.iter_mut().for_each(item);
     let nowhere = Span::new(FileId::new(0), 0, 0);
     outline.each_span_mut(&mut |span| *span = nowhere);
     outline
+}
+
+/// `value` with its ownership summary, if that says more than none does.
+fn ownership_alone(value: Exported) -> Option<Exported> {
+    let summary = value.ownership?;
+    let telling = summary.result != ResultOwnership::SharedOrUnknown
+        || !summary.required_capabilities.is_empty()
+        || (summary.params.iter()).any(|param| *param != ParamOwnership::default());
+    telling.then_some(Exported {
+        name: value.name,
+        sync: None,
+        projection: None,
+        ownership: Some(summary),
+    })
 }
 
 fn item(item: &mut Item) {

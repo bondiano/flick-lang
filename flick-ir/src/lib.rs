@@ -65,7 +65,7 @@ pub use program::{
     Error, InFiles, LazyModule, ModuleFacts, ModuleRef, ModuleView, Program, ProgramView, VERSION,
 };
 #[cfg(feature = "cbor")]
-pub use program::{from_cbor, from_cbor_slice};
+pub use program::{from_cbor, from_cbor_slice, to_cbor};
 pub use projection::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projection_path};
 pub use span::{FileId, FileMap, Span};
 pub use spelling::{is_big_integer, is_name};

@@ -371,7 +371,7 @@ impl<'a> Gen<'a> {
                 self.discard(result);
             }
             ExprKind::Ignore(inner) => {
-                if inner.span != e.span {
+                if !self.same_line(inner.span, e.span) {
                     self.line(inner.span);
                 }
                 self.discard(inner);

@@ -9,10 +9,11 @@
 //! `Fln.Fast`), beta-reduces callback lambdas, and fuses `Match`-of-`Match`
 //! and `Match`-of-constructor trees.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use flick_ir::{Expr, ExprKind, InlineHint, Item, ItemKind, Param, Pat, Span, Stage, TypeRef};
 
+use super::one_module::home;
 use super::post_opt_fuse::{alpha_instantiate, is_renamable_expr};
 use super::post_opt_walk::rewrite_expr;
 
@@ -86,27 +87,29 @@ fn is_irrefutable_pat(pat: &Pat) -> bool {
     }
 }
 
-pub(super) fn simplify_staged(staged: &mut [(String, String, Item)], own_names: &BTreeSet<&str>) {
-    let mut state = RewriteState {
-        counter: 0,
-        inline_budget: usize::MAX,
-    };
+/// Simplifies the functions of built-in modules among `staged`, the items of
+/// `module` with their names. `is_own` tells the modules of the program.
+pub(super) fn simplify_staged(
+    staged: &mut [(String, Item)],
+    module: &str,
+    is_own: &dyn Fn(&str) -> bool,
+) {
+    // of each item, so that its names tell nothing of the others
+    let mut counters = vec![0; staged.len()];
     for _round in 0..2 {
-        let callees = collect_callees(staged, own_names);
-        if callees.is_empty() {
-            break;
-        }
+        // also without any: what becomes of an item does not tell of the others
+        let callees = collect_callees(staged, module, is_own);
         let has_tiny = callees.values().any(|c| c.nodes <= ALWAYS_INLINE_NODES);
-        for entry in staged.iter_mut() {
-            if own_names.contains(entry.0.as_str())
+        for ((name, item), counter) in staged.iter_mut().zip(&mut counters) {
+            if is_own(home(module, name))
                 || matches!(
-                    entry.2.optimize_mode(),
+                    item.optimize_mode(),
                     Some(flick_ir::OptimizeMode::None | flick_ir::OptimizeMode::Size)
                 )
             {
                 continue;
             }
-            let ItemKind::Value { body, .. } = &mut entry.2.kind else {
+            let ItemKind::Value { body, .. } = &mut item.kind else {
                 continue;
             };
             let nodes = count_nodes(body, MAX_TINY_CALLER_NODES);
@@ -120,12 +123,15 @@ pub(super) fn simplify_staged(staged: &mut [(String, String, Item)], own_names: 
             } else {
                 continue;
             };
-            state.inline_budget = if tiny_only {
-                MAX_TINY_INLINES_PER_CALLER
-            } else {
-                usize::MAX
+            let mut state = RewriteState {
+                counter: *counter,
+                inline_budget: if tiny_only {
+                    MAX_TINY_INLINES_PER_CALLER
+                } else {
+                    usize::MAX
+                },
             };
-            let cur_key = (entry.0.clone(), entry.1.clone());
+            let cur_key = (module.to_owned(), name.clone());
             let env = RewriteEnv {
                 callees: &callees,
                 self_key: &cur_key,
@@ -134,17 +140,19 @@ pub(super) fn simplify_staged(staged: &mut [(String, String, Item)], own_names: 
                 local_lambdas: BTreeMap::new(),
             };
             *body = rewrite_expr(body, &env, &mut state);
+            *counter = state.counter;
         }
     }
 }
 
 fn collect_callees(
-    staged: &[(String, String, Item)],
-    own_names: &BTreeSet<&str>,
+    staged: &[(String, Item)],
+    module: &str,
+    is_own: &dyn Fn(&str) -> bool,
 ) -> BTreeMap<(String, String), Callee> {
     let mut map = BTreeMap::new();
-    for (m, n, item) in staged {
-        if own_names.contains(m.as_str()) || !n.contains("$s_") {
+    for (n, item) in staged {
+        if is_own(home(module, n)) || !n.contains("$s_") {
             continue;
         }
         let ItemKind::Value {
@@ -174,11 +182,14 @@ fn collect_callees(
             continue;
         }
         let nodes = count_nodes(inner, MAX_CALLEE_NODES);
-        if nodes > MAX_CALLEE_NODES || !is_renamable_expr(inner) || mentions_global(inner, m, n) {
+        if nodes > MAX_CALLEE_NODES
+            || !is_renamable_expr(inner)
+            || mentions_global(inner, module, n)
+        {
             continue;
         }
         map.insert(
-            (m.clone(), n.clone()),
+            (module.to_owned(), n.clone()),
             Callee {
                 params: params.clone(),
                 body: (**inner).clone(),
@@ -406,7 +417,7 @@ mod tests {
     }
 
     /// `name x = body` of the built-in module `Option`.
-    fn staged(name: &str, inline: Option<InlineHint>, body: ExprKind) -> (String, String, Item) {
+    fn staged(name: &str, inline: Option<InlineHint>, body: ExprKind) -> (String, Item) {
         let param = Param {
             pat: Pat::Bind("x".into()),
             stage: Stage::Pure,
@@ -427,7 +438,7 @@ mod tests {
             }),
         };
         let span = Span::new(FileId::new(0), 0, 0);
-        ("Option".into(), name.into(), Item { kind, span })
+        (name.into(), Item { kind, span })
     }
 
     /// Whether `caller` still calls `held$s_1` of this hint.
@@ -447,13 +458,40 @@ mod tests {
             staged("held$s_1", inline, ExprKind::Local("x".into())),
             staged("caller$s_1", None, call),
         ];
-        simplify_staged(&mut items, &BTreeSet::new());
-        format!("{:?}", items[1].2).contains("held$s_1")
+        simplify_staged(&mut items, "Option", &|_| false);
+        format!("{:?}", items[1].1).contains("held$s_1")
     }
 
     #[test]
     fn a_specialized_copy_never_to_inline_stays_a_call() {
         assert!(!stays_a_call(None));
         assert!(stays_a_call(Some(InlineHint::Never)));
+    }
+
+    #[test]
+    fn what_becomes_of_a_copy_does_not_tell_of_the_others() {
+        let param = Param {
+            pat: Pat::Bind("y".into()),
+            stage: Stage::Pure,
+            ty: None,
+            binder_types: Vec::new(),
+        };
+        let same = ExprKind::Lambda {
+            params: vec![param],
+            body: Box::new(ex(ExprKind::Local("y".into()))),
+        };
+        let call = ExprKind::App {
+            func: Box::new(ex(same)),
+            arg: Box::new(ex(ExprKind::Local("x".into()))),
+            stage: Stage::Pure,
+            arg_first: false,
+        };
+        let caller = staged("caller$s_1", Some(InlineHint::Never), call);
+        let held = staged("held$s_1", None, ExprKind::Local("x".into()));
+        let (mut alone, mut beside) = ([caller.clone()], [caller.clone(), held]);
+        simplify_staged(&mut alone, "Option", &|_| false);
+        simplify_staged(&mut beside, "Option", &|_| false);
+        assert_ne!(alone[0], caller);
+        assert_eq!(alone[0], beside[0]);
     }
 }
