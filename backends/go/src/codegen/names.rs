@@ -72,9 +72,10 @@ pub fn init(module: &str) -> String {
     format!("Init_{}", stem(module))
 }
 
-/// The initializer of one reached top-level item.
-pub fn item_init(module: &str, index: usize) -> String {
-    format!("{}__item_{index}", init(module))
+/// The initializer of one reached top-level item, by the first name it
+/// defines.
+pub fn item_init(module: &str, name: &str) -> String {
+    format!("{}__item_{}", init(module), mangle(name))
 }
 
 /// The file of a module's code. `go build` reads the last `_` part of a file

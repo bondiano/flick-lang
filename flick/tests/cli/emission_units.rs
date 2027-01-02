@@ -7,6 +7,8 @@ use crate::common;
 mod foreign;
 #[path = "emission_units/go.rs"]
 mod go;
+#[path = "emission_units/go_release.rs"]
+mod go_release;
 #[path = "emission_units/release.rs"]
 mod release;
 #[path = "emission_units/stored.rs"]

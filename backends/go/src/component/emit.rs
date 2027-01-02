@@ -2,7 +2,6 @@
 //! that builds its executable.
 
 use flick_backend_support::reach::Key;
-use flick_backend_support::specialize::templates::ARTIFACT_PREFIX;
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_backend::{
@@ -142,26 +141,7 @@ pub(super) fn generate(
             add(&mut result, &data, go, name, output.into());
         }
     }
-    finish_build(result, &data, unsupported)
-}
-
-fn finish_build(
-    mut result: BuildResult,
-    data: &Data,
-    unsupported: Vec<Unsupported>,
-) -> Result<BuildResult, Vec<Diagnostic>> {
     if unsupported.is_empty() {
-        for page in data.templates.pages() {
-            let mut bytes = vec![];
-            ciborium::into_writer(&(ciborium::Value::Bytes(page.bytes), page.uses), &mut bytes)
-                .expect("template result serializes");
-            result.artifacts.push(Artifact {
-                id: format!("{ARTIFACT_PREFIX}{}", page.module),
-                path: format!(".flick-templates/{}.cbor", page.module),
-                kind: ArtifactKind::Metadata,
-                bytes,
-            });
-        }
         Ok(result)
     } else {
         Err(unsupported.into_iter().map(diagnostic).collect())
@@ -348,12 +328,10 @@ mod tests {
 
     use super::*;
     use crate::codegen::Bindings;
-    use flick_backend_support::specialize::templates::Templates;
     use flick_ir::Program;
 
     fn test_data(go_deps: &[(&str, &str)], project_go_sum: Option<&str>) -> Data {
         Data {
-            templates: Templates::new(&[]),
             program: Program::new("test", vec![], vec![], &|_| String::new()),
             facts: BTreeMap::new(),
             lines: vec![],

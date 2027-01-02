@@ -77,7 +77,7 @@ let main () =
 ";
 
 /// The Go sources among `files`.
-fn sources(files: Files) -> Files {
+pub fn sources(files: Files) -> Files {
     (files.into_iter())
         .filter(|(path, _)| path.components().any(|c| c.as_os_str() == "go"))
         .collect()

@@ -328,6 +328,15 @@ fn native_repr_adt_stays_erased_and_becomes_value_slot() {
         constructors: vec![tagged_ctor("Trie", vec![IrType::Var("v".into())])],
         foreign_forms: vec![],
     };
+    let trie_ty = named_ir("Trie", "Trie", vec![int_ty.clone()]);
+    let box_decl = TypeDecl {
+        name: "TrieBox".into(),
+        params: vec![],
+        error: false,
+        alias: None,
+        constructors: vec![tagged_ctor("TrieBox", vec![trie_ty.clone(), int_ty])],
+        foreign_forms: vec![],
+    };
     let mut decls = TypeDecls::new();
     decls.insert(
         ("Trie", "Trie"),
@@ -338,20 +347,11 @@ fn native_repr_adt_stays_erased_and_becomes_value_slot() {
             native_repr: true,
         },
     );
-    let trie_ty = named_ir("Trie", "Trie", vec![int_ty.clone()]);
     assert_eq!(
         AdtShape::of(&lang, &decls, Some(&trie_ty)),
         None,
         "@native when go stdlib ADT must stay erased"
     );
-    let box_decl = TypeDecl {
-        name: "TrieBox".into(),
-        params: vec![],
-        error: false,
-        alias: None,
-        constructors: vec![tagged_ctor("TrieBox", vec![trie_ty, int_ty])],
-        foreign_forms: vec![],
-    };
     decls.insert(("App", "TrieBox"), own_decl(&box_decl));
     let boxed = AdtShape::of(&lang, &decls, Some(&named_ir("App", "TrieBox", vec![])))
         .expect("outer ADT holding @native Trie remains closed");

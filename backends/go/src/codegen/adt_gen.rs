@@ -25,7 +25,7 @@ const MAX_ADT_BYTES: usize = 128;
 
 fn check_template<'a>(
     lang: &Known,
-    decls: &TypeDecls<'a>,
+    decls: &'a TypeDecls<'_>,
     module: &str,
     name: &str,
 ) -> Option<(&'a TypeDecl, Option<&'a str>, bool, bool)> {

@@ -6,7 +6,6 @@ use std::iter;
 use flick_backend::{
     BuildRequest, Diagnostic, GoProjection, InputKind, Inputs, ModuleRole, Severity, Span,
 };
-use flick_backend_support::specialize::templates::{INPUT_PREFIX, MAX_TEMPLATE_BYTES, Templates};
 use flick_ir::Program;
 
 use super::{failure, value_abi};
@@ -40,7 +39,6 @@ pub(super) enum Command {
 
 pub(super) struct Data {
     pub program: Program,
-    pub templates: Templates,
     /// By own module.
     pub facts: BTreeMap<String, GoProjection>,
     /// The line starts of each source, by its index in `Program.files`.
@@ -67,23 +65,6 @@ pub(super) struct Data {
     pub project_go_sum: Option<String>,
 }
 
-fn read_templates(request: &BuildRequest, inputs: &mut dyn Inputs, program: &Program) -> Templates {
-    let mut templates = Templates::new(&program.lang);
-    for input in &request.inputs {
-        if input.kind == InputKind::Resource
-            && input.size <= MAX_TEMPLATE_BYTES as u64
-            && let Some((namespace, module)) = input
-                .id
-                .strip_prefix(INPUT_PREFIX)
-                .and_then(|id| id.split_once('/'))
-            && let Ok(bytes) = inputs.read(&input.id)
-        {
-            templates.open(module.to_owned(), namespace.to_owned(), &bytes);
-        }
-    }
-    templates
-}
-
 impl Data {
     pub fn read(request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<Self, Vec<Diagnostic>> {
         Ok(Self {
@@ -99,7 +80,6 @@ impl Data {
     ) -> Result<Self, Vec<Diagnostic>> {
         let program =
             Program::from_cbor(&request.program).map_err(|e| failure("P012", e.to_string()))?;
-        let templates = read_templates(request, inputs, &program);
         let mut read = |id: &str, what: &str| {
             inputs
                 .read(id)
@@ -169,7 +149,6 @@ impl Data {
         } = read_go_deps_and_sum(request, inputs)?;
         let parsed = options(request)?;
         Ok(Self {
-            templates,
             program,
             facts,
             lines: (request.sources.iter())

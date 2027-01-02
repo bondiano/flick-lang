@@ -11,7 +11,7 @@ use super::go_type;
 /// Inlines optimizer-hoisted `$c_*` constants whose Go representation is already
 /// an allocation-free stack value (`Opt` or closed value `Adt`), keeping
 /// heap-allocated `*flickrt.Data` constants hoisted as package variables.
-pub(super) fn inline_value_hoisted_constants<'a>(
+pub(crate) fn inline_value_hoisted_constants<'a>(
     module: &'a Module,
     lang: &flick_backend_support::Known<'_>,
     decls: &go_type::TypeDecls<'_>,

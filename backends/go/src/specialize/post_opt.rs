@@ -97,10 +97,8 @@ pub(super) fn simplify_staged(
     // of each item, so that its names tell nothing of the others
     let mut counters = vec![0; staged.len()];
     for _round in 0..2 {
+        // also without any: what becomes of an item does not tell of the others
         let callees = collect_callees(staged, module, is_own);
-        if callees.is_empty() {
-            break;
-        }
         let has_tiny = callees.values().any(|c| c.nodes <= ALWAYS_INLINE_NODES);
         for ((name, item), counter) in staged.iter_mut().zip(&mut counters) {
             if is_own(home(module, name))
@@ -468,5 +466,32 @@ mod tests {
     fn a_specialized_copy_never_to_inline_stays_a_call() {
         assert!(!stays_a_call(None));
         assert!(stays_a_call(Some(InlineHint::Never)));
+    }
+
+    #[test]
+    fn what_becomes_of_a_copy_does_not_tell_of_the_others() {
+        let param = Param {
+            pat: Pat::Bind("y".into()),
+            stage: Stage::Pure,
+            ty: None,
+            binder_types: Vec::new(),
+        };
+        let same = ExprKind::Lambda {
+            params: vec![param],
+            body: Box::new(ex(ExprKind::Local("y".into()))),
+        };
+        let call = ExprKind::App {
+            func: Box::new(ex(same)),
+            arg: Box::new(ex(ExprKind::Local("x".into()))),
+            stage: Stage::Pure,
+            arg_first: false,
+        };
+        let caller = staged("caller$s_1", Some(InlineHint::Never), call);
+        let held = staged("held$s_1", None, ExprKind::Local("x".into()));
+        let (mut alone, mut beside) = ([caller.clone()], [caller.clone(), held]);
+        simplify_staged(&mut alone, "Option", &|_| false);
+        simplify_staged(&mut beside, "Option", &|_| false);
+        assert_ne!(alone[0], caller);
+        assert_eq!(alone[0], beside[0]);
     }
 }

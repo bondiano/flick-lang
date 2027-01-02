@@ -4,17 +4,18 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::ops::Deref;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use flick_backend_support::Known;
-use flick_ir::{IrType, ItemKind, Lang, Module, Rep, TypeDecl, TypeInterner, TypeRef};
+use flick_ir::{IrType, Lang, Module, Rep, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, DocumentArena};
 use serde::{Deserialize, Serialize};
 
 use super::adt::AdtShape;
 use super::adt_ptr::in_ptr_builder;
 use super::arith::Native;
+use super::around::{Around, native_types};
 pub(super) use super::fun_repr::FunRepr;
 use super::layout::{Code, call};
 use super::list_typed::{list_box_doc, list_of_depth, list_unbox_doc};
@@ -130,13 +131,13 @@ pub(super) fn unboxed_scalar<'t>(
 /// Metadata for a module's `TypeDecl` needed for layout and tag computation.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TypeDeclInfo<'a> {
-    pub(super) decl: &'a TypeDecl,
-    pub(super) own: bool,
-    pub(super) package: Option<&'a str>,
+    pub decl: &'a TypeDecl,
+    pub own: bool,
+    pub package: Option<&'a str>,
     /// Whether the module omitted constructors for this declared ADT (e.g.
     /// `@native when go`), so runtime values use an opaque Go runtime type
     /// instead of compiled Flick ADT structs.
-    pub(super) native_repr: bool,
+    pub native_repr: bool,
 }
 
 #[derive(Default)]
@@ -153,14 +154,22 @@ struct LayoutCaches {
 #[derive(Default)]
 pub(crate) struct TypeDecls<'a> {
     map: HashMap<(&'a str, &'a str), TypeDeclInfo<'a>>,
+    /// What knows the declarations that are not in the map.
+    around: Option<Rc<dyn Around + 'a>>,
     caches: RefCell<LayoutCaches>,
 }
 
-impl<'a> Deref for TypeDecls<'a> {
-    type Target = HashMap<(&'a str, &'a str), TypeDeclInfo<'a>>;
+impl<'a> TypeDecls<'a> {
+    /// The declarations `around` a module, asked for when they are needed.
+    pub(crate) fn among(around: Rc<dyn Around + 'a>) -> Self {
+        Self {
+            around: Some(around),
+            ..Self::default()
+        }
+    }
 
-    fn deref(&self) -> &Self::Target {
-        &self.map
+    pub(crate) fn get(&self, key: &(&str, &str)) -> Option<TypeDeclInfo<'_>> {
+        (self.map.get(key).copied()).or_else(|| self.around.as_ref()?.type_info(key.0, key.1))
     }
 }
 
@@ -287,17 +296,9 @@ pub(crate) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> Typ
     let mut map = HashMap::new();
     for (is_own, slice) in [(true, own), (false, builtins)] {
         for m in slice {
-            let lowered_ctor_types: HashSet<&str> = m
-                .items
-                .iter()
-                .filter_map(|item| match &item.kind {
-                    ItemKind::Constructor(c) => Some(c.ty.as_str()),
-                    _ => None,
-                })
-                .collect();
+            let native = native_types(m);
             for decl in &m.types {
-                let native_repr = !decl.constructors.is_empty()
-                    && !lowered_ctor_types.contains(decl.name.as_str());
+                let native_repr = native.contains(&*decl.name);
                 map.entry((m.name.as_str(), decl.name.as_str()))
                     .or_insert(TypeDeclInfo {
                         decl,
@@ -310,7 +311,7 @@ pub(crate) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> Typ
     }
     TypeDecls {
         map,
-        caches: RefCell::new(LayoutCaches::default()),
+        ..TypeDecls::default()
     }
 }
 

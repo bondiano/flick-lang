@@ -157,8 +157,7 @@ impl GoInlineCost<'_> {
         let Some((module, name, dicts)) = head_global(head) else {
             return false;
         };
-        let key = (module.to_owned(), name.to_owned());
-        let Some(sig) = self.funcs.get(&key) else {
+        let Some(sig) = self.signature(module, name) else {
             return false;
         };
         if sig.dicts != dicts || sig.params != args.len() {
@@ -196,7 +195,7 @@ impl GoInlineCost<'_> {
         if let Some(&cached) = self.callee_costs.borrow().get(&key) {
             return cached;
         }
-        let Some(&(params, body)) = self.bodies.get(&key) else {
+        let Some((params, body)) = self.around.function(module, name) else {
             return 0;
         };
         self.callee_costs.borrow_mut().insert(key.clone(), 0);
@@ -218,7 +217,7 @@ impl GoInlineCost<'_> {
 
     pub(super) fn wrapper_cost(&self, e: &Expr) -> u32 {
         if let Some((module, name, dicts)) = head_global(e) {
-            if let Some(sig) = self.funcs.get(&(module.to_owned(), name.to_owned()))
+            if let Some(sig) = self.signature(module, name)
                 && sig.params > 0
                 && (sig.dicts != dicts || sig.types.any())
             {
@@ -385,12 +384,12 @@ impl GoInlineCost<'_> {
             return finish(Some(sm.result()), cost, want);
         }
         if let Some((module, name, dicts)) = head_global(head)
-            && let Some(sig) = self.funcs.get(&(module.to_owned(), name.to_owned()))
+            && let Some(sig) = self.signature(module, name)
             && sig.dicts == dicts
             && sig.params > 0
             && args.len() >= sig.params
         {
-            let (ty, mut cost) = self.eval_direct_call(sig, &args, want, env);
+            let (ty, mut cost) = self.eval_direct_call(&sig, &args, want, env);
             if module == "Option"
                 && matches!(name, "is_some" | "is_none" | "with_default" | "or_else")
                 && args.len() == sig.params

@@ -139,8 +139,8 @@ let main () = Platform.stdout_line (show (sorted_ints [4, 1, 3, 2, 1]))
 ";
     let (artifacts, diags) = build_go_program(src, true);
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
-    let list_core_go = find_go_file(&artifacts, "m_List_Core.go");
-    let sort_copy = fn_block(list_core_go, "func F_List_Core__sort_x24_s_");
+    let main_go = find_go_file(&artifacts, "m_App_Main.go");
+    let sort_copy = fn_block(main_go, "func F_App_Main__sort_x24_s_");
     assert!(
         !sort_copy.contains("flickrt.Method"),
         "specialized List.sort still calls flickrt.Method:\n{sort_copy}"
@@ -168,11 +168,12 @@ let main () = Platform.stdout_line (show (sorted_ints [4, 1, 3, 2, 1]))
 
     let (dbg_artifacts, dbg_diags) = build_go_program(src, false);
     assert!(dbg_diags.is_empty(), "debug diagnostics: {dbg_diags:#?}");
-    let dbg_list = find_go_file(&dbg_artifacts, "m_List_Core.go");
+    let dbg_main = find_go_file(&dbg_artifacts, "m_App_Main.go");
     assert!(
-        !dbg_list.contains("F_List_Core__sort_x24_s_"),
-        "debug profile must not run whole-program specialization:\n{dbg_list}"
+        dbg_main.contains("F_List_Core__sort") && !dbg_main.contains("__sort_x24_s_"),
+        "debug profile must not specialize:\n{dbg_main}"
     );
+    let dbg_list = find_go_file(&dbg_artifacts, "m_List_Core.go");
     let dbg_sort = fn_block(dbg_list, "func F_List_Core__sort(");
     assert!(
         dbg_sort.contains("flickrt.Method(fb, d0, \"compare\")"),
@@ -198,16 +199,19 @@ let main () =
 "#;
     let (big_art, big_diags) = build_go_program(big_src, true);
     assert!(big_diags.is_empty(), "BigInt diagnostics: {big_diags:#?}");
-    let big_list_go = find_go_file(&big_art, "m_List_Core.go");
+    let big_main = find_go_file(&big_art, "m_App_Main.go");
+    let big_sort = fn_block(big_main, "func F_App_Main__sort_x24_s_");
     assert!(
-        big_list_go.contains("flickrt.OrdBigInt("),
-        "expected List.sort on BigInt to call flickrt.OrdBigInt:\n{big_list_go}"
+        big_sort.contains("flickrt.OrdBigInt("),
+        "expected List.sort on BigInt to call flickrt.OrdBigInt:\n{big_sort}"
     );
-    let big_inst_go = find_go_file(&big_art, "m_Instances.go");
+    let big_show = fn_block(
+        big_main,
+        "func F_App_Main__Show_x20__x28_Option_x20_a_x29__x24_show_x24_m_",
+    );
     assert!(
-        big_inst_go.contains("import \"math/big\"")
-            && big_inst_go.contains("flickrt.Opt[*big.Int]"),
-        "expected typed Opt[*big.Int] and math/big import in specialized Show (Option BigInt):\n{big_inst_go}"
+        big_main.contains("import \"math/big\"") && big_show.contains("flickrt.Opt[*big.Int]"),
+        "expected typed Opt[*big.Int] and math/big import in specialized Show (Option BigInt):\n{big_show}"
     );
     assert_eq!(
         run_emitted_go(&big_art).trim(),
@@ -274,12 +278,12 @@ let main () =
         lang: &known,
     });
     assert!(uninlined_out.diagnostics.is_empty());
-    let (_, option_go) = uninlined_out
+    let (_, uninlined_main) = uninlined_out
         .files
         .iter()
-        .find(|(p, _)| p.ends_with("m_Option.go"))
-        .expect("m_Option.go emitted when Option.with_default is not inlined");
-    let wd_copy = fn_block(option_go, "func F_Option__with_default_x24_s_");
+        .find(|(p, _)| p.ends_with("m_App_Main.go"))
+        .expect("m_App_Main.go");
+    let wd_copy = fn_block(uninlined_main, "func F_App_Main__with_default_x24_s_");
     let wd_header = wd_copy.lines().next().unwrap_or("");
     assert!(
         wd_header.contains("int32") && wd_header.contains("flickrt.Opt[int32]) int32"),
@@ -289,13 +293,11 @@ let main () =
         !wd_copy.contains("BoxOptInt") && !wd_copy.contains("*flickrt.Data"),
         "specialized Option.with_default must not box Option Int:\n{wd_copy}"
     );
-    let (_, uninlined_main) = uninlined_out
-        .files
-        .iter()
-        .find(|(p, _)| p.ends_with("m_App_Main.go"))
-        .expect("m_App_Main.go");
     assert!(
-        uninlined_main.contains("F_Option__with_default_x24_s_")
+        uninlined_main
+            .matches("F_App_Main__with_default_x24_s_")
+            .count()
+            > 1
             && !uninlined_main.contains("flickrt.BoxOptInt")
             && !uninlined_main.contains("flickrt.WithDefaultOpt"),
         "caller must pass flickrt.Opt[int32] directly without BoxOptInt:\n{uninlined_main}"
@@ -308,10 +310,9 @@ let main () =
         !main_go.contains("flickrt.BoxOptInt") && !main_go.contains("flickrt.WithDefaultOpt"),
         "release App.Main must have zero BoxOptInt:\n{main_go}"
     );
-    let instances_go = find_go_file(&artifacts, "m_Instances.go");
     let show_opt = fn_block(
-        instances_go,
-        "func F_Instances__Show_x20__x28_Option_x20_a_x29__x24_show_x24_m_",
+        main_go,
+        "func F_App_Main__Show_x20__x28_Option_x20_a_x29__x24_show_x24_m_",
     );
     let show_header = show_opt.lines().next().unwrap_or("");
     assert!(

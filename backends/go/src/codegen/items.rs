@@ -131,7 +131,7 @@ impl<'a> Gen<'a> {
         if info.context.is_empty()
             && self
                 .skip_instance_dicts
-                .is_some_and(|skip| skip.contains(&info.name))
+                .is_some_and(|skip| skip.contains_key(&info.name))
         {
             return;
         }

@@ -5,6 +5,7 @@
 //! specialized copies its code needs in that module while keeping `#743`'s
 //! fallback forms over erased `flickrt.Value`.
 
+mod aliases;
 mod materialize;
 mod one_module;
 mod parts;
@@ -15,17 +16,20 @@ mod post_opt_walk;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
+use std::rc::Rc;
 
 use flick_backend_support::Known;
 use flick_backend_support::reach::{self, Key};
 pub use flick_backend_support::specialize::{
     BudgetKind, FallbackReason, SpecializeConfig, SpecializeError, SpecializeStats,
 };
-use flick_ir::{ItemKind, LangItem, Module, Span};
+use flick_ir::{Item, ItemKind, LangItem, Module, Span};
 
-use crate::codegen::{ListConversionSite, Output, Unsupported, derived_instances, type_decls};
-pub(crate) use one_module::home;
-use one_module::{Types, Whole};
+use crate::codegen::around::{Around, Whole};
+use crate::codegen::{DerivedInstances, ListConversionSite, Output, TypeDecls, Unsupported};
+#[cfg(feature = "component")]
+pub(crate) use one_module::instances;
+pub(crate) use one_module::{Types, home};
 
 /// Per-build specialization and Go output report for one program entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,30 +177,46 @@ pub fn specialize_in_place(
     }
     prune_unreachable_builtin_values(modules, is_own, &roots);
 
-    let refs: Vec<&Module> = modules.iter().collect();
-    let (own, builtins): (Vec<_>, Vec<_>) = (refs.iter().zip(is_own)).partition(|&(_, own)| *own);
-    let own: Vec<&Module> = own.into_iter().map(|(module, _)| *module).collect();
-    let builtins: Vec<&Module> = builtins.into_iter().map(|(module, _)| *module).collect();
-    let (reached, _) = reach::reachable(&refs, &reach::index(&refs), &roots);
-    let whole = Whole::new(refs.iter().copied().zip(is_own.iter().copied()));
-    let known = Known::of(lang);
-    let types = Types {
-        lang: &known,
-        decls: &type_decls(&own, &builtins),
-        derived: &derived_instances(&refs, &known),
-    };
-    let mut stats = SpecializeStats::default();
-    let mut made = Vec::with_capacity(modules.len());
-    for (&module, roots) in refs.iter().zip(one_module::roots(&refs, &reached)) {
-        let (items, of_module) = one_module::specialize(module, &roots, &whole, types, config)
-            .map_err(|err| error_to_unsupported(&err, &own))?;
-        add(&mut stats, of_module);
-        made.push(items);
-    }
+    let (made, stats) = specialize_each(modules, is_own, lang, &roots, config)?;
     for (module, items) in modules.iter_mut().zip(made) {
         one_module::apply(module, items);
     }
     Ok(Some(stats))
+}
+
+/// The items of one module that a specialization made.
+type Made = Vec<(String, Item)>;
+
+fn specialize_each(
+    modules: &[Module],
+    is_own: &[bool],
+    lang: &[LangItem],
+    roots: &[Key],
+    config: &SpecializeConfig,
+) -> Result<(Vec<Made>, SpecializeStats), Unsupported> {
+    let refs: Vec<&Module> = modules.iter().collect();
+    let of_role = |own: bool| {
+        let modules = refs.iter().zip(is_own).filter(move |&(_, is)| *is == own);
+        modules.map(|(module, _)| *module).collect::<Vec<_>>()
+    };
+    let own = of_role(true);
+    let (reached, _) = reach::reachable(&refs, &reach::index(&refs), roots);
+    let whole: Rc<dyn Around> = Rc::new(Whole::new(&own, &of_role(false)));
+    let known = Known::of(lang);
+    let types = Types {
+        lang: &known,
+        decls: &TypeDecls::among(Rc::clone(&whole)),
+        derived: &DerivedInstances::among(Rc::clone(&whole), &known),
+    };
+    let mut stats = SpecializeStats::default();
+    let mut made = Vec::with_capacity(modules.len());
+    for (&module, roots) in refs.iter().zip(one_module::roots(&refs, &reached)) {
+        let (items, of_module) = one_module::specialize(module, &roots, &*whole, types, config)
+            .map_err(|err| error_to_unsupported(&err, &own))?;
+        add(&mut stats, of_module);
+        made.push(items);
+    }
+    Ok((made, stats))
 }
 
 fn add(sum: &mut SpecializeStats, of_module: SpecializeStats) {
@@ -308,7 +328,7 @@ pub fn finish_report(
     })
 }
 
-fn error_to_unsupported(err: &SpecializeError, own: &[&Module]) -> Unsupported {
+pub(crate) fn error_to_unsupported(err: &SpecializeError, own: &[&Module]) -> Unsupported {
     let span = match err {
         SpecializeError::BudgetExceeded { def, .. } | SpecializeError::UnknownRoot(def) => {
             find_own_item_span(own, def)

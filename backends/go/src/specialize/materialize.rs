@@ -23,7 +23,7 @@ pub(super) struct SymbolMap<'a> {
     pub(super) home: &'a str,
     pub(super) lang: &'a Known<'a>,
     pub(super) decls: &'a TypeDecls<'a>,
-    pub(super) derived: &'a DerivedInstances,
+    pub(super) derived: &'a DerivedInstances<'a>,
 }
 
 impl SymbolMap<'_> {

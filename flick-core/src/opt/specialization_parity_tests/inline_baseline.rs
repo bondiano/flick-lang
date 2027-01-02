@@ -276,14 +276,14 @@ fn assert_go_baseline(go_dbg_app: &str, go_rel_app: &str) {
     );
     let go_maybe_known = go_fn(go_rel_app, "maybe_known");
     assert!(
-        go_maybe_known.contains("F_Lib__map_maybe")
-            && go_maybe_known.contains("F_Lib__with_default"),
+        go_maybe_known.contains("F_Main__map_maybe_x24_s_")
+            && go_maybe_known.contains("F_Main__with_default_x24_s_"),
         "unannotated user combinators stay calls on baseline:\n{go_maybe_known}"
     );
     let go_maybe_runtime = go_fn(go_rel_app, "maybe_runtime");
     assert!(
-        go_maybe_runtime.contains("F_Lib__map_maybe")
-            && go_maybe_runtime.contains("F_Lib__with_default"),
+        go_maybe_runtime.contains("F_Main__map_maybe_x24_s_")
+            && go_maybe_runtime.contains("F_Main__with_default_x24_s_"),
         "unannotated runtime callback stays calls on baseline:\n{go_maybe_runtime}"
     );
 }

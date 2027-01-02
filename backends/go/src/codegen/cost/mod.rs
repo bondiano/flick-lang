@@ -12,20 +12,23 @@ mod eval_ops;
 mod scope;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::path::Path;
+use std::rc::Rc;
 
 use flick_backend_support::Known;
 use flick_backend_support::opt::{
     CostScope, InlineBudget, InlineCost, InlineWorkBudget, ModuleInlineStats, TransientCaps,
 };
 use flick_backend_support::reach::Key;
-use flick_ir::{Expr, ExprKind, ItemKind, Module, Param, Pat};
+use flick_ir::{Expr, Item, ItemKind, Module, Pat};
 
-use super::go_type::{GoType, TypeDecls, type_decls};
+use super::around::{Around, Whole, lambda};
+use super::go_type::{GoType, TypeDecls};
+use super::own::Held;
 use super::shape::Types;
-use super::{Bindings, Output, foreign_pkg, names, own};
+use super::{Bindings, Output, foreign_pkg, names};
 
 /// Explicit upper bound (in bytes) on emitted Go source growth per Flick module
 /// caused by release boundary-cost inlining across the e2e corpus.
@@ -135,12 +138,12 @@ pub(super) struct FuncSig {
 /// Go release inlining cost model derived from typed IR representations.
 pub struct GoInlineCost<'a> {
     pub(super) lang: &'a Known<'a>,
+    bindings: &'a Bindings,
+    pub(super) around: Rc<dyn Around + 'a>,
     pub(super) decls: TypeDecls<'a>,
-    pub(super) own_modules: HashSet<String>,
-    pub(super) funcs: HashMap<Key, FuncSig>,
-    pub(super) bodies: HashMap<Key, (&'a [Param], &'a Expr)>,
-    pub(super) own_records: own::Records,
-    pub(super) own_fields: own::CtorFields,
+    signatures: RefCell<HashMap<Key, Option<Rc<FuncSig>>>>,
+    /// How the constructors hold their fields, by module, type and name.
+    pub(super) held: RefCell<HashMap<(String, String, String), Held>>,
     pub(super) callee_costs: RefCell<HashMap<Key, u32>>,
     budget: InlineBudget,
     work_budget: InlineWorkBudget,
@@ -154,24 +157,22 @@ impl<'a> GoInlineCost<'a> {
         builtins: &[&'a Module],
         bindings: &'a Bindings,
     ) -> Self {
-        let decls = type_decls(own, builtins);
-        let own_modules: HashSet<String> = own.iter().map(|m| m.name.clone()).collect();
-        let all_modules: Vec<&Module> = own.iter().chain(builtins).copied().collect();
-        let own_records = own::records(&all_modules, lang, &decls);
-        let own_fields = own::fields(&all_modules, lang, &decls);
-        let mut funcs = HashMap::new();
-        let mut bodies = HashMap::new();
-        for module in &all_modules {
-            collect_module_sigs(module, lang, &decls, bindings, &mut funcs, &mut bodies);
-        }
+        Self::among(lang, Rc::new(Whole::new(own, builtins)), bindings)
+    }
+
+    /// The model of the code of a module in the program `around` it.
+    pub(crate) fn among(
+        lang: &'a Known<'a>,
+        around: Rc<dyn Around + 'a>,
+        bindings: &'a Bindings,
+    ) -> Self {
         Self {
             lang,
-            decls,
-            own_modules,
-            funcs,
-            bodies,
-            own_records,
-            own_fields,
+            bindings,
+            decls: TypeDecls::among(Rc::clone(&around)),
+            around,
+            signatures: RefCell::default(),
+            held: RefCell::default(),
             callee_costs: RefCell::default(),
             budget: InlineBudget::default(),
             work_budget: InlineWorkBudget::default(),
@@ -193,62 +194,57 @@ impl<'a> GoInlineCost<'a> {
     }
 }
 
-fn collect_module_sigs<'a>(
-    module: &'a Module,
-    lang: &Known<'_>,
-    decls: &TypeDecls<'_>,
-    bindings: &Bindings,
-    funcs: &mut HashMap<Key, FuncSig>,
-    bodies: &mut HashMap<Key, (&'a [Param], &'a Expr)>,
-) {
-    for item in &module.items {
+impl GoInlineCost<'_> {
+    pub(super) fn signature(&self, module: &str, name: &str) -> Option<Rc<FuncSig>> {
+        let key = (module.to_owned(), name.to_owned());
+        if let Some(known) = self.signatures.borrow().get(&key) {
+            return known.clone();
+        }
+        let item = self.around.item(module, name);
+        let signature = item.and_then(|item| self.signature_of(module, item));
+        let signature = signature.map(Rc::new);
+        self.signatures.borrow_mut().insert(key, signature.clone());
+        signature
+    }
+
+    fn signature_of(&self, module: &str, item: &Item) -> Option<FuncSig> {
+        let (lang, decls) = (self.lang, &self.decls);
         match &item.kind {
-            ItemKind::Value {
-                name, dicts, body, ..
-            } => {
-                if let ExprKind::Lambda { params, body } = &body.kind {
-                    let param_types: Vec<Option<GoType>> = params
-                        .iter()
-                        .map(|p| match p.pat {
-                            Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) | Pat::Tuple(_) => {
-                                GoType::of(lang, decls, p.ty.as_deref())
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    let result = GoType::of(lang, decls, body.ty.as_deref());
-                    let key = (module.name.clone(), name.clone());
-                    funcs.insert(
-                        key.clone(),
-                        FuncSig {
-                            dicts: dicts.len(),
-                            params: params.len(),
-                            types: Types::of(result, &param_types),
-                        },
-                    );
-                    bodies.insert(key, (params.as_slice(), body.as_ref()));
-                }
+            ItemKind::Value { dicts, .. } => {
+                let (params, body) = lambda(item)?;
+                let param_types: Vec<Option<GoType>> = params
+                    .iter()
+                    .map(|p| match p.pat {
+                        Pat::Bind(_) | Pat::Record(_) | Pat::Con(_, _) | Pat::Tuple(_) => {
+                            GoType::of(lang, decls, p.ty.as_deref())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let result = GoType::of(lang, decls, body.ty.as_deref());
+                Some(FuncSig {
+                    dicts: dicts.len(),
+                    params: params.len(),
+                    types: Types::of(result, &param_types),
+                })
             }
             ItemKind::Foreign(f) => {
-                let params = bindings.parameters(&module.name, f);
-                if f.dicts > 0 || params > 0 {
-                    let from_table = bindings.types(&module.name, f);
-                    let types = if from_table.any() {
+                let params = self.bindings.parameters(module, f);
+                if f.dicts == 0 && params == 0 {
+                    return None;
+                }
+                let from_table = self.bindings.types(module, f);
+                Some(FuncSig {
+                    dicts: f.dicts,
+                    params,
+                    types: if from_table.any() {
                         from_table
                     } else {
                         foreign_pkg::direct_go_types(lang, decls, f, params)
-                    };
-                    funcs.insert(
-                        (module.name.clone(), f.name.clone()),
-                        FuncSig {
-                            dicts: f.dicts,
-                            params,
-                            types,
-                        },
-                    );
-                }
+                    },
+                })
             }
-            _ => {}
+            _ => None,
         }
     }
 }
