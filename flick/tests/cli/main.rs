@@ -73,6 +73,7 @@ pub mod prove_bundles;
 pub mod prove_command;
 pub mod prove_contracts;
 pub mod prove_contracts_extra;
+pub mod prove_counterexamples;
 pub mod prove_lints;
 pub mod prove_long_chains;
 pub mod prove_named_bundles;

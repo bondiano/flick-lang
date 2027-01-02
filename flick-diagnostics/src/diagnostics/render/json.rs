@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::diagnostics::{Diagnostic, Rewrite, Severity};
 use crate::source::{SourceMap, Span};
@@ -50,6 +50,12 @@ pub fn json_events<'a>(
                     .collect(),
             })
             .collect(),
+        counterexample: d.counterexample.as_ref().map(|found| JsonCounterexample {
+            arguments: &found.arguments,
+            calls: (found.calls.iter())
+                .map(|(function, result)| JsonCall { function, result })
+                .collect(),
+        }),
     })
 }
 
@@ -74,6 +80,27 @@ pub struct Event<'a> {
     range: Option<Range>,
     related: Vec<Located<'a>>,
     fixes: Vec<JsonFix<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counterexample: Option<JsonCounterexample<'a>>,
+}
+
+#[derive(Serialize)]
+struct JsonCounterexample<'a> {
+    #[serde(serialize_with = "as_object")]
+    arguments: &'a [(String, String)],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    calls: Vec<JsonCall<'a>>,
+}
+
+#[derive(Serialize)]
+struct JsonCall<'a> {
+    function: &'a str,
+    result: &'a str,
+}
+
+/// An object whose fields keep their order.
+fn as_object<S: Serializer>(fields: &[(String, String)], to: S) -> Result<S::Ok, S::Error> {
+    to.collect_map(fields.iter().map(|(name, value)| (name, value)))
 }
 
 /// UTF-8 byte range, end exclusive.
