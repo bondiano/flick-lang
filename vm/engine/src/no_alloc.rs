@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use flick_backend_support::names::source_name;
+use flick_core::codegen::source_name;
 use flick_core::ir::memory::{DebugFunction, MemorySpan, NoAllocCode, Program};
 
 use super::flat_tables::sole_tags;
