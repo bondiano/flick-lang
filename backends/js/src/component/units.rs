@@ -21,8 +21,7 @@ use flick_backend::{
     check_unit_storage,
 };
 use flick_backend_support::reach::{self, Key};
-use flick_ir::Module;
-use serde::Serialize;
+use flick_ir::{Module, to_cbor as encode};
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use typed_arena::Arena;
@@ -78,14 +77,8 @@ fn only<'a>(request: &BuildRequest, data: &'a Data) -> Result<(&'a Module, bool)
     }
 }
 
-fn encode(value: &impl Serialize) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    ciborium::into_writer(value, &mut bytes).expect("plain unit data encodes");
-    bytes
-}
-
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Vec<Diagnostic>> {
-    ciborium::from_reader(bytes).map_err(|e| failure(format!("unit data: {e}")))
+    flick_ir::from_cbor_slice(bytes).map_err(|e| failure(format!("unit data: {e}")))
 }
 
 impl BackendUnits for Javascript {

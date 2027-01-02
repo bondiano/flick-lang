@@ -13,7 +13,7 @@ use cbor4ii::core::dec;
 #[cfg(feature = "cbor")]
 use cbor4ii::core::error::Never;
 #[cfg(feature = "cbor")]
-use cbor4ii::serde::{DecodeError, Deserializer};
+use cbor4ii::serde::{DecodeError, Deserializer, to_vec};
 #[cfg(feature = "cbor")]
 use ciborium::de::from_reader_with_recursion_limit;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -434,6 +434,13 @@ pub(crate) fn from_cbor_exact<T: de::DeserializeOwned>(bytes: &[u8]) -> Result<T
         return Err(format!("trailing {} bytes after payload", slice.len()));
     }
     Ok(value)
+}
+
+/// The CBOR of `value` as [`from_cbor_slice`] reads it, from `cbor4ii`. It writes
+/// a large module in a fraction of the time `ciborium` takes.
+#[cfg(feature = "cbor")]
+pub fn to_cbor(value: &impl Serialize) -> Vec<u8> {
+    to_vec(Vec::new(), value).expect("plain data encodes")
 }
 
 #[cfg(feature = "cbor")]

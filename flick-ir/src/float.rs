@@ -188,9 +188,9 @@ pub mod f32 {
 #[cfg(all(test, feature = "cbor"))]
 mod tests {
     use cbor4ii::serde::from_slice;
-    use serde::Deserialize;
+    use serde::{Deserialize, Serialize};
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Serialize, Deserialize)]
     struct Number(#[serde(with = "crate::float")] f64);
 
     #[test]
@@ -208,5 +208,25 @@ mod tests {
             assert!(ciborium::from_reader::<Number, _>(&bytes[..]).is_err());
             assert!(from_slice::<Number>(&bytes).is_err());
         }
+    }
+
+    #[test]
+    fn a_float_is_read_as_it_was_written() {
+        for value in [
+            0.0,
+            -0.0,
+            0.1,
+            1e300,
+            5e-324,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let bytes = crate::to_cbor(&Number(value));
+            let Number(read) = crate::from_cbor_slice(&bytes).expect("a float");
+            assert_eq!(read.to_bits(), value.to_bits(), "{value}");
+        }
+        let bytes = crate::to_cbor(&Number(f64::NAN));
+        let Number(read) = crate::from_cbor_slice(&bytes).expect("a float");
+        assert!(read.is_nan());
     }
 }

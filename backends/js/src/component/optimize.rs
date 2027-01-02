@@ -5,38 +5,9 @@ use crate::codegen::{self, Known, Worker};
 use crate::effects::runtime_specifier;
 use flick_backend::{BuildRequest, ModuleRole, Profile};
 use flick_backend_support::dict_norm::{InstanceLookup, InstanceSummary, instance_summary};
-use flick_backend_support::opt;
+use flick_backend_support::opt::{self, Given, Modules};
 use flick_ir::Module;
 use std::collections::{HashMap, HashSet};
-
-/// What the optimizer asks of the modules of the program.
-pub(super) trait Modules: InstanceLookup {
-    /// The body of `name` of `owner` for the evaluator, which runs it, or
-    /// only one that may be `copied` elsewhere.
-    fn body(&self, owner: &str, name: &str, copied: bool) -> Option<opt::Generic>;
-    /// The same without the code.
-    fn head(&self, owner: &str, name: &str, copied: bool) -> Option<opt::Generic> {
-        self.body(owner, name, copied)
-    }
-    fn arity(&self, owner: &str, name: &str) -> Option<usize>;
-    fn builtin(&self, owner: &str) -> bool;
-}
-
-/// The bodies `modules` has, all or those that may be `copied`.
-struct Given<'a> {
-    modules: &'a dyn Modules,
-    copied: bool,
-}
-
-impl opt::Bodies for Given<'_> {
-    fn body(&self, module: &str, name: &str) -> Option<opt::Generic> {
-        self.modules.body(module, name, self.copied)
-    }
-
-    fn head(&self, module: &str, name: &str) -> Option<opt::Generic> {
-        self.modules.head(module, name, self.copied)
-    }
-}
 
 /// The whole program, for the optimization of `current`.
 struct Whole<'a> {

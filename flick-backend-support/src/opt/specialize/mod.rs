@@ -287,7 +287,11 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
 /// Whether every name of `module` that `body` uses is one a copy in another
 /// module can reach: one `exported` allows, or a value the module's IR exports
 /// anyway, such as a `@pure_impl` helper its dispatched call sites name.
-fn names_only_linkable(module: &Module, body: &Expr, exported: &dyn Fn(&str) -> bool) -> bool {
+pub(super) fn names_only_linkable(
+    module: &Module,
+    body: &Expr,
+    exported: &dyn Fn(&str) -> bool,
+) -> bool {
     let sensitive: Vec<&str> = module
         .items
         .iter()

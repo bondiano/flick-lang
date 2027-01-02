@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use flick_backend::units::{Offer, offer_input};
 use flick_backend::{BuildRequest, Inputs, ModuleRole};
 use flick_backend_support::dict_norm::{InstanceLookup, InstanceSummary, summary_of};
-use flick_backend_support::opt::{self, Generic};
+use flick_backend_support::opt::{self, Body, Generic, Modules};
 use flick_backend_support::reach::Key;
 use flick_ir::{Expr, ExprKind, FileId, Item, ItemKind, Lit, Module, Span, TypeDecl};
 use serde::de::DeserializeOwned;
@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 use typed_arena::Arena;
 
 use super::super::data::Data;
-use super::super::optimize::Modules;
 use super::{decode, encode};
 use crate::codegen::{
     DirectMethods, EffectBridge, Resolved, Table, Types, Worker, direct_methods,
@@ -49,14 +48,6 @@ struct Shape {
     item: Option<Item>,
     /// What the build gives for the foreign module it is bound to.
     specifier: Option<String>,
-}
-
-/// The body of a function or method.
-#[derive(Serialize, Deserialize)]
-struct Body {
-    generic: Generic,
-    /// Whether it names only what another module may.
-    copied: bool,
 }
 
 const ABOUT: &str = "about";
@@ -119,11 +110,7 @@ fn release_offers(request: &BuildRequest, data: &Data, module: &Module, out: &mu
         let found = data.foreign.iter().find(|r| r.spec == from)?;
         Some(found.specifier.clone())
     };
-    let body = |name: &str| {
-        let generic = opt::names_only(module, name, &|_| true)?;
-        let copied = opt::names_only(module, name, &exported).is_some();
-        Some(Body { generic, copied })
-    };
+    let body = |name: &str| Body::of(module, name, &exported);
     let mut named: Vec<&str> = Vec::new();
     for item in &module.items {
         let name = match &item.kind {
@@ -361,8 +348,7 @@ impl<'a> Program<'a> {
 impl Program<'_> {
     fn code(&self, owner: &str, offer: &str, copied: bool) -> Option<Generic> {
         let read = || self.offered.read(owner, offer).map(Rc::new);
-        let body = self.bodies.get(owner, offer, read)?;
-        (body.copied || !copied).then(|| body.generic.clone())
+        self.bodies.get(owner, offer, read)?.given(copied)
     }
 }
 
