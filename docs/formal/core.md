@@ -483,7 +483,9 @@ if the actual argument was the literal `true`.
 
 A saturated ordinary data constructor establishes its head. An immutable
 local can carry that head through another binding, and a conditional or
-match can retain a head common to all its results. A constructor pattern
+match can retain a head common to all its results. A block has the head of
+its last expression, whatever it binds before it; `let … else` and
+`let assert` count as a match, whose second arm is the fallback or a failure. A constructor pattern
 refines the matched immutable local and its whole-pattern aliases in the
 guard and body of that arm. Each alternative must establish the same head.
 A successful local `let … else` gives the same information to the remainder

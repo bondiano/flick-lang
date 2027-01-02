@@ -4,7 +4,7 @@
 use super::{Checker, Ctor, Entity, Form, Namespace, Pat, Type};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::bindings::LetParts;
+use crate::types::bindings::{LetParts, let_parts};
 use crate::types::mutation::Binding;
 use crate::types::typing::Ref;
 use crate::types::{has_hole, is_indexed};
@@ -86,7 +86,8 @@ impl Checker<'_> {
     }
 
     /// A let initializer is always a block, even for a single name. Only
-    /// transparent wrappers preserve the identity of the subject.
+    /// transparent wrappers preserve the identity of the subject, so the
+    /// search ends at a block with statements.
     fn variant_source<'n>(&self, mut node: &'n Node) -> Option<&'n Node> {
         loop {
             if self.typing.coercions.contains_key(&node.range()) {
@@ -95,10 +96,11 @@ impl Checker<'_> {
             if !matches!(node.kind, K::Block | K::ParenExpr) {
                 return Some(node);
             }
-            let mut children = node.nodes();
+            let block = node;
+            let mut children = block.nodes();
             node = children.next()?;
             if children.next().is_some() {
-                return None;
+                return Some(block);
             }
         }
     }
@@ -128,6 +130,19 @@ impl Checker<'_> {
                     .map(|a| self.variant_of(a.nodes().last()?));
                 let first = results.next()??;
                 return results.all(|r| r.as_ref() == Some(&first)).then_some(first);
+            }
+            K::Block => {
+                let statements: Vec<&Node> = children.collect();
+                let (last, before) = statements.split_last()?;
+                let known = self.variant_of(last)?;
+                // a `let` that may miss is a match, with a second arm
+                let keeps = |statement: &&Node| {
+                    let parts = let_parts(statement, self.text);
+                    let other = parts.fallback.and_then(|f| self.variant_of(f));
+                    !parts.assert && (parts.fallback.is_none() || other.as_ref() == Some(&known))
+                };
+                let mut lets = before.iter().filter(|s| s.kind == K::LetDecl);
+                return lets.all(keeps).then_some(known);
             }
             K::NameExpr => {
                 if let Some((at, _)) = self.typing.binders.get(&node.range()) {
