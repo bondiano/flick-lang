@@ -415,7 +415,7 @@ fn whether_a_handler_is_a_record_changes_the_body_identity_and_the_print() {
             .hash()
     };
     assert_ne!(hash(true), hash(false));
-    assert!(handler(true) != handler(false));
+    assert_ne!(handler(true), handler(false));
     assert!(print::expr(&handler(true)).contains("record Synthetic.Svc.op"));
     assert!(!print::expr(&handler(false)).contains("record"));
 }
