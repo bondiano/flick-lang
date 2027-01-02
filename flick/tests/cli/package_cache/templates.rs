@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[ignore = "needs opt, llc and clang; run with --include-ignored"]
+#[ignore = "runs native binaries where there is LLVM; run `just e2e-tests`"]
 fn independent_projects_reuse_a_native_specialization_template() {
     let (a, geo_a) = fetched("specialization-producer");
     let (b, geo_b) = fetched("specialization-consumer");
@@ -11,6 +11,8 @@ fn independent_projects_reuse_a_native_specialization_template() {
     fs::write(geo_a, &library).expect("producer library");
     fs::write(geo_b, &library).expect("consumer library");
     let shared = a.join("shared-cache");
+    // the templates are chosen before LLVM runs: without it the build stops at the IR
+    let llvm = common::has_llvm_native_tools();
     let mut request = None;
     for (root, value, profile, cache, out, event) in [
         (
@@ -40,20 +42,19 @@ fn independent_projects_reuse_a_native_specialization_template() {
         let manifest =
             (APP.replace("DEPENDENCY", FETCHED)).replace("\"flick/go\" = [\"go\"]", tools);
         fs::write(root.join("app/flick.toml"), manifest).expect("the tools of the target");
-        let (status, stderr) = flick_output(
-            root,
-            cache.to_str().expect("UTF-8 test cache directory"),
-            &[
-                "build",
-                "--target",
-                "native",
-                "--profile",
-                profile,
-                "--timings",
-                "--out-dir",
-                out,
-            ],
-        );
+        let mut args = vec![
+            "build",
+            "--target",
+            "native",
+            "--profile",
+            profile,
+            "--timings",
+            "--out-dir",
+            out,
+        ];
+        args.extend((!llvm).then_some("--ir-only"));
+        let cache = cache.to_str().expect("UTF-8 test cache directory");
+        let (status, stderr) = flick_output(root, cache, &args);
         assert_eq!(status, Some(0), "{stderr}");
         if let Some(event) = event {
             let prefix = format!("Specialization Geo.repeat: {event} [");
@@ -71,6 +72,9 @@ fn independent_projects_reuse_a_native_specialization_template() {
         }
         let dist = root.join("app").join(out);
         assert!(!dist.join(".flick-templates").exists());
+        if !llvm {
+            continue;
+        }
         let output = Command::new(dist.join(executable(MAIN_ENTRY)))
             .output()
             .expect("native executable");
