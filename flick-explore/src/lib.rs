@@ -13,10 +13,12 @@ pub mod review;
 mod runs;
 mod scenario;
 mod search;
+pub mod sim;
 pub mod simulate;
 mod spec;
 mod steps;
 mod text;
+mod theorem;
 pub mod tla;
 pub mod trace;
 mod value;
@@ -24,7 +26,7 @@ mod written;
 
 pub use claim::{Assumption, Claim, Fairness, Form, Statement, Subject};
 pub use explored::Explored;
-pub use inputs::{Given, Inputs, inputs};
+pub use inputs::{Given, Inputs, inputs, values};
 pub use inside::{Fault, Inner, Unsettled};
 pub use record::{At, Checker, Evidence, Graph, Record, Report, Sample, Tool, Unread, digest};
 pub use scenario::{Answer, Occurrence, Run, Verdict, run};
@@ -34,3 +36,4 @@ pub use search::{
 pub use spec::{Domain, Expected, Fair, Property, Rule, Scenario, Spec, Step, Where, spec};
 pub use steps::{Moment, Step as Taken};
 pub use text::Shown;
+pub use theorem::{Artifact, Function, Theorem};

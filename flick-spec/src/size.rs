@@ -5,9 +5,12 @@ use flick_ir::Lit;
 use crate::term::Term;
 
 impl Term {
-    /// How many terms it is made of.
+    /// How many terms it is made of. A long text counts as more than one.
     pub(crate) fn size(&self) -> usize {
-        1 + self.children().into_iter().map(Term::size).sum::<usize>()
+        1 + match self {
+            Term::Lit(Lit::String(text)) => text.len() / 64,
+            _ => self.children().into_iter().map(Term::size).sum(),
+        }
     }
 
     /// About how much memory a value takes: a byte for a letter and 100 for a

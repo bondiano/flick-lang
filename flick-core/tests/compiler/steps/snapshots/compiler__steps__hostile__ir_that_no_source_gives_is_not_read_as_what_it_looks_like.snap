@@ -1,0 +1,7 @@
+---
+source: flick-core/tests/compiler/steps/hostile.rs
+expression: "[refused(\"is_first\", &tags), refused(\"pair_same\", &same),\nrefused(\"audit\", &lie),].join(\"\\n\")"
+---
+the evidence for `App.Upload.is_first` does not hold: the new part is no expression of the compiler: `App.Upload.State` is no record
+the evidence for `App.Upload.pair_same` does not hold: the new part is no expression of the compiler: a side of `===` has the type `(Prelude.Int, Prelude.Int)`
+the evidence for `App.Upload.audit` does not hold: the new part is no expression of the compiler: `App.Upload.Audit` is not as the program declares it

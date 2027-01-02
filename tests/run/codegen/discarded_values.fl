@@ -1,0 +1,38 @@
+// A value that nobody reads is a statement of its own in every backend: a
+// record or a constructor there is an object, not a block.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type Light = Red | Green
+
+type Lamp = Lamp Int Light | Dark
+
+lamp : Int -> Lamp
+let lamp n = if n > 2 then Lamp n Red else if n == 1 then Lamp 7 Green else Dark
+
+pair : Int -> { one : Int; other : Int }
+let pair n = { one = n; other = n + 1 }
+
+counted : Int -> Int
+let counted n =
+  ignore { kept = n; open = true }
+  ignore (lamp n)
+  ignore (Lamp n Green)
+  ignore (pair n)
+  ignore (pair n).other
+  ignore { ...pair n; one = 5 }
+  ignore (n, [n])
+  ignore (fun (x : Int) -> x + n)
+  ignore (if n > 1 then pair n else pair 0)
+  match n with
+  | 0 -> ignore (pair 1)
+  | _ -> ignore (lamp 1)
+  n + 1
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  ignore { kept = 1; open = false }
+  ignore (fun () -> Platform.stdout_line "never")
+  Platform.stdout_line (show (counted 2 + counted 3))

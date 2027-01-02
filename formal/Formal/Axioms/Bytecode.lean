@@ -178,3 +178,15 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 /-- info: 'Flick.Bytecode.optimizeAll_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Bytecode.optimizeAll_translate_correct
+
+/-- info: 'Flick.Bytecode.block_returns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.block_returns
+
+/-- info: 'Flick.Bytecode.bytecode_returns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.bytecode_returns
+
+/-- info: 'Flick.Bytecode.contract_reaches_bytecode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.contract_reaches_bytecode

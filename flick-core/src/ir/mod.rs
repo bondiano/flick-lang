@@ -12,6 +12,8 @@ pub(crate) mod builtins;
 mod exports;
 pub mod identity;
 mod lower;
+#[cfg(feature = "machines")]
+pub mod machine_sim;
 mod print;
 #[cfg(all(feature = "contracts", feature = "native-project", not(slim)))]
 pub mod region;
