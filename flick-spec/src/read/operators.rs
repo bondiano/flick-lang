@@ -61,10 +61,13 @@ impl<'a> Reader<'a> {
             (BinOp::And | BinOp::Or, None) => self.branch(at, |reader| reader.expr(right, env)),
             _ => self.expr(right, env),
         };
-        if matches!(op, BinOp::Same | BinOp::NotSame)
-            && !(self.is_atom(&left) && self.is_atom(&right))
-        {
-            return Term::unsupported("`===` of values that have parts", at);
+        if matches!(op, BinOp::Same | BinOp::NotSame) {
+            if !(self.is_atom(&left) && self.is_atom(&right)) {
+                return Term::unsupported("`===` of values that have parts", at);
+            }
+            if literal::is_nan(&left) || literal::is_nan(&right) {
+                return Term::unsupported("`===` of what is no number", at);
+            }
         }
         let op = if self.unbounded {
             literal::unbounded_op(op)

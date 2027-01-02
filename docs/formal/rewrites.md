@@ -45,6 +45,10 @@ may have records, numbers, recursion that ends and functions of the host that th
 reader of machines knows. Its value has to be data. The two sides then give the same
 value: the whole next state, and not what the machine shows of it; whether the step
 is accepted, and the reason if not; and each command with its data, in order.
+Code that two backends may run in another way has no value, so it equals nothing:
+an operator on numbers of another type than its own, a handler with two answers to
+one call, a pattern or `===` of NaN, and code that does not end, in a place whose
+value nobody asks for too. The length of a text counts as work.
 
 Evidence for one of the three is refused for the others.
 
@@ -297,7 +301,6 @@ the offer says is not believed:
 | `Samples`, some values of the locals | checks their types and the facts of the place, then runs both sides | different |
 | `Folds`, what each operator of literals gives | computes each of them again | equal (`Folds`) |
 | `Linear`, nothing | asks the prover of contracts about both sides | equal (`Linear`), different |
-
 | `Steps`, a machine with the number and the digest of its states | finds the states again, shows that the program has no others, then runs both sides | equal (`Steps`), different |
 
 `Folds` and `Linear` are for `numbers`, `Steps` is for `machine-step`, and the others

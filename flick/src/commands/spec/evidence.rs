@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use flick_core::project::{Again, FoundSpec, KnownSpec};
 use flick_explore::{
-    At, Checker, Evidence, Explored, Form, Property, Record, Report as File, Search, Theorem, Tool, Unread,
-    search,
+    At, Checker, Evidence, Explored, Form, Property, Record, Report as File, Search, Theorem, Tool,
+    Unread, search,
 };
 use flick_spec::{Place, Reader};
 

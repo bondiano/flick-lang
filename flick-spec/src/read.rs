@@ -412,7 +412,10 @@ impl<'a> Reader<'a> {
             ExprKind::Storage(storage) => self.storage(storage, env, e.span),
             // the scope that owns what a call acquires, and a check acquires nothing
             ExprKind::ReadOwnerEvidence => Term::Lit(Lit::Unit),
-            ExprKind::WithOwnerEvidence(_, body) => self.expr(body, env),
+            ExprKind::WithOwnerEvidence(owner, body) => {
+                let owner = self.expr(owner, env);
+                self.expr(body, env).after(&owner)
+            }
             kind => Term::unsupported(noun(kind), e.span),
         }
     }

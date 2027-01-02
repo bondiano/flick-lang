@@ -4,6 +4,7 @@ use flick_ir::{Arm, BinOp, Expr, Lit, Pat, Span};
 
 use super::form::FORM;
 use super::{Bound, Env, Reader, with};
+use crate::literal;
 use crate::term::{Con, Place, Term, Unsupported};
 
 impl<'a> Reader<'a> {
@@ -98,7 +99,16 @@ impl<'a> Reader<'a> {
                 bound.push((name.clone(), value.clone()));
                 self.pattern(inner, value, bound)
             }
-            Pat::Lit(lit) => Ok(Term::binary(BinOp::Eq, value.clone(), self.literal(lit))),
+            Pat::Lit(lit) => {
+                let lit = self.literal(lit);
+                if literal::is_nan(&lit) {
+                    return Ok(Term::Unsupported(Unsupported {
+                        what: "a pattern of what is no number".into(),
+                        at: Place::default(),
+                    }));
+                }
+                Ok(Term::binary(BinOp::Eq, value.clone(), lit))
+            }
             Pat::Tuple(items) => {
                 let items = items.iter().enumerate();
                 self.each(holds, items.map(|(i, p)| (p, value.clone().item(i))), bound)

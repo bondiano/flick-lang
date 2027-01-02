@@ -31,7 +31,8 @@ impl<'a> Reader<'a> {
                 } if dicts.is_empty() => {
                     let term = self.expr(value, &env);
                     self.knows_itself(name, &term);
-                    env = with(&env, vec![(name.clone(), term)]);
+                    env = with(&env, vec![(name.clone(), term.clone())]);
+                    used.push(term);
                 }
                 Stmt::Fun { value, .. } => {
                     return Term::unsupported("a local function of a class", value.span);

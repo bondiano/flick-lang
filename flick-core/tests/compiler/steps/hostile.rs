@@ -6,7 +6,10 @@ use std::sync::LazyLock;
 use flick_core::ir::region::certified::Terms;
 use flick_core::logic::rewrite::Rules;
 use flick_core::source::{FileId, Span};
-use flick_ir::{BinOp, EnumLit, Expr, ExprKind, IrType, ItemKind, Lit, Rep, TypeRef};
+use flick_ir::{
+    BinOp, EnumLit, Expr, ExprKind, IrType, ItemKind, Lit, Num, OpArm, Pat, Rep, Stmt, TypeRef,
+};
+use flick_spec::{Place, Reader, known};
 
 use super::{Built, KNOWN};
 use crate::simulations::UPLOAD;
@@ -37,6 +40,25 @@ let always _ = true
 
 asks_empty : State -> Bool
 let asks_empty _ = sealed_empty initial
+
+service Asks =
+  ask : Int -> Int
+
+answer : State -> Int
+let answer _ =
+  try Asks.ask 1 with
+  | Asks.ask _ -> 5
+
+is_half : State -> Bool
+let is_half _ = match 0.5 with
+  | 0.5 -> true
+  | _ -> false
+
+halves : State -> Bool
+let halves _ = 7.0 / 2.0 == 3.5
+
+spins : Int -> Int
+let spins n = if n == 0 then 0 else spins n
 ";
 
 static BUILT: LazyLock<Built> = LazyLock::new(|| Built::new(&format!("{UPLOAD}{KNOWN}{MORE}")));
@@ -196,4 +218,114 @@ fn the_steps_of_all_changes_share_one_limit_of_work() {
     let why = within(enough, &changes).expect_err("no work is left for the second");
     assert!(why.ends_with("is done at `App.Upload.sealed`"), "{why}");
     assert!(within(2 * enough, &changes).is_ok());
+}
+
+/// What the reader says of an expression without locals.
+fn read(e: &Expr) -> String {
+    let modules = &BUILT.program.modules;
+    let mut reader = Reader::new(|name| modules.iter().find(|ir| ir.name == name));
+    match known(reader.given(e, &[]), Place::default()) {
+        Ok(value) => value.to_string(),
+        Err(why) => format!("unknown: {}", why.what),
+    }
+}
+
+#[test]
+fn what_backends_run_in_another_way_has_no_value() {
+    let of = |function: &str, f: &mut dyn FnMut(&mut Expr)| {
+        let source = BUILT.body(function).clone();
+        assert!(["true", "5"].contains(&&*read(&source)), "{function}");
+        read(&changed(source, f))
+    };
+    let operations = |f: &dyn Fn(&mut Vec<OpArm>)| {
+        of("answer", &mut |e| {
+            if let ExprKind::Handle(handler) = &mut e.kind {
+                f(&mut handler.effects[0].operations);
+            }
+        })
+    };
+    let spins = || {
+        let mut call = None;
+        BUILT.body("spins").walk_preorder(&mut |e| {
+            if matches!(e.kind, ExprKind::App { .. }) {
+                call.get_or_insert_with(|| e.clone());
+            }
+        });
+        let call = call.expect("the call of itself");
+        changed(call, |e| {
+            if matches!(e.kind, ExprKind::Local(_)) {
+                e.kind = ExprKind::Lit(Lit::Int(1));
+            }
+        })
+    };
+    let said = [
+        // a backend computes as the operator says, not as the numbers do
+        of("halves", &mut |e| {
+            if let ExprKind::Binary(BinOp::Arith(_, num), ..) = &mut e.kind {
+                *num = Num::Int;
+            }
+        }),
+        // the last arm answers in a program
+        operations(&|arms| {
+            let mut other = arms[0].clone();
+            other.function = changed(other.function, |e| {
+                if let ExprKind::Lit(Lit::Int(n)) = &mut e.kind {
+                    *n += 1;
+                }
+            });
+            arms.push(other);
+        }),
+        operations(&|arms| arms[0].arity += 1),
+        operations(&|arms| arms[0].dicts += 1),
+        // no number is NaN, NaN itself included
+        of("is_half", &mut |e| match &mut e.kind {
+            ExprKind::Lit(lit @ Lit::Float(_)) => *lit = Lit::Float(f64::NAN),
+            ExprKind::Match(_, arms) => arms[0].pat = Pat::Lit(Lit::Float(f64::NAN)),
+            _ => {}
+        }),
+        // what never ends, in places whose value nobody asks for
+        of("always", &mut |e| {
+            let body = Box::new(e.clone());
+            e.kind = ExprKind::WithOwnerEvidence(Box::new(spins()), body);
+        }),
+        of("always", &mut |e| {
+            let value = Box::new(e.clone());
+            let f = Stmt::Fun {
+                name: "unused".into(),
+                rec: false,
+                type_params: Vec::new(),
+                dicts: Vec::new(),
+                dict_constraints: Vec::new(),
+                ty: None,
+                value: spins(),
+            };
+            e.kind = ExprKind::Block(vec![f], value);
+        }),
+    ];
+    insta::assert_snapshot!(said.join("\n"));
+}
+
+#[test]
+fn a_text_that_doubles_is_work() {
+    let at = BUILT.body("always").span;
+    let text = |kind| Expr::new(kind, at);
+    let doubled = |times: usize| {
+        let mut stmts = vec![Stmt::Let {
+            pat: Pat::Bind("s0".into()),
+            binder_types: Vec::new(),
+            value: text(ExprKind::Lit(Lit::String("0123456789".into()))),
+        }];
+        stmts.extend((0..times).map(|i| {
+            let half = || Box::new(text(ExprKind::Local(format!("s{i}"))));
+            Stmt::Let {
+                pat: Pat::Bind(format!("s{}", i + 1)),
+                binder_types: Vec::new(),
+                value: text(ExprKind::Binary(BinOp::Concat, half(), half())),
+            }
+        }));
+        let last = Box::new(text(ExprKind::Lit(Lit::Bool(true))));
+        read(&text(ExprKind::Block(stmts, last)))
+    };
+    assert_eq!(doubled(8), "true");
+    assert_eq!(doubled(40), "unknown: more code than one reading takes");
 }
