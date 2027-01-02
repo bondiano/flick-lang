@@ -20,6 +20,7 @@ use flick_core::project::{self, Compilation, Host, Project};
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
 
+use super::launch;
 use crate::artifact::Artifact;
 use crate::commands::build::BuildPlan;
 #[cfg(test)]
@@ -83,6 +84,8 @@ pub(super) use target::runtime_abis;
 use target::target;
 
 pub(super) struct Prepared {
+    /// The name of the program in every build of it.
+    pub root: String,
     pub request: BuildRequest,
     pub program: PreparedProgram,
     pub bytes: BTreeMap<String, Vec<u8>>,
@@ -119,6 +122,7 @@ impl Prepared {
             descriptor,
             declared_dependencies.as_deref(),
         );
+        let root = launch::program_root(compilation, output);
         let refused = (preflight_diagnostics.iter()).any(|d| d.severity == Severity::Error);
         let pruned =
             (!refused).then(|| compilation.prune_for_environment(sources, output.stages_by_class));
@@ -159,6 +163,7 @@ impl Prepared {
                 )
             });
         let mut data = Self {
+            root,
             request: BuildRequest {
                 target: target_request,
                 backend: pin,
