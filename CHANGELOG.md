@@ -242,13 +242,6 @@ changes in memory, buffers and the storage that a host gets is in
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
-- A plugin that rewrites the IR may
-  [send evidence](docs/src/content/docs/reference/plugins.md#evidence-for-a-rewrite)
-  that the parts it changed give the same values. Flick checks it, takes the
-  program only if all of it holds, and otherwise builds the program it had.
-  `flick build --freeze` keeps such a result in
-  [a file of the project](docs/src/content/docs/reference/plugins.md#a-result-in-a-file),
-  and later builds check it there and do not run the plugin.
 - A record or a constructor whose value nobody reads, as in `ignore { kept = 1 }` or a
   call that a release build expands there, is valid JavaScript. Before, the file had a
   block in its place and did not load.

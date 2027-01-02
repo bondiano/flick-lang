@@ -3,51 +3,199 @@
 //! A checker reads a part as a term or as numbers, and both drop what only a
 //! backend reads: how a local is named, how a constructor is represented, which
 //! type an expression has. So a part is held to all of that first, whatever its
-//! evidence is.
+//! evidence is. Which forms it may have, and the types of each, is
+//! [`ModuleChecker::part`].
 
-use std::collections::{HashMap, HashSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ptr;
 
 use flick_ir::{
-    Arm, Constructor, Expr, ExprKind, ItemKind, Lit, Module, Pat, Stmt, TypeRef, is_big_integer,
+    Arm, Constructor, Expr, ExprKind, FileMap, IrType, ItemKind, Lit, Module, ModuleChecker,
+    ModuleView, Pat, ProgramView, Stmt, TypeRef, is_big_integer,
 };
 
 use super::{Source, Stale, Taken, part};
+use crate::ir::lang_items;
 
-impl Source<'_> {
+/// The program that new parts are held to. It is read once for all of them.
+pub(super) struct Forms<'a> {
+    source: Source<'a>,
+    checker: ModuleChecker<'a>,
+    /// Each use of an operation of an effect and of a method of a class.
+    uses: OnceCell<Vec<&'a Expr>>,
+}
+
+/// What looking at one expression takes of the work, in steps of a proof.
+const LOOK: u64 = 20;
+
+impl<'a> Source<'a> {
+    pub(super) fn view(&self) -> ProgramView<'a> {
+        let view = |module: &'a Module| ModuleView {
+            module: module.into(),
+            builtin: module.builtin,
+            files: FileMap::default(),
+        };
+        ProgramView {
+            ir_version: String::new(),
+            compiler: String::new(),
+            files: Vec::new(),
+            modules: self.modules.iter().map(view).collect(),
+            lang: lang_items(),
+        }
+    }
+}
+
+impl<'a> Forms<'a> {
+    /// `view` is of the modules of `source`.
+    pub(super) fn new(source: Source<'a>, view: &'a ProgramView<'a>) -> Self {
+        Self {
+            source,
+            checker: ModuleChecker::new(view, &|_| false),
+            uses: OnceCell::new(),
+        }
+    }
+
     /// Whether a backend may read the part of `new` at the place of `taken`.
-    /// `new` is the module with all its new parts.
+    /// `new` is the module with all its new parts. `work` is as in
+    /// [`Source::judge`].
     ///
     /// # Errors
     ///
     /// What the compiler would not have written.
-    pub(super) fn strict(&self, taken: &Taken, new: &Module) -> Result<(), Stale> {
-        let old = self.modules.iter().find(|ir| ir.name == taken.module);
+    pub(super) fn strict(&self, taken: &Taken, new: &Module, work: &mut u64) -> Result<(), Stale> {
+        let old = self
+            .source
+            .modules
+            .iter()
+            .find(|ir| ir.name == taken.module);
         let old = old.and_then(|ir| part(ir, taken.function, &[]));
         let whole = part(new, taken.function, &[]);
         let part = part(new, taken.function, &taken.place.path);
         let (Some(old), Some(whole), Some(part)) = (old, whole, part) else {
             return Err(Stale::Region);
         };
-        let mut found = Ok(());
-        part.walk_preorder(&mut |e| {
-            if found.is_ok() {
-                found = self.expression(taken.module, e);
-            }
-        });
-        (found.and_then(|()| names(new, (old, whole), part))).map_err(Stale::Form)
+        *work = work.saturating_sub(cost(new, [old, whole]));
+        if *work == 0 {
+            return Err(Stale::Form("its function is too long".into()));
+        }
+        let own = (taken.module, taken.function);
+        self.form(own, new, (old, whole, part)).map_err(Stale::Form)
     }
 
-    /// Whether `e` of the module `own` says what it is, as its parts do for
-    /// themselves.
-    pub(super) fn expression(&self, own: &str, e: &Expr) -> Result<(), String> {
-        // the type of these two is the one of the literal and of the binder
-        if e.ty.is_none() && !matches!(e.kind, ExprKind::Lit(_) | ExprKind::Local(_)) {
-            return Err("an expression has no type".into());
+    /// Whether `part` of `whole`, the value that was `old`, is one.
+    pub(super) fn form(
+        &self,
+        (module, function): (&str, &str),
+        new: &Module,
+        (old, whole, part): (&Expr, &Expr, &Expr),
+    ) -> Result<(), String> {
+        let mut found = Ok(());
+        let mut named = BTreeSet::new();
+        part.walk_preorder(&mut |e| {
+            if let ExprKind::Global { module, name, .. } = &e.kind {
+                named.insert((module, name));
+            }
+            if found.is_ok() {
+                found = self.source.expression(e);
+            }
+        });
+        found?;
+        (named.into_iter())
+            .filter(|(owner, _)| *owner != module)
+            .try_for_each(|(owner, name)| self.source.shown(module, owner, name))?;
+        names(new, (old, whole), part)?;
+        if let Some(why) = (self.checker.part(new, function, part).into_iter()).next() {
+            return Err(why);
         }
+        let mut found = Ok(());
+        part.walk_preorder(&mut |e| {
+            if found.is_ok() && is_use(e) {
+                found = self.used(old, e);
+            }
+        });
+        found
+    }
+
+    /// Whether `e` has the type that the program uses the operation or the method
+    /// with. The IR does not have their declarations. `old` is the function as it
+    /// was, and only if that has no such use, the others are asked.
+    fn used(&self, old: &Expr, e: &Expr) -> Result<(), String> {
+        let mut before = Vec::new();
+        old.walk_preorder(&mut |old| {
+            if is_use(old) && old.kind == e.kind {
+                before.push(&old.ty);
+            }
+        });
+        if before.is_empty() {
+            let all = self.uses.get_or_init(|| uses(self.source.modules));
+            before = (all.iter().filter(|old| old.kind == e.kind))
+                .map(|old| &old.ty)
+                .collect();
+        }
+        let known = !before.is_empty() && before.iter().all(|ty| **ty == e.ty);
+        let name = match &e.kind {
+            ExprKind::Perform { effect, op, .. } => format!("{effect}.{op}"),
+            ExprKind::Method { name, .. } => name.clone(),
+            _ => String::new(),
+        };
+        (known.then_some(())).ok_or_else(|| format!("the program has no `{name}` of this type"))
+    }
+}
+
+/// An upper bound of the time to look at a part, where `around` is its function
+/// as it was and as it is.
+fn cost(module: &Module, around: [&Expr; 2]) -> u64 {
+    let mut nodes = module.items.len() as u64;
+    for e in around {
+        e.walk_preorder(&mut |_| nodes += 1);
+    }
+    // a name is looked up among all that are bound around it
+    let names = nodes.saturating_mul(LOOK + nodes / 1_000);
+    names.saturating_add(types(around[1]))
+}
+
+/// The parts of the types in `e`, each as often as it is named.
+fn types(e: &Expr) -> u64 {
+    fn parts(ty: &TypeRef, known: &mut HashMap<*const IrType, u64>) -> u64 {
+        let at = ptr::from_ref(&**ty);
+        if let Some(&sum) = known.get(&at) {
+            return sum;
+        }
+        let mut sum = 1_u64;
+        ty.each_child(&mut |part| sum = sum.saturating_add(parts(part, known)));
+        known.insert(at, sum);
+        sum
+    }
+    let (mut known, mut sum) = (HashMap::new(), 0_u64);
+    e.each_type_ref(&mut |ty| sum = sum.saturating_add(parts(ty, &mut known)));
+    sum
+}
+
+fn is_use(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Perform { .. } | ExprKind::Method { .. })
+}
+
+fn uses(modules: &[Module]) -> Vec<&Expr> {
+    let mut found = Vec::new();
+    for item in modules.iter().flat_map(|ir| &ir.items) {
+        item.each_body(&mut |body| {
+            body.walk_preorder(&mut |e| {
+                if is_use(e) {
+                    found.push(e);
+                }
+            });
+        });
+    }
+    found
+}
+
+impl Source<'_> {
+    /// Whether `e` says what it is, as its parts do for themselves.
+    fn expression(&self, e: &Expr) -> Result<(), String> {
         match &e.kind {
             ExprKind::Lit(literal) => number(literal),
             ExprKind::Con(constructor) => self.declared(constructor),
-            ExprKind::Global { module, name, .. } if module != own => self.shown(own, module, name),
             ExprKind::Tuple(items) => tuple(items.len()),
             ExprKind::Lambda { params, .. } if params.is_empty() => {
                 Err("a function takes no argument".into())
@@ -64,9 +212,6 @@ impl Source<'_> {
             }),
             ExprKind::Match(_, arms) => self.arms(arms),
             ExprKind::Handle(handler) => self.arms(&handler.errors),
-            ExprKind::Each {
-                pat, binder_types, ..
-            } => self.binders(pat, None, binder_types),
             _ => Ok(()),
         }
     }
@@ -120,9 +265,11 @@ impl Source<'_> {
         let all = |parts: &[Pat]| parts.iter().try_for_each(|part| self.pattern(part));
         match pat {
             Pat::Wild | Pat::Bind(_) => Ok(()),
+            Pat::Lit(Lit::Float(n)) if n.is_nan() => Err("no value matches `NaN`".into()),
+            Pat::Lit(Lit::Float32(n)) if n.is_nan() => Err("no value matches `NaN`".into()),
             Pat::Lit(literal) => number(literal),
             Pat::Tuple(parts) => tuple(parts.len()).and_then(|()| all(parts)),
-            Pat::Or(parts) => all(parts),
+            Pat::Or(parts) => all(parts).and_then(|()| alternatives(parts)),
             Pat::List(parts, rest) => {
                 all(parts)?;
                 rest.as_deref().map_or(Ok(()), |rest| self.pattern(rest))
@@ -158,11 +305,35 @@ impl Source<'_> {
     }
 }
 
+/// The most digits of an integer in a new part: to read one that is not decimal
+/// takes the square of their number.
+const DIGITS: usize = 1_000;
+
 fn number(literal: &Lit) -> Result<(), String> {
     match literal {
+        Lit::BigInt(digits) if digits.len() > DIGITS => {
+            Err(format!("an integer has more than {DIGITS} digits"))
+        }
         Lit::BigInt(digits) if !is_big_integer(digits) => Err(format!("`{digits}` is no integer")),
         _ => Ok(()),
     }
+}
+
+/// Whether all of `parts` bind the same names. Only those of the first are
+/// counted elsewhere.
+fn alternatives(parts: &[Pat]) -> Result<(), String> {
+    let names = |part: &Pat| {
+        let mut names = Vec::new();
+        part.binders(&mut names);
+        names
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>()
+    };
+    if parts.windows(2).any(|two| names(&two[0]) != names(&two[1])) {
+        return Err("the alternatives of a pattern bind different names".into());
+    }
+    Ok(())
 }
 
 fn tuple(parts: usize) -> Result<(), String> {

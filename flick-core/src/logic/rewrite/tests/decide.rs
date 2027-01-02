@@ -14,7 +14,8 @@ use crate::logic::rewrite::{
     Admission, Asked, Basis, Evidence, PURE_VALUE, RESULT_STEPS, Refusal, Region, Rulebook, Rules,
     Undecided, Verdict, admit,
 };
-use crate::logic::{Goal, Literal, Term, Ty};
+use crate::logic::term::tuple;
+use crate::logic::{Arm, Goal, Literal, Pat, Term, Ty};
 
 fn admitted(body: &Expr, locals: Vec<(Rc<str>, Ty)>, assumes: &[&str]) -> Admission {
     let region = Region {
@@ -206,4 +207,47 @@ fn a_run_past_its_budget_decides_nothing() {
     let long = computed(&at, calls(20));
     let proof = decide(&at, calls(20), Evidence::Proof(&long));
     assert_eq!(proof, Err(Undecided::Exhausted));
+}
+
+/// A copy of a text is as long as the text, and an arm that does not fit is read
+/// too: both are work.
+#[test]
+fn work_counts_what_is_copied_and_what_does_not_fit() {
+    let body = local("v");
+    let at = admitted(&body, vec![("v".into(), Ty::Bool)], &[]);
+    let bound =
+        |name: &str, value: Term, body: Term| Term::Let(name.into(), Rc::new(value), Rc::new(body));
+    let copies = |length: usize| {
+        let text = Term::Lit(Literal(Lit::String("a".repeat(length))));
+        let pair = app(app(Term::Con(tuple(2)), var("s")), var("s"));
+        let pairs = (0..100).fold(var("v"), |body, n| {
+            bound(&format!("p{n}"), pair.clone(), body)
+        });
+        bound("s", text, pairs)
+    };
+    let found = decide(&at, copies(1_000), Evidence::EveryCase);
+    assert_eq!(found, Ok(Verdict::Equal(Basis::Cases(2))));
+    let found = decide(&at, copies(1_000_000), Evidence::EveryCase);
+    assert_eq!(found, Err(Undecided::Exhausted));
+
+    let arms = |many: i32| {
+        let arm = |n| Arm {
+            pat: Pat::Lit(Literal(Lit::Int(n))),
+            body: truth(),
+        };
+        let last = Arm {
+            pat: Pat::Wild,
+            body: var("v"),
+        };
+        let arms = (1..many).map(arm).chain([last]).collect();
+        let none = Term::Lam("n".into(), Rc::new(Term::Match(Rc::new(int(0)), arms)));
+        let calls = (0..100).fold(var("v"), |body, n| {
+            bound(&format!("m{n}"), app(var("none"), var("v")), body)
+        });
+        bound("none", none, calls)
+    };
+    let found = decide(&at, arms(10), Evidence::EveryCase);
+    assert_eq!(found, Ok(Verdict::Equal(Basis::Cases(2))));
+    let found = decide(&at, arms(2_000), Evidence::EveryCase);
+    assert_eq!(found, Err(Undecided::Exhausted));
 }

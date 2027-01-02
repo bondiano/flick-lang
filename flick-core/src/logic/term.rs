@@ -2,6 +2,7 @@
 //! form the domain has no meaning for is refused with the reason, never
 //! read as something else.
 
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 use flick_ir::{BinOp, Dict, Expr, ExprKind, Lit, Param, Pat as IrPat, Stage, Stmt};
@@ -18,44 +19,50 @@ pub struct Ctor {
     pub arity: usize,
 }
 
-/// A literal, compared by its value: `0x10n` is `16n`, and `0.0` is not `-0.0`.
-/// No program can tell one `NaN` from another.
-#[derive(Debug, Clone)]
+/// A literal, compared by its value: `0.0` is not `-0.0`, and no program can tell
+/// one `NaN` from another.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Literal(pub Lit);
 
+impl Eq for Literal {}
+
 impl Literal {
-    /// Whether a pattern of this literal takes `value`, as `==` of a program
-    /// compares them: `0.0` takes `-0.0`, and the two are not equal.
+    /// `literal` with an integer in decimal digits, so `0x10n` is `16n`.
+    pub fn of(literal: &Lit) -> Self {
+        let Lit::BigInt(digits) = literal else {
+            return Self(literal.clone());
+        };
+        let (sign, number) = match digits.strip_prefix('-') {
+            Some(number) => ("-", number),
+            None => ("", &**digits),
+        };
+        Self(Lit::BigInt(match bigint_to_decimal(number) {
+            Some(zero) if zero == "0" => zero,
+            Some(decimal) => format!("{sign}{decimal}"),
+            None => digits.clone(),
+        }))
+    }
+
+    /// Whether a pattern of this literal takes `value`, as `===` of a program
+    /// compares them: `0.0` takes `-0.0`, and the two are not equal. `NaN` takes
+    /// nothing.
     pub fn takes(&self, value: &Literal) -> bool {
         match (&self.0, &value.0) {
-            (Lit::Float(0.0), Lit::Float(0.0)) | (Lit::Float32(0.0), Lit::Float32(0.0)) => true,
+            (Lit::Float(a), Lit::Float(b)) => a.partial_cmp(b).is_some_and(Ordering::is_eq),
+            (Lit::Float32(a), Lit::Float32(b)) => a.partial_cmp(b).is_some_and(Ordering::is_eq),
             _ => self == value,
         }
     }
 
     /// Whether a pattern of this literal takes nothing but the literal.
     pub fn is_only(&self) -> bool {
-        !matches!(self.0, Lit::Float(0.0) | Lit::Float32(0.0))
-    }
-}
-
-impl PartialEq for Literal {
-    fn eq(&self, other: &Self) -> bool {
-        let value = |digits: &str| {
-            let (sign, digits) = (digits.strip_prefix('-')).map_or((false, digits), |n| (true, n));
-            let decimal = bigint_to_decimal(digits)?;
-            Some((sign && decimal != "0", decimal))
-        };
-        match (&self.0, &other.0) {
-            (Lit::BigInt(a), Lit::BigInt(b)) => {
-                a == b || value(a).is_some_and(|a| value(b) == Some(a))
-            }
-            (a, b) => a == b,
+        match self.0 {
+            Lit::Float(n) => n != 0.0 && !n.is_nan(),
+            Lit::Float32(n) => n != 0.0 && !n.is_nan(),
+            _ => true,
         }
     }
 }
-
-impl Eq for Literal {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Term {
@@ -171,7 +178,7 @@ fn list(items: &[Expr], rest: Term) -> Result<Term, Refused> {
 /// `e` as a term of the domain.
 pub fn term(e: &Expr) -> Result<Term, Refused> {
     Ok(match &e.kind {
-        ExprKind::Lit(l) => Term::Lit(Literal(l.clone())),
+        ExprKind::Lit(l) => Term::Lit(Literal::of(l)),
         ExprKind::Local(name) => Term::Var(name.as_str().into()),
         ExprKind::Global { module, .. } if module == RULES => {
             return refuse(e.span, "a rule of a proof is no value of the statement");
@@ -289,7 +296,7 @@ pub fn pat(p: &IrPat, span: Span) -> Result<Pat, Refused> {
     Ok(match p {
         IrPat::Wild => Pat::Wild,
         IrPat::Bind(n) => Pat::Bind(n.as_str().into()),
-        IrPat::Lit(l) => Pat::Lit(Literal(l.clone())),
+        IrPat::Lit(l) => Pat::Lit(Literal::of(l)),
         IrPat::Con(c, fields) => Pat::Con(
             Rc::new(Ctor {
                 module: c.module.clone(),

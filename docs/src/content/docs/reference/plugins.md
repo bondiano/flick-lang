@@ -614,7 +614,9 @@ or if the program differs in a part that the plugin did not name, the build warn
 with `FLICK-P047` and goes on with the program it had. The same happens when a new
 part calls the function that it stands in, directly or through other functions: the
 new program might never end. A new part also has to be written as the compiler writes
-one: for example, it binds each name once, and calls only what other modules export.
+one: for example, it binds each name once, calls only what other modules export, and
+has a type on each expression that agrees with those around it. Some forms are not
+taken in a new part at all, such as a loop, a variable or a handler of operations.
 
 The plugin cannot choose what counts as evidence: it sends a proof, the steps of a
 computation with numbers, the states of a [machine](../machine/) whose step it
@@ -645,7 +647,9 @@ which suits a release build.
 
 `--freeze` also writes that the plugin found nothing to replace. Nobody can check such
 a file, so a build that uses it says so in a note, `FLICK-P048`, with the reason that
-the file gives.
+the file gives. It also passes with `frozen-required = true`. So look at a change of
+this file as you look at a change of a lock file: it cannot make the program wrong, but
+it can keep it slow.
 
 A project's tests are not a part of that program, so `flick test` uses the same file.
 

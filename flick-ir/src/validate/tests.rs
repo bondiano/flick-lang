@@ -475,6 +475,12 @@ fn what_a_backend_prints_has_no_code_in_it() {
         problems(block(Pat::Bind(code.into()), unit())),
         [format!("`App.Main` binds `{code}`, which is no name")]
     );
+    // a name of one alternative is in no scope, and a backend may still print it
+    let either = Pat::Or(vec![Pat::Wild, Pat::Bind(code.into())]);
+    assert_eq!(
+        problems(block(either, unit())),
+        [format!("`App.Main` binds `{code}`, which is no name")]
+    );
     let number = ["`App.Main` has the integer `1n, 2`, which is no number"];
     let integer = digits("1n, 2");
     assert_eq!(problems(at(ExprKind::Lit(integer.clone()))), number);

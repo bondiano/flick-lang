@@ -92,6 +92,10 @@ impl Validator<'_> {
         let left = self.overlay_fields(left, "left operand", &mut names);
         let right = self.overlay_fields(right, "right operand", &mut names);
         let Some(mut result) = self.overlay_fields(expr, "result", &mut names) else {
+            if self.in_part() {
+                let why = "a record of two has a type that says no field";
+                self.problems.push(why.into());
+            }
             return;
         };
         let empty = || Fields {
@@ -145,45 +149,51 @@ impl Validator<'_> {
                         }
                     }
                 }
-                None if left.closed && right.closed => self.problems.push(format!(
-                    "`{}` record overlay annotation has absent field `{label}`",
-                    self.module
-                )),
+                None if (left.closed && right.closed) || self.in_part() => {
+                    self.problems.push(format!(
+                        "`{}` record overlay annotation has absent field `{label}`",
+                        self.module
+                    ));
+                }
                 None => {}
             }
         }
         // Match surviving fields together: one quantified variable must have
         // the same instantiation at every retained occurrence.
         for (source, checks) in [(&left, left_checks), (&right, right_checks)] {
-            if checks.is_empty() {
-                continue;
-            }
-            let expected = project(
-                checks
-                    .iter()
-                    .map(|(label, ty, _)| (label.clone(), ty.clone()))
-                    .collect(),
-            );
-            let actual = project(
-                checks
-                    .into_iter()
-                    .map(|(label, _, ty)| (label, ty))
-                    .collect(),
-            );
-            let parameters: Vec<_> = source.quantifiers.iter().flatten().cloned().collect();
-            if !matching::matches(
-                self.types,
-                &actual,
-                &parameters,
-                &expected,
-                &mut names,
-                true,
-            ) {
-                self.problems.push(format!(
-                    "`{}` record overlay fields have type `{actual}`, expected `{expected}`",
-                    self.module
-                ));
-            }
+            self.check_kept_fields(source, checks, &mut names);
+        }
+    }
+
+    /// `checks` are fields of `source` that an overlay keeps: the label, the type in
+    /// the overlay and the one in `source`.
+    fn check_kept_fields(
+        &mut self,
+        source: &Fields,
+        checks: Vec<(String, TypeRef, TypeRef)>,
+        names: &mut BTreeSet<String>,
+    ) {
+        if checks.is_empty() {
+            return;
+        }
+        let expected = project(
+            checks
+                .iter()
+                .map(|(label, ty, _)| (label.clone(), ty.clone()))
+                .collect(),
+        );
+        let actual = project(
+            checks
+                .into_iter()
+                .map(|(label, _, ty)| (label, ty))
+                .collect(),
+        );
+        let parameters: Vec<_> = source.quantifiers.iter().flatten().cloned().collect();
+        if !matching::matches(self.types, &actual, &parameters, &expected, names, true) {
+            self.problems.push(format!(
+                "`{}` record overlay fields have type `{actual}`, expected `{expected}`",
+                self.module
+            ));
         }
     }
 }

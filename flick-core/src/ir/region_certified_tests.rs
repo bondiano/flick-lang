@@ -302,14 +302,17 @@ fn a_part_that_no_change_names_is_as_it_was() {
     more.part("pair", &[0, 1]).kind = ExprKind::Lit(Lit::Int(2));
     assert_eq!(taken(more), unclaimed());
 
-    // the evidence is about the value, and the type is the one of the region
+    // the evidence is about the value, and the type is no longer that of it
     let mut retyped = Plugin::new().fold("wraps", &[0]);
     retyped.part("wraps", &[0]).ty = Some(TypeRef::new(IrType::Named {
         module: "Prelude".into(),
         name: "Bool".into(),
         args: Vec::new(),
     }));
-    assert_eq!(taken(retyped), unclaimed());
+    let found = taken(retyped);
+    let wrong = matches!(&found, Err(Denied::Evidence { why, .. })
+        if matches!(**why, Kept::Stale(Stale::Form(_))));
+    assert!(wrong, "{found:?}");
 
     let mut exports = Plugin::new();
     for ir in &mut exports.program.modules {
