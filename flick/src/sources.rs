@@ -377,10 +377,10 @@ fn walk(path: &str, skip: &[String], out: &mut Vec<String>, keep: &dyn Fn(&Path)
         out.push(path.to_owned());
         return;
     };
-    // the listing says what an entry is unless it is a link
-    let is_dir = |entry: &DirEntry| match entry.file_type() {
-        Ok(kind) if !kind.is_symlink() => kind.is_dir(),
-        _ => entry.path().is_dir(),
+    // the listing says what a file is, but not whether a directory opens
+    let is_dir = |entry: &DirEntry| {
+        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+        !is_file && entry.path().is_dir()
     };
     let mut entries: Vec<_> = (entries.flatten())
         .map(|entry| (entry.path(), is_dir(&entry)))
@@ -393,5 +393,29 @@ fn walk(path: &str, skip: &[String], out: &mut Vec<String>, keep: &dyn Fn(&Path)
         } else if entry.extension().is_some_and(|e| e == "fl") && keep(&entry) {
             out.push(entry.to_string_lossy().into_owned());
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::{env, process};
+
+    use super::all_files_skipping;
+
+    #[test]
+    fn a_directory_that_does_not_open_hides_those_in_it() {
+        let at = env::temp_dir().join(format!("flick-closed-directory-{}", process::id()));
+        let _ = fs::remove_dir_all(&at);
+        let locked = at.join("locked");
+        fs::create_dir_all(locked.join("inner")).expect("directories");
+        fs::write(at.join("A.fl"), "").expect("a file");
+        fs::set_permissions(&locked, Permissions::from_mode(0o600)).expect("closed");
+        let mut files = Vec::new();
+        all_files_skipping(&at.to_string_lossy(), &[], &mut files);
+        fs::set_permissions(&locked, Permissions::from_mode(0o700)).expect("open again");
+        fs::remove_dir_all(&at).expect("the directory goes");
+        assert_eq!(files, [at.join("A.fl").to_string_lossy()]);
     }
 }

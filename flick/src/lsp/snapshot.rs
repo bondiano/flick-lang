@@ -72,8 +72,10 @@ impl Host for Overlay<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         match self.doc(path) {
             Some((_, text)) => Ok(text.as_bytes().to_vec()),
-            None if self.paths.gone(path) => Err(io::ErrorKind::NotFound.into()),
-            None => fs::read(path),
+            None => match self.paths.error(path) {
+                Some(error) => Err(error),
+                None => fs::read(path),
+            },
         }
     }
 
@@ -168,7 +170,7 @@ impl Context {
     /// [`Self::of`] one of many files, with what `paths` know of the others.
     fn among(docs: &HashMap<PathBuf, String>, path: &Path, paths: &Paths) -> Self {
         let at = paths.canonical(path);
-        if builtin_at(&at).is_some() {
+        if builtin_at(path, &at).is_some() {
             return Self::Builtin(at);
         }
         let dir = path.parent().unwrap_or(Path::new("/"));
@@ -500,15 +502,15 @@ fn search_range(
 }
 
 pub(super) fn builtin_index(path: &Path) -> Option<usize> {
-    builtin_at(&canonical(path))
+    builtin_at(path, &canonical(path))
 }
 
-/// [`builtin_index`] of a canonical path.
-fn builtin_at(path: &Path) -> Option<usize> {
+/// [`builtin_index`] of a path that leads to `at`.
+fn builtin_at(path: &Path, at: &Path) -> Option<usize> {
     if path.extension()? != "fl" {
         return None;
     }
-    let relative = path.strip_prefix(&*BUILTIN_DIR).ok()?;
+    let relative = at.strip_prefix(&*BUILTIN_DIR).ok()?;
     let mut parts = relative.components();
     parts.next()?;
     let module = parts.as_path().with_extension("");

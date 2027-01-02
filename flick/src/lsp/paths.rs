@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use flick_core::project;
 
@@ -29,8 +29,9 @@ pub(super) struct Paths {
 #[derive(Clone)]
 struct Found {
     at: PathBuf,
-    /// Nothing has this name, as of most modules that an import may mean.
-    gone: bool,
+    /// What the system said when nothing was there, as of most modules that
+    /// an import may mean.
+    error: Option<i32>,
 }
 
 impl Paths {
@@ -38,9 +39,9 @@ impl Paths {
         self.find(path).at
     }
 
-    /// Whether there was nothing at `path` when the analysis first looked.
-    pub(super) fn gone(&self, path: &Path) -> bool {
-        self.find(path).gone
+    /// Why nothing was found at `path` when the analysis first looked.
+    pub(super) fn error(&self, path: &Path) -> Option<io::Error> {
+        self.find(path).error.map(io::Error::from_raw_os_error)
     }
 
     fn find(&self, path: &Path) -> Found {
@@ -48,17 +49,19 @@ impl Paths {
             return known.clone();
         }
         let above = path.parent().zip(path.file_name());
-        let gone = above.and_then(|(dir, name)| {
+        let missing = above.and_then(|(dir, name)| {
             let dir = self.find(dir);
-            (dir.gone || fs::symlink_metadata(path).is_err()).then(|| dir.at.join(name))
+            let error = (dir.error).or_else(|| fs::symlink_metadata(path).err()?.raw_os_error())?;
+            Some(Found {
+                at: dir.at.join(name),
+                error: Some(error),
+            })
         });
-        self.keep(
-            path,
-            Found {
-                gone: gone.is_some(),
-                at: gone.unwrap_or_else(|| canonical(path)),
-            },
-        )
+        let found = missing.unwrap_or_else(|| Found {
+            at: canonical(path),
+            error: None,
+        });
+        self.keep(path, found)
     }
 
     /// [`Self::canonical`] of a path that listing `top` gave. It has the
@@ -73,7 +76,7 @@ impl Paths {
         match (path.parent(), path.file_name()) {
             (Some(dir), Some(name)) if path != top && !is_link() => {
                 let at = self.listed(dir, top).join(name);
-                self.keep(path, Found { at, gone: false }).at
+                self.keep(path, Found { at, error: None }).at
             }
             _ => self.canonical(path),
         }
@@ -131,9 +134,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_listed_file_is_where_the_system_says() {
+        use std::collections::HashMap;
         use std::os::unix::fs::symlink;
-        use std::{env, fs, process};
+        use std::{env, fs, io, process};
 
+        use flick_core::project::Host;
+
+        use super::super::snapshot::overlay;
         use super::{Paths, canonical};
 
         let at = env::temp_dir().join(format!("flick-listed-files-{}", process::id()));
@@ -144,22 +151,27 @@ mod tests {
         symlink(&real, &linked).expect("a link to a directory");
         symlink(real.join("a.fl"), real.join("b.fl")).expect("a link to a file");
         symlink(at.join("gone"), real.join("c.fl")).expect("a link to nothing");
+        symlink("loop", real.join("loop")).expect("a link to itself");
+        let docs = HashMap::new();
         for name in [
             "a.fl",
             "b.fl",
             "c.fl",
             "none.fl",
             "none/a.fl",
+            "none/none/a.fl",
+            "a.fl/b.fl",
+            "loop/a.fl",
             "../real/a.fl",
         ] {
             for dir in [&real, &linked] {
                 let path = dir.join(name);
                 let (at, shown) = (canonical(&path), path.display());
                 assert_eq!(Paths::default().listed(&path, dir), at, "{shown}");
-                let paths = Paths::default();
-                assert_eq!(paths.canonical(&path), at, "{shown}");
-                let there = fs::symlink_metadata(&path).is_ok();
-                assert_eq!(paths.gone(&path), !there, "{shown}");
+                assert_eq!(Paths::default().canonical(&path), at, "{shown}");
+                let said = |read: io::Result<Vec<u8>>| read.map_err(|why| why.to_string());
+                let read = overlay(&docs).read(&path);
+                assert_eq!(said(read), said(fs::read(&path)), "{shown}");
             }
         }
         fs::remove_dir_all(&at).expect("the directory goes");
