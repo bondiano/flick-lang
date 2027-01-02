@@ -169,3 +169,47 @@ fn a_go_release_makes_again_what_an_edit_gives_others() {
     let [_, planned, _] = after("Note.fl", LOOPS);
     assert_eq!(planned, 1);
 }
+
+const PICK: &str = "module App.Pick exposing (pick)
+
+pick : Option Int -> Int -> Int
+let pick op y =
+  match op with
+  | Some n -> n
+  | None ->
+    if y > 4 then y * 9 - 13 * y + y * y
+    else y * 5 - y * 17 + y * y * y - 8 + y * y * y * 2 - y * 31
+";
+
+const PICKS: &str = "module App.Main exposing (main)
+
+import App.Pick exposing (pick)
+import Host
+import Platform
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = for i <- [1, 2, 7] do Platform.stdout_line (show (pick (Some i) 5))
+";
+
+#[test]
+#[ignore = "needs Go"]
+fn a_call_that_names_a_case_takes_the_code_of_it() {
+    let files = [
+        ("app/flick.toml", APP),
+        ("app/src/App/Pick.fl", PICK),
+        ("app/src/App/Main.fl", PICKS),
+    ];
+    let root = project("emission-units-go-cases", &files);
+    let main = root.join("app/dist/go/main/m_App_Main/m_App_Main.go");
+    let calls = |args: &[&str]| {
+        let (files, _) = build_with(&root, "cache", &[&["--profile", "release"], args].concat());
+        let text = String::from_utf8_lossy(&files[&main]).into_owned();
+        (sources(files), text.matches("F_App_Pick__pick").count())
+    };
+    let (files, called) = calls(&[]);
+    assert_eq!(called, 0);
+    assert_eq!(
+        differing(&files, &calls(&["--emit-ir"]).0),
+        Vec::<PathBuf>::new()
+    );
+}
