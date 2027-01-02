@@ -61,8 +61,8 @@ let standing ru facts one =
     true,
     tr
       ru
-      "It is about this program. The file only says so: `flick spec verify` searches again."
-      "Это об этой программе, но пока лишь со слов файла: заново ищет `flick spec verify`.",
+      "It is about this program. The file only says so: `flick spec replay` checks it again."
+      "Это об этой программе, но пока лишь со слов файла: заново проверяет `flick spec replay`.",
   )
   | ("run", _) -> (
     true,
@@ -111,6 +111,16 @@ let of_search ru facts =
       ru
       "It holds in every state that can be reached: \{size}."
       "Верно в каждом достижимом состоянии: \{size}."
+  | "inductive" ->
+    tr
+      ru
+      "It holds in every run, of any length and with any values: proved by induction over the steps."
+      "Верно в каждом прогоне любой длины и с любыми значениями: доказано индукцией по шагам."
+  | "unproved" ->
+    tr
+      ru
+      "There is no proof, which says nothing against the machine: \{why}."
+      "Доказательства нет, но это не довод против автомата: \{why}."
   | "bounded-search" ->
     let least =
       match facts.max_depth with

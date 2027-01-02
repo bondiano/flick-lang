@@ -124,6 +124,7 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | Who runs TLC | Nobody but `--backend tlc`: a check needs no Java, and Flick loads nothing down. One run of TLC for each condition, so that an answer is of that one, with one worker and one hash function, so that it is the same each time. It runs in a new directory that nobody else writes to, and `--out` gets a copy. The jar is named by the user; its version and SHA-256 go into `checker` of the evidence, as upstream builds the file of 1.8.0 anew. | #2467 |
 | An answer of TLC | Trusted only where Flick has nothing against it. "No error" with a run of Flick's own that breaks the condition is an `error`; no answer in time is `inconclusive`. `internal events settle` stays as Flick finds it, since TLC cannot be asked. | #2467 |
 | A run in JSON | Read without Java, by the numbers of the states and not by their order. It gives the inputs and nothing else: the machine makes the states and commands, and the first one that differs is an `error`. The last edge `n → n` is rest, `n → k` is a step that leads back, and `fairness` is asked over what repeats. | #2468, #2469 |
+| A file to open | `--out` leaves `evidence.json`, and a file there that Flick did not write is an error. VS Code finds the module of the machine by the name in the file, nearest to it on disk, and the language server makes every step again, so the page trusts nothing but the inputs. It opens at the first condition that does not hold. The playground has one module and a `spec` needs two, so a result of `verify` opens in VS Code alone. | #2470 |
 | Identity of a property | A digest of the term that its condition gives for unknown values, so names and layout are no part of it and helpers are. A condition that no such term says, as one with a pattern of a list, has the digest of its whole spec. | #2431 |
 | A machine of a package | Only after `publish model`; the command names what is missing. | #925 |
 | What a program records | What it knows where it decides: the input, its answer, the view and commands, each try of a command by a name of its own. Values are text as `show` writes it, so any language can record, and a reader checks them against the types of the machine. `Machine.Trace` has the types; the format is versioned JSON lines. | #927 |
@@ -153,6 +154,13 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | A turn that arrives late | It stays with the store after `Unacknowledged` and after the client ended, since a real request does. `find` with `None` therefore says nothing final, and the store takes one `id` once. | #2463 |
 | What outlasts the client | All of the store, by its type `Kept`, save who waits for an answer. The system drops its memory itself: only it knows what that is. | #2463 |
 | One step and a journal | The run in memory goes to `Publishing` with both commands at once. The run with a journal is the same only where no stored command is left to send. A crash is possible in between, so a proof about the first run is none about the second. | #2463, #2429 |
+| A proof for every run | `--backend proof` makes two functions of a machine, `first` and `step`, and the conditions of the spec are their contracts. The prover of `flick prove` looks for a certificate of each, and its checker reads it again. There is no second prover, and nothing to install. | #2436 |
+| Which conditions help each other | All conditions on a state are assumed before a step and shown after it. One without a proof is taken out and the others are tried again without it, so what is `proved` rests on conditions that are proved too. An answer names the one that was missing. No word for a lemma is needed: an invariant is one. | #2436 |
+| A step that breaks a condition | It is a reason for no proof and not a fault, since a run may never come to its state. The answer is `unproved`, with the state and the input. A search goes on beside it and tries that input as well. Only a run from the first state is a `FAIL`. | #2436 |
+| Numbers in a proof | A condition computes over the whole numbers and the program wraps around, so the prover has to show that no sum of a rule leaves the range of `Int`. Where it cannot, no condition is proved, as the state after that step is not the one that it computed. | #2436 |
+| What a proof does not look into | A text, a list or a function is a value without parts. Whether two of them are equal is a parameter more, with any value at each step. So the proof is of more runs than the program has, and never of fewer. | #2436 |
+| A proof in a file | The kind `inductive` with the names of the conditions that were proved together, and no certificate: `replay` looks for the proof anew. A certificate in a file would say what the project at hand has to show anyway. | #2436 |
+| A proof of a system | There is none. The state of a system has models with functions and lists in it, which the prover does not read. An invariant there needs a search that saw all. | #2436 |
 
 ## Expressions
 
@@ -236,6 +244,9 @@ only in it would be one to a search.
 - `examples/traced-upload`: an uploader with rules of its own, a real file, a
   rename that times out and its late answer. It records the same run on the VM,
   JS and Go.
+- `flick/tests/cli/spec_simulation.rs`: a model of that uploader beside the
+  machine, with one fault at a time, and three faulty records
+  ([adapter-simulation.md](../formal/adapter-simulation.md)).
 - `flick-core/tests/compiler/systems.rs`: the client of `examples/verified-upload`
   against a transcription of the TLA+ module of #2429, state by state and step
   by step, for the client that is right and the one that is not; a channel with
@@ -260,6 +271,14 @@ only in it would be one to a search.
   generated machines. Every night the real TLC makes the same graph and answers of
   the rules as of the states, and a guard, a sum, a queue, a step to the same state
   and a promise that were changed by hand do not stay unseen.
+- `flick-core/tests/compiler/inductive.rs`: what has a proof and what has not, for
+  a machine with a budget and changes of its first state, a guard, a step and the
+  condition that helps the others; each rule as the prover reads it against the
+  machine, at many states and inputs.
+- `flick/tests/cli/spec_proof.rs`: `--backend proof`, a file with proofs and its
+  `replay`, and a run that the input of a failed step leads to.
+- `flick-core/src/project/machine_induction/tests/replay.rs`: the same questions and
+  certificates in Lean.
 - `flick/tests/cli/spec_command.rs`: the command on a machine of a package, and
   specs of what is not the machine of a block.
 - `flick/tests/cli/spec_system.rs`: the command on that example.
@@ -280,6 +299,13 @@ only in it would be one to a search.
   spoiled ones do not.
 - `tests/run/machine/live.fl`: a reader that is late, falls behind, has a wrong
   key and is locked out, on every target.
+- `editors/vscode/scripts/open-result.test.mjs`: which file and module the command
+  takes, and what it says of a file that it cannot open.
+  `result-integration.test.mjs` beside it runs `flick spec verify` on
+  `examples/verified-upload` and asks the real language server, and
+  `docs/e2e/statechart-result.spec.ts` plays those answers in a browser: a
+  duplicate at step five, its cause at step four, both ways to wait for ever and a
+  cycle of two steps.
 - `docs/test/statechart/test/FollowTest.fl` and
   `docs/e2e/statechart-follow.spec.ts`: what a page makes of the lines, of lost
   ones, of another start, of a key that is taken away and of answers that no
@@ -373,3 +399,6 @@ What stays a call, and why:
 
 Unaffected. A block expands to data types, functions and `match` before type
 checking, so typing, effects and execution keep their rules.
+
+`formal/Formal/Contract/Machine.lean` shows what a proof of `--backend proof` says:
+[proofs.md](../formal/proofs.md), section 13.

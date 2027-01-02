@@ -20,9 +20,10 @@ pub fn spec(dir: &Path, args: &[&str], code: i32) -> [String; 2] {
 
 /// Every kind of evidence in version 1. A reader has to take them as long as it
 /// reads that version, so a file changes only when it gets another one.
-const ALL: [&str; 2] = [
+const ALL: [&str; 3] = [
     include_str!("evidence-v1.json"),
     include_str!("evidence-v1-charts.json"),
+    include_str!("evidence-v1-proofs.json"),
 ];
 
 pub fn described(file: &str) {
@@ -162,4 +163,34 @@ fn nothing_is_not_what_was_asked_for() {
     assert!(said.contains("missing   any condition"), "{said}");
     let [_, why] = spec(&dir, &[&finite[..], &["--json"]].concat(), 1);
     assert!(why.contains("any condition: not checked"), "{why}");
+}
+
+/// No step has the first state, so the file and the report tell it.
+#[test]
+fn a_first_state_that_breaks_a_condition_is_shown() {
+    let dir = example("verified-upload", "examples/verified-upload-first");
+    let rules = dir.join("src/Shop/Rules.fl");
+    let text = fs::read_to_string(&rules).expect("read");
+    fs::write(
+        &rules,
+        text.replace("pending_count <= 1", "pending_count >= 1"),
+    )
+    .expect("write");
+    let [said, _] = spec(&dir, &["verify", "UploadSafety"], 1);
+    let why = "does not hold in the first state `Sealed { ";
+    assert!(said.contains(why), "{said}");
+
+    let [file, _] = spec(&dir, &["verify", "UploadSafety", "--json"], 1);
+    described(&file);
+    let replay = |file: &str| {
+        fs::write(dir.join("found.json"), file).expect("write");
+        let [said, _] = spec(&dir, &["replay", "found.json"], 1);
+        said
+    };
+    let same = "same  UploadSafety: one outstanding commit\n";
+    assert!(replay(&file).contains(same), "{file}");
+    let mut other: Value = serde_json::from_str(&file).expect("JSON");
+    other["records"][0]["evidence"]["start"]["state"] = "0".repeat(64).into();
+    let said = replay(&other.to_string());
+    assert!(!said.contains(same), "{said}");
 }

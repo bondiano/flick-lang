@@ -1,4 +1,4 @@
-import Formal.Contract.Run
+import Formal.Contract.Scoped
 
 /-!
 # The code of a definition, without the names it binds
@@ -28,17 +28,6 @@ def Pat.canon : Pat → Pat
 def Pat.canons : List Pat → List Pat
   | [] => []
   | p :: ps => p.canon :: Pat.canons ps
-end
-
-mutual
-/-- The names a pattern binds, from the left. -/
-def Pat.names : Pat → List Name
-  | .bind x => [x]
-  | .con _ ps => Pat.namesAll ps
-  | _ => []
-def Pat.namesAll : List Pat → List Name
-  | [] => []
-  | p :: ps => p.names ++ Pat.namesAll ps
 end
 
 mutual

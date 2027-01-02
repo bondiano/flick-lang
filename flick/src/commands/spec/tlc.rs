@@ -133,7 +133,7 @@ impl Tlc {
     /// The checker that the user asked for, none for Flick itself. An error
     /// says what is missing.
     pub fn new(options: &CheckerArguments) -> Result<Option<Tlc>, String> {
-        if options.backend == Backend::Flick {
+        if options.backend != Backend::Tlc {
             return if options.tlc.is_some() || options.out.is_some() || options.timeout.is_some() {
                 Err("`--tlc`, `--timeout` and `--out` are for `--backend tlc`".into())
             } else {

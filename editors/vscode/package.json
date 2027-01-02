@@ -114,6 +114,11 @@
         "enablement": "editorLangId == flick"
       },
       {
+        "command": "flick.openResult",
+        "title": "Open Result in Statechart",
+        "category": "Flick"
+      },
+      {
         "command": "flick.repl.start",
         "title": "Start REPL",
         "category": "Flick"
@@ -147,6 +152,22 @@
         "category": "Flick"
       }
     ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "flick.openResult",
+          "when": "resourceFilename =~ /evidence\\.json$/",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "flick.openResult",
+          "when": "resourceFilename =~ /evidence\\.json$/",
+          "group": "navigation"
+        }
+      ]
+    },
     "keybindings": [
       {
         "command": "flick.repl.sendPhrase",

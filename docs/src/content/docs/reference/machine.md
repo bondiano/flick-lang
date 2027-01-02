@@ -613,7 +613,9 @@ run has a fault.
 **Open a result or a trace…** in the same panel reads what
 `flick spec verify --json` or `flick spec trace --json`
 [wrote](../machine-spec/#keeping-what-was-found), or the
-[record of a run](../machine-spec/#comparing-a-recorded-run) itself. The file
+[record of a run](../machine-spec/#comparing-a-recorded-run) itself. In VS Code
+**Flick: Open Result in Statechart** does it
+[in one step](../machine-spec/#opening-what-was-found-on-the-chart). The file
 stays on your computer, and the program that ran is not needed. The machine in
 the editor gets the inputs of the file, and the panel shows:
 
@@ -623,7 +625,8 @@ the editor gets the inputs of the file, and the panel shows:
   the file says so, or the machine, the system or the condition is another one
   now;
 - the first step where the machine does something else than the file says. The
-  history marks such steps with `≠`, and the panel opens at the first one;
+  history marks such steps with `≠`, and the panel opens at the first one, or else
+  at the step that breaks the condition;
 - for each step the input, the answer, the state, the commands and the names of
   their attempts as the file has them, beside those of the machine now.
 
