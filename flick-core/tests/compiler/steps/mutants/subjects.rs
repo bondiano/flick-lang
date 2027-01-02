@@ -1,10 +1,12 @@
 //! The functions whose bodies are changed: of a state, of a finite type and of
-//! numbers.
+//! numbers, and a program that prints what they give.
 
 pub const SUBJECTS: &str = r#"
 type Light = Red | Green | Blue
+  deriving Show
 
 type Box = Box Int Light | Empty
+  deriving Show
 
 shown : State -> String
 let shown state = match observe state with
@@ -67,3 +69,45 @@ let between low high = low + 1 <= high && not (high - low > 5) || low == high
 nearer : Int -> Int -> Int
 let nearer low high = if low * 2 < high + 3 then low - high else high + 1
 "#;
+
+pub const MAIN: &str = r"module App.Main exposing (main)
+
+import App.Upload exposing (..)
+import Host
+import Machine
+import Platform
+
+next : State -> Event -> State
+let next state event = match step state event with
+  | Machine.Accepted after _ -> after
+  | Machine.Rejected _ -> state
+
+states : List State
+let states =
+  let bytes = [[], [One], [Two], [One, Two], [Two, Two]]
+  let ends = [[], [Seal], [Seal, Publish], [Seal, Cancel], [Cancel]]
+  bytes |> List.flat_map (fun sizes ->
+    let filled = sizes |> List.map (Append { size = _ }) |> List.fold_left next initial
+    ends |> List.map (List.fold_left next filled))
+
+ints : List Int
+let ints = [-2147483648, -7, -1, 0, 1, 2, 3, 5, 6, 2147483646, 2147483647]
+
+pairs : List a -> List b -> List (a, b)
+let pairs some others = some |> List.flat_map (fun one -> others |> List.map (one, _))
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let lights = pairs [Red, Green, Blue] [false, true]
+  let numbers = pairs ints ints
+  Platform.stdout_line (show (List.map shown states))
+  Platform.stdout_line (show (List.map sized states))
+  Platform.stdout_line (show (List.map listed states))
+  Platform.stdout_line (show (List.map wide states))
+  Platform.stdout_line (show (List.map held states))
+  Platform.stdout_line (show (List.map boxed states))
+  Platform.stdout_line (show (lights |> List.map (fun (light, on) -> turned light on)))
+  Platform.stdout_line (show (lights |> List.map (fun (light, on) -> agreed light on)))
+  Platform.stdout_line (show (numbers |> List.map (fun (low, high) -> between low high)))
+  Platform.stdout_line (show (numbers |> List.map (fun (low, high) -> nearer low high)))
+";

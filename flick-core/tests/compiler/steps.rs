@@ -140,8 +140,12 @@ struct Built {
 
 impl Built {
     fn new(text: &str) -> Self {
+        Self::of(&[("Upload", text)])
+    }
+
+    fn of(files: &[(&str, &str)]) -> Self {
         let mut sources = SourceMap::default();
-        let compilation = compiled(&[("Upload", text)], &mut sources);
+        let compilation = compiled(files, &mut sources);
         let modules = || compilation.modules.iter();
         let program = Program {
             ir_version: VERSION.into(),

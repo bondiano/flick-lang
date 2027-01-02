@@ -1,6 +1,6 @@
 //! Random changes of right code, offered as candidates. Each one that the checker
-//! takes is run in JavaScript beside the function that it stands for, on more
-//! values than any evidence names.
+//! takes is run in JavaScript and in Go beside the function that it stands for, on
+//! more values than any evidence names.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::{env, fs, thread};
 
-use flick_core::build::{Backend, Extras, Settings, emit};
+use flick_core::build::{Backend, Extras, Settings, emit, go};
 use flick_core::codegen::EffectBridge;
 use flick_core::ir::region::certified::{Certified, Change, Offered, digest};
 use flick_core::logic::rewrite::Reach;
@@ -20,7 +20,7 @@ use flick_ir::Expr;
 use super::{Built, KNOWN, MACHINE, set};
 use crate::simulations::UPLOAD;
 use change::{Parts, Random, change};
-use subjects::SUBJECTS;
+use subjects::{MAIN, SUBJECTS};
 
 mod change;
 mod subjects;
@@ -52,7 +52,10 @@ const ALL: [(&str, Kind, &str); 14] = [
 
 const DRIVER: &str = include_str!("mutants/driver.mjs");
 
-static BUILT: LazyLock<Built> = LazyLock::new(|| Built::new(&format!("{UPLOAD}{KNOWN}{SUBJECTS}")));
+static BUILT: LazyLock<Built> = LazyLock::new(|| {
+    let upload = format!("{UPLOAD}{KNOWN}{SUBJECTS}");
+    Built::of(&[("Upload", &upload), ("Main", MAIN)])
+});
 
 /// The candidate `seed` for the body of one of the functions.
 fn mutant(seed: usize, parts: &Parts) -> (usize, Expr) {
@@ -103,8 +106,14 @@ fn accepted(at: usize, candidate: &Expr, reach: &Reach) -> bool {
     BUILT.check(&result.encode().expect("bytes")).is_ok()
 }
 
-/// The module with `candidate` as JavaScript, all other modules beside it.
-fn emitted(change: Option<(usize, &Expr)>, release: bool) -> Vec<(String, String)> {
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Js,
+    Go,
+}
+
+/// The files of the program, with the candidate if there is one.
+fn emitted(change: Option<(usize, &Expr)>, target: Target, release: bool) -> Vec<(String, String)> {
     let mut compilation = BUILT.compilation.clone();
     if let Some((at, candidate)) = change {
         let mut program = BUILT.program.clone();
@@ -114,10 +123,11 @@ fn emitted(change: Option<(usize, &Expr)>, release: bool) -> Vec<(String, String
         let mut modules = program.modules.into_iter();
         module.ir = modules.find(|ir| ir.name == MACHINE.0).expect("it").into();
     }
+    let entries = [("main".into(), "App.Main".into())];
     let source_path = |_: FileId| String::from("source.fl");
     let settings = Settings {
         package: None,
-        entries: &[],
+        entries: if target == Target::Go { &entries } else { &[] },
         typescript: false,
         release,
         extras: Extras::default(),
@@ -130,7 +140,12 @@ fn emitted(change: Option<(usize, &Expr)>, release: bool) -> Vec<(String, String
         runners: &[],
         environment: None,
     };
-    let (files, found) = emit(&compilation, &BUILT.sources, &settings);
+    let (files, found) = match target {
+        Target::Js => emit(&compilation, &BUILT.sources, &settings),
+        Target::Go => go::emit(&compilation, &BUILT.sources, &settings, &[], false, &|_| {
+            None
+        }),
+    };
     let errors: Vec<_> = found.iter().map(|d| &d.message).collect();
     assert!(change.is_some() || errors.is_empty(), "{errors:?}");
     files.into_iter().map(|f| (f.path, f.contents)).collect()
@@ -170,8 +185,65 @@ fn run(dir: &Path, count: usize) -> Vec<String> {
     said
 }
 
+/// What the program prints in Go, or why it does not.
+fn in_go(change: Option<(usize, &Expr)>, release: bool, dir: &Path) -> String {
+    for (path, text) in emitted(change, Target::Go, release) {
+        write(&dir.join(path), &text);
+    }
+    let dir = dir.join("go/main");
+    let run = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        let out = command.args(args).current_dir(&dir).stdin(Stdio::null());
+        out.output().expect("the command")
+    };
+    let built = run("go", &["build", "-o", "main", "."]);
+    if !built.status.success() {
+        let why = String::from_utf8_lossy(&built.stderr).into_owned();
+        return format!("go build: {}", &why[..why.floor_char_boundary(300)]);
+    }
+    let out = run("timeout", &["20", "./main"]);
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().expect("a directory")).expect("a directory");
+    fs::write(path, text).expect("a file");
+}
+
+/// An empty directory of this test.
+fn empty(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+/// Runs `job` for each number below `count` on several threads, each with a
+/// number of its own.
+fn each(count: usize, job: impl Fn(usize, usize) + Sync) {
+    let next = AtomicUsize::new(0);
+    let threads = thread::available_parallelism().map_or(4, |n| n.get().div_ceil(2));
+    thread::scope(|scope| {
+        for thread in 0..threads {
+            let (next, job) = (&next, &job);
+            scope.spawn(move || {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    if i >= count {
+                        break;
+                    }
+                    job(thread, i);
+                }
+            });
+        }
+    });
+}
+
 #[test]
-#[ignore = "needs Node"]
+#[ignore = "needs Node and Go"]
 fn a_mutant_that_the_checker_takes_runs_as_the_function() {
     let setting =
         |name: &str, other: usize| env::var(name).map_or(other, |n| n.parse().expect("a number"));
@@ -181,78 +253,67 @@ fn a_mutant_that_the_checker_takes_runs_as_the_function() {
     );
     let parts = Parts::new();
     let reach = BUILT.reach().expect("the states");
-    let (next, taken) = (AtomicUsize::new(first), Mutex::new(Vec::new()));
-    let threads = thread::available_parallelism().map_or(4, |n| n.get().div_ceil(2));
-    thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                loop {
-                    let seed = next.fetch_add(1, Ordering::Relaxed);
-                    if seed >= first + count {
-                        break;
-                    }
-                    let (at, candidate) = mutant(seed, &parts);
-                    if candidate != *BUILT.body(ALL[at].0) && accepted(at, &candidate, &reach) {
-                        taken.lock().expect("a list").push((seed, at, candidate));
-                    }
-                }
-            });
+    let taken = Mutex::new(Vec::new());
+    each(count, |_, i| {
+        let (at, candidate) = mutant(first + i, &parts);
+        if candidate != *BUILT.body(ALL[at].0) && accepted(at, &candidate, &reach) {
+            taken
+                .lock()
+                .expect("a list")
+                .push((first + i, at, candidate));
         }
     });
     let mut taken = taken.into_inner().expect("a list");
     taken.sort_by_key(|(seed, ..)| *seed);
-    let mut report = String::new();
+    let report = Mutex::new(String::new());
+    let wrong = |target: &str, release: bool, i: usize, said: &str| {
+        let (seed, at, _) = &taken[i];
+        let mut report = report.lock().expect("a text");
+        let of = ALL[*at].0;
+        let _ = writeln!(
+            report,
+            "{target}, release {release}, seed {seed}, `{of}`: {said}"
+        );
+    };
     for release in [false, true] {
-        let name = format!("mutants-{release}");
-        let dir: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&dir);
-        let write = |path: &str, text: &str| {
-            let path = dir.join(path);
-            fs::create_dir_all(path.parent().expect("a directory")).expect("a directory");
-            fs::write(path, text).expect("a file");
-        };
-        for (path, text) in emitted(None, release) {
-            write(&path, &text);
+        let dir = empty(&format!("mutants-{release}"));
+        for (path, text) in emitted(None, Target::Js, release) {
+            write(&dir.join(path), &text);
         }
-        write("driver.mjs", DRIVER);
-        write("package.json", r#"{"type":"module"}"#);
-        let next = AtomicUsize::new(0);
-        thread::scope(|scope| {
-            for _ in 0..threads {
-                scope.spawn(|| {
-                    loop {
-                        let i = next.fetch_add(1, Ordering::Relaxed);
-                        let Some((_, at, candidate)) = taken.get(i) else {
-                            break;
-                        };
-                        let files = emitted(Some((*at, candidate)), release);
-                        let own = (files.iter()).find(|(path, _)| path.ends_with("App/Upload.js"));
-                        let text = own.map_or("the backend refuses it;;(", |(_, text)| text);
-                        write(&format!("App/Upload_{i}.js"), text);
-                    }
-                });
+        write(&dir.join("driver.mjs"), DRIVER);
+        write(&dir.join("package.json"), r#"{"type":"module"}"#);
+        each(taken.len(), |_, i| {
+            let (_, at, candidate) = &taken[i];
+            let files = emitted(Some((*at, candidate)), Target::Js, release);
+            let own = (files.iter()).find(|(path, _)| path.ends_with("App/Upload.js"));
+            let text = own.map_or("the backend refuses it;;(", |(_, text)| text);
+            write(&dir.join(format!("App/Upload_{i}.js")), text);
+        });
+        let list = taken
+            .iter()
+            .map(|(_, at, _)| format!("[\"{}\",\"{}\"]", ALL[*at].0, ALL[*at].2));
+        let list: Vec<_> = list.collect();
+        write(&dir.join("list.json"), &format!("[{}]", list.join(",")));
+        for line in run(&dir, taken.len()) {
+            let i = line.split(' ').nth(1).expect("a number").parse();
+            wrong("JavaScript", release, i.expect("a number"), &line);
+        }
+
+        let dir = empty(&format!("mutants-go-{release}"));
+        let right = in_go(None, release, &dir.join("right"));
+        assert_eq!(right.lines().count(), 10, "{right}");
+        each(taken.len(), |thread, i| {
+            let (_, at, candidate) = &taken[i];
+            let dir = dir.join(thread.to_string());
+            let said = in_go(Some((*at, candidate)), release, &dir);
+            if said != right {
+                let mut lines = said.lines().zip(right.lines()).filter(|(a, b)| a != b);
+                let said = lines.next().map_or(&*said, |(said, _)| said);
+                wrong("Go", release, i, &said[..said.floor_char_boundary(300)]);
             }
         });
-        let list: Vec<_> = taken
-            .iter()
-            .map(|(_, at, _)| format!("[\"{}\",\"{}\"]", ALL[*at].0, ALL[*at].2))
-            .collect();
-        write("list.json", &format!("[{}]", list.join(",")));
-        for line in run(&dir, taken.len()) {
-            let i: usize = line
-                .split(' ')
-                .nth(1)
-                .expect("a number")
-                .parse()
-                .expect("a number");
-            let (seed, at, _) = &taken[i];
-            let _ = writeln!(
-                report,
-                "release {release}, seed {seed}, `{}`: {line}",
-                ALL[*at].0
-            );
-        }
     }
     eprintln!("{} of {count} candidates are taken", taken.len());
+    let report = report.into_inner().expect("a text");
     assert!(report.is_empty(), "{report}");
 }
