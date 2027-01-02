@@ -1,6 +1,7 @@
 //! A qualified type as source writes it: `T^{s, t}`, `T^c`, or `T` when its
 //! qualifier admits only storage that has no spelling.
 
+use super::tokens::TypeSink;
 use super::{Prec, Printer};
 use crate::types::Elem;
 use crate::types::ty::Type;
@@ -8,7 +9,13 @@ use crate::types::ty::Type;
 impl Printer<'_, '_> {
     /// `T^{s}`, `T^c`, `T^(c + d)`; a qualifier still being inferred tells
     /// nothing yet and is left out.
-    pub(super) fn print_captured(&self, ty: &Type, captures: &Type, prec: Prec, out: &mut String) {
+    pub(super) fn print_captured<S: TypeSink>(
+        &self,
+        ty: &Type,
+        captures: &Type,
+        prec: Prec,
+        out: &mut S,
+    ) {
         // storage only its owner may use has no spelling: a bare type admits it
         let owned;
         let captures = match captures {
@@ -30,7 +37,7 @@ impl Printer<'_, '_> {
             return;
         }
         self.print(ty, Prec::Arg, out);
-        out.push('^');
+        out.push_char('^');
         match captures {
             Type::Row(row)
                 if row.entries.is_empty()
@@ -39,9 +46,9 @@ impl Printer<'_, '_> {
                 self.print(tail, Prec::Arg, out);
             }
             Type::Row(_) => {
-                out.push('{');
+                out.push_char('{');
                 self.print_row_items(captures, out);
-                out.push('}');
+                out.push_char('}');
             }
             other => self.print(other, Prec::Arg, out),
         }

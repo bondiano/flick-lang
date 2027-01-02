@@ -7,6 +7,7 @@ use std::fmt::Write;
 use super::{Projection, Vars, generic, key};
 use crate::codegen::exports::reexports;
 use crate::codegen::names;
+use crate::doc::format_for_display;
 use crate::effects::bindings;
 use crate::iface::{Decl, Export, Interface, Namespace};
 use crate::types::{Form, Kind, Type, builtin_sources};
@@ -158,7 +159,10 @@ pub fn jsdoc(interface: &Interface, name: &str) -> String {
     let Some(doc) = interface.docs.get(name) else {
         return String::new();
     };
-    let doc = doc.replace("*/", "*\\/");
+    let doc = format_for_display(doc).replace("*/", "*\\/");
+    if doc.trim().is_empty() {
+        return String::new();
+    }
     if !doc.contains('\n') {
         return format!("/** {doc} */\n");
     }

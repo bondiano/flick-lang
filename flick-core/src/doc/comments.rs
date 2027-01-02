@@ -1,13 +1,141 @@
 //! `///` documentation comment extraction with source byte ranges for span
 //! remapping back into `.fl` files.
 
+mod members;
+#[cfg(test)]
+mod tests;
+
 use std::collections::{HashMap, HashSet};
-use std::ptr;
+
+#[cfg(feature = "native-project")]
+pub use members::located_member_docs;
+pub use members::{leading_doc, member_docs};
 
 use crate::source::FileId;
-use crate::syntax::cst::{Element, Node};
+use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
+
+/// Parsed directives extracted from a `///` documentation comment without
+/// changing Flick language syntax.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocDirectives {
+    /// Whether the comment contains `@doc hidden` to omit an internal or
+    /// macro-plumbing module/item from primary API listings.
+    pub hidden: bool,
+    /// The remaining Markdown documentation with directive lines removed.
+    pub body: String,
+}
+
+/// Extracts standalone `@doc <directive>` lines from `doc` and returns the
+/// remaining Markdown prose.
+#[must_use]
+pub fn parse_directives(doc: &str) -> DocDirectives {
+    let mut hidden = false;
+    let mut kept = Vec::new();
+    let mut in_fence = false;
+    for line in doc.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            kept.push(line);
+            continue;
+        }
+        if !in_fence && let Some(rest) = trimmed.strip_prefix("@doc") {
+            let arg = rest.trim();
+            if arg.eq_ignore_ascii_case("hidden") {
+                hidden = true;
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    let body = kept.join("\n").trim().to_owned();
+    DocDirectives { hidden, body }
+}
+
+/// Cleans a `///` documentation comment for interactive display (LSP hover,
+/// completion popups, Playground tooltips, REPL `:doc`): removes `@doc`
+/// directives, strips hidden `#` / `# ` setup lines inside ```` ```flick ````
+/// code blocks, and removes doctest-only fence keywords (`keep`, `ignore`,
+/// `fail`) while keeping display attributes such as `title="..."`.
+#[must_use]
+pub fn format_for_display(doc: &str) -> String {
+    let directives = parse_directives(doc);
+    let mut out = Vec::new();
+    let mut in_flick = false;
+    for line in directives.body.lines() {
+        let trimmed = line.trim_start();
+        if !in_flick {
+            if let Some(after) = trimmed.strip_prefix("```flick")
+                && (after.is_empty() || after.starts_with(' '))
+            {
+                in_flick = true;
+                let cleaned_meta = strip_checker_fence_words(after.trim());
+                let indent = &line[..line.len() - trimmed.len()];
+                if cleaned_meta.is_empty() {
+                    out.push(format!("{indent}```flick"));
+                } else {
+                    out.push(format!("{indent}```flick {cleaned_meta}"));
+                }
+                continue;
+            }
+            out.push(line.to_owned());
+        } else if trimmed == "```" {
+            in_flick = false;
+            out.push(line.to_owned());
+        } else if line == "#" || line.starts_with("# ") {
+            // Hidden doctest setup line: omit from reader-facing output.
+        } else {
+            out.push(line.to_owned());
+        }
+    }
+    out.join("\n")
+}
+
+/// Strips doctest-only leading words (`keep`, `ignore`, `fail` and their
+/// reasons/codes) from a ```` ```flick ```` info string, keeping `key=value`
+/// display props such as `title="Main.fl"`.
+fn strip_checker_fence_words(meta: &str) -> String {
+    let first = meta.split_whitespace().next().unwrap_or("");
+    if !matches!(first, "ignore" | "fail" | "keep") {
+        return meta.to_owned();
+    }
+    let mut props = Vec::new();
+    let bytes = meta.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+            if bytes[i] == b'=' && i + 1 < bytes.len() && matches!(bytes[i + 1], b'"' | b'\'') {
+                let quote = bytes[i + 1];
+                i += 2;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        let token = &meta[start..i];
+        if let Some((key, val)) = token.split_once('=')
+            && !key.is_empty()
+            && !val.is_empty()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        {
+            props.push(token);
+        }
+    }
+    props.join(" ")
+}
 
 /// One `///` line of a doc comment, with its byte range in the original source
 /// text (after `///` and optional single space, excluding line ending) and its
@@ -269,34 +397,9 @@ fn variant(line: &str) -> Option<String> {
         .then_some(name)
 }
 
-/// The `///` comment right above `child` among the children of `parent`,
-/// where the parser keeps the comments before a node.
-pub fn leading_doc(parent: &Node, child: &Node, text: &str) -> Option<String> {
-    let at = parent
-        .children
-        .iter()
-        .position(|c| matches!(c, Element::Node(n) if ptr::eq(n, child)))?;
-    let mut lines = Vec::new();
-    for element in parent.children[..at].iter().rev() {
-        match element {
-            Element::Token(t) if t.kind == K::DocComment => {
-                let doc = t
-                    .text(text)
-                    .trim_end()
-                    .strip_prefix("///")
-                    .unwrap_or_default();
-                lines.push(doc.strip_prefix(' ').unwrap_or(doc));
-            }
-            Element::Token(t) if t.kind.is_trivia() && !t.kind.is_comment() => {}
-            _ => break,
-        }
-    }
-    lines.reverse();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 /// The name a top-level line declares: `name :`, `type [alias|error] N`,
-/// `service N`, `class … N`, `sql table N`, `kind N`.
+/// `affine|linear type N`, `service|effect N`, `class [Super =>] N`,
+/// `sql table N`, `kind N`.
 fn declared(line: &str) -> Option<String> {
     if line.starts_with(' ') {
         return None;
@@ -307,16 +410,25 @@ fn declared(line: &str) -> Option<String> {
             .get(2)
             .map(|name| name.trim_end_matches('=').to_owned());
     }
-    let skip = [
-        "type", "alias", "error", "opaque", "refined", "unboxed", "untagged", "service", "class",
-        "kind", "sql", "table",
-    ];
     if words.get(1) == Some(&":") {
         return Some(words[0].to_owned());
     }
     if matches!(words.first(), Some(&"pure" | &"effect")) && words.get(2) == Some(&":") {
         return Some(words[1].to_owned());
     }
+    if words.first() == Some(&"class")
+        && let Some(arrow) = words.iter().position(|w| *w == "=>")
+        && let Some(name) = words.get(arrow + 1)
+    {
+        return Some(
+            name.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
+                .to_owned(),
+        );
+    }
+    let skip = [
+        "type", "alias", "error", "opaque", "refined", "unboxed", "untagged", "affine", "linear",
+        "service", "effect", "class", "kind", "sql", "table",
+    ];
     if !words.first().is_some_and(|f| skip.contains(f)) {
         return None;
     }
@@ -327,132 +439,4 @@ fn declared(line: &str) -> Option<String> {
         name.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
             .to_owned(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[cfg(feature = "native-project")]
-    use crate::markdown;
-
-    const REC_GROUP_DOCS: &str = r"module Example exposing (..)
-
-let wrapper =
-  /// A local binding.
-  even : Int -> Bool
-  let even _ = false
-  even
-
-rec/* recursive pair */{
-  /// True for an even input.
-  even : Int -> Bool
-  let even n = if n == 0 then true else odd (n - 1)
-
-  /// True for an odd input.
-  odd : Int -> Bool
-  let odd n = if n == 0 then false else even (n - 1)
-}
-";
-
-    #[test]
-    fn comments_include_top_level_rec_members_and_exclude_locals() {
-        let docs = comments(REC_GROUP_DOCS);
-        assert_eq!(docs.len(), 2);
-        assert_eq!(docs["even"], "True for an even input.");
-        assert_eq!(docs["odd"], "True for an odd input.");
-    }
-
-    #[cfg(feature = "native-project")]
-    #[test]
-    fn located_rec_member_comments_point_to_the_original_text() {
-        let docs = located_comments(REC_GROUP_DOCS);
-        assert_eq!(docs.len(), 2);
-        assert_eq!(docs["even"].text, "True for an even input.");
-        let odd = &docs["odd"];
-        assert_eq!(odd.text, "True for an odd input.");
-        let (start, end) = odd.source_span(0, 4).expect("mapped source span");
-        assert_eq!(&REC_GROUP_DOCS[start as usize..end as usize], "True");
-    }
-
-    #[test]
-    fn comments_belong_to_the_declaration_below() {
-        let docs = comments(
-            "/// Adds.\n/// Twice.\nadd : Float -> Float\n\n/// A user.\ntype alias User = {}\n/// lost\n\nlet x = 1\n",
-        );
-        assert_eq!(docs.get("add").map(String::as_str), Some("Adds.\nTwice."));
-        assert_eq!(docs.get("User").map(String::as_str), Some("A user."));
-        assert!(!docs.contains_key("x"));
-        let docs = comments("/// Made.\nlet rec made = 1\n");
-        assert_eq!(docs.get("made").map(String::as_str), Some("Made."));
-        let docs = comments("/// Contract.\ntype module HashKey =\n  type Key\n");
-        assert_eq!(docs.get("HashKey").map(String::as_str), Some("Contract."));
-    }
-
-    #[cfg(feature = "native-project")]
-    #[test]
-    fn located_comments_map_markdown_and_hidden_lines_back_to_source() {
-        let source = "\
-/// Module doc.
-///
-/// ```flick
-/// # let hidden = 1
-/// let bad : String = hidden
-/// ```
-module Lib.Api exposing (answer)
-
-/// Example with CRLF.\r\n/// ```flick\r\n/// let x : String = 1\r\n/// ```\r\nanswer : Int\r\nlet answer = 42\r\n";
-
-        let mod_doc = located_module_comment(source).expect("module doc");
-        let blocks = markdown::blocks(&mod_doc.text);
-        assert_eq!(blocks.len(), 1);
-        let block = &blocks[0];
-        // "hidden" on line 2 of block.text ("let hidden = 1\nlet bad : String = hidden\n")
-        let needle = "hidden";
-        let at = block.text.rfind(needle).expect("needle");
-        let page_start = u32::try_from(block.page_offset(at)).expect("u32 offset");
-        let page_end = u32::try_from(block.page_offset(at + needle.len())).expect("u32 offset");
-        let (src_start, src_end) = mod_doc
-            .source_span(page_start, page_end)
-            .expect("source span");
-        assert_eq!(&source[src_start as usize..src_end as usize], "hidden");
-        // Verify it points at the second occurrence (on `let bad : String = hidden`), not `# let hidden`
-        assert!(
-            source[..src_start as usize].ends_with("/// let bad : String = "),
-            "{:?}",
-            &source[..src_start as usize]
-        );
-
-        let decl_docs = located_comments(source);
-        let ans_doc = decl_docs.get("answer").expect("answer doc");
-        let ans_blocks = markdown::blocks(&ans_doc.text);
-        assert_eq!(ans_blocks.len(), 1);
-        let ans_block = &ans_blocks[0];
-        let one = ans_block.text.find('1').expect("1");
-        let p_start = u32::try_from(ans_block.page_offset(one)).expect("u32 offset");
-        let p_end = u32::try_from(ans_block.page_offset(one + 1)).expect("u32 offset");
-        let (s_start, s_end) = ans_doc.source_span(p_start, p_end).expect("crlf span");
-        assert_eq!(&source[s_start as usize..s_end as usize], "1");
-
-        // Block range end at closing fence stays on the last code line, not the closing ```
-        let range = ans_block.range();
-        let (b_start, b_end) = ans_doc
-            .source_span(
-                u32::try_from(range.start).expect("u32 start"),
-                u32::try_from(range.end).expect("u32 end"),
-            )
-            .expect("block range");
-        assert_eq!(
-            &source[b_start as usize..b_end as usize],
-            "let x : String = 1"
-        );
-        assert_eq!(
-            module_comment(source).as_deref(),
-            Some(mod_doc.text.as_str())
-        );
-        let plain = comments(source);
-        assert_eq!(plain.len(), decl_docs.len());
-        for (name, doc) in &decl_docs {
-            assert_eq!(plain.get(name), Some(&doc.text), "{name}");
-        }
-    }
 }

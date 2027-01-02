@@ -402,3 +402,82 @@ let answer = 42
     );
     assert_eq!(override_out.status.code(), Some(0), "{override_out:?}");
 }
+
+#[test]
+fn doc_runs_arrow_assertion_examples_and_remaps_failures_and_caches() {
+    let ok_src = "\
+/// Demo helpers for arithmetic.
+module Lib.Api exposing (double)
+
+/// Doubles an integer.
+///
+/// ```flick
+/// import Lib.Api exposing (double)
+///
+/// double 21 // => 42
+/// double 0 // => 0
+/// ```
+double : Int -> Int
+let double x = x * 2
+";
+    let dir = project(
+        "doc_run_arrows",
+        &[("flick.toml", LIB), ("src/Lib/Api.fl", ok_src)],
+    );
+    let cache_path = dir.join("doc-cache.json");
+    let cache_arg = cache_path.to_str().expect("utf8 path");
+    let out = flick_in(
+        &dir,
+        &[
+            "doc",
+            "--out-dir",
+            "api",
+            "--check-examples",
+            "--examples-cache",
+            cache_arg,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(cache_path.is_file(), "expected cache file to be written");
+
+    // Second run with unchanged example hits the cache cleanly.
+    let cached = flick_in(
+        &dir,
+        &[
+            "doc",
+            "--out-dir",
+            "api",
+            "--check-examples",
+            "--examples-cache",
+            cache_arg,
+        ],
+    );
+    assert_eq!(cached.status.code(), Some(0), "{cached:?}");
+
+    // Failing `// =>` assertion reports FLICK-P061 with exact line span in `src/Lib/Api.fl`.
+    let bad_src = ok_src.replace("double 0 // => 0", "double 0 // => 99");
+    fs::write(dir.join("src/Lib/Api.fl"), bad_src).expect("write");
+    let fail = flick_in(
+        &dir,
+        &[
+            "doc",
+            "--out-dir",
+            "api-fail",
+            "--check-examples",
+            "--examples-cache",
+            cache_arg,
+        ],
+    );
+    assert_eq!(fail.status.code(), Some(1), "{fail:?}");
+    let err = stderr(&fail);
+    assert!(err.contains("FLICK-P061"), "{err}");
+    assert!(
+        err.contains("doctest assertion failed: expected `99`"),
+        "{err}"
+    );
+    assert!(
+        err.contains("src/Lib/Api.fl:10:"),
+        "expected failing arrow line span:\n{err}"
+    );
+    assert!(!dir.join("api-fail/index.md").exists());
+}

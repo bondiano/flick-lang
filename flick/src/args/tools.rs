@@ -420,17 +420,45 @@ pub struct PackArguments {
     pub target: Option<String>,
 }
 
+/// Output format of `flick doc`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum DocFormat {
+    #[default]
+    Markdown,
+    Json,
+}
+
 /// Documentation rendered from checked public interfaces.
 #[derive(Args)]
 pub struct DocArguments {
     #[command(flatten)]
     pub output: OutDirArguments,
+    /// Output format: `markdown` (default) or `json`.
+    #[arg(long, value_enum, default_value_t = DocFormat::Markdown)]
+    pub format: DocFormat,
     /// URL of this project's root at a source revision (for example a GitHub blob URL).
     #[arg(long, value_name = "URL")]
     pub source_base_url: Option<String>,
     /// Check fenced Flick examples in public documentation in this package context.
     #[arg(long)]
     pub check_examples: bool,
+    /// Fail when any non-hidden public module or declaration lacks a `///` doc comment.
+    #[arg(long)]
+    pub check_coverage: bool,
+    /// Restrict `--check-coverage` to the named packages (repeatable; defaults to all documented packages).
+    #[arg(
+        long = "coverage-package",
+        value_name = "NAME",
+        requires = "check_coverage"
+    )]
+    pub coverage_packages: Vec<String>,
+    /// Cache file storing hashes of previously verified `--check-examples` blocks.
+    #[arg(
+        long = "examples-cache",
+        value_name = "PATH",
+        requires = "check_examples"
+    )]
+    pub examples_cache: Option<PathBuf>,
     /// Target backend for `--check-examples`; by default `build.target` of the
     /// project.
     #[arg(long, value_name = "NAME")]

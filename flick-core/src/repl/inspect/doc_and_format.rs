@@ -361,7 +361,11 @@ impl Session {
 pub(super) fn format_doc_body(header: &str, doc: Option<&str>, options: &PrintOptions) -> String {
     match doc {
         Some(comment) if !comment.trim().is_empty() => {
-            let rendered = render_doc_markdown(comment, options);
+            let cleaned = doc::format_for_display(comment);
+            if cleaned.trim().is_empty() {
+                return format!("{header}\n\n(no documentation comment)");
+            }
+            let rendered = render_doc_markdown(&cleaned, options);
             format!("{header}\n\n{rendered}")
         }
         _ => format!("{header}\n\n(no documentation comment)"),

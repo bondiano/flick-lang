@@ -1,23 +1,25 @@
-//! Public API Markdown and package-context documentation examples.
+//! Public API Markdown/JSON generation, coverage verification, and
+//! package-context documentation examples.
+#[path = "doc_std.rs"]
+mod doc_std;
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::doc::{self, DocComment};
-use flick_core::iface::Interface;
+use flick_core::doc::{self, DocComment, DocModuleInput};
+use flick_core::iface::{Export, Interface};
 use flick_core::implicit_packages::moved_to;
 use flick_core::plugin::expansion::Expansion;
-use flick_core::project::{self, Compilation, Project};
+use flick_core::project;
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_core::types::{builtin_sources, builtins, implicit_package_of};
 
-use super::doc_official::load_official_source_docs;
-use super::doc_run::{DocOrigin, check_doc_examples};
+use super::doc_run::{DocOrigin, check_doc_origins};
 use super::{Checked, compile_with_extra, failure, write};
-use crate::args::DocArguments;
-use crate::builtins as builtin_cache;
+use crate::args::{DocArguments, DocFormat};
 use crate::command::Outcome;
 use crate::commands::check::select;
 use crate::commands::run_flick::{self, PreparedTarget};
@@ -25,7 +27,7 @@ use crate::sources::FsHost;
 
 pub fn doc(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     if options.std {
-        return doc_std(options, explicit);
+        return doc_std::doc_std(options, explicit);
     }
     let (mut checked, prepared) = match prepare_project_doc(options, explicit) {
         Ok(pair) => pair,
@@ -33,7 +35,8 @@ pub fn doc(options: &DocArguments, explicit: Option<&str>) -> Outcome {
     };
 
     if let Some(prepared) = prepared.as_ref() {
-        let diagnostics = check_project_examples(&mut checked, prepared);
+        let diagnostics =
+            check_project_examples(&mut checked, prepared, options.examples_cache.as_deref());
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return Outcome {
                 sources: checked.sources,
@@ -42,7 +45,16 @@ pub fn doc(options: &DocArguments, explicit: Option<&str>) -> Outcome {
         }
     }
 
-    write_project_docs(checked, options)
+    if options.check_coverage
+        && let Some(outcome) = check_project_coverage(&checked, options)
+    {
+        return outcome;
+    }
+
+    match options.format {
+        DocFormat::Markdown => write_project_docs(checked, options),
+        DocFormat::Json => write_project_json(checked, options),
+    }
 }
 
 fn prepare_project_doc(
@@ -77,8 +89,150 @@ fn prepare_project_doc(
     Ok((checked, Some(prepared)))
 }
 
+fn build_project_catalog(checked: &Checked, options: &DocArguments) -> doc::DocCatalog {
+    let builtins_list = builtins();
+    let builtin_src = builtin_sources();
+    let root = checked
+        .project
+        .as_ref()
+        .map_or(checked.host.cwd.as_path(), |p| p.root.as_path());
+    let pkg_name = checked
+        .project
+        .as_ref()
+        .and_then(|p| p.config.package.as_ref().map(|pkg| pkg.name.as_str()))
+        .unwrap_or("project");
+
+    let mut all_interfaces: Vec<&Interface> = builtins_list.iter().collect();
+    for m in &checked.compilation.modules {
+        if !m.test {
+            all_interfaces.push(&m.interface);
+        }
+    }
+
+    let inputs: Vec<DocModuleInput<'_>> = checked
+        .compilation
+        .modules
+        .iter()
+        .filter(|m| !m.test && !m.interface.private)
+        .map(|module| {
+            let text = module.expansion.as_ref().map_or_else(
+                || checked.sources.get(module.file).text.as_str(),
+                |e| e.text.as_str(),
+            );
+            let module_source_url = options.source_base_url.as_ref().and_then(|base| {
+                let relative = module.path.strip_prefix(root).ok()?;
+                let path = relative
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .replace(' ', "%20");
+                Some(format!("{}/{path}", base.trim_end_matches('/')))
+            });
+            DocModuleInput {
+                interface: &module.interface,
+                package: pkg_name,
+                source: text,
+                module_source_url,
+            }
+        })
+        .collect();
+
+    doc::catalog(
+        &inputs,
+        &all_interfaces,
+        &|mod_name| {
+            if let Some(m) = checked
+                .compilation
+                .modules
+                .iter()
+                .find(|m| m.name == mod_name)
+            {
+                return Some(m.expansion.as_ref().map_or_else(
+                    || checked.sources.get(m.file).text.as_str(),
+                    |e| e.text.as_str(),
+                ));
+            }
+            builtin_src
+                .iter()
+                .find(|(name, _)| *name == mod_name)
+                .map(|(_, text)| *text)
+        },
+        &|export| project_export_url(checked, options, root, export),
+    )
+}
+
+fn project_export_url(
+    checked: &Checked,
+    options: &DocArguments,
+    root: &Path,
+    export: &Export,
+) -> Option<String> {
+    let base = options.source_base_url.as_ref()?;
+    let origin = checked
+        .compilation
+        .modules
+        .iter()
+        .find(|m| m.name == export.entity.module)?;
+    let relative = origin.path.strip_prefix(root).ok()?;
+    let original = origin
+        .interface
+        .exports
+        .iter()
+        .find(|e| e.entity == export.entity)?;
+    let at = original.at?;
+    let source = checked.sources.get(origin.file);
+    let span = Span::new(origin.file, at[0], at[1]);
+    let span = origin.expansion.as_ref().map_or(span, |e| e.place(span));
+    let line = source.line_col(span.start).0 + 1;
+    let path = relative
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace(' ', "%20");
+    Some(format!("{}/{path}#L{line}", base.trim_end_matches('/')))
+}
+
+fn check_project_coverage(checked: &Checked, options: &DocArguments) -> Option<Outcome> {
+    let catalog = build_project_catalog(checked, options);
+    let filter: Vec<&str> = options
+        .coverage_packages
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let gaps = doc::check_coverage(&catalog, &filter);
+    if gaps.is_empty() {
+        return None;
+    }
+    Some(coverage_failure(&gaps))
+}
+
+fn write_project_json(checked: Checked, options: &DocArguments) -> Outcome {
+    let catalog = build_project_catalog(&checked, options);
+    let out = checked.host.cwd.join(&options.output.out_dir);
+    let json = match serde_json::to_string_pretty(&catalog) {
+        Ok(json) => json,
+        Err(err) => {
+            return failure(
+                checked.sources,
+                codes::P013,
+                format!("cannot serialize `api.json`: {err}"),
+            );
+        }
+    };
+    if let Err(err) = write(&out.join("api.json"), &json) {
+        return failure(
+            checked.sources,
+            codes::P013,
+            format!("cannot write `api.json`: {err}"),
+        );
+    }
+    Outcome::default()
+}
+
 fn write_project_docs(checked: Checked, options: &DocArguments) -> Outcome {
     let out = checked.host.cwd.join(&options.output.out_dir);
+    let root = checked
+        .project
+        .as_ref()
+        .map_or(checked.host.cwd.as_path(), |p| p.root.as_path());
     let mut index = String::from("# API\n\n");
     for module in checked
         .compilation
@@ -109,29 +263,7 @@ fn write_project_docs(checked: Checked, options: &DocArguments) -> Outcome {
                 .as_ref()
                 .map_or(source.text.as_str(), |e| e.text.as_str());
             let comment = doc::comments(expanded).remove(&export.entity.name);
-            let root = checked
-                .project
-                .as_ref()
-                .map_or(checked.host.cwd.as_path(), |p| p.root.as_path());
-            let link = options.source_base_url.as_ref().and_then(|base| {
-                let relative = origin.path.strip_prefix(root).ok()?;
-                // Expanded offsets do not necessarily refer to the original source.
-                // Resolve the original declaration's range from its public interface.
-                let original = origin
-                    .interface
-                    .exports
-                    .iter()
-                    .find(|e| e.entity == export.entity)?;
-                let at = original.at?;
-                let span = Span::new(origin.file, at[0], at[1]);
-                let span = origin.expansion.as_ref().map_or(span, |e| e.place(span));
-                let line = source.line_col(span.start).0 + 1;
-                let path = relative
-                    .to_string_lossy()
-                    .replace('\\', "/")
-                    .replace(' ', "%20");
-                Some(format!("{}/{path}#L{line}", base.trim_end_matches('/')))
-            });
+            let link = project_export_url(&checked, options, root, export);
             (comment, link)
         });
         let file = format!("{}.md", module.name);
@@ -154,9 +286,22 @@ fn write_project_docs(checked: Checked, options: &DocArguments) -> Outcome {
     Outcome::default()
 }
 
+fn package_of_module<'a>(
+    module_name: &str,
+    module_packages: &'a BTreeMap<String, String>,
+) -> &'a str {
+    if let Some(pkg) = module_packages.get(module_name) {
+        return pkg.as_str();
+    }
+    implicit_package_of(module_name)
+        .or_else(|| moved_to(module_name))
+        .unwrap_or("core")
+}
+
 fn builtin_source_file(
     sources: &mut SourceMap,
     cache: &mut BTreeMap<String, FileId>,
+    module_packages: &BTreeMap<String, String>,
     module_name: &str,
     text: &str,
 ) -> FileId {
@@ -166,9 +311,7 @@ fn builtin_source_file(
     let rel = project::module_path(module_name)
         .to_string_lossy()
         .replace('\\', "/");
-    let package = implicit_package_of(module_name)
-        .or_else(|| moved_to(module_name))
-        .unwrap_or("core");
+    let package = package_of_module(module_name, module_packages);
     let display = format!("packages/{package}/src/{rel}");
     let id = sources.add(display, text);
     cache.insert(module_name.to_owned(), id);
@@ -178,6 +321,7 @@ fn builtin_source_file(
 fn collect_project_origins(checked: &mut Checked) -> Vec<DocOrigin> {
     let mut origins: Vec<DocOrigin> = Vec::new();
     let mut builtin_files: BTreeMap<String, FileId> = BTreeMap::new();
+    let empty_pkgs = BTreeMap::new();
     let builtins = builtin_sources();
     let mut module_comments_cache: BTreeMap<usize, BTreeMap<String, DocComment>> = BTreeMap::new();
 
@@ -239,6 +383,7 @@ fn collect_project_origins(checked: &mut Checked) -> Vec<DocOrigin> {
                 let file = builtin_source_file(
                     &mut checked.sources,
                     &mut builtin_files,
+                    &empty_pkgs,
                     &entity_module,
                     text,
                 );
@@ -254,224 +399,29 @@ fn collect_project_origins(checked: &mut Checked) -> Vec<DocOrigin> {
     origins
 }
 
-fn check_project_examples(checked: &mut Checked, prepared: &PreparedTarget) -> Vec<Diagnostic> {
-    let origins = collect_project_origins(checked);
-    for origin in &origins {
-        let diagnostics = check_doc_examples(checked, prepared, origin);
-        if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-            return diagnostics;
-        }
-    }
-    Vec::new()
-}
-
-fn doc_std(options: &DocArguments, explicit: Option<&str>) -> Outcome {
-    let host = FsHost::new();
-    let mut project_sources = SourceMap::default();
-    let project = match project::discover(
-        &host,
-        &mut project_sources,
-        &host.cwd,
-        explicit.map(Path::new),
-    ) {
-        Ok(project) => project,
-        Err(diagnostic) => {
-            return Outcome {
-                sources: project_sources,
-                diagnostics: vec![diagnostic],
-            };
-        }
-    };
-    let prepared = if options.check_examples {
-        match run_flick::prepare_target(&host, project.as_ref(), options.target.as_deref()) {
-            Ok(prepared) => Some(prepared),
-            Err((sources, diagnostics)) => {
-                return Outcome {
-                    sources,
-                    diagnostics,
-                };
-            }
-        }
-    } else {
-        if let Err(diagnostic) = builtin_cache::prepare() {
-            return Outcome {
-                diagnostics: vec![diagnostic],
-                ..Outcome::default()
-            };
-        }
-        None
-    };
-
-    let mut sources: Vec<(String, String)> = builtin_sources()
-        .iter()
-        .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
-        .collect();
-    let mut interfaces: Vec<Interface> = builtins().to_vec();
-    let mut extra_libraries: Vec<(String, PathBuf)> = Vec::new();
-    if let Some(outcome) = load_official_source_docs(
-        &host,
-        project.as_ref(),
-        explicit,
-        &mut interfaces,
-        &mut sources,
-        &mut extra_libraries,
-    ) {
-        return outcome;
-    }
-    if let Some(prepared) = prepared.as_ref()
-        && let Some(outcome) = check_std_examples(
-            host,
-            project,
-            prepared,
-            &interfaces,
-            &sources,
-            extra_libraries,
-        )
-    {
-        return outcome;
-    }
-
-    write_std_docs(options, &interfaces, &sources)
-}
-
-fn check_std_examples(
-    host: FsHost,
-    project: Option<Project>,
+fn check_project_examples(
+    checked: &mut Checked,
     prepared: &PreparedTarget,
-    interfaces: &[Interface],
-    sources: &[(String, String)],
-    libraries: Vec<(String, PathBuf)>,
-) -> Option<Outcome> {
-    let mut example_context = Checked {
-        host,
-        sources: SourceMap::default(),
-        project,
-        compilation: Compilation {
-            libraries,
-            ..Compilation::default()
-        },
-    };
-    let mut builtin_files: BTreeMap<String, FileId> = BTreeMap::new();
-    for interface in interfaces.iter().filter(|i| !i.private) {
-        let text = sources
-            .iter()
-            .find(|(name, _)| name == &interface.module)
-            .map_or("", |(_, text)| text.as_str());
-        if let Some(comment) = doc::located_module_comment(text) {
-            let file = builtin_source_file(
-                &mut example_context.sources,
-                &mut builtin_files,
-                &interface.module,
-                text,
-            );
-            let origin = DocOrigin {
-                owner: interface.module.clone(),
-                file,
-                expansion: None,
-                comment,
-            };
-            let diagnostics = check_doc_examples(&mut example_context, prepared, &origin);
-            if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-                return Some(Outcome {
-                    sources: example_context.sources,
-                    diagnostics,
-                });
-            }
-        }
-        for export in interface.exports.iter().filter(|e| e.parent.is_none()) {
-            if let Some((_, source)) = sources
-                .iter()
-                .find(|(name, _)| name == &export.entity.module)
-                && let Some(comment) = doc::located_comments(source).remove(&export.entity.name)
-            {
-                let file = builtin_source_file(
-                    &mut example_context.sources,
-                    &mut builtin_files,
-                    &export.entity.module,
-                    source,
-                );
-                let origin = DocOrigin {
-                    owner: format!("{}.{}", interface.module, export.entity.name),
-                    file,
-                    expansion: None,
-                    comment,
-                };
-                let diagnostics = check_doc_examples(&mut example_context, prepared, &origin);
-                if diagnostics.iter().any(|d| d.severity == Severity::Error) {
-                    return Some(Outcome {
-                        sources: example_context.sources,
-                        diagnostics,
-                    });
-                }
-            }
-        }
-    }
-    None
+    cache_path: Option<&Path>,
+) -> Vec<Diagnostic> {
+    let origins = collect_project_origins(checked);
+    check_doc_origins(checked, prepared, &origins, cache_path)
 }
 
-fn write_std_docs(
-    options: &DocArguments,
-    interfaces: &[Interface],
-    sources: &[(String, String)],
-) -> Outcome {
-    let out = Path::new(&options.output.out_dir);
-    let mut index = String::from("# API\n\n");
-    for interface in interfaces.iter().filter(|i| !i.private) {
-        let text = sources
-            .iter()
-            .find(|(name, _)| name == &interface.module)
-            .map_or("", |(_, text)| text.as_str());
-        let page = doc::page_with_metadata(interface, text, &|export| {
-            let Some((_, source)) = sources
-                .iter()
-                .find(|(name, _)| name == &export.entity.module)
-            else {
-                return (None, None);
-            };
-            let comment = doc::comments(source).remove(&export.entity.name);
-            let link = options.source_base_url.as_ref().and_then(|base| {
-                let original = interfaces
-                    .iter()
-                    .find(|i| i.module == export.entity.module)?
-                    .exports
-                    .iter()
-                    .find(|e| e.entity == export.entity)?;
-                let at = original.at?;
-                let line = source
-                    .get(..at[0] as usize)?
-                    .bytes()
-                    .filter(|b| *b == b'\n')
-                    .count()
-                    + 1;
-                let path = project::module_path(&export.entity.module)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let package = implicit_package_of(&export.entity.module)
-                    .or_else(|| moved_to(&export.entity.module))
-                    .unwrap_or("core");
-                Some(format!(
-                    "{}/packages/{package}/src/{path}#L{line}",
-                    base.trim_end_matches('/')
-                ))
-            });
-            (comment, link)
-        });
-        let file = format!("{}.md", interface.module);
-        if let Err(err) = write(&out.join(&file), &page) {
-            return failure(
-                SourceMap::default(),
-                codes::P013,
-                format!("cannot write `{file}`: {err}"),
-            );
-        }
-        let _ = writeln!(index, "- [{}]({file})", interface.module);
-    }
-    if let Err(err) = write(&out.join("index.md"), &index) {
-        return failure(
-            SourceMap::default(),
-            codes::P013,
-            format!("cannot write index: {err}"),
-        );
-    }
-    Outcome::default()
+fn coverage_failure(gaps: &[doc::CoverageGap]) -> Outcome {
+    let total = gaps.len();
+    let preview: Vec<String> = gaps.iter().take(40).map(ToString::to_string).collect();
+    let suffix = if total > 40 {
+        format!("\n... and {} more undocumented item(s)", total - 40)
+    } else {
+        String::new()
+    };
+    failure(
+        SourceMap::default(),
+        codes::P062,
+        format!(
+            "documentation coverage failed with {total} undocumented public item(s):\n{}{suffix}",
+            preview.join("\n")
+        ),
+    )
 }
