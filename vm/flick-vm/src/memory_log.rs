@@ -37,6 +37,17 @@ pub struct MemoryLog {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retained: Option<u64>,
     pub unmeasured: BTreeMap<&'static str, &'static str>,
+    /// Live resources of a plugin run, after releasing its outcome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg(feature = "vm-plugins")]
+    teardown: Option<Teardown>,
+}
+
+#[cfg(feature = "vm-plugins")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct Teardown {
+    heap_objects: usize,
+    native_handles: usize,
 }
 
 impl MemoryLog {
@@ -112,7 +123,18 @@ impl MemoryLog {
             allocator: counted.map(|it| number(it.most)),
             retained: counted.map(|it| number(it.now)),
             unmeasured,
+            #[cfg(feature = "vm-plugins")]
+            teardown: None,
         })
+    }
+
+    #[cfg(feature = "vm-plugins")]
+    pub(crate) fn with_teardown(mut self, stats: flick_vm_core::Stats) -> Self {
+        self.teardown = stats.native_handles.map(|native_handles| Teardown {
+            heap_objects: stats.live_objects,
+            native_handles,
+        });
+        self
     }
 
     /// # Errors

@@ -490,6 +490,10 @@ pub struct Stats {
     /// (shared object, incompatible layout, `ReuseNull`, or reuse disabled).
     pub reuse_fallbacks: usize,
     pub live_objects: usize,
+    /// Host table entries still held after the last plugin run's scope
+    /// teardown. Absent for executions that did not sample the table.
+    #[cfg(feature = "vm-plugins")]
+    pub native_handles: Option<usize>,
     pub peak_live_objects: usize,
     pub cells_allocated: usize,
     pub cells_freed: usize,

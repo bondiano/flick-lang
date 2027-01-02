@@ -327,6 +327,10 @@ pub(super) fn execute_prepared_sandboxed_with_services<'p>(
             .handle_sandbox_step_result(start_res)
             .and_then(|()| machine.run());
         let outcome = machine.finish(result);
+        #[cfg(feature = "vm-plugins")]
+        if plugins.is_some() {
+            heap.record_native_handles(machine.host_services.live_handle_count());
+        }
         (outcome, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);

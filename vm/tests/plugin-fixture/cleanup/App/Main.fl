@@ -1,0 +1,12 @@
+module App.Main exposing (main)
+
+import Scope
+import VmFixture exposing (host_greet, host_count)
+
+// Even if closing the failed plugin faults again, the outer release must run.
+main : Unit ->{IO, Alloc, State} Unit
+let main () = scope {
+  Scope.defer (fun _ -> ignore (host_count ()))
+  Scope.defer (fun _ -> ignore (host_greet "close"))
+  ignore (host_greet "open")
+}

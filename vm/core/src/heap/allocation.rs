@@ -307,6 +307,12 @@ impl Heap {
         Ok(value)
     }
 
+    /// Records the native table before the plugin session drops its services.
+    #[cfg(feature = "vm-plugins")]
+    pub fn record_native_handles(&mut self, live: usize) {
+        self.stats.native_handles = Some(live);
+    }
+
     pub fn stats(&self) -> Stats {
         self.stats
     }

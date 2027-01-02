@@ -186,6 +186,9 @@ pub fn execute_main_with_plugins_and_services(
         .and_then(|()| machine.global(start, None))
         .and_then(|()| machine.run());
     let outcome = machine.finish(result);
+    machine
+        .heap
+        .record_native_handles(machine.host_services.live_handle_count());
     ExecutionReport {
         outcome,
         stdout: machine.stdout,

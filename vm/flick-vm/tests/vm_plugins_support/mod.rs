@@ -64,10 +64,14 @@ pub fn lower_fixture() -> Lowered {
 /// The project `name` of `vm/tests`, whose plugin package binds the
 /// plugin in `bindings`, lowered with `main` of `App.Main` as its entry.
 pub fn lower_project(name: &str, bindings: &str) -> Lowered {
+    lower_app(name, bindings, "src/App/Main.fl")
+}
+
+pub fn lower_app(name: &str, bindings: &str, app: &str) -> Lowered {
     let fixture = project_dir(name);
     let roots = [
         fixture.join("plugin/flick").join(bindings),
-        fixture.join("src/App/Main.fl"),
+        fixture.join(app),
     ];
     let mut sources = SourceMap::default();
     let (diagnostics, compilation) = project::compile(&Disk, &mut sources, None, &roots);
@@ -218,7 +222,7 @@ pub struct Native {
     /// Whether `host_greet` fails, as a trap or the plugin's error does.
     pub host_fails: bool,
     runs: AtomicU32,
-    counted: AtomicI32,
+    pub counted: AtomicI32,
 }
 
 impl Native {
@@ -279,7 +283,9 @@ impl PluginHost for Native {
         args: &[PluginValue],
     ) -> Result<PluginValue, String> {
         match (name, args) {
-            _ if self.host_fails => Err("the host is down".to_owned()),
+            (fixture::HOST_GREET, [PluginValue::String(name)]) if self.host_fails => {
+                Err(format!("the host is down: {name}"))
+            }
             (fixture::HOST_GREET, [PluginValue::String(name)]) => {
                 Ok(PluginValue::String(fixture::host_greet(name)))
             }

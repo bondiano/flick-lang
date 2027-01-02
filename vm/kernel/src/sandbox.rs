@@ -35,6 +35,9 @@ pub enum SandboxAbort {
         capability: Capability,
         binding: String,
     },
+    /// The original call error survives any attempts to close a trapped instance.
+    #[cfg(feature = "vm-plugins")]
+    Plugin(String),
     Abandoned,
 }
 
@@ -50,6 +53,8 @@ impl SandboxAbort {
                 capability,
                 binding,
             },
+            #[cfg(feature = "vm-plugins")]
+            Self::Plugin(message) => Error::Plugin(message),
             Self::Abandoned => Error::OutOfFuel,
         }
     }
@@ -265,8 +270,7 @@ pub fn check_sandbox_post_step<H: SandboxHost>(host: &mut H) -> Result<(), Error
     Ok(())
 }
 
-/// Intercepts sandbox-level step errors (`LimitExceeded`, `CapabilityDenied`,
-/// or sandboxed `OutOfFuel`) and initiates a clean LIFO finalizer unwind.
+/// Intercepts sandbox violations and plugin faults for bounded LIFO unwinding.
 pub fn handle_sandbox_step_result<H: SandboxHost>(
     host: &mut H,
     res: Result<(), Error>,
@@ -275,9 +279,17 @@ pub fn handle_sandbox_step_result<H: SandboxHost>(
         return check_sandbox_post_step(host);
     };
     if host.sandbox_ref().abort.is_some() {
+        // A release can itself call the failed component. Unwind that
+        // finalizer under the remaining grace budget, preserving the first fault.
+        #[cfg(feature = "vm-plugins")]
+        if matches!(err, Error::Plugin(_)) {
+            return interrupt_for_abort(host);
+        }
         return Err(take_sandbox_abort(host).map_or(err, SandboxAbort::into_error));
     }
     match err {
+        #[cfg(feature = "vm-plugins")]
+        Error::Plugin(message) => begin_sandbox_unwind(host, SandboxAbort::Plugin(message)),
         Error::LimitExceeded(kind) => begin_sandbox_unwind(host, SandboxAbort::Limit(kind)),
         Error::CapabilityDenied {
             capability,
@@ -312,6 +324,10 @@ pub fn begin_sandbox_unwind<H: SandboxHost>(
     host.sandbox_heap_mut().k_clear_byte_limit_exceeded();
     host.sandbox_heap_mut().k_set_byte_limit(None);
     *host.sandbox_fuel_mut() = FINALIZER_GRACE_FUEL;
+    interrupt_for_abort(host)
+}
+
+fn interrupt_for_abort<H: SandboxHost>(host: &mut H) -> Result<(), Error> {
     host.release_pending_on_sandbox_abort()?;
     let mut fuel = *host.sandbox_fuel_mut();
     let cause_res = host

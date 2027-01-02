@@ -85,8 +85,12 @@ pub fn log_memory(path: &Path, tier: VmExecTier, heap: &Heap) {
     let Some(log) = env::var_os(MEMORY_LOG).filter(|it| !it.is_empty()) else {
         return;
     };
-    let written = MemoryLog::new(path, tier, heap.storage(), heap.stats().allocations)
-        .and_then(|it| it.write(Path::new(&log)));
+    let stats = heap.stats();
+    let written = MemoryLog::new(path, tier, heap.storage(), stats.allocations).and_then(|it| {
+        #[cfg(feature = "vm-plugins")]
+        let it = it.with_teardown(stats);
+        it.write(Path::new(&log))
+    });
     if let Err(err) = written {
         eprintln!("error: the memory log was not written: {err}");
     }

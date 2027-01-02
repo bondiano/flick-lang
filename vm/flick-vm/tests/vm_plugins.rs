@@ -7,6 +7,7 @@ mod vm_plugins_support;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use flick_backend::{
     BackendId, Descriptor as BackendDescriptor, Environment, Mode, Profile, VersionRange,
@@ -20,7 +21,7 @@ use flick_vm::plugins::{ComponentPin, PluginError, Plugins, WasmtimePlugin, valu
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
 use flick_vm::session::VmSession;
 use vm_plugins_support::{
-    EXPECTED_PREPARED, EXPECTED_REFERENCE, Native, Tier, component, fixture_pass, link,
+    EXPECTED_PREPARED, EXPECTED_REFERENCE, Native, Tier, component, fixture_pass, link, lower_app,
     lower_fixture, run, run_in, wasmtime_fixture,
 };
 
@@ -304,6 +305,24 @@ fn a_failing_host_function_faults_naming_the_plugin_and_leaks_nothing() {
             error.contains("VM plugin `vm_fixture`: `host_greet` failed: the host is down"),
             "{tier:?}: {error}"
         );
+    }
+}
+
+#[test]
+fn a_plugin_fault_unwinds_once_even_when_a_finalizer_calls_the_failed_plugin() {
+    let lowered = lower_app("plugin-fixture", "VmFixture.fl", "cleanup/App/Main.fl");
+    for tier in [Tier::Reference, Tier::Engine, Tier::EngineNative] {
+        let mut host = Native::new(fixture_pass);
+        host.host_fails = true;
+        let host = Arc::new(host);
+        let plugins = link(host.clone(), &lowered).expect("links");
+        let fault = run(tier, &lowered, &plugins).expect_err("the first call fails");
+        assert!(
+            fault.contains("the host is down: open"),
+            "{tier:?}: {fault}"
+        );
+        assert_eq!(host.counted.load(Ordering::Relaxed), 1, "{tier:?}");
+        assert_eq!(plugins.plugins().boundary_calls(), 3, "{tier:?}");
     }
 }
 
