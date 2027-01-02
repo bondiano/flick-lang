@@ -310,6 +310,10 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
         initialization: flick_ir::Initialization::default(),
     };
 
+    module.exports.no_alloc.push(flick_ir::NoAlloc {
+        item: "consumer".into(),
+        span: at,
+    });
     let lookup = CombinedInstanceLookup::new(&module, &NoInstanceLookup);
     normalize_module_dicts(&mut module, &lookup);
     super::specialize::specialize_with_types(
@@ -344,6 +348,10 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
         2,
         "expected exactly 1 fully-static copy (shared by 2 callers) + 1 partial copy: {q_copies:?}"
     );
+
+    let marked =
+        (module.exports.no_alloc.iter()).filter(|mark| mark.item.starts_with("consumer$q_"));
+    assert_eq!(marked.count(), q_copies.len());
 
     let full_copy = q_copies
         .iter()

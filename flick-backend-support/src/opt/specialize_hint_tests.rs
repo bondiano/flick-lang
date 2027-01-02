@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 
 use flick_ir::{
     Dict, Exported, Exports, Expr, ExprKind, FileId, Initialization, InlineHint, Item, ItemKind,
-    LangItem, Lit, Module, Namespace, Param, Pat, Span, Stage,
+    LangItem, Lit, Module, Namespace, NoAlloc, Param, Pat, Span, Stage,
 };
 
 use super::names_only;
 use crate::Known;
+use crate::names::source_name;
 
 fn at() -> Span {
     Span::new(FileId::new(0), 0, 0)
@@ -161,6 +162,43 @@ fn a_copy_keeps_the_hint_of_the_function_it_copies() {
     );
     super::specialize::specialize(&mut hinted, &|_: &str, _: &str| None, &known);
     assert_eq!(hint_of_callee(&hinted, "of_app"), Some(InlineHint::Always));
+}
+
+/// A copy is at its call when it comes from another module, whose places mean
+/// nothing in this one.
+#[test]
+fn a_copy_of_a_marked_function_is_marked() {
+    let lang = lang();
+    let known = Known::of(&lang);
+    let place = |start| Span::new(FileId::new(0), start, start + 1);
+    let marked = |name: &str, items| {
+        let mut module = module(name, items);
+        module.exports.no_alloc.push(NoAlloc {
+            item: "f".into(),
+            span: place(7),
+        });
+        module
+    };
+    let lib = marked("Lib", vec![doubling(None)]);
+    let generics = |m: &str, n: &str| (m == "Lib").then(|| names_only(&lib, n, &|_| true))?;
+    let items = vec![
+        doubling(None),
+        caller("of_lib", "Lib"),
+        caller("of_app", "App"),
+    ];
+    let mut own = marked("App", items);
+    super::specialize::specialize(&mut own, &generics, &known);
+    let mut marks: Vec<_> = (own.exports.no_alloc.iter())
+        .map(|mark| (source_name(&mark.item), &*mark.item, mark.span))
+        .collect();
+    marks.sort_unstable_by_key(|&(_, item, _)| item);
+    let expected = [
+        ("f", "Lib$f$Numeric_Int", at()),
+        ("f", "f", place(7)),
+        ("f", "f$Numeric_Int", place(7)),
+    ];
+    assert_eq!(marks, expected);
+    assert_eq!(source_name("$lambda"), "$lambda");
 }
 
 #[test]

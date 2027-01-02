@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use flick_ir::{
     Arith, Arm, BinOp, Exports, Expr, ExprKind, FileId, Initialization, Item, ItemKind, Lift, Lit,
-    Module, Num, Param, Pat, Span, Stage, StorageExpr, StorageOp,
+    Module, NoAlloc, Num, Param, Pat, Span, Stage, StorageExpr, StorageOp,
 };
 
 use super::specialize_pure_effects;
@@ -171,6 +171,10 @@ fn specializes_apply_with_pure_callback_and_strips_lift_and_at_once() {
         },
     ]);
 
+    module.exports.no_alloc.push(NoAlloc {
+        item: "apply".into(),
+        span: sp(),
+    });
     specialize_pure_effects(&mut module, &|_: &str, _: &str| None, false);
 
     let main = module
@@ -192,6 +196,8 @@ fn specializes_apply_with_pure_callback_and_strips_lift_and_at_once() {
 
     assert_eq!(has_stage_or_lift_or_at_once(main), (false, false, false));
     assert_eq!(has_stage_or_lift_or_at_once(spec), (false, false, false));
+    let marks = module.exports.no_alloc.iter().map(|mark| &*mark.item);
+    assert_eq!(marks.collect::<Vec<_>>(), ["apply", "apply$pure_0"]);
 }
 
 #[test]

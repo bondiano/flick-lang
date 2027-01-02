@@ -547,6 +547,7 @@ fn the_first_external_definitions_up_to_the_cap_are_taken() {
             cases: Vec::new(),
             inline: None,
             optimize: None,
+            no_alloc: None,
         })
     };
     let lookup = devirt::Lookup::new(&module, &generics, &known);
