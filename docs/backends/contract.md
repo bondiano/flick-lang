@@ -192,9 +192,12 @@ The compiler records access rights on the checked local array primitives.
 A producer can attach a location, power-of-two alignment, fixed-width wire
 layout and stride, a particular device and direction, or allocation freedom.
 `required` contributes to the backend handshake. `preferred` can be ignored.
-The original operation supplies ordinary read or write access. None of the
-standard backends advertises physical placement or allocation freedom.
-Mandatory requests for those properties fail at the introducing source span.
+The original operation supplies ordinary read or write access. `native/wasm32`
+advertises `memory.linear`, the other native targets `memory.alignment` and the
+stack of the host, and the targets that confirm `memory.no-alloc` are named above.
+None of the standard backends advertises memory
+that only a device has, such as `memory.internal-ram`. A mandatory request for what
+the backend does not advertise fails at the introducing source span.
 A backend adding support must validate the exact values, profile and operation
 in both `check-target` and `generate`. No implicit copy or allocation is permitted.
 

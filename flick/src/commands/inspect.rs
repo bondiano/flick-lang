@@ -15,7 +15,7 @@ mod vm_profile;
 pub use projection::{interface_of, projection_of};
 
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use flick_backend::{ArtifactKind, Verb};
 use flick_core::build::{self, Extras};
@@ -55,12 +55,6 @@ pub struct Checked {
     pub sources: SourceMap,
     pub project: Option<Project>,
     pub compilation: Compilation,
-}
-
-/// Checks and lowers the project at `root` as `host` reads it.
-pub fn compile(host: &FsHost, root: &Path) -> Result<Compilation, Outcome> {
-    let explicit = root.to_string_lossy();
-    compile_on(host, Some(&explicit), &[], &[], None).map(|(_, _, compilation)| compilation)
 }
 
 fn compile_with_extra(

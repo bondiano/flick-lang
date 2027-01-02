@@ -7,6 +7,8 @@ mod capabilities;
 use crate::common;
 #[path = "build_command/ir.rs"]
 mod ir;
+#[path = "build_command/memory.rs"]
+mod memory;
 #[path = "build_command/modules.rs"]
 mod modules;
 #[path = "build_command/relink.rs"]

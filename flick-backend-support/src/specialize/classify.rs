@@ -1,336 +1,22 @@
-//! Whole-program indexing and static type-driven fallback classification.
+//! Static type-driven fallback classification.
 //!
 //! Runs before any specialization instantiation begins. Uses Tarjan's SCC over
 //! the top-level call graph to detect polymorphic recursion statically (without
 //! waiting for a budget limit), alongside static detection of higher-rank
 //! callbacks, packed modules / existentials, GADT constructors holding
-//! dictionaries or existentials, and polymorphic `foreign` bindings.
+//! dictionaries or existentials, and polymorphic `foreign` bindings. Imports
+//! have no cycle, so a module tells all of that about its own definitions.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::{
-    Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InlineHint, InstanceInfo, IrType,
-    Item, ItemKind, Module, Program, Span, TypeDecl, TypeRef,
-};
+use flick_ir::{Expr, ExprKind, Foreign, TypeRef};
 
+use super::index::{ItemEntry, Tables};
 use super::type_util::{
     contains_exists_or_module, contains_open_record, has_free_type_vars, has_higher_rank_param,
-    is_growing_type_arg, mentions_any_free_var, subst_dict,
+    is_growing_type_arg,
 };
-use super::types::{CanonicalDict, DefKey, FallbackReason};
-use crate::dict_norm::{
-    InstanceLookup, InstanceSummary, NormLimits, is_instance_construction_pure,
-};
-use crate::fast_hash::{FastMap, FastSet};
-use crate::reach;
-
-/// Indexed reference to one top-level item in a [`Program`].
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum ItemEntry<'p> {
-    Value {
-        type_params: &'p [String],
-        dicts: &'p [String],
-        ty: Option<&'p TypeRef>,
-        inline: Option<InlineHint>,
-        optimize: Option<flick_ir::OptimizeMode>,
-        body: &'p Expr,
-        span: Span,
-    },
-    Foreign {
-        foreign: &'p Foreign,
-    },
-    Instance {
-        info: &'p InstanceInfo,
-        methods: &'p [(String, Expr)],
-        span: Span,
-    },
-    Constructor {
-        ctor: &'p Constructor,
-    },
-    Destructure,
-    Service,
-}
-
-/// Deterministic whole-program lookup index over all definitions, instances,
-/// constructors, and type declarations.
-pub(crate) struct ProgramIndex<'p> {
-    pub items: BTreeMap<DefKey, ItemEntry<'p>>,
-    pub type_decls: BTreeMap<DefKey, &'p TypeDecl>,
-    pub ctor_decls: BTreeMap<(String, String, String), (&'p TypeDecl, &'p ConstructorDecl)>,
-    pub ownership_summaries: BTreeMap<DefKey, &'p flick_ir::OwnershipSummary>,
-    pub instance_summaries: FastMap<DefKey, InstanceSummary>,
-    pub module_type_key: Option<DefKey>,
-}
-
-impl<'p> ProgramIndex<'p> {
-    pub(crate) fn build(program: &'p Program, roots: &[DefKey]) -> ProgramIndex<'p> {
-        let refs: Vec<&'p Module> = program.modules.iter().collect();
-        Self::build_refs(&refs, roots)
-    }
-
-    pub(crate) fn build_refs(modules: &[&'p Module], roots: &[DefKey]) -> ProgramIndex<'p> {
-        let reachable = reachable_item_slots(modules, roots);
-        Self::build_filtered(modules, &reachable)
-    }
-
-    fn build_filtered(
-        modules: &[&'p Module],
-        reachable: &FastSet<(usize, usize)>,
-    ) -> ProgramIndex<'p> {
-        let mut items = BTreeMap::new();
-        let mut type_decls = BTreeMap::new();
-        let mut ctor_decls = BTreeMap::new();
-        let mut ownership_summaries = BTreeMap::new();
-        let mut instance_summaries = FastMap::default();
-        let mut module_type_key = None;
-
-        for (m_idx, &module) in modules.iter().enumerate() {
-            for exported in &module.exports.values {
-                if let Some(summary) = &exported.ownership {
-                    ownership_summaries
-                        .insert((module.name.clone(), exported.name.clone()), summary);
-                }
-            }
-            for decl in &module.types {
-                let key = (module.name.clone(), decl.name.clone());
-                if module.name == "Prelude" && decl.name == "Module" {
-                    module_type_key = Some(key.clone());
-                }
-                for c in &decl.constructors {
-                    ctor_decls.insert(
-                        (module.name.clone(), decl.name.clone(), c.name.clone()),
-                        (decl, c),
-                    );
-                }
-                type_decls.insert(key, decl);
-            }
-            for (i_idx, item) in module.items.iter().enumerate() {
-                let keep = reachable.contains(&(m_idx, i_idx))
-                    || matches!(
-                        item.kind,
-                        ItemKind::Constructor(_) | ItemKind::Service { .. }
-                    );
-                if !keep {
-                    continue;
-                }
-                if let ItemKind::Instance { info, methods } = &item.kind {
-                    instance_summaries.insert(
-                        (module.name.clone(), info.name.clone()),
-                        InstanceSummary {
-                            context: info.context.clone(),
-                            supers: info.supers.clone(),
-                            construction_pure: is_instance_construction_pure(info, methods),
-                        },
-                    );
-                }
-                index_item(&module.name, item, &mut items);
-            }
-        }
-
-        if module_type_key.is_none() {
-            module_type_key = Some(("Prelude".to_owned(), "Module".to_owned()));
-        }
-
-        ProgramIndex {
-            items,
-            type_decls,
-            ctor_decls,
-            ownership_summaries,
-            instance_summaries,
-            module_type_key,
-        }
-    }
-
-    /// Returns which field indices of `ctor` must be stored as boxed cells.
-    pub(crate) fn ctor_boxed_fields(&self, ctor: &Constructor, boxed: bool) -> Vec<usize> {
-        if let Some((_, decl)) = self.ctor_decl(ctor)
-            && !decl.existentials.is_empty()
-        {
-            let ex: BTreeSet<&str> = decl.existentials.iter().map(String::as_str).collect();
-            return decl
-                .fields
-                .iter()
-                .enumerate()
-                .filter_map(|(i, f)| (boxed || mentions_any_free_var(f, &ex)).then_some(i))
-                .collect();
-        }
-        if boxed {
-            (0..ctor.arity).collect()
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// Whether `ty` is `Prelude.Module <sig>` (a packed module).
-    pub(crate) fn is_packed_module_type(&self, ty: &IrType) -> bool {
-        self.module_type_key
-            .as_ref()
-            .is_some_and(|(m, n)| ty.is_named(m, n))
-    }
-
-    /// Looks up the declaration of constructor `c`.
-    pub(crate) fn ctor_decl(&self, c: &Constructor) -> Option<(&'p TypeDecl, &'p ConstructorDecl)> {
-        self.ctor_decls
-            .get(&(c.module.clone(), c.ty.clone(), c.name.clone()))
-            .copied()
-    }
-
-    /// Whether constructor `c` holds GADT dictionaries or existential type
-    /// parameters.
-    pub(crate) fn is_gadt_dict_or_existential(&self, c: &Constructor) -> bool {
-        if c.dicts > 0 {
-            return true;
-        }
-        self.ctor_decl(c)
-            .is_some_and(|(_, decl)| !decl.constraints.is_empty() || !decl.existentials.is_empty())
-    }
-
-    /// Resolves a statically known [`CanonicalDict`] (including normalized
-    /// quantified superclass chains) to its target `(module, instance_name)`
-    /// and static context args.
-    pub(crate) fn resolve_static_instance(
-        &self,
-        canon: &CanonicalDict,
-    ) -> Option<(DefKey, Vec<CanonicalDict>)> {
-        if let CanonicalDict::Instance { module, name, args } = canon {
-            let key = (module.clone(), name.clone());
-            return matches!(self.items.get(&key), Some(ItemEntry::Instance { .. }))
-                .then_some((key, args.clone()));
-        }
-        let normalized = CanonicalDict::from_static_with(&canon.to_dict(), self)?;
-        self.resolve_static_instance_inner(&normalized, 0)
-    }
-
-    fn resolve_static_instance_inner(
-        &self,
-        canon: &CanonicalDict,
-        depth: usize,
-    ) -> Option<(DefKey, Vec<CanonicalDict>)> {
-        if depth >= NormLimits::default().max_depth {
-            return None;
-        }
-        match canon {
-            CanonicalDict::Instance { module, name, args } => {
-                let key = (module.clone(), name.clone());
-                matches!(self.items.get(&key), Some(ItemEntry::Instance { .. }))
-                    .then_some((key, args.clone()))
-            }
-            CanonicalDict::Super { dict, class } => {
-                let (inst_key, ctx_args) = self.resolve_static_instance_inner(dict, depth + 1)?;
-                let Some(ItemEntry::Instance { info, methods, .. }) = self.items.get(&inst_key)
-                else {
-                    return None;
-                };
-                if !is_instance_construction_pure(info, methods) {
-                    return None;
-                }
-                let (_, super_dict) = info.supers.iter().find(|(c, _)| c == class)?;
-                let ctx_env: BTreeMap<String, Dict> = info
-                    .context
-                    .iter()
-                    .cloned()
-                    .zip(ctx_args.iter().map(CanonicalDict::to_dict))
-                    .collect();
-                let resolved_super = subst_dict(super_dict, &ctx_env);
-                let canon_super = CanonicalDict::from_static_with(&resolved_super, self)?;
-                self.resolve_static_instance_inner(&canon_super, depth + 1)
-            }
-            _ => None,
-        }
-    }
-}
-
-impl InstanceLookup for ProgramIndex<'_> {
-    fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
-        self.instance_summaries
-            .get(&(module.to_owned(), name.to_owned()))
-            .cloned()
-    }
-}
-
-fn reachable_item_slots(modules: &[&Module], roots: &[DefKey]) -> FastSet<(usize, usize)> {
-    let mut loc_map: FastMap<DefKey, (usize, usize)> = FastMap::default();
-    for (m_idx, module) in modules.iter().enumerate() {
-        for (i_idx, item) in module.items.iter().enumerate() {
-            for name in reach::defined(item) {
-                loc_map.insert((module.name.clone(), name), (m_idx, i_idx));
-            }
-        }
-    }
-    let mut seen = FastSet::default();
-    let mut pending: Vec<DefKey> = roots.to_vec();
-    while let Some(key) = pending.pop() {
-        if let Some(&slot) = loc_map.get(&key)
-            && seen.insert(slot)
-        {
-            reach::uses(&modules[slot.0].items[slot.1], &mut pending);
-        }
-    }
-    seen
-}
-
-fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey, ItemEntry<'p>>) {
-    match &item.kind {
-        ItemKind::Value {
-            name,
-            type_params,
-            dicts,
-            ty,
-            inline,
-            optimize,
-            body,
-            ..
-        } => {
-            items.insert(
-                (module_name.to_owned(), name.clone()),
-                ItemEntry::Value {
-                    type_params,
-                    dicts,
-                    ty: ty.as_ref(),
-                    inline: *inline,
-                    optimize: *optimize,
-                    body,
-                    span: item.span,
-                },
-            );
-        }
-        ItemKind::Foreign(foreign) => {
-            items.insert(
-                (module_name.to_owned(), foreign.name.clone()),
-                ItemEntry::Foreign { foreign },
-            );
-        }
-        ItemKind::Instance { info, methods } => {
-            items.insert(
-                (module_name.to_owned(), info.name.clone()),
-                ItemEntry::Instance {
-                    info,
-                    methods,
-                    span: item.span,
-                },
-            );
-        }
-        ItemKind::Constructor(ctor) => {
-            items.insert(
-                (module_name.to_owned(), ctor.name.clone()),
-                ItemEntry::Constructor { ctor },
-            );
-        }
-        ItemKind::Destructure { pattern, .. } => {
-            let mut binders = Vec::new();
-            pattern.binders(&mut binders);
-            for b in binders {
-                items.insert(
-                    (module_name.to_owned(), b.to_owned()),
-                    ItemEntry::Destructure,
-                );
-            }
-        }
-        ItemKind::Service { name, .. } => {
-            items.insert((module_name.to_owned(), name.clone()), ItemEntry::Service);
-        }
-    }
-}
+use super::types::{DefKey, FallbackReason};
 
 /// Static whole-program classification computed before specialization starts.
 #[derive(Debug, Clone)]
@@ -341,43 +27,43 @@ pub(crate) struct Classification {
 }
 
 impl Classification {
+    /// Runs the static classification pass over the definitions of `tables`.
+    pub(crate) fn of(tables: &Tables<'_>) -> Self {
+        let mut fallbacks: BTreeMap<DefKey, FallbackReason> = BTreeMap::new();
+
+        for (key, entry) in &tables.items {
+            match *entry {
+                ItemEntry::Foreign { foreign } if is_polymorphic_foreign(foreign) => {
+                    fallbacks.insert(key.clone(), FallbackReason::PolymorphicForeign);
+                }
+                ItemEntry::Value { ty: Some(t), .. } => {
+                    if has_higher_rank_param(t) {
+                        fallbacks.insert(key.clone(), FallbackReason::HigherRankCallback);
+                    } else if contains_exists_or_module(t) {
+                        fallbacks.insert(key.clone(), FallbackReason::PackedOrExistential);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        detect_polymorphic_recursion(tables, &mut fallbacks);
+        Classification { fallbacks }
+    }
+
     pub(crate) fn fallback_reason(&self, key: &DefKey) -> Option<FallbackReason> {
         self.fallbacks.get(key).copied()
     }
 }
 
-/// Runs the static whole-program classification pass over `index`.
-pub(crate) fn classify_program(index: &ProgramIndex<'_>) -> Classification {
-    let mut fallbacks: BTreeMap<DefKey, FallbackReason> = BTreeMap::new();
-
-    for (key, entry) in &index.items {
-        match *entry {
-            ItemEntry::Foreign { foreign } if is_polymorphic_foreign(foreign, index) => {
-                fallbacks.insert(key.clone(), FallbackReason::PolymorphicForeign);
-            }
-            ItemEntry::Value { ty: Some(t), .. } => {
-                if has_higher_rank_param(t) {
-                    fallbacks.insert(key.clone(), FallbackReason::HigherRankCallback);
-                } else if contains_exists_or_module(t, index) {
-                    fallbacks.insert(key.clone(), FallbackReason::PackedOrExistential);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    detect_polymorphic_recursion(index, &mut fallbacks);
-    Classification { fallbacks }
-}
-
-fn is_polymorphic_foreign(foreign: &Foreign, index: &ProgramIndex<'_>) -> bool {
+fn is_polymorphic_foreign(foreign: &Foreign) -> bool {
     if !foreign.type_params.is_empty() {
         return true;
     }
     foreign.ty.as_ref().is_some_and(|t| {
         has_free_type_vars(t)
             || has_higher_rank_param(t)
-            || contains_exists_or_module(t, index)
+            || contains_exists_or_module(t)
             || contains_open_record(t)
     })
 }
@@ -388,10 +74,10 @@ struct CallEdge {
 }
 
 fn detect_polymorphic_recursion(
-    index: &ProgramIndex<'_>,
+    tables: &Tables<'_>,
     fallbacks: &mut BTreeMap<DefKey, FallbackReason>,
 ) {
-    let values: Vec<(DefKey, &[String], &Expr)> = index
+    let values: Vec<(DefKey, &[String], &Expr)> = tables
         .items
         .iter()
         .filter_map(|(key, entry)| match *entry {
@@ -552,6 +238,3 @@ fn tarjan_scc(n: usize, adj: &[Vec<usize>]) -> Vec<usize> {
     }
     st.scc_id
 }
-
-#[allow(dead_code)]
-fn _keep(_: Option<&Item>) {}

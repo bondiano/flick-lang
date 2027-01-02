@@ -11,6 +11,7 @@ pub(crate) mod format;
 pub(crate) use flick_vm_core::heap_snap;
 pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
+mod parts;
 #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
 mod plugins;
 mod prepared;
@@ -45,6 +46,7 @@ pub use load::{
     LoadReport, execute_image_main_with_args, execute_image_main_with_sink, execute_image_program,
     execute_sandboxed_image_main_with_sink, load_image_into_session,
 };
+pub use parts::{ImageParts, interface_part, program_part};
 #[cfg(all(feature = "vm-plugins", not(target_arch = "wasm32")))]
 pub use plugins::{
     execute_sandboxed_image_main_engine_with_plugins,
@@ -99,16 +101,17 @@ pub fn compiler_hash() -> ImageHash {
     hasher.finalize().into()
 }
 
+/// The digest of the names of all types, fields and variants in the memory IR,
+/// of which an image has only the numbers. A test computes it.
+pub(crate) const IMAGE_FORMS: &str =
+    "bc97c48b005b109114aa2dcf3dc961266af0965dea27167a160785d058a298d4";
+
 /// Computes the exact memory-IR and heap-snapshot schema hash for this build.
 #[must_use]
 pub fn memory_ir_hash() -> ImageHash {
     let mut hasher = Sha256::new();
     hasher.update(b"flick-vm-memory-ir-v1\0");
-    // Schema tags for memory-IR operations, intrinsics, value reps, and heap snapshot v1.
-    hasher.update(
-        b"memory-ir:Program(functions,globals,op_spans,op_evidence,c_structs,sole_tags,no_alloc:v1)\0",
-    );
-    hasher.update(b"ops:Literal,Construct,ConstructWithDicts,Project,Record,Field,Match,Update,Closure,Task,Await,Apply,Call,Within,ReadOwnerEvidence,WithOwnerEvidence,Global,Binary,Not,Neg,Intrinsic,DropReuse,Reuse,ReuseWithDicts,ReuseRecord,BoxAggregate,UnboxBorrow,UnboxConsume,Handle,Perform,ServiceTag,Dictionary,Method,Structure,RecoveryResult,VarMake,VarGet,VarSet,Loop,LoopExit,FunctionBoundary,UnwrapOption,GenerateStrict,GenerateLazy,Yield,SeqOpen,SeqNext,Label,ForeignCall,FieldSlot\0");
+    hasher.update(IMAGE_FORMS.as_bytes());
     hasher.update(b"memory-ir-digest:v1\0");
     hasher.update(b"heap-snap:v1\0");
     hasher.update(b"host-http:v1\0");
@@ -166,7 +169,9 @@ pub(crate) struct ImageManifest {
     pub(crate) modules: Vec<String>,
     /// Closed interfaces of external modules imported by modules in this image.
     pub(crate) external_imports: BTreeMap<String, Interface>,
-    /// Owning module name for each `CodeId` in `program`.
+    /// Owning module name for each `CodeId` in `program`; empty when each
+    /// belongs to the module of the global that reaches it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) code_owners: BTreeMap<CodeId, String>,
     /// The bytes each `Static.area` of the program takes for as long as it
     /// runs, `None` for one whose size the compiler could not tell. A plan for

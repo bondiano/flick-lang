@@ -27,6 +27,9 @@ changes in memory, buffers and the storage that a host gets is in
   about every list: after `match xs with | [] -> … | [x, ...rest] -> …` it may use
   itself at `rest`, and it unfolds functions that call themselves there, such
   as your own `map` or `append`.
+- A `match` needs no arm for a constructor that a block cannot give, when
+  statements come before the block's last expression. Before, one `let` in the
+  block made `match` ask for every constructor.
 - A callback that gets a handle of another function's private storage, as in
   `forall s. Local s (Cell a) ->{mut s} b`, cannot let it out: a closure over
   the handle that it returns or stores is refused with `FLICK-T007` or
@@ -48,6 +51,9 @@ changes in memory, buffers and the storage that a host gets is in
 - [`flick prove --against <rev>`](docs/src/content/docs/handbook/verified-refactoring.md)
   proves that a function accepts, promises and returns what it did in a Git
   revision, or names an input that differs.
+- `flick prove`, also with `--against`, answers that it ran out of its budget for
+  a function with a chain of a thousand operators or more. Before, it overflowed
+  its stack.
 - `flick prove` proves a contract whose function calls a helper that builds or
   takes apart a data type of its own. Before, it knew only the types that the
   function or its clauses name, and refused the rest with `FLICK-T082`.
@@ -242,6 +248,9 @@ changes in memory, buffers and the storage that a host gets is in
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
+- A record or a constructor whose value nobody reads, as in `ignore { kept = 1 }` or a
+  call that a release build expands there, is valid JavaScript. Before, the file had a
+  block in its place and did not load.
 - An unknown name in a type is one error: the captures of its values, which
   nothing can know then, are no second one (`FLICK-G001`).
 

@@ -34,6 +34,7 @@ codegen/abi
 codegen/func_ref
 codegen/accessor_fields
 codegen/accessors
+codegen/discarded_values
 codegen/accessor_projections
 codegen/accessor_shapes
 codegen/optional_paths
@@ -532,6 +533,7 @@ runtime/resource_report
 machine/channel
 machine/clock
 machine/editor
+machine/fused_chart
 machine/inspect
 machine/inspect_fault
 machine/inspect_flat

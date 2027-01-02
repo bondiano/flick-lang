@@ -134,6 +134,37 @@ fn a_claim_is_stale_when_what_it_is_about_changes() {
     assert_eq!(changes(&upload(), &other), [None, None, property, property]);
 }
 
+/// The guard, the types and the names stay. What the class does for a batch is
+/// written elsewhere.
+#[test]
+fn another_instance_makes_a_claim_stale() {
+    let guard = "let fits bytes count = count > 0 && count <= 4 - bytes\n";
+    let with = |least: &str| {
+        let machine = upload().replace(
+            guard,
+            &format!(
+                "let fits bytes count = allowed (Batch count) && count <= 4 - bytes
+
+type Batch = Batch Int
+
+class Allowed a =
+  allowed : a -> Bool
+
+instance Allowed Batch =
+  let allowed (Batch count) = count > {least}
+"
+            ),
+        );
+        assert_ne!(machine, upload());
+        report(&machine, RULES).records
+    };
+    let [old, same, new] = ["0", "0", "1"].map(with);
+    for ((old, same), new) in old.iter().zip(&same).zip(&new) {
+        assert_eq!(old.claim.changed(&same.claim), None);
+        assert_eq!(old.claim.changed(&new.claim), Some("the machine"));
+    }
+}
+
 #[test]
 fn a_reader_refuses_a_file_that_it_cannot_trust_to_mean_what_it_says() {
     let good = json_of(&report(&upload(), RULES));

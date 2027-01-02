@@ -11,13 +11,13 @@ mod descriptor;
 #[cfg(feature = "vm")]
 pub(crate) mod extensions;
 #[cfg(feature = "vm")]
-mod file_numbers;
-#[cfg(feature = "vm")]
 mod gc;
 #[cfg(feature = "vm")]
 mod literal;
 #[cfg(feature = "vm")]
 pub(crate) mod lower;
+#[cfg(feature = "vm")]
+mod parts;
 #[cfg(feature = "vm")]
 mod pin;
 #[cfg(feature = "vm")]

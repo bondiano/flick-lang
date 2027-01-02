@@ -1,16 +1,19 @@
 //! The methods of a known record or tuple instance as code over its fields.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_ir::{
     Arith, Arm, BinOp, Constructor, Dict, Expr, ExprKind, IrType, Lit, Num, Param, Pat, Rep, Span,
-    Stage, Stmt, TypeDecl, TypeInterner, TypeRef,
+    Stage, Stmt, TypeInterner, TypeRef,
 };
 
-use super::super::types::{CanonicalDict, DefKey};
+use super::super::index::ProgramIndex;
+use super::super::types::CanonicalDict;
 use super::LowerCtx;
+
+/// More than any chain of aliases has.
+const MOST_ALIASES: usize = 1 << 10;
 
 /// An operand taken apart: a local with the instance of its type, or the
 /// parts of a record or tuple, with the labels of a record.
@@ -55,25 +58,25 @@ fn field_dicts<'a>(dict: &'a Dict, class: &str) -> Option<Cow<'a, [Dict]>> {
 }
 
 /// Names the parts of one operand.
-struct Operand<'a> {
+struct Operand<'a, 'p> {
     class: &'a str,
     side: &'static str,
     binders: Vec<(String, TypeRef)>,
-    decls: &'a BTreeMap<DefKey, &'a TypeDecl>,
+    index: &'a ProgramIndex<'p>,
     types: &'a mut TypeInterner,
 }
 
-impl Operand<'_> {
+impl Operand<'_, '_> {
     /// What `ty` stands for when it is an opaque alias. Its own module uses
     /// the instance of the record or tuple, but the type keeps the name.
     fn unaliased(&mut self, ty: &TypeRef) -> TypeRef {
         let mut ty = ty.clone();
         // a cycle of aliases has no meaning, and ends here too
-        for _ in 0..self.decls.len() {
+        for _ in 0..MOST_ALIASES {
             let IrType::Named { module, name, args } = &*ty else {
                 break;
             };
-            let decl = self.decls.get(&(module.clone(), name.clone()));
+            let decl = self.index.type_decl(module, name);
             let Some((decl, body)) = decl.and_then(|decl| Some((decl, decl.alias.as_ref()?)))
             else {
                 break;
@@ -120,7 +123,7 @@ impl Operand<'_> {
     }
 }
 
-impl Operand<'_> {
+impl Operand<'_, '_> {
     /// The parameter that takes the operand apart; none when it has no parts.
     fn param(mut self, dict: &Dict, ty: &TypeRef) -> Option<(Param, Shape)> {
         let (pat, shape) = self.bind(dict, ty);
@@ -334,7 +337,7 @@ impl LowerCtx<'_, '_> {
                 class,
                 side,
                 binders: Vec::new(),
-                decls: &self.spec.index.type_decls,
+                index: &self.spec.index,
                 types: &mut self.spec.interner,
             };
             operand.param(dict, value)

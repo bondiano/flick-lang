@@ -41,6 +41,12 @@ pub fn translation_certificate(
 }
 
 impl TranslationCertificate {
+    /// The bytecode that the certificate is of, to run.
+    #[must_use]
+    pub const fn image(&self) -> &Prepared {
+        &self.image
+    }
+
     /// Number of emitted instructions across all prepared functions.
     #[must_use]
     pub fn instructions(&self) -> usize {

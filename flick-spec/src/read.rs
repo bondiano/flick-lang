@@ -8,6 +8,7 @@ mod form;
 mod host;
 mod operators;
 mod pattern;
+mod records;
 mod same;
 mod ways;
 
@@ -16,8 +17,7 @@ use std::ptr;
 use std::rc::Rc;
 
 use flick_ir::{
-    Constructor, Expr, ExprKind, IrType, ItemKind, Lit, Module, Param, Span, TypeDecl,
-    operation_arity,
+    Constructor, Expr, ExprKind, ItemKind, Lit, Module, Param, Span, TypeDecl, operation_arity,
 };
 
 use crate::literal;
@@ -25,7 +25,7 @@ use crate::term::{Con, Place, Term, Unsupported};
 
 use effects::{Left, Operations};
 pub(crate) use form::number;
-use form::{moves, noun, numbers, overlaid, overlay, placed};
+use form::{FORM, moves, noun, numbers, placed};
 use host::Host;
 pub use host::known_host;
 use ways::Way;
@@ -33,6 +33,9 @@ use ways::Way;
 /// How much one decision may take: an expression is one, and a local as much
 /// as the term it stands for, since the term is written out at each use.
 const FUEL: usize = 200_000;
+
+/// What a reading takes of [`Reader::work`] besides its code.
+const READING: u64 = 100;
 /// How deep expressions, calls and undecided arms may nest.
 const DEPTH: usize = 200;
 
@@ -95,6 +98,8 @@ pub struct Reader<'a> {
     /// conditions go. Code that only some ways run may then raise an error or
     /// write what the code after it reads, and the ways are more.
     pub parts: bool,
+    /// What all readings together may still take.
+    pub work: u64,
     way: Option<Way>,
 }
 
@@ -117,6 +122,7 @@ impl<'a> Reader<'a> {
             unbounded: false,
             longest: None,
             parts: false,
+            work: u64::MAX,
             way: None,
         }
     }
@@ -169,6 +175,7 @@ impl<'a> Reader<'a> {
         } else {
             FUEL
         };
+        self.work = self.work.saturating_sub(READING);
         self.left = None;
         self.unknown = None;
     }
@@ -212,6 +219,17 @@ impl<'a> Reader<'a> {
         let answer =
             (given.into_iter()).fold(function.clone(), |f, value| self.apply(f, value, at));
         // a search asks often
+        self.functions.truncate(known);
+        answer
+    }
+
+    /// What an expression gives where its locals have these values.
+    pub fn given(&mut self, e: &'a Expr, locals: &[(String, Term)]) -> Term {
+        self.refresh();
+        let known = self.functions.len();
+        let locals = locals.iter().cloned();
+        let env = locals.map(|(name, value)| (name, Rc::new(value))).collect();
+        let answer = self.expr(e, &Rc::new(env));
         self.functions.truncate(known);
         answer
     }
@@ -338,7 +356,9 @@ impl<'a> Reader<'a> {
 
     /// One step deeper, unless the code is more than a reading takes.
     fn within(&mut self, cost: usize, at: Span, read: impl FnOnce(&mut Self) -> Term) -> Term {
-        if self.fuel < cost || self.depth == DEPTH {
+        let work = self.work.checked_sub(cost as u64);
+        self.work = work.unwrap_or(0);
+        if work.is_none() || self.fuel < cost || self.depth == DEPTH {
             return Term::unsupported("more code than one reading takes", at);
         }
         self.fuel -= cost;
@@ -388,11 +408,20 @@ impl<'a> Reader<'a> {
             }
             ExprKind::Handle(handler) => self.handle(handler, env, e.span),
             ExprKind::Ignore(value) => Term::Lit(Lit::Unit).after(&self.expr(value, env)),
-            ExprKind::Lift(function, _) => self.expr(function, env),
+            ExprKind::Lift(function, _) => match self.expr(function, env) {
+                // a backend makes a function of it all the same
+                value if value.is_value() => {
+                    Term::unsupported("a value in the place of a function", e.span)
+                }
+                function => function,
+            },
             ExprKind::Storage(storage) => self.storage(storage, env, e.span),
             // the scope that owns what a call acquires, and a check acquires nothing
             ExprKind::ReadOwnerEvidence => Term::Lit(Lit::Unit),
-            ExprKind::WithOwnerEvidence(_, body) => self.expr(body, env),
+            ExprKind::WithOwnerEvidence(owner, body) => {
+                let owner = self.expr(owner, env);
+                self.expr(body, env).after(&owner)
+            }
             kind => Term::unsupported(noun(kind), e.span),
         }
     }
@@ -428,34 +457,8 @@ impl<'a> Reader<'a> {
         unknown.map_or(term, Term::Unsupported)
     }
 
-    fn of_record(&mut self, e: &'a Expr, env: &Env) -> Term {
-        match &e.kind {
-            ExprKind::Update(base, fields) => {
-                let base = self.wide(base, env);
-                let fields = self.fields(fields, env);
-                overlaid(base, fields, e.span)
-            }
-            ExprKind::RecordOverlay(base, over) => {
-                let base = self.wide(base, env);
-                let over = self.wide(over, env);
-                overlay(base, over, e.span)
-            }
-            ExprKind::Field(record, field) => {
-                let record = self.expr(record, env);
-                record.clone().field(&field.label).after(&record)
-            }
-            _ => self.expr(e, env),
-        }
-    }
-
     fn all(&mut self, items: &'a [Expr], env: &Env) -> Vec<Term> {
         items.iter().map(|item| self.expr(item, env)).collect()
-    }
-
-    fn fields(&mut self, fields: &'a [(String, Expr)], env: &Env) -> Vec<(String, Term)> {
-        (fields.iter())
-            .map(|(label, value)| (label.clone(), self.expr(value, env)))
-            .collect()
     }
 
     fn constructor(&mut self, con: &Constructor, at: Span) -> Term {
@@ -465,25 +468,13 @@ impl<'a> Reader<'a> {
             name: con.name.clone(),
             at: Place(Some(at)),
         };
+        if !self.is_declared(con) {
+            return Term::unsupported(FORM, at);
+        }
         if con.arity == 0 {
             return Term::Con(made, Vec::new());
         }
         self.code(Code::Con(made, con.arity), None)
-    }
-
-    /// A record with its fields named, as its type names them when its value
-    /// does not.
-    fn wide(&mut self, e: &'a Expr, env: &Env) -> Term {
-        let value = self.expr(e, env);
-        match (value, e.ty.as_deref()) {
-            (value @ (Term::Record(_) | Term::Unsupported(_)), _) => value,
-            (value, Some(IrType::Record { fields, tail: None })) => Term::record(
-                (fields.iter())
-                    .map(|(label, _)| (label.clone(), value.clone().field(label)))
-                    .collect(),
-            ),
-            _ => Term::unsupported("a record whose fields its type does not name", e.span),
-        }
     }
 
     /// A call, or its function when more arguments follow.

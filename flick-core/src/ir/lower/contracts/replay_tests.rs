@@ -29,6 +29,7 @@ use crate::types;
 
 const STOCK: &str = include_str!("replay_tests/Stock.fl");
 const ORDERS: &str = include_str!("replay_tests/Orders.fl");
+const GATE: &str = include_str!("replay_tests/Gate.fl");
 const CLAUSES: &str = include_str!("replay_tests/Clauses.fl");
 const CIRCLE: &str = include_str!("replay_tests/Circle.fl");
 const WEIGHTS: &str = include_str!("replay_tests/Weights.fl");
@@ -43,7 +44,7 @@ struct Edit {
     to: &'static str,
 }
 
-const EDITS: [Edit; 6] = [
+const EDITS: [Edit; 7] = [
     Edit {
         name: "returns_all",
         why: "`consume` returns `available`",
@@ -86,6 +87,13 @@ const EDITS: [Edit; 6] = [
         from: "  | _ -> order\n",
         to: "  | (Closed, Take _) -> Open 0\n  | _ -> order\n",
     },
+    Edit {
+        name: "other_way",
+        why: "the helper `opposite` returns its argument",
+        file: "Gate",
+        from: "not shut",
+        to: "shut",
+    },
 ];
 
 /// The modules of a project: `Shop` as it is for 0, and with that edit of
@@ -94,6 +102,9 @@ fn sources(edit: usize) -> Vec<(String, String)> {
     let mut files = vec![("Stock", STOCK.to_owned()), ("Orders", ORDERS.to_owned())];
     if let Some(i) = edit.checked_sub(1) {
         let Edit { file, from, to, .. } = &EDITS[i];
+        if *file == "Gate" {
+            files = vec![("Gate", GATE.to_owned())];
+        }
         let (_, text) = (files.iter_mut().find(|(f, _)| f == file)).expect("a file");
         assert_eq!(text.matches(from).count(), 1, "`{from}` in {file}");
         *text = text.replace(from, to);
@@ -101,6 +112,7 @@ fn sources(edit: usize) -> Vec<(String, String)> {
         files.push(("Clauses", CLAUSES.to_owned()));
         files.push(("Circle", CIRCLE.to_owned()));
         files.push(("Weights", WEIGHTS.to_owned()));
+        files.push(("Gate", GATE.to_owned()));
     }
     let project = project_name(edit);
     (files.into_iter())
@@ -207,7 +219,7 @@ fn project<'a>(
                 .map(|(name, ty)| (name.clone(), prim_hint_of_ty(ty, &lang)))
                 .collect();
             let body = peel_body_params(body, &contract.params, contract.decl_span)
-                .and_then(|b| extract(b, &env, &program, &lang).map_err(ContractFailure::Refused))
+                .and_then(|b| extract(b, &env, &program, &lang))
                 .expect("a body of the domain");
             let mut roots = vec![&body];
             roots.extend(spec.requires.iter().chain(&spec.ensures).map(|(t, _)| t));
@@ -308,6 +320,7 @@ pub(crate) type Answer = Result<(), ContractFailure>;
 
 /// A value written by hand.
 enum Value {
+    Bool(bool),
     Int(i32),
     Con(&'static str, Vec<Value>),
 }
@@ -336,6 +349,7 @@ fn broken() -> Vec<Broken> {
             "step",
             vec![con("Closed", vec![]), con("Take", vec![int(1)])],
         ),
+        case(7, "admit", vec![Value::Bool(true)]),
         case(0, "wrong", vec![int(i32::MAX)]),
         case(0, "absurd", vec![int(i32::MAX)]),
         case(0, "of_method", vec![int(i32::MAX)]),
@@ -384,7 +398,8 @@ fn a_change_of_the_sources_needs_a_new_proof() {
     assert_eq!(
         proved(&shop),
         names(&[
-            "consume", "next", "nobody", "take", "step", "bounded", "within", "own_sum", "lightest"
+            "consume", "next", "nobody", "take", "step", "bounded", "within", "own_sum",
+            "lightest", "admit"
         ])
     );
     let after = [
@@ -394,6 +409,7 @@ fn a_change_of_the_sources_needs_a_new_proof() {
         names(&["consume", "nobody", "take", "step"]),
         names(&["consume", "next", "nobody"]),
         names(&["consume", "next", "nobody", "take"]),
+        names(&[]),
     ];
     for (i, expected) in after.iter().enumerate() {
         assert_eq!(&proved(&of(i + 1)), expected, "{}", EDITS[i].name);

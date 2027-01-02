@@ -2,6 +2,7 @@
 //! `flick-vm`.
 
 mod verify_cbor;
+pub(crate) use verify_cbor::split_cbor_values;
 pub mod verify_image;
 
 use std::{error, fmt};
