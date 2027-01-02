@@ -120,7 +120,24 @@ impl HostRegistry {
         F: FnMut(&mut HostCallContext<'_>, &[EmbedValue]) -> Result<HostCallOutcome, String>
             + 'static,
     {
-        if !is_embed_host_module(Some(from.as_str())) {
+        self.validate_registration(&from, &name, &signature)?;
+        self.registered.insert(
+            (from, name),
+            RegisteredHostFn {
+                signature,
+                callback: Box::new(callback),
+            },
+        );
+        Ok(())
+    }
+
+    pub(super) fn validate_registration(
+        &self,
+        from: &str,
+        name: &str,
+        signature: &str,
+    ) -> Result<(), EmbedError> {
+        if !is_embed_host_module(Some(from)) {
             return Err(EmbedError::HostError(format!(
                 "invalid host module `{from}`: expected `host` or `host:<namespace>`"
             )));
@@ -139,22 +156,15 @@ impl HostRegistry {
             if binding.from == from
                 && binding.name == name
                 && let Some(expected) = &binding.display_type
-                && !same_signature(expected, &signature)
+                && !same_signature(expected, signature)
             {
                 return Err(EmbedError::SignatureMismatch {
                     binding: format!("{}.{}", binding.module, binding.flick_name),
                     expected: expected.clone(),
-                    actual: signature,
+                    actual: signature.to_owned(),
                 });
             }
         }
-        self.registered.insert(
-            (from, name),
-            RegisteredHostFn {
-                signature,
-                callback: Box::new(callback),
-            },
-        );
         Ok(())
     }
 

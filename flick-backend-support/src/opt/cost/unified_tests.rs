@@ -465,6 +465,7 @@ fn builtin_identity_confers_no_ordinary_inlining_privilege() {
         cases: Vec::new(),
         inline: None,
         optimize: None,
+        no_alloc: None,
     };
     let ext_hinted = Generic {
         inline: Some(InlineHint::Prefer),

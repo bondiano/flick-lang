@@ -430,9 +430,7 @@ impl<'a> Solver<'a> {
         if let SymVal::Int(ref lin) = ret_val
             && let [(v, 1)] = lin.coeffs.as_slice()
         {
-            state
-                .call_results
-                .push((format!("{}(...)", summary.name), *v));
+            state.call_results.push((summary.name.clone(), *v));
         }
         let post = self.assume_ensures(
             &summary.ensures,

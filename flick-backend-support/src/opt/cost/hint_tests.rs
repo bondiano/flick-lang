@@ -230,6 +230,7 @@ fn build_never_module(sp: Span) -> (Module, Generic) {
         cases: Vec::new(),
         inline: Some(InlineHint::Never),
         optimize: None,
+        no_alloc: None,
     };
     (m, ext_generic)
 }
@@ -312,6 +313,7 @@ fn inline_always_expands_above_small_threshold_and_respects_small_budget_determi
             cases: Vec::new(),
             inline: hint,
             optimize: None,
+            no_alloc: None,
         };
         (
             module("App", vec![value("caller", None, vec![param("x")], expr)]),
@@ -513,6 +515,7 @@ fn inline_always_declines_recursion_mutual_cycles_and_ineligible_barriers() {
         cases: Vec::new(),
         inline: Some(InlineHint::Always),
         optimize: None,
+        no_alloc: None,
     };
     let exported = |_: &str| true;
     let generics =

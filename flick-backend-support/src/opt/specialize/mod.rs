@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(feature = "typed-ir")]
 use flick_ir::IrType;
-use flick_ir::{Constraint, Dict, InlineHint, Projection, Span, TypeRef};
+use flick_ir::{Constraint, Dict, InlineHint, NoAlloc, Projection, Span, TypeRef};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "typed-ir")]
@@ -49,6 +49,21 @@ pub struct Generic {
     /// Its `@inline` hint, which a copy of it keeps; none when unannotated.
     pub inline: Option<InlineHint>,
     pub optimize: Option<flick_ir::OptimizeMode>,
+    /// Where it is marked `@no_alloc`. A copy of it is marked too, as nothing
+    /// may be left that calls the function itself.
+    pub no_alloc: Option<Span>,
+}
+
+/// Where the function `name` of `module` is marked `@no_alloc`.
+fn no_alloc(module: &Module, name: &str) -> Option<Span> {
+    let mut marks = module.exports.no_alloc.iter();
+    marks.find(|mark| mark.item == name).map(|mark| mark.span)
+}
+
+/// Marks the function `item` of `module` as `@no_alloc` at `span`, if there is one.
+fn mark_no_alloc(module: &mut Module, item: &str, span: Option<Span>) {
+    let item = item.to_owned();
+    (module.exports.no_alloc).extend(span.map(|span| NoAlloc { item, span }));
 }
 
 /// A copy still to make, for `dicts`, named `copy`; one of another module
@@ -95,6 +110,7 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                     cases: Vec::new(),
                     inline: *inline,
                     optimize: *optimize,
+                    no_alloc: no_alloc(module, name),
                 },
             )),
             _ => None,
@@ -180,6 +196,11 @@ pub(super) fn specialize_with_types(
         );
         let span = body.span;
         let ty = preserve_types.then(|| body.ty.clone()).flatten();
+        mark_no_alloc(
+            module,
+            &copy,
+            generic.no_alloc.map(|mark| at.unwrap_or(mark)),
+        );
         module.items.push(Item {
             kind: ItemKind::Value {
                 name: copy,
@@ -238,6 +259,7 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
             cases: Vec::new(),
             inline: None,
             optimize: None,
+            no_alloc: None,
         });
     }
     // `<instance>#<method>`: a method of an instance, over its context
@@ -294,6 +316,7 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
         projection,
         inline,
         optimize,
+        no_alloc: no_alloc(module, name),
     })
 }
 
