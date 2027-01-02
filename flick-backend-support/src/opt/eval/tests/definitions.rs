@@ -49,6 +49,7 @@ fn optimized(definitions: Generics) -> Module {
         primitives: &NoPrimitives,
         inline_cost: &NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     let _ = optimize_with_cost(&mut module, &ctx);
     module

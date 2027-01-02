@@ -120,6 +120,7 @@ fn optimize_and_analyze_long_let_chain_fits_on_a_small_stack() {
                 primitives: &NoPrimitives,
                 inline_cost: &NoInlineCost,
                 instances: &NoInstanceLookup,
+                spans: &|_| {},
             };
             let report = optimize_with_cost(&mut module, &ctx);
             assert!(report.inline.ir_nodes_after > 50_000);

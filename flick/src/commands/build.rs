@@ -8,7 +8,7 @@ use flick_core::build::Extras;
 use flick_core::codegen::Labels;
 use flick_core::diagnostics::Severity;
 use flick_core::parallel::drop_apart;
-use flick_core::project::config::{Kind, MAIN_ENTRY};
+use flick_core::project::config::MAIN_ENTRY;
 use flick_core::project::{self, Compilation, Compiled, ModuleCache, Project};
 use flick_core::source::SourceMap;
 
@@ -288,7 +288,9 @@ impl BuildCommand {
                 stages_by_class,
             )
         });
-        let initial_key = cache_project.zip(cached_plan.as_ref()).map(|(p, output)| {
+        // `--freeze` runs the plugins, and writes a file that is an input
+        let keyed = cache_project.filter(|_| !self.options.freeze);
+        let initial_key = keyed.zip(cached_plan.as_ref()).map(|(p, output)| {
             timings::timed("build cache key", || self.key(host, p, &roots, output))
         });
         let current = || {
@@ -373,7 +375,12 @@ impl BuildCommand {
         }
         let tested: Vec<_> = compilation.modules.extract_if(.., |c| c.test).collect();
         drop_apart(tested);
-        hooks::ir(project.as_ref(), &mut compilation, &mut diagnostics);
+        let hook = if self.options.freeze {
+            hooks::freeze
+        } else {
+            hooks::ir
+        };
+        hook(project.as_ref(), &mut compilation, &mut diagnostics);
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             if let Err(error) = current() {
                 return self.stale(&error);
@@ -457,32 +464,6 @@ impl BuildCommand {
 }
 
 impl BuildCommand {
-    /// The entries of the project's build, by name and module: `--entry`,
-    /// else those of an app; a library has none.
-    pub fn entries(&self, project: &Project) -> Vec<(String, String)> {
-        if self.entry.is_some() {
-            return self.entries_given();
-        }
-        match project.config.kind {
-            Kind::App => project
-                .config
-                .entries
-                .iter()
-                .map(|e| (e.name.clone(), e.module.clone()))
-                .collect(),
-            Kind::Lib => Vec::new(),
-        }
-    }
-
-    /// `--entry M` as the entry `main`; an empty one builds no runner.
-    fn entries_given(&self) -> Vec<(String, String)> {
-        self.entry
-            .iter()
-            .filter(|e| !e.is_empty())
-            .map(|e| (MAIN_ENTRY.to_owned(), e.clone()))
-            .collect()
-    }
-
     /// What the build writes where.
     #[allow(clippy::too_many_arguments)]
     fn plan(

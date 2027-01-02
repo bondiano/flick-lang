@@ -25,6 +25,7 @@ mod ownership;
 mod program;
 mod projection;
 mod span;
+mod spelling;
 mod stage;
 mod storage;
 mod ty;
@@ -67,6 +68,7 @@ pub use program::{
 pub use program::{from_cbor, from_cbor_slice};
 pub use projection::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projection_path};
 pub use span::{FileId, FileMap, Span};
+pub use spelling::{is_big_integer, is_name};
 pub use stage::{Lift, Stage};
 pub use storage::{
     ARENA_MODULE, ATOMIC_PROGRESS_COOPERATIVE, ATOMIC_PROGRESS_SCALAR_LOCK_FREE,

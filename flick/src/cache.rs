@@ -294,6 +294,12 @@ fn input_files_for(
     files.extend(libraries);
     // what plugins read: the files the project grants them, and snapshots
     files_under(&project.root.join(SNAPSHOTS), &mut files);
+    let frozen = project
+        .config
+        .plugins
+        .values()
+        .filter_map(|g| g.frozen.as_ref());
+    files.extend(frozen.map(|p| project.root.join(p)));
     let granted = project.config.plugins.values().flat_map(|g| &g.fs_read);
     for path in granted.map(|p| project.root.join(p)) {
         if path.is_dir() {

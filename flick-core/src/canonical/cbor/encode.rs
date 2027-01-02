@@ -83,7 +83,7 @@ pub fn encode_frame(domain: &str, schema: u8, payload: &CborValue) -> Result<Vec
 
 /// Streams canonical CBOR for `[domain, schema, bstr(payload)]` to `sink`
 /// without copying `payload`.
-pub(in crate::ir::identity) fn stream_bytes_frame(
+pub(crate) fn stream_bytes_frame(
     domain: &str,
     schema: u8,
     payload: &[u8],

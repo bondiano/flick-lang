@@ -13,8 +13,8 @@ use crate::session::{
 };
 use crate::{
     Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Checked, DeclaredInputs,
-    Descriptor, Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile,
-    Severity, TargetSupport,
+    Descriptor, Diagnostic, GenerateCall, Inputs, Limits, OperationCalls, OptionValue, Packages,
+    ProjectFile, Severity, TargetSupport,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -24,8 +24,10 @@ pub mod bindings {
 
 crate::wit_conversions!(bindings::flick::backend::types);
 
+mod cpu;
 mod generation;
 mod image;
+mod spans;
 mod units;
 
 use image::Image;
@@ -60,6 +62,7 @@ pub(super) struct State {
     calls: usize,
     pub(super) violation: Option<String>,
     pub(super) limits: MemoryLimits,
+    listener: Option<spans::Listener>,
 }
 
 pub(super) struct PreparedState {
@@ -71,6 +74,7 @@ pub(super) struct PreparedState {
 impl State {
     pub(super) fn from_verified(inputs: DeclaredInputs, budget: Budget) -> Self {
         Self {
+            listener: inputs.timed.then(spans::Listener::new),
             inputs,
             remaining: u64::try_from(budget.inputs).unwrap_or(u64::MAX),
             calls: budget.input_calls,
@@ -202,6 +206,10 @@ pub struct WasmBackend {
     /// Where the last `check_target` or `generate` spent its time.
     last_call: Mutex<Option<CallTimings>>,
     idle: units::Idle,
+    /// The calls for units so far, by operation.
+    unit_calls: Mutex<Vec<OperationCalls>>,
+    /// Whether those calls have a listener.
+    listens: bool,
 }
 
 impl WasmBackend {
@@ -253,6 +261,8 @@ impl WasmBackend {
                 generation_fuel: budget.fuel,
                 cancellation,
                 last_call: Mutex::new(None),
+                unit_calls: Mutex::default(),
+                listens: false,
                 idle: units::Idle::default(),
             },
             digest_took,
@@ -349,10 +359,10 @@ impl Backend for WasmBackend {
     }
 
     fn last_call_timings(&self) -> Option<CallTimings> {
-        *self
-            .last_call
+        self.last_call
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn check_cancelled(&self) -> Result<(), Vec<Diagnostic>> {

@@ -10,6 +10,7 @@ mod handshake;
 pub mod host;
 mod inputs;
 mod request;
+pub mod spans;
 mod storage;
 pub mod units;
 pub use storage::{
@@ -22,8 +23,8 @@ mod wit;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use driver::{
-    CallTimings, CheckCall, Checked, GenerateCall, StageTimings, UnitCounts, UnitStore,
-    emits_units, generate_program_with_timings, generate_units, generate_with_timings,
+    CallTimings, CheckCall, Checked, GenerateCall, OperationCalls, StageTimings, UnitCounts,
+    UnitStore, emits_units, generate_program_with_timings, generate_units, generate_with_timings,
 };
 pub use driver::{Failure, Generated, generate, generate_program};
 pub use handshake::{handshake, validate_foreign_metadata, validate_options, validate_tags};

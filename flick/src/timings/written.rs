@@ -8,6 +8,7 @@ use flick_core::diagnostics::render::SCHEMA_VERSION;
 use flick_core::project::{CheckReport, InterfaceChange, QueryCount};
 use serde_json::json;
 
+use super::generation::Generation;
 use super::{Records, Status, micros};
 
 /// How many of the slowest modules a person reads.
@@ -26,6 +27,7 @@ pub(super) struct Report {
     metrics: Vec<(String, u64)>,
     pub(super) counters: Vec<(String, u64)>,
     specializations: Vec<(String, String, usize, usize)>,
+    generations: Vec<Generation>,
     /// The slowest first.
     modules: Vec<(String, u64)>,
     reasons: Vec<(String, String)>,
@@ -69,6 +71,7 @@ impl Report {
             metrics: records.metrics,
             counters: aggregated.into_iter().collect(),
             specializations: records.specializations,
+            generations: records.generations,
             modules,
             reasons: records.reasons,
             checks: records.checks,
@@ -101,6 +104,9 @@ impl Report {
             for (label, count) in &self.counters {
                 let _ = writeln!(out, "{count:>10}     {label}");
             }
+        }
+        for generation in &self.generations {
+            out.push_str(&generation.human());
         }
         if !self.modules.is_empty() {
             let _ = writeln!(out, "Slowest of {} modules checked", self.modules.len());
@@ -167,6 +173,7 @@ impl Report {
                 .map(|(label, count)| json!({ "label": label, "count": count }))
                 .collect::<Vec<_>>(),
             "specializations": self.specializations.iter().map(|(def,key,hits,builds)| json!({"definition":def,"request":key,"reused":hits,"built":builds})).collect::<Vec<_>>(),
+            "generations": self.generations.iter().map(Generation::json).collect::<Vec<_>>(),
             "modules": timed("module", &self.modules),
             "module-cache": (self.reasons.iter())
                 .map(|(module, reason)| json!({ "module": module, "reason": reason }))

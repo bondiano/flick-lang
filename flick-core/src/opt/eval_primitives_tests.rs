@@ -45,6 +45,7 @@ pub(super) fn emit_js_with_reviewed_primitives(
         primitives: &primitives,
         inline_cost: &portable::NoInlineCost,
         instances: &NoInstanceLookup,
+        spans: &|_| {},
     };
     let counters = portable::optimize_with_cost(&mut ir, &ctx).eval;
     let resolved = resolved_by(&ir, &str::to_owned);
