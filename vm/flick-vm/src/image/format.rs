@@ -52,7 +52,8 @@ use values::unframed;
 /// Fixed 4-byte container magic header.
 pub const IMAGE_MAGIC: &[u8; 4] = b"FLKM";
 
-/// Current binary container format version.
+/// Current binary container format version. The site reads the header by
+/// itself: see `docs/src/repl/storage.ts`.
 pub const IMAGE_FORMAT_VERSION: u32 = 3;
 
 const HEADER_BYTES: usize = 80;
