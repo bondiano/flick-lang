@@ -388,3 +388,10 @@ fn adding_or_removing_stores_on_a_native_type_is_a_major_api_change() {
     );
     assert_eq!(bump(&diff(&[with], &[without])), Bump::Major);
 }
+
+#[test]
+fn the_next_version_does_not_wrap() {
+    assert_eq!(next_version("18446744073709551615.0.0", Bump::Major), None);
+    assert_eq!(next_version("0.18446744073709551615.0", Bump::Major), None);
+    assert_eq!(next_version("1.2.18446744073709551615", Bump::Patch), None);
+}

@@ -2,6 +2,8 @@
 //! working tree, and that it leaves the repository and its own temporary
 //! files as they were.
 
+mod versions;
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -61,7 +63,7 @@ fn diff_names_the_changes_since_a_tag_and_the_bump() {
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(
         stdout,
-        "API changes since v1.2.3:\n\nLib.Api\n  MAJOR  removed value count\n  MAJOR  changed value greet\n           was: String -> String\n           now: String -> Int -> String\n  MINOR  added value shout\n\nThis is a MAJOR change: 1.2.3 -> 2.0.0\n"
+        "API changes since v1.2.3:\n\nLib.Api\n  MAJOR  removed value count\n  MAJOR  changed value greet\n           was: String -> String\n           now: String -> Int -> String\n  MINOR  added value shout\n\nThis is a MAJOR change: 1.2.3 -> 2.0.0\ndeclared version 1.2.3 is insufficient; this MAJOR change requires at least 2.0.0\n"
     );
     // the temporary worktree is gone
     let list = Command::new("git")

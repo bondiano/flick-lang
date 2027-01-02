@@ -215,7 +215,7 @@ fn breaking_since_tag(name: &str) -> PathBuf {
         &[
             (
                 "flick.toml",
-                "schema-version = 1\n\n[package]\nname = \"goapi\"\nversion = \"0.2.0\"\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n",
+                "schema-version = 1\n\n[package]\nname = \"goapi\"\nversion = \"0.1.1\"\n\n[project]\nkind = \"lib\"\n\n[build]\ntarget = \"go\"\n",
             ),
             (
                 "src/GoApi.fl",
@@ -223,11 +223,15 @@ fn breaking_since_tag(name: &str) -> PathBuf {
             ),
         ],
     );
+    let manifest = dir.join("flick.toml");
+    let candidate = fs::read_to_string(&manifest).expect("manifest");
+    fs::write(&manifest, candidate.replace("0.1.1", "0.1.0")).expect("release manifest");
     git(&dir, &["init", "--quiet"]);
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "--quiet", "-m", "v0.1.0"]);
     git(&dir, &["tag", "v0.1.0"]);
 
+    fs::write(&manifest, candidate).expect("candidate manifest");
     // Breaking change: signature changed from `String -> String` to `Int -> Int`.
     fs::write(
         dir.join("src/GoApi.fl"),
@@ -270,11 +274,11 @@ fn go_pack_emits_api_diff_warning_without_node_or_pnpm() {
     assert_eq!(packed.status.code(), Some(0), "{packed:?}");
     let err = stderr(&packed);
     assert!(
-        err.contains("warning: the public API breaks importers since v0.1.0; `flick diff v0.1.0` lists the changes"),
+        err.contains("requires at least 0.2.0") && err.contains("`flick diff v0.1.0`"),
         "{err}"
     );
     let line = stdout(&packed);
-    assert!(line.trim().ends_with("goapi-0.2.0.tgz"), "{line}");
+    assert!(line.trim().ends_with("goapi-0.1.1.tgz"), "{line}");
 }
 
 /// A signal still ends `flick pack` after it compared the API: the archive
@@ -285,7 +289,7 @@ fn go_pack_ends_on_a_signal_after_the_api_diff() {
     let dir = breaking_since_tag("pack_go_interrupted");
     fs::create_dir_all(dir.join("artifacts")).expect("a directory");
     let made = Command::new("mkfifo")
-        .arg(dir.join("artifacts/goapi-0.2.0.tgz"))
+        .arg(dir.join("artifacts/goapi-0.1.1.tgz"))
         .status();
     assert!(made.expect("mkfifo runs").success());
 
@@ -298,7 +302,7 @@ fn go_pack_ends_on_a_signal_after_the_api_diff() {
     let mut said = BufReader::new(pack.stderr.take().expect("piped")).lines();
     let warned = said.any(|line| {
         let line = line.expect("text");
-        line.contains("breaks importers since v0.1.0")
+        line.contains("requires at least 0.2.0")
     });
     assert!(warned, "the comparison is over when it warns");
     interrupt(&pack);

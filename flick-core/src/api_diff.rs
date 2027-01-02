@@ -191,9 +191,9 @@ pub fn next_version(version: &str, bump: Bump) -> Option<String> {
         parts.next()?.ok()?,
     );
     Some(match (bump, major) {
-        (Bump::Major, 0) | (Bump::Minor, _) => format!("{major}.{}.0", minor + 1),
-        (Bump::Major, _) => format!("{}.0.0", major + 1),
-        (Bump::Patch, _) => format!("{major}.{minor}.{}", patch + 1),
+        (Bump::Major, 0) | (Bump::Minor, _) => format!("{major}.{}.0", minor.checked_add(1)?),
+        (Bump::Major, _) => format!("{}.0.0", major.checked_add(1)?),
+        (Bump::Patch, _) => format!("{major}.{minor}.{}", patch.checked_add(1)?),
     })
 }
 
