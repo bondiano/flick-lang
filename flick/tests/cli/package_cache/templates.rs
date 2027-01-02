@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-#[ignore = "requires Go; run with --include-ignored"]
-fn independent_projects_reuse_a_go_specialization_template() {
+#[ignore = "needs opt, llc and clang; run with --include-ignored"]
+fn independent_projects_reuse_a_native_specialization_template() {
     let (a, geo_a) = fetched("specialization-producer");
     let (b, geo_b) = fetched("specialization-consumer");
     let slots = ["x"; 80].join(", ");
@@ -36,13 +36,17 @@ fn independent_projects_reuse_a_go_specialization_template() {
             "module App.Main exposing (main)\nimport Geo exposing (repeat)\nimport Host\nimport Platform\nimport Option\nimport List\n\nmain : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (show (Option.with_default 0 (List.head (repeat {value}))))\n"
         );
         fs::write(root.join("app/src/App/Main.fl"), main).expect("project-specific entry");
+        let tools = "\"flick/native\" = [\"opt\", \"llc\", \"clang\"]";
+        let manifest =
+            (APP.replace("DEPENDENCY", FETCHED)).replace("\"flick/go\" = [\"go\"]", tools);
+        fs::write(root.join("app/flick.toml"), manifest).expect("the tools of the target");
         let (status, stderr) = flick_output(
             root,
             cache.to_str().expect("UTF-8 test cache directory"),
             &[
                 "build",
                 "--target",
-                "go",
+                "native",
                 "--profile",
                 profile,
                 "--timings",
@@ -52,7 +56,7 @@ fn independent_projects_reuse_a_go_specialization_template() {
         );
         assert_eq!(status, Some(0), "{stderr}");
         if let Some(event) = event {
-            let prefix = format!("Go specialization Geo.repeat: {event} [");
+            let prefix = format!("Specialization Geo.repeat: {event} [");
             let key = stderr
                 .lines()
                 .find_map(|line| line.trim().strip_prefix(&prefix)?.strip_suffix(']'))
@@ -69,7 +73,7 @@ fn independent_projects_reuse_a_go_specialization_template() {
         assert!(!dist.join(".flick-templates").exists());
         let output = Command::new(dist.join(executable(MAIN_ENTRY)))
             .output()
-            .expect("Go executable");
+            .expect("native executable");
         assert!(output.status.success(), "{output:?}");
         assert_eq!(output.stdout, format!("{value}\n").as_bytes());
     }

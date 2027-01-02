@@ -129,7 +129,7 @@ impl Report {
         for (def, key, hits, builds) in &self.specializations {
             let _ = writeln!(
                 out,
-                "Go specialization {def}: {hits} reused, {builds} built [{key}]"
+                "Specialization {def}: {hits} reused, {builds} built [{key}]"
             );
         }
         for miss in &self.misses {

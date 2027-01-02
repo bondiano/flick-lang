@@ -79,7 +79,7 @@ The raw CLI steps contain wall time, OS peak RSS, the compiler's stage and phase
 | `backend host request validation (decode #1)`, `backend result validation #1` | Time in the host's first request and result validation. The separate `backend cache key` stage is conditional on determinism verification. |
 | `built-in modules read from their cache` | Reading and decoding stored built-ins together. The timings do not break out rehydration from filesystem time. |
 | `build cache key`, `backend component digest` | On the candidate, building the whole-action key and hashing loaded backend component bytes. |
-| `Go templates for <module>` | Size of a returned specialization page. The compiler can return a page without writing it. |
+| `Templates for <module>` | Size of a returned specialization page. The compiler can return a page without writing it. |
 | Serial and concurrent pair wall times | Measured critical path for two competing compiler processes. Individual process times and RSS are recorded. Internal lock wait has no independent timer. |
 
 Neither measured compiler exposes total CAS reads and writes, allocator totals, global hashing and rehydration time, or remote action validation traffic. Storage occupancy includes mutable cache entries at rest. Calculating write amplification requires an additional byte-level observation across writes and evictions. Future counters can be compared on the same fixtures.

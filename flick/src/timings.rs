@@ -142,7 +142,7 @@ pub fn timed<T>(label: &str, work: impl FnOnce() -> T) -> T {
     result
 }
 
-/// Per-definition counts from the selected Go specialization pass.
+/// Per-definition counts from the specialization pass of a backend.
 #[cfg(feature = "wasm-backends")]
 pub fn specialization(name: String, key: String, hits: usize, builds: usize) {
     records().specializations.push((name, key, hits, builds));

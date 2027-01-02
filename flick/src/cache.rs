@@ -30,7 +30,7 @@ use crate::toolchain;
 mod builds;
 mod cleanup;
 #[cfg(feature = "wasm-backends")]
-pub(crate) mod go_templates;
+pub(crate) mod native_templates;
 mod said;
 mod signed;
 #[cfg(feature = "wasm-backends")]
