@@ -20,23 +20,41 @@ pub(super) struct TypeImport<'a> {
     pub edit: Edit,
 }
 
+fn import_target(owner: &Analyzed, from: &Analyzed) -> bool {
+    !owner.inline && owner.name != from.name && (from.test || !owner.test)
+}
+
 impl Ide<'_> {
-    /// Project modules and public built-in facades. Core modules can be
+    /// Apply the same visibility rules to a path and to its exposing list.
+    pub(super) fn import_interface(&self, module: &str, from: &Analyzed) -> Option<&Interface> {
+        if let Some(owner) = self.analysis.by_id(module) {
+            if !import_target(owner, from) {
+                return None;
+            }
+        } else if !sees(from, module) {
+            return None;
+        }
+        self.completion_interface(module, from)
+    }
+
+    /// Project modules and public built-ins. Only explicit import paths
+    /// include built-in submodules beyond the facades. Core modules can be
     /// qualified without an import, but exposing a name still needs one.
     pub(super) fn importable_modules(
         &self,
         m: &Analyzed,
+        submodules: bool,
     ) -> impl Iterator<Item = (&Interface, bool)> {
         let project = self
             .analysis
             .modules
             .iter()
-            .filter(|x| !x.inline)
+            .filter(|x| import_target(x, m))
             .map(|x| (x.name.as_str(), true));
         let builtin = builtins()
             .iter()
-            .filter(|i| {
-                !i.module.contains('.')
+            .filter(move |i| {
+                (submodules || !i.module.contains('.'))
                     && !matches!(i.module.as_str(), "Prelude" | "Instances")
                     && sees(m, &i.module)
             })
@@ -118,7 +136,7 @@ impl Ide<'_> {
             .collect();
         let class = class_head(path);
         let mut out = Vec::new();
-        for (interface, _) in self.importable_modules(m) {
+        for (interface, _) in self.importable_modules(m, false) {
             let module = &interface.module;
             for export in &interface.exports {
                 let name = &export.entity.name;
