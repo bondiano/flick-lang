@@ -87,29 +87,25 @@ fn repeated_calls_recheck_arguments_identity_and_manifest() {
 fn revoking_a_capability_invalidates_a_successful_preflight() {
     use flick_vm::sandbox::Capability;
 
-    let src = r#"
-module NativeFfi exposing (read_abs)
-
-native_c : Int ->{} Int
-foreign pure native_c from "libc" "abs"
-
-read_abs : Int ->{} Int
-let read_abs x = native_c x
-"#;
-    let image = compile_library_image(&[("/NativeFfi.fl", src)]);
-    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted().allow(Capability::Ffi));
-    vm.load_image(&image).expect("load");
-    let read = vm.lookup_export("NativeFfi", "read_abs").expect("read_abs");
-    // Get through preflight without invoking native code, even on builds without FFI.
-    assert!(matches!(
-        vm.start_call(&read, &[EmbedValue::Unit]),
-        Err(EmbedError::TypeMismatch { .. })
-    ));
+    let src = r"
+module ReadClock exposing (now)
+import Clock
+import Host
+now : Unit ->{Host.Clock} Float
+let now arg = Clock.current_time_millis arg
+";
+    let image = compile_library_image(&[("/ReadClock.fl", src)]);
+    let mut vm = EmbeddedVm::new(SandboxConfig::untrusted().allow(Capability::Clock));
+    vm.load_image(&image).expect("load with clock access");
+    let now = vm.lookup_export("ReadClock", "now").expect("now");
+    // Finish preflight without reading a real clock or requiring a native host.
+    vm.start_call(&now, &[EmbedValue::Unit]).expect("start");
+    vm.abandon_call().expect("stop before first step");
     vm.set_sandbox(SandboxConfig::untrusted());
     assert!(matches!(
-        vm.start_call(&read, &[EmbedValue::Unit]),
+        vm.start_call(&now, &[EmbedValue::Unit]),
         Err(EmbedError::CapabilityDenied {
-            capability: Capability::Ffi,
+            capability: Capability::Clock,
             ..
         })
     ));
