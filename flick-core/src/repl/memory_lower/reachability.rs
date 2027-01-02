@@ -17,11 +17,11 @@ use crate::types;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::world::PerWorld;
 
-use super::edges::push_template_edges;
+use super::edges::{of_function, push_template_edges};
 
 /// Names of modules, each once: code names a few modules many times.
 #[derive(Default)]
-pub(super) struct Names(HashSet<String>);
+pub(super) struct Names(pub(super) HashSet<String>);
 
 impl Names {
     pub(super) fn push(&mut self, name: &str) {
@@ -316,7 +316,7 @@ fn reachable_builtins_parallel(
         .collect()
 }
 
-fn collect_interface_refs(iface: &Interface, out: &mut Names) {
+pub(super) fn collect_interface_refs(iface: &Interface, out: &mut Names) {
     for export in &iface.exports {
         out.push(&export.entity.module);
     }
@@ -388,7 +388,7 @@ fn collect_pat_refs(pat: &Pat, out: &mut Names) {
     }
 }
 
-fn collect_module_refs(module: &Module, out: &mut Names) {
+pub(super) fn collect_module_refs(module: &Module, out: &mut Names) {
     for reexport in &module.exports.reexports {
         out.push(&reexport.module);
     }
@@ -437,7 +437,12 @@ fn collect_item_refs(item: &Item, out: &mut Names) {
 
 fn collect_expr_refs(expr: &Expr, out: &mut Names) {
     match &expr.kind {
-        ExprKind::Global { module, .. } => out.push(module),
+        ExprKind::Global { module, name, .. } => {
+            out.push(module);
+            if let Some(module) = of_function(module, name) {
+                out.push(module);
+            }
+        }
         ExprKind::Method { dict, .. } => push_dict_refs(dict, out),
         ExprKind::Dicts(_, dicts) => {
             for dict in dicts {

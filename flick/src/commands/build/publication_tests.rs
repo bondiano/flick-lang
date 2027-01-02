@@ -152,7 +152,7 @@ fn cached_executable_artifacts_can_be_launched_after_restoration() {
 
     let output = plan("executable");
     let root = output.out_dir.parent().expect("root");
-    let key = Signed::from(Key::default());
+    let key = Signed::new(Key::default(), "", Vec::new());
     let files = vec![
         BackendArtifact {
             id: "program".into(),

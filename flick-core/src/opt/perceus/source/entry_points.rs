@@ -137,6 +137,16 @@ pub fn lower_roots_specialized<'a>(
     lower_roots_with_aggregates(&materialized, decls, roots, policy)
 }
 
+/// How the code of an image is specialized.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn vm_specialize_config() -> SpecializeConfig {
+    SpecializeConfig {
+        compute_layouts: false,
+        uniform_cells: true,
+        ..SpecializeConfig::default()
+    }
+}
+
 /// The `modules` with a copy of each generic function for every set of instances
 /// that code reached from `roots` calls it with.
 ///
@@ -151,12 +161,7 @@ pub fn specialize_for_vm<'a>(
     let keys: Vec<_> = (roots.iter())
         .map(|root| (root.module.clone(), root.name.clone()))
         .collect();
-    let config = SpecializeConfig {
-        compute_layouts: false,
-        uniform_cells: true,
-        ..SpecializeConfig::default()
-    };
-    let table = PrimitiveTable::target_64();
+    let (config, table) = (vm_specialize_config(), PrimitiveTable::target_64());
     let specialized = specialize_modules(modules, &lang_items(), &keys, &table, &config)?;
     let copied = specialize_bridge::materialize_specialized_modules(modules, &specialized);
     drop_apart(specialized);

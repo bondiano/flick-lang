@@ -123,9 +123,10 @@ fn load_selected(
     let loaded_plugins = super::plugins::prepare_session_plugins(session, image)?;
 
     // Merge program with monotonic CodeId remapping.
+    let owners = &image.manifest.code_owners;
     let code_map = session
         .program
-        .load_with_owners(&image.program, Some(&image.manifest.code_owners));
+        .load_with_owners(&image.program, (!owners.is_empty()).then_some(owners));
 
     let roots: Vec<Option<&super::heap_types::SnapValue>> =
         image.globals.iter().map(|g| g.value.as_ref()).collect();

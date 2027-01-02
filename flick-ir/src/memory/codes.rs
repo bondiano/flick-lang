@@ -1,6 +1,6 @@
 //! The codes that the operations of a function name.
 
-use crate::ir::memory::{CodeId, Exit, Function, Instruction, Operation};
+use super::{CodeId, Exit, Function, Instruction, Operation};
 
 /// The code `operation` runs or closes over.
 pub fn code_mut(operation: &mut Operation) -> Option<&mut CodeId> {

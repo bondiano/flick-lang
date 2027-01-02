@@ -40,16 +40,12 @@ pub(super) fn artifact(
 
 fn native_program(compilation: &Compilation, sources: &SourceMap, output: &BuildPlan) -> Program {
     let modules = &compilation.modules;
-    let ir = modules
-        .iter()
-        .map(|m| {
-            if output.release {
-                build::optimized(modules, m, output.stages_by_class)
-            } else {
-                (*m.ir).clone()
-            }
-        })
-        .collect();
+    let ir = if output.release {
+        let optimized = build::optimizer(modules, output.stages_by_class);
+        modules.iter().map(optimized).collect()
+    } else {
+        modules.iter().map(|m| (*m.ir).clone()).collect()
+    };
     let compiler = format!("flick {}", toolchain::COMPILER);
     let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
     Program::new(&compiler, ir, lang_items_of(&own), &|f| {

@@ -253,6 +253,28 @@ fn variant_inference_scopes_arm_aliases_guards_and_alternatives() {
 }
 
 #[test]
+fn variant_inference_reads_a_block_as_its_last_expression() {
+    let quiet = || {
+        Term::app(
+            Term::konst_con(con("Quiet", "Job", 1)),
+            Term::lam("_", Term::string("ok")),
+        )
+    };
+    let pat = || Pat::Con(con("Quiet", "Job", 1), Rc::from([Pat::Wild]));
+    let one = |e| match_(e, vec![arm(pat(), int(1))]);
+    let shadows = |x, e| {
+        let block = let_("q", e, let_(x, int(1), var("q")));
+        Term::lam("p", let_("q", quiet(), one(block)))
+    };
+    assert!(infer(&one(let_("x", int(1), quiet()))).is_ok());
+    assert!(infer(&one(let_("x", quiet(), var("x")))).is_ok());
+    assert!(infer(&shadows("x", quiet())).is_ok());
+    rejected_by(infer(&shadows("x", var("p"))), "Match");
+    let whole = Pat::As(Rc::new(pat()), "whole".into());
+    assert!(infer(&one(match_(quiet(), vec![arm(whole, var("whole"))]))).is_ok());
+}
+
+#[test]
 fn match_needs_exhaustive_arms() {
     let yes = arm(Pat::Lit(Lit::Bool(true)), int(1));
     let no = arm(Pat::Lit(Lit::Bool(false)), int(0));
