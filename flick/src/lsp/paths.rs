@@ -170,8 +170,8 @@ mod tests {
                 assert_eq!(Paths::default().listed(&path, dir), at, "{shown}");
                 assert_eq!(Paths::default().canonical(&path), at, "{shown}");
                 let said = |read: io::Result<Vec<u8>>| read.map_err(|why| why.to_string());
-                let read = overlay(&docs).read(&path);
-                assert_eq!(said(read), said(fs::read(&path)), "{shown}");
+                let given = overlay(&docs).read(&path);
+                assert_eq!(said(given), said(fs::read(&path)), "{shown}");
             }
         }
         fs::remove_dir_all(&at).expect("the directory goes");
