@@ -75,14 +75,18 @@ fn edits(root: &Path) -> impl Fn(&str, &str) -> [u64; 3] {
     assert_eq!(cold["generations"], 0);
     move |file, text| {
         fs::write(root.join("app/src/App").join(file), text).expect("write");
-        let (files, counts) = build_with(root, "cache", &release);
+        let (mut files, counts) = build_with(root, "cache", &release);
         let clean = clean(root, &release);
         assert_eq!(differing(&files, &clean), Vec::<PathBuf>::new(), "{file}");
         // the generation of the whole program, which has the IR to show
         let whole = ["--profile", "release", "--emit-ir"];
         let (mut whole, counted) = build_with(root, "cache", &whole);
         assert_eq!((counted.get("units"), counted["generations"]), (None, 1));
-        whole.retain(|path, _| !path.ends_with("program.ir.json"));
+        // the record of that build lists the file of the IR too
+        for files in [&mut files, &mut whole] {
+            let own = ["program.ir.json", ".flick-backend.cbor"];
+            files.retain(|path, _| !own.iter().any(|name| path.ends_with(name)));
+        }
         assert_eq!(differing(&files, &whole), Vec::<PathBuf>::new(), "{file}");
         ["modules summarized", "plans made", "units emitted"].map(|label| counts[label])
     }

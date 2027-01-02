@@ -61,37 +61,6 @@ impl BuildCommand {
         )
     }
 
-    pub(super) fn trivia_key(
-        &self,
-        host: &FsHost,
-        project: &Project,
-        roots: &[PathBuf],
-        output: &BuildPlan,
-    ) -> Option<cache::Signed> {
-        let binary_target = output
-            .backend
-            .descriptor()
-            .is_some_and(|d| matches!(d.identity.id.as_str(), "flick/native" | "flick/wasm"));
-        if !binary_target
-            || output.typescript
-            || output.extras.dts
-            || !project.config.plugins.is_empty()
-        {
-            return None;
-        }
-        let (settings, target_arg) = self.key_settings(host, project, output);
-        let preserve_lines = !output.release || output.options.get("debug-info") != Some("none");
-        cache::trivia::key_trivia_free(
-            project,
-            roots,
-            &settings,
-            target_arg,
-            &output.options,
-            preserve_lines,
-            |path| host.read(path),
-        )
-    }
-
     fn key_settings<'a>(
         &'a self,
         host: &FsHost,
@@ -129,19 +98,12 @@ impl BuildCommand {
         (settings, target_arg)
     }
 
-    /// The artifacts of an earlier build with the same key (or trivia-invariant
-    /// token digest fallback on comment-only edits), written again; what that
-    /// build said, with its files in `sources`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "restores cached build artifacts with trivia-invariant fallback lookup"
-    )]
+    /// The artifacts of an earlier build with the same key, written again; what
+    /// that build said, with its files in `sources`.
     pub(super) fn cached(
         &self,
-        host: &FsHost,
         sources: &mut SourceMap,
         project: &Project,
-        roots: &[PathBuf],
         output: &BuildPlan,
         progress: &Progress,
         key: &cache::Signed,
@@ -149,14 +111,7 @@ impl BuildCommand {
     ) -> Option<Vec<Diagnostic>> {
         progress.stage("Checking build cache");
         let state = state_root(project);
-        let built = match cache::load(&state, key) {
-            Some(built) => Some(built),
-            None if !cache::entry_exists(&state, key) => self
-                .trivia_key(host, project, roots, output)
-                .and_then(|tk| cache::load_trivia(&state, &tk)),
-            None => None,
-        };
-        let Some((artifacts, said)) = built else {
+        let Some((artifacts, said)) = cache::load(&state, key) else {
             debug!(miss = %cache::missed(&state, key));
             return None;
         };
@@ -207,24 +162,6 @@ impl BuildCommand {
             validate,
         );
         Some(emitted.diagnostics)
-    }
-
-    /// Saves a build under its exact key and, when eligible, its
-    /// trivia-invariant fallback key (`#2550`).
-    pub(super) fn store_cache(
-        &self,
-        host: &FsHost,
-        project: &Project,
-        roots: &[PathBuf],
-        output: &BuildPlan,
-        key: &cache::Signed,
-        built: (&[Artifact], &cache::Said),
-    ) {
-        let root = state_root(project);
-        cache::store(&root, key, built);
-        if let Some(tk) = self.trivia_key(host, project, roots, output) {
-            cache::store_trivia(&root, &tk, built);
-        }
     }
 
     /// Cache hits and fresh builds have the same publication and ownership policy.

@@ -38,7 +38,6 @@ mod said;
 mod signed;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod step_cache;
-pub(crate) mod trivia;
 pub(crate) mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 
@@ -380,31 +379,12 @@ fn entry_path(root: &Path, key: &str) -> PathBuf {
         .join(format!("{key}.entry"))
 }
 
-pub(crate) const TRIVIA_DIR: &str = "trivia-cache";
-
-fn trivia_entry_path(root: &Path, key: &str) -> PathBuf {
-    root.join(cache::DIR)
-        .join(TRIVIA_DIR)
-        .join(format!("{key}.entry"))
-}
-
 /// What a build wrote and the warnings it gave.
 pub type Built = (Vec<Artifact>, Said);
 
 /// The build cached under `key`.
 pub fn load(root: &Path, key: &str) -> Option<Built> {
     builds::read(&entry_path(root, key), key)
-}
-
-/// Whether an exact cache file exists for `key` (even if damaged), so callers
-/// do not mask a corrupted exact entry with a trivia-invariant fallback.
-pub(crate) fn entry_exists(root: &Path, key: &str) -> bool {
-    entry_path(root, key).exists()
-}
-
-/// The build cached under a trivia-invariant fallback key (`#2550`).
-pub(crate) fn load_trivia(root: &Path, key: &str) -> Option<Built> {
-    builds::read(&trivia_entry_path(root, key), key)
 }
 
 /// How many files of builds a project keeps: each state of its inputs
@@ -429,40 +409,18 @@ pub fn store_built(
     current
 }
 
-fn store_at(
-    root: &Path,
-    path: &Path,
-    key: &Signed,
-    built: (&[Artifact], &Said),
-    record_signed: bool,
-) {
-    if artifact::validate(built.0).is_err() {
-        return;
-    }
-    if builds::write(path, key, built).is_some() {
-        if record_signed {
-            signed::save(root, key);
-        }
-        if let Some(dir) = path.parent() {
-            saved::keep_newest(dir, KEPT);
-        }
-    }
-}
-
 /// Caches `built` under `key`; a cache that cannot be written is only
 /// slower.
 pub fn store(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
+    if artifact::validate(built.0).is_err() {
+        return;
+    }
     let path = entry_path(root, key);
-    store_at(root, &path, key, built, true);
-}
-
-/// Caches `built` under a trivia-invariant fallback key in `.flick/trivia-cache/`
-/// so `.flick/cache/` keeps exact 1:1 entries per exact build key (`#2550`).
-/// A comment moves the places of warnings, so a build that gave any has none.
-pub(crate) fn store_trivia(root: &Path, key: &Signed, built: (&[Artifact], &Said)) {
-    if built.1.is_empty() {
-        let path = trivia_entry_path(root, key);
-        store_at(root, &path, key, built, false);
+    if builds::write(&path, key, built).is_some() {
+        signed::save(root, key);
+        if let Some(dir) = path.parent() {
+            saved::keep_newest(dir, KEPT);
+        }
     }
 }
 
