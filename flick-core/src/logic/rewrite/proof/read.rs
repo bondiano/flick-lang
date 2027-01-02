@@ -360,7 +360,15 @@ fn literal(row: &CborValue) -> Read<Literal> {
         (2, []) => Lit::Unit,
         (3, [bits]) => Lit::Float(f64::from_bits(number(bits)?)),
         (4, [text]) => Lit::String(any(text)?),
-        (5, [digits]) => Lit::BigInt(any(digits)?),
+        (5, [digits]) => {
+            let digits = Lit::BigInt(any(digits)?);
+            // a term has its integers in decimal, and another base takes long to read
+            let decimal = matches!(&digits, Lit::BigInt(n) if !n.contains(['x', 'o', 'b']));
+            if !decimal || Literal::of(&digits).0 != digits {
+                return invalid("an integer is written in decimal digits");
+            }
+            digits
+        }
         _ => return invalid("there is no such literal"),
     }))
 }

@@ -107,7 +107,7 @@ impl Fold {
 
 /// Whether two literals are one value.
 fn is(a: &Lit, b: &Lit) -> bool {
-    Literal(a.clone()) == Literal(b.clone())
+    Literal::of(a) == Literal::of(b)
 }
 
 /// The value of `e`. Each operator goes to `step` after its operands.
