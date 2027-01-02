@@ -495,5 +495,79 @@ let main () =
     );
 }
 
+#[test]
+fn host_constructor_restrictions_follow_reachable_expressions_but_not_patterns() {
+    let host = r#"schema-version = 1
+[package]
+name = "screen"
+version = "0.1.0"
+[project]
+kind = "lib"
+[host]
+name = "screen"
+backend = "flick/vm"
+unsupported-constructors = ["View.Web"]
+"#;
+    let view = "module View exposing (Tag(..))\ntype Tag = Label | Web String\n";
+    let main = r#"module App.Main exposing (main)
+import View as V
+
+web : Unit -> V.Tag
+let web () = V.Web "span"
+
+label : V.Tag -> String
+let label tag =
+  match tag with
+  | V.Label -> "text"
+  | V.Web name -> name
+
+main : Unit -> Unit
+let main () = ignore (label (web ()))
+"#;
+    let check = |environment: &str, source: &str| {
+        let manifest = format!(
+            "schema-version = 1\n[project]\nkind = \"app\"\nentry = \"App.Main\"\n\
+             [build]\nenvironment = \"{environment}\"\n\
+             [dependencies]\nscreen = {{ path = \"../screen\" }}\n"
+        );
+        let (diags, sources) = check_project(
+            &[
+                ("/app/flick.toml", &manifest),
+                ("/app/src/App/Main.fl", source),
+                ("/screen/flick.toml", host),
+                ("/screen/src/View.fl", view),
+            ],
+            &["/app/src/App/Main.fl"],
+            vec![],
+        );
+        (
+            diags
+                .into_iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect::<Vec<_>>(),
+            sources,
+        )
+    };
+    let (errors, sources) = check("vm/screen", main);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let error = &errors[0];
+    assert_eq!(error.code, codes::P064, "{error:?}");
+    let span = error.span.expect("constructor expression");
+    assert_eq!(&sources.get(span.file).text[span.range()], "V.Web");
+    assert!(
+        error.message.contains("View.Web")
+            && error.message.contains("vm/screen")
+            && error.message.contains("App.Main.web"),
+        "{error:?}"
+    );
+    for (env, source) in [
+        ("vm/native", main.to_owned()),
+        ("vm/screen", main.replace("(web ())", "V.Label")),
+    ] {
+        let (errors, _) = check(env, &source);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
 #[path = "target_preflight_profiles_tests.rs"]
 mod profiles;

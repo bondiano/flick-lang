@@ -140,6 +140,7 @@ pub(crate) fn resolved_from_settings(
         backend,
         platform,
         host_package: None,
+        unsupported_constructors: BTreeSet::new(),
         tags,
         explicit_environment,
     }

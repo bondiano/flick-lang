@@ -1,5 +1,6 @@
 //! Unified environment preflight: reachable-use checking for module `@when`,
-//! `[package] when`, Effect-adapter bindings on JS `rt` (`FLICK-P064`), and
+//! `[package] when`, constructors outside the host profile, Effect-adapter
+//! bindings on JS `rt` (`FLICK-P064`), and
 //! reachable gated services without a root handler (`FLICK-E020`).
 //!
 //! Unused imports and unreachable functions are never rejected. Apps check
@@ -7,6 +8,7 @@
 //! check their active public exports; test runs check their active test suites.
 
 mod builtin;
+mod diagnostic;
 mod facades;
 mod gated;
 mod locals;
@@ -42,13 +44,12 @@ pub use builtin::BuiltinPreflight;
 
 use super::builtins::builtin_preflight_of;
 use super::environment::{BackendTags, ResolvedEnvironment};
-use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::effects::bindings;
+use crate::diagnostics::Diagnostic;
 use crate::iface::Interface;
 use crate::ir::{ItemKind, Module, reach};
 use crate::project::Compilation;
 use crate::source::{SourceMap, Span};
-use crate::types::{builtins_of, implicit_package_of};
+use crate::types::builtins_of;
 
 /// A runner selected for an app entry, with its span in `flick.toml`.
 #[derive(Debug, Clone)]
@@ -83,6 +84,7 @@ enum Unavailable {
         package: String,
         condition: String,
     },
+    HostConstructor(String),
     EffectAdapter {
         module: String,
         item: String,
@@ -131,7 +133,7 @@ struct WorkItem {
     covered: u64,
 }
 
-/// Reject reachable uses of modules, packages, foreign bindings (`FLICK-P064`),
+/// Reject reachable uses of modules, packages, constructors, foreign bindings (`FLICK-P064`),
 /// and gated services (`FLICK-E020`) unavailable in `env`.
 pub(crate) fn check(
     compilation: &Compilation,
@@ -274,54 +276,6 @@ impl Preflight<'_> {
         None
     }
 
-    fn report_unavailable(
-        &mut self,
-        reason: &Unavailable,
-        span: Option<Span>,
-        from_node: usize,
-        leaf: Option<&str>,
-    ) {
-        if !self.reported_p064.insert((reason.clone(), span)) {
-            return;
-        }
-        let path = self.format_path(from_node, leaf);
-        let active = self.env.format_tags();
-        let env_name = format!("{}/{}", self.env.backend, self.env.platform);
-        let message = match reason {
-            Unavailable::ModuleWhen { module, condition } => format!(
-                "`{module}` is not available in environment `{env_name}` (requires `{condition}`; active tags: {active}; path: {path})"
-            ),
-            Unavailable::PackageWhen {
-                module,
-                package,
-                condition,
-            } => format!(
-                "`{module}` (from package `{package}`) is not available in environment `{env_name}` (requires `{condition}`; active tags: {active}; path: {path})"
-            ),
-            Unavailable::EffectAdapter { module, item } => format!(
-                "`{module}.{item}`{} requires `effect || effect-adapter` (the optional `{}` adapter on JS `rt`, or `[target.js] runtime = \"effect\"`; active tags: {active}; path: {path})",
-                self.package_of(module)
-                    .map_or_else(String::new, |p| format!(" (from package `{p}`)")),
-                bindings::ADAPTER_PREFIX
-            ),
-        };
-        let diag = match span {
-            Some(at) => Diagnostic::error(codes::P064, message, at),
-            None => Diagnostic::new(codes::P064, Severity::Error, message),
-        };
-        self.diagnostics.push(diag);
-    }
-
-    /// The package of the graph that owns `module`: an official one built
-    /// in, or a source package; `None` for the project's own.
-    fn package_of(&self, module: &str) -> Option<String> {
-        implicit_package_of(module).map(str::to_owned).or_else(|| {
-            (self.compilation.modules.iter())
-                .find(|m| m.name == module)
-                .and_then(|m| m.package.clone())
-        })
-    }
-
     fn facades_of(&mut self, compiled_idx: usize) -> Vec<FacadeUse> {
         let module = &self.compilation.modules[compiled_idx];
         if let Some(cached) = self.facade_cache.get(&module.name) {
@@ -433,7 +387,22 @@ impl Preflight<'_> {
                     covered,
                 });
             }
-            Reference::ModuleOnly {
+            Reference::Constructor { symbol, span, .. }
+                if self.env.unsupported_constructors.contains(&symbol) =>
+            {
+                self.report_unavailable(
+                    &Unavailable::HostConstructor(symbol.clone()),
+                    span,
+                    from_node,
+                    Some(&symbol),
+                );
+            }
+            Reference::Constructor {
+                module,
+                symbol,
+                span,
+            }
+            | Reference::ModuleOnly {
                 module,
                 symbol,
                 span,

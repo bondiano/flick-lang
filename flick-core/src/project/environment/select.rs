@@ -83,6 +83,7 @@ pub(super) fn resolve_selected(
         backend,
         platform,
         host_package: None,
+        unsupported_constructors: BTreeSet::new(),
         tags,
         explicit_environment: target_overridden,
     })
@@ -143,6 +144,7 @@ fn resolve_explicit_environment(
             backend: env.backend.clone(),
             platform: env.platform.clone(),
             host_package,
+            unsupported_constructors: host_cfg.unsupported_constructors.clone(),
             tags,
             explicit_environment: true,
         });
@@ -161,6 +163,7 @@ fn resolve_explicit_environment(
             backend: env.backend.clone(),
             platform: env.platform.clone(),
             host_package: None,
+            unsupported_constructors: BTreeSet::new(),
             tags,
             explicit_environment: true,
         });

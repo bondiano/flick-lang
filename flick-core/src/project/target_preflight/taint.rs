@@ -1,6 +1,6 @@
 //! What of a program leads to something its environment lacks: a module or
-//! package gated out, a facade of one, or a binding only the Effect adapter
-//! implements.
+//! package gated out, a facade of one, a constructor the host cannot use,
+//! or a binding only the Effect adapter implements.
 
 use std::collections::HashSet;
 
@@ -24,6 +24,7 @@ use crate::types::{ConName, builtins_of};
 pub(super) struct Taint {
     /// The modules gated out.
     pub(super) unavailable: HashSet<String>,
+    pub(super) unsupported: HashSet<ConName>,
     /// The names of items that lead to something unavailable.
     keys: HashSet<(ConName, ConName)>,
     /// Those items, by module of the compilation and place in it.
@@ -53,6 +54,11 @@ impl Taint {
         let mut taint = Self {
             unavailable,
             keys: HashSet::new(),
+            unsupported: env
+                .unsupported_constructors
+                .iter()
+                .map(|name| name.as_str().into())
+                .collect(),
             items: HashSet::new(),
         };
         taint.spread_builtins(builtin_preflight_of(by_class), lacks_adapter(env));
@@ -65,7 +71,7 @@ impl Taint {
             let before = left.len();
             left.retain(|&at| {
                 let tainted = adapter_missing && builtins.needs_adapter(at)
-                    || builtins.is_tainted(at, &self.unavailable, &self.keys);
+                    || builtins.is_tainted(at, &self.unavailable, &self.keys, &self.unsupported);
                 if tainted {
                     self.keys.extend(builtins.names(at));
                 }
@@ -147,6 +153,9 @@ impl Taint {
                 self.unavailable.contains(module.as_str()) || self.keys.contains(&(module, name))
             }
             Use::Module(module) => self.unavailable.contains(module.as_str()),
+            Use::Constructor(module, symbol) => {
+                self.unavailable.contains(module.as_str()) || self.unsupported.contains(&symbol)
+            }
         })
     }
 

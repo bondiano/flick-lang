@@ -5,6 +5,7 @@
 
 #[cfg(feature = "native-project")]
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 #[cfg(feature = "native-project")]
 use std::num::NonZeroU64;
 
@@ -199,6 +200,8 @@ pub struct HostConfig {
     pub requires: Option<(String, Span)>,
     /// Additional environment tags contributed when this host is selected.
     pub tags: Vec<(String, Span)>,
+    /// Fully qualified constructors the selected host cannot materialize.
+    pub unsupported_constructors: BTreeSet<String>,
     pub span: Span,
 }
 

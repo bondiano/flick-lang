@@ -12,6 +12,9 @@ fn shown(refs: &[Reference]) -> Vec<String> {
     (refs.iter())
         .map(|r| match r {
             Reference::Value { key, span, .. } => format!("value {}.{} at {span:?}", key.0, key.1),
+            Reference::Constructor { symbol, span, .. } => {
+                format!("constructor {symbol} at {span:?}")
+            }
             Reference::ModuleOnly {
                 module,
                 symbol,

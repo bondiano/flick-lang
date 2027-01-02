@@ -37,6 +37,7 @@ pub(super) struct ItemUses {
 pub(super) enum Use {
     Value(ConName, ConName),
     Module(ConName),
+    Constructor(ConName, ConName),
 }
 
 impl ModuleUses {
@@ -80,6 +81,9 @@ fn each_once(references: Vec<Reference>) -> Box<[Use]> {
                 Use::Value(key.0.as_str().into(), key.1.as_str().into())
             }
             Reference::ModuleOnly { module, .. } => Use::Module(module.as_str().into()),
+            Reference::Constructor { module, symbol, .. } => {
+                Use::Constructor(module.as_str().into(), symbol.as_str().into())
+            }
         })
         .collect();
     uses.sort_unstable();

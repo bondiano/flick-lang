@@ -120,6 +120,7 @@ fn diagnostics(text: &str, pair: &str, app: bool) -> Vec<Diagnostic> {
         backend: pair_env.backend,
         platform: pair_env.platform,
         host_package: None,
+        unsupported_constructors: BTreeSet::new(),
         tags,
         explicit_environment: true,
     };

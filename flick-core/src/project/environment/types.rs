@@ -139,6 +139,8 @@ pub struct ResolvedEnvironment {
     pub backend: String,
     pub platform: String,
     pub host_package: Option<String>,
+    /// Constructor expressions rejected by the selected host package.
+    pub unsupported_constructors: BTreeSet<String>,
     /// Active environment tags (backend tags + active axis tags + active host tags).
     pub tags: BTreeSet<String>,
     /// True when `[build] environment` was explicitly set (enables `FLICK-E020` gated-service checks).

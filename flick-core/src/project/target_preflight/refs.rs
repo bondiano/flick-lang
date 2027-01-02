@@ -9,6 +9,7 @@ use crate::project::Compiled;
 use crate::resolve::{self, ItemKind as ExportKind};
 use crate::source::{SourceMap, Span};
 use crate::syntax;
+use crate::types;
 
 pub(super) enum Reference {
     Value {
@@ -16,11 +17,27 @@ pub(super) enum Reference {
         span: Option<Span>,
         covered: u64,
     },
+    /// Using a constructor in a pattern does not construct the value.
+    Constructor {
+        module: String,
+        symbol: String,
+        span: Option<Span>,
+    },
     ModuleOnly {
         module: String,
         symbol: String,
         span: Option<Span>,
     },
+}
+
+// Keep the resolved module id for reachability. Host manifests use source
+// paths even when a package shadows an official module (e.g. Scope__own).
+fn construction(module: &str, name: &str, span: Option<Span>) -> Reference {
+    Reference::Constructor {
+        module: module.to_owned(),
+        symbol: format!("{}.{name}", types::written(module)),
+        span,
+    }
 }
 
 pub(super) fn collect_item_references(
@@ -112,11 +129,7 @@ pub(super) fn collect_expr_references(
                 }
             }
             ExprKind::Con(con) if !con.module.is_empty() => {
-                out.push(Reference::ModuleOnly {
-                    module: con.module.clone(),
-                    symbol: format!("{}.{}", con.module, con.name),
-                    span: at,
-                });
+                out.push(construction(&con.module, &con.name, at));
             }
             ExprKind::Perform { effect, op, .. } => {
                 if let Some((module, service)) = split_service(effect) {
@@ -282,11 +295,9 @@ pub(super) fn initialization_refs(item: &Item, out: &mut Vec<Reference>) {
                     });
                 }
             }
-            ExprKind::Con(con) if !con.module.is_empty() => out.push(Reference::ModuleOnly {
-                module: con.module.clone(),
-                symbol: format!("{}.{}", con.module, con.name),
-                span: Some(expr.span),
-            }),
+            ExprKind::Con(con) if !con.module.is_empty() => {
+                out.push(construction(&con.module, &con.name, Some(expr.span)));
+            }
             ExprKind::Perform { effect, op, .. } => {
                 if let Some((module, service)) = split_service(effect) {
                     out.push(Reference::ModuleOnly {

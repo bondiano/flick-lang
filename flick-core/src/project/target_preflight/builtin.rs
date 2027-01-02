@@ -44,6 +44,7 @@ struct BuiltinForeign {
 enum BuiltinUse {
     Value((ConName, ConName)),
     Module { module: ConName, symbol: ConName },
+    Constructor { module: ConName, symbol: ConName },
 }
 
 fn shared(key: &reach::Key) -> (ConName, ConName) {
@@ -68,6 +69,10 @@ impl BuiltinPreflight {
                 let uses = (refs.into_iter())
                     .map(|r| match r {
                         Reference::Value { key, .. } => BuiltinUse::Value(shared(&key)),
+                        Reference::Constructor { module, symbol, .. } => BuiltinUse::Constructor {
+                            module: module.as_str().into(),
+                            symbol: symbol.as_str().into(),
+                        },
                         Reference::ModuleOnly { module, symbol, .. } => BuiltinUse::Module {
                             module: module.as_str().into(),
                             symbol: symbol.as_str().into(),
@@ -160,10 +165,14 @@ impl BuiltinPreflight {
         at: usize,
         unavailable: &HashSet<String>,
         tainted: &HashSet<(ConName, ConName)>,
+        unsupported: &HashSet<ConName>,
     ) -> bool {
         self.items[at].uses.iter().any(|used| match used {
             BuiltinUse::Value(key) => unavailable.contains(key.0.as_str()) || tainted.contains(key),
             BuiltinUse::Module { module, .. } => unavailable.contains(module.as_str()),
+            BuiltinUse::Constructor { module, symbol } => {
+                unavailable.contains(module.as_str()) || unsupported.contains(symbol)
+            }
         })
     }
 
@@ -177,6 +186,11 @@ impl BuiltinPreflight {
                     key: (key.0.as_str().to_owned(), key.1.as_str().to_owned()),
                     span: origin,
                     covered,
+                },
+                BuiltinUse::Constructor { module, symbol } => Reference::Constructor {
+                    module: module.as_str().to_owned(),
+                    symbol: symbol.as_str().to_owned(),
+                    span: origin,
                 },
                 BuiltinUse::Module { module, symbol } => Reference::ModuleOnly {
                     module: module.as_str().to_owned(),

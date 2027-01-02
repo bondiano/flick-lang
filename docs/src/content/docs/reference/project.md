@@ -198,6 +198,7 @@ tags = ["edge"]
 - `host.backend`: target backend short name or id (such as `"js"` or `"flick/js"`).
 - `host.requires`: optional boolean condition evaluated against the backend's active tags; unmet requirements report `FLICK-P065` (exit code `2`).
 - `host.tags`: additional environment tags contributed when this host is active.
+- `host.unsupported-constructors` lists fully qualified data constructors the host cannot represent, for example `["View.Web"]`. In a project selecting this host, a reachable constructor expression reports `FLICK-P064` at its use site, including when imported through an alias. Pattern matching on the same variant and unreachable helpers remain valid.
 
 Packages and modules restrict themselves to environments with boolean expressions over tags using `&&`, `||`, `!`, and parentheses:
 

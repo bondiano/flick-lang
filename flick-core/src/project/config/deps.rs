@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops;
 
+use fln_literals::is_valid_module_name;
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -47,6 +48,8 @@ pub(super) struct RawHost {
     requires: Option<Spanned<String>>,
     #[serde(default)]
     tags: Vec<Spanned<String>>,
+    #[serde(default, rename = "unsupported-constructors")]
+    unsupported_constructors: Vec<Spanned<String>>,
 }
 
 fn validate_plugin(
@@ -273,6 +276,7 @@ pub(super) fn host(
         backend,
         requires,
         tags,
+        unsupported_constructors,
     } = raw.into_inner();
     let name_span = span(name.span());
     let name = name.into_inner();
@@ -340,8 +344,37 @@ pub(super) fn host(
         backend,
         requires,
         tags: parsed_tags,
+        unsupported_constructors: host_constructors(unsupported_constructors, span)?,
         span: at,
     })
+}
+
+fn host_constructors(
+    names: Vec<Spanned<String>>,
+    span: &dyn Fn(ops::Range<usize>) -> Span,
+) -> Result<BTreeSet<String>, Diagnostic> {
+    let mut constructors = BTreeSet::new();
+    for raw in names {
+        let at = span(raw.span());
+        let name = raw.into_inner();
+        if !name.contains('.') || !is_valid_module_name(&name) {
+            return Err(Diagnostic::error(
+                codes::P032,
+                format!(
+                    "expected a qualified constructor like `View.Web` in `[host] unsupported-constructors`, found `{name}`"
+                ),
+                at,
+            ));
+        }
+        if !constructors.insert(name.clone()) {
+            return Err(Diagnostic::error(
+                codes::P032,
+                format!("`[host] unsupported-constructors` lists `{name}` more than once"),
+                at,
+            ));
+        }
+    }
+    Ok(constructors)
 }
 
 fn is_backend_name(name: &str) -> bool {

@@ -104,3 +104,18 @@ fn package_when_and_host_manifests_parse_and_reject_invalid_forms() {
         assert_eq!(err.code, codes::P032, "{bad}: {}", err.message);
     }
 }
+
+#[test]
+fn host_constructor_restrictions_require_unique_qualified_names() {
+    for names in [r#""Web""#, r#""View.web""#, r#""View.Web", "View.Web""#] {
+        let text = format!(
+            "schema-version = 1\n[project]\nkind = \"lib\"\n[host]\nname = \"screen\"\nbackend = \"vm\"\nunsupported-constructors = [{names}]\n"
+        );
+        let err = parse_text(&text).expect_err(names);
+        assert_eq!(err.code, codes::P032, "{err:?}");
+        assert_eq!(
+            err.span.expect("individual name").end as usize,
+            text.len() - 2
+        );
+    }
+}

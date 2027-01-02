@@ -87,6 +87,10 @@ fn strip_tainted_dead_locals(item: &mut Item, taint: &Taint) {
                             taint.unavailable.contains(&key.0) || taint.has_name(&key.0, &key.1)
                         }
                         Reference::ModuleOnly { module, .. } => taint.unavailable.contains(&module),
+                        Reference::Constructor { module, symbol, .. } => {
+                            taint.unavailable.contains(&module)
+                                || taint.unsupported.contains(symbol.as_str())
+                        }
                     });
                     if tainted {
                         keep.push(false);
