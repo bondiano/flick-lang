@@ -57,7 +57,7 @@ fn closed_record_overlay_keeps_typed_operands_and_result() {
     let code = emit_body(body, result_ty);
     assert!(!code.contains("flickrt.RecordOverlay("), "{code}");
     assert!(
-        code.contains(".f0") && code.contains(".f1"),
+        code.contains(".F0") && code.contains(".F1"),
         "typed field reads: {code}"
     );
     assert!(

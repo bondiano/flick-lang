@@ -212,8 +212,8 @@ let main () =
         "project_abc still uses flickrt.Field or []flickrt.Value:\n{proj_fn}"
     );
     assert!(
-        proj_fn.contains(".f0.f0.f0"),
-        "expected chained direct struct field access `.f0.f0.f0` in:\n{proj_fn}"
+        proj_fn.contains(".F0.F0.F0"),
+        "expected chained direct struct field access `.F0.F0.F0` in:\n{proj_fn}"
     );
 
     for (name, bench_src) in [

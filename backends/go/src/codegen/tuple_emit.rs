@@ -39,7 +39,7 @@ fn write_shape(go: &mut String, shape: &TupleShape, ops: AdtOps) -> fmt::Result 
     order.sort_by_key(|&i| (shape.fields[i].layout_rank(), i));
     writeln!(go, "\ntype {ty} struct {{")?;
     for i in order {
-        writeln!(go, "\tf{i} {}", shape.fields[i].go_type())?;
+        writeln!(go, "\tF{i} {}", shape.fields[i].go_type())?;
     }
     writeln!(go, "}}")?;
 
@@ -48,7 +48,7 @@ fn write_shape(go: &mut String, shape: &TupleShape, ops: AdtOps) -> fmt::Result 
         .fields
         .iter()
         .enumerate()
-        .map(|(i, slot)| tuple_slot_box_expr(&format!("v.f{i}"), slot))
+        .map(|(i, slot)| tuple_slot_box_expr(&format!("v.F{i}"), slot))
         .collect();
     writeln!(
         go,
@@ -66,7 +66,7 @@ fn write_shape(go: &mut String, shape: &TupleShape, ops: AdtOps) -> fmt::Result 
     )?;
     for (i, slot) in shape.fields.iter().enumerate() {
         let unboxed = tuple_slot_unbox_expr(&format!("xs[{i}]"), slot);
-        writeln!(go, "\t\tf{i}: {unboxed},")?;
+        writeln!(go, "\t\tF{i}: {unboxed},")?;
     }
     writeln!(go, "\t}}\n}}")?;
 
@@ -99,8 +99,8 @@ fn write_eq(go: &mut String, shape: &TupleShape, ty: &str, strict_param: bool) -
         .iter()
         .enumerate()
         .map(|(i, slot)| {
-            let lhs = format!("a.f{i}");
-            let rhs = format!("b.f{i}");
+            let lhs = format!("a.F{i}");
+            let rhs = format!("b.F{i}");
             if strict_param {
                 tuple_slot_equal_with_expr(&lhs, &rhs, slot)
             } else {
@@ -119,7 +119,7 @@ fn write_cmp(go: &mut String, shape: &TupleShape, ty: &str) -> fmt::Result {
     let cmp_fn = shape.cmp_fn();
     writeln!(go, "\nfunc {cmp_fn}(a, b {ty}) int8 {{")?;
     for (i, slot) in shape.fields.iter().enumerate() {
-        let cmp = tuple_slot_cmp_expr(&format!("a.f{i}"), &format!("b.f{i}"), slot);
+        let cmp = tuple_slot_cmp_expr(&format!("a.F{i}"), &format!("b.F{i}"), slot);
         writeln!(go, "\tif c := {cmp}; c != 0 {{\n\t\treturn c\n\t}}")?;
     }
     writeln!(go, "\treturn 0\n}}")
@@ -129,7 +129,7 @@ fn write_hash(go: &mut String, shape: &TupleShape, ty: &str) -> fmt::Result {
     let hash_fn = shape.hash_fn();
     writeln!(go, "\nfunc {hash_fn}(v {ty}) int32 {{\n\th := int32(11)")?;
     for (i, slot) in shape.fields.iter().enumerate() {
-        let h = tuple_slot_hash_expr(&format!("v.f{i}"), slot);
+        let h = tuple_slot_hash_expr(&format!("v.F{i}"), slot);
         writeln!(go, "\th = flickrt.CombineHash(h, {h})")?;
     }
     writeln!(go, "\treturn h\n}}")
@@ -141,7 +141,7 @@ fn write_show(go: &mut String, shape: &TupleShape, ty: &str) -> fmt::Result {
         .fields
         .iter()
         .enumerate()
-        .map(|(i, slot)| tuple_slot_show_expr(&format!("v.f{i}"), slot))
+        .map(|(i, slot)| tuple_slot_show_expr(&format!("v.F{i}"), slot))
         .collect();
     writeln!(
         go,
@@ -214,7 +214,7 @@ impl<'a> Gen<'a> {
         let fields = go
             .into_iter()
             .enumerate()
-            .map(|(i, v)| docvec![a, "f", i, ": ", v.doc]);
+            .map(|(i, v)| docvec![a, "F", i, ": ", v.doc]);
         Typed {
             code: list(a, docvec![a, ty, "{"], fields, "}").into(),
             ty: Some(GoType::Tuple(shape)),

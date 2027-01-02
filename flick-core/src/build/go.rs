@@ -14,7 +14,7 @@ use crate::codegen::go::{
     reachable_runtime, specialize,
 };
 use crate::diagnostics::{Diagnostic, Severity, codes};
-use crate::ir::{self, ItemKind};
+use crate::ir;
 use crate::project::{Compilation, normalize};
 use crate::source::{SourceFile, SourceMap};
 use crate::types;
@@ -329,10 +329,8 @@ pub fn foreign_files(
     };
     let mut foreign = BTreeMap::new();
     for c in &compilation.modules {
-        for item in &c.ir.items {
-            if let ItemKind::Foreign(f) = &item.kind
-                && let Some(spec) = f.binding.from().filter(|s| go::is_relative(s))
-            {
+        for (_, f) in c.ir.foreign_items() {
+            if let Some(spec) = f.binding.from().filter(|s| go::is_relative(s)) {
                 let key = (c.name.clone(), spec.to_owned());
                 if !foreign.contains_key(&key)
                     && let Some(file) = foreign_file(&c.name, spec)

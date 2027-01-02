@@ -12,6 +12,7 @@ use serde_bytes::ByteBuf;
 
 use super::encode;
 use crate::codegen::outline::outline;
+use crate::codegen::packages::go_code;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Summary {
@@ -23,6 +24,8 @@ pub(super) struct Summary {
     /// The outline without its items.
     pub declarations: Part,
     pub items: Vec<ItemSummary>,
+    /// Whether it brings Go code of its own, in its text or in a file.
+    pub go_code: bool,
 }
 
 /// An encoded part of an outline and what it names.
@@ -93,6 +96,7 @@ impl Summary {
             modules: Table(HashMap::new()),
         };
         let whole = names.named(&module);
+        let go_code = go_code(&module);
         let uses: Vec<_> = module.items.iter().map(|item| names.uses(item)).collect();
         let mut declarations = outline(module);
         let outlines = mem::take(&mut declarations.items);
@@ -111,6 +115,7 @@ impl Summary {
             .collect();
         Self {
             named: whole,
+            go_code,
             declarations: Part {
                 code: ByteBuf::from(encode(&declarations)),
                 keys: vec![],

@@ -56,7 +56,7 @@ fn write_shape(go: &mut String, shape: &RecordShape, ops: AdtOps) -> fmt::Result
     writeln!(go, "\ntype {ty} struct {{")?;
     for i in order {
         let go_ty = shape.fields[i].1.go_type();
-        writeln!(go, "\tf{i} {go_ty}")?;
+        writeln!(go, "\tF{i} {go_ty}")?;
     }
     writeln!(go, "}}")?;
 
@@ -79,7 +79,7 @@ fn write_view_methods(
         "\nfunc (r {ty}) Get(k string) flickrt.Value {{\n\tswitch k {{"
     )?;
     for (i, q) in quoted.iter().enumerate() {
-        let val = record_slot_box_expr(&format!("r.f{i}"), &shape.fields[i].1);
+        let val = record_slot_box_expr(&format!("r.F{i}"), &shape.fields[i].1);
         writeln!(go, "\tcase {q}:\n\t\treturn {val}")?;
     }
     writeln!(go, "\t}}\n\treturn nil\n}}")?;
@@ -89,7 +89,7 @@ fn write_view_methods(
         "\nfunc (r {ty}) Lookup(k string) (flickrt.Value, bool) {{\n\tswitch k {{"
     )?;
     for (i, q) in quoted.iter().enumerate() {
-        let val = record_slot_box_expr(&format!("r.f{i}"), &shape.fields[i].1);
+        let val = record_slot_box_expr(&format!("r.F{i}"), &shape.fields[i].1);
         writeln!(go, "\tcase {q}:\n\t\treturn {val}, true")?;
     }
     writeln!(go, "\t}}\n\treturn nil, false\n}}")?;
@@ -102,7 +102,7 @@ fn write_view_methods(
         "\nfunc (r {ty}) At(i int) flickrt.Value {{\n\tswitch i {{"
     )?;
     for (i, (_, field_ty)) in shape.fields.iter().take(quoted.len()).enumerate() {
-        let val = record_slot_box_expr(&format!("r.f{i}"), field_ty);
+        let val = record_slot_box_expr(&format!("r.F{i}"), field_ty);
         writeln!(go, "\tcase {i}:\n\t\treturn {val}")?;
     }
     writeln!(go, "\t}}\n\treturn nil\n}}")
@@ -119,7 +119,7 @@ fn write_eq_and_adapter(
         .fields
         .iter()
         .enumerate()
-        .map(|(i, (_, slot))| equal_with_expr(&format!("r.f{i}"), &format!("q.f{i}"), slot))
+        .map(|(i, (_, slot))| equal_with_expr(&format!("r.F{i}"), &format!("q.F{i}"), slot))
         .collect();
     writeln!(
         go,
@@ -136,7 +136,7 @@ fn write_eq_and_adapter(
             .fields
             .iter()
             .enumerate()
-            .map(|(i, (_, slot))| record_slot_eq_expr(&format!("a.f{i}"), &format!("b.f{i}"), slot))
+            .map(|(i, (_, slot))| record_slot_eq_expr(&format!("a.F{i}"), &format!("b.F{i}"), slot))
             .collect();
         writeln!(
             go,
@@ -158,7 +158,7 @@ fn write_eq_and_adapter(
     )?;
     for (i, ((_, slot), q)) in shape.fields.iter().zip(quoted).enumerate() {
         let unboxed = record_slot_unbox_expr(&format!("rv.Get({q})"), slot);
-        writeln!(go, "\t\tf{i}: {unboxed},")?;
+        writeln!(go, "\t\tF{i}: {unboxed},")?;
     }
     writeln!(go, "\t}}\n}}")
 }
@@ -193,12 +193,12 @@ fn write_record_cmp(go: &mut String, rec: &RecordShape) -> fmt::Result {
     writeln!(go, "\nfunc {cmp_fn}(a, b {ty}) int8 {{")?;
     for i in record_utf16_order(rec) {
         let cmp = match &rec.fields[i].1 {
-            RecordSlot::Scalar(n) => format!("flickrt.Ord{}(a.f{i}, b.f{i})", n.name()),
-            RecordSlot::Ordering => format!("flickrt.OrdOrdering(a.f{i}, b.f{i})"),
-            RecordSlot::Record(r) => format!("{}(a.f{i}, b.f{i})", r.cmp_fn()),
-            RecordSlot::Adt(a) => format!("{}(a.f{i}, b.f{i})", a.cmp_fn()),
-            RecordSlot::Tuple(t) => format!("{}(a.f{i}, b.f{i})", t.cmp_fn()),
-            RecordSlot::List(elem) => list_cmp_expr(&format!("a.f{i}"), &format!("b.f{i}"), elem),
+            RecordSlot::Scalar(n) => format!("flickrt.Ord{}(a.F{i}, b.F{i})", n.name()),
+            RecordSlot::Ordering => format!("flickrt.OrdOrdering(a.F{i}, b.F{i})"),
+            RecordSlot::Record(r) => format!("{}(a.F{i}, b.F{i})", r.cmp_fn()),
+            RecordSlot::Adt(a) => format!("{}(a.F{i}, b.F{i})", a.cmp_fn()),
+            RecordSlot::Tuple(t) => format!("{}(a.F{i}, b.F{i})", t.cmp_fn()),
+            RecordSlot::List(elem) => list_cmp_expr(&format!("a.F{i}"), &format!("b.F{i}"), elem),
             RecordSlot::Value => unreachable!("derived Record Ord has no Value slots"),
         };
         writeln!(go, "\tif c := {cmp}; c != 0 {{\n\t\treturn c\n\t}}")?;
@@ -212,12 +212,12 @@ fn write_record_hash(go: &mut String, rec: &RecordShape) -> fmt::Result {
     writeln!(go, "\nfunc {hash_fn}(v {ty}) int32 {{\n\th := int32(11)")?;
     for i in record_utf16_order(rec) {
         let h = match &rec.fields[i].1 {
-            RecordSlot::Scalar(n) => format!("flickrt.Hash{}(v.f{i})", n.name()),
-            RecordSlot::Ordering => format!("flickrt.HashOrdering(v.f{i})"),
-            RecordSlot::Record(r) => format!("{}(v.f{i})", r.hash_fn()),
-            RecordSlot::Adt(a) => format!("{}(v.f{i})", a.hash_fn()),
-            RecordSlot::Tuple(t) => format!("{}(v.f{i})", t.hash_fn()),
-            RecordSlot::List(elem) => list_hash_expr(&format!("v.f{i}"), elem),
+            RecordSlot::Scalar(n) => format!("flickrt.Hash{}(v.F{i})", n.name()),
+            RecordSlot::Ordering => format!("flickrt.HashOrdering(v.F{i})"),
+            RecordSlot::Record(r) => format!("{}(v.F{i})", r.hash_fn()),
+            RecordSlot::Adt(a) => format!("{}(v.F{i})", a.hash_fn()),
+            RecordSlot::Tuple(t) => format!("{}(v.F{i})", t.hash_fn()),
+            RecordSlot::List(elem) => list_hash_expr(&format!("v.F{i}"), elem),
             RecordSlot::Value => unreachable!("derived Record Hash has no Value slots"),
         };
         writeln!(go, "\th = flickrt.CombineHash(h, {h})")?;
@@ -237,12 +237,12 @@ fn write_record_show(go: &mut String, rec: &RecordShape) -> fmt::Result {
     for i in order {
         let label = &rec.fields[i].0;
         let shown = match &rec.fields[i].1 {
-            RecordSlot::Scalar(n) => format!("flickrt.Show{}(v.f{i})", n.name()),
-            RecordSlot::Ordering => format!("flickrt.ShowOrdering(v.f{i})"),
-            RecordSlot::Record(r) => format!("{}(v.f{i})", r.show_fn()),
-            RecordSlot::Adt(a) => format!("{}(v.f{i})", a.show_fn()),
-            RecordSlot::Tuple(t) => format!("{}(v.f{i})", t.show_fn()),
-            RecordSlot::List(elem) => list_show_expr(&format!("v.f{i}"), elem),
+            RecordSlot::Scalar(n) => format!("flickrt.Show{}(v.F{i})", n.name()),
+            RecordSlot::Ordering => format!("flickrt.ShowOrdering(v.F{i})"),
+            RecordSlot::Record(r) => format!("{}(v.F{i})", r.show_fn()),
+            RecordSlot::Adt(a) => format!("{}(v.F{i})", a.show_fn()),
+            RecordSlot::Tuple(t) => format!("{}(v.F{i})", t.show_fn()),
+            RecordSlot::List(elem) => list_show_expr(&format!("v.F{i}"), elem),
             RecordSlot::Value => unreachable!("derived Record Show has no Value slots"),
         };
         parts.push(format!(

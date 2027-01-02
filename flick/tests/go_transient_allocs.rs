@@ -217,8 +217,8 @@ fn hashmap_bench_emits_transient_sessions_and_no_persistent_loop_updates() {
         "hashmap.fl Go release build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
-    let emitted =
-        fs::read_to_string(out.join("go/main/m_App_Main.go")).expect("m_App_Main.go exists");
+    let emitted = fs::read_to_string(out.join("go/main/m_App_Main/m_App_Main.go"))
+        .expect("m_App_Main.go exists");
     let begins = emitted.matches("flickrt.HashMapBeginString[int32]").count();
     assert_eq!(
         begins, 3,
@@ -252,6 +252,7 @@ fn emitted_transient_folds_allocate_under_one_alloc_per_insert() {
     let dir = project("go_transient_allocs", &[("Main.fl", ALLOC_TEST_SOURCE)]);
     let main_fl = dir.join("Main.fl");
     let out = dir.join("dist");
+    // the sources are one package, which the Go test below joins
     let build = flick(&[
         "build",
         main_fl.to_str().expect("utf-8 main path"),
@@ -259,8 +260,7 @@ fn emitted_transient_folds_allocate_under_one_alloc_per_insert() {
         "go",
         "--profile",
         "release",
-        "--allow-tool",
-        "go",
+        "--sources-only",
         "--out-dir",
         out.to_str().expect("utf-8 out path"),
     ]);

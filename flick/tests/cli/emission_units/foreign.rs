@@ -63,8 +63,10 @@ fn edited(target: &str, extension: &str, read: u64) {
             Vec::<PathBuf>::new()
         );
         // an application for JavaScript imports the file where it is
-        let text = host(target, "one", says).into_bytes();
-        let copied = files.values().any(|bytes| *bytes == text);
+        // and one for Go has its code in the package of the module
+        let text = host(target, "one", says);
+        let code = text.trim_start_matches("package main");
+        let copied = (files.values()).any(|bytes| String::from_utf8_lossy(bytes).contains(code));
         assert_eq!(copied, read > 0, "{:?}", files.keys());
         ["modules summarized", "units emitted"].map(|label| counts[label])
     };

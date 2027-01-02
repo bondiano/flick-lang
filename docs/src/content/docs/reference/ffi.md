@@ -794,8 +794,9 @@ A binding to a module of the program — a relative path,
 `./timers.mjs` — or a `from inline` binding keeps the `flickrt.Value` escape hatch for types
 outside the table. A relative path calls the Go function of the same name in `timers.go`
 beside it, which the build copies into the Go module; without that file the
-binding is `FLICK-P012`, naming the file to add. The file is `package main`
-and imports `flick.app/flickrt`. Its functions take and return
+binding is `FLICK-P012`, naming the file to add. The file is `package main`,
+which a build replaces with the package of the module, and imports
+`flick.app/flickrt`. Its functions take and return
 `flickrt.Value`, in the representation of the go target (see
 [Code generation](../codegen/#go-target)), and take every argument of the
 binding at once; the `()` of `arity 0` adds no Flick argument:

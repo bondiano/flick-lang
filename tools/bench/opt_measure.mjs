@@ -152,6 +152,7 @@ import (
 \t"time"
 
 \t"flick.app/flickrt"
+\t. "flick.app/m_Main"
 )
 
 func runOptMeasureHarness(fb *flickrt.Fiber) {

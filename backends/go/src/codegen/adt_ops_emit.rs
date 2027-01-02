@@ -30,7 +30,7 @@ pub(super) fn write_ord(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Res
         )?;
         for f in &shape.variants[payload_vi].fields {
             if let Some(pool) = f.pool {
-                let expr = adt_slot_cmp_expr(&format!("a.f{pool}"), &format!("b.f{pool}"), &f.slot);
+                let expr = adt_slot_cmp_expr(&format!("a.F{pool}"), &format!("b.F{pool}"), &f.slot);
                 writeln!(go, "\tif c := {expr}; c != 0 {{\n\t\treturn c\n\t}}")?;
             }
         }
@@ -45,7 +45,7 @@ pub(super) fn write_ord(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Res
     if shape.has_discriminant() {
         writeln!(
             go,
-            "\tif a.tag < b.tag {{\n\t\treturn -1\n\t}}\n\tif a.tag > b.tag {{\n\t\treturn 1\n\t}}"
+            "\tif a.Tag < b.Tag {{\n\t\treturn -1\n\t}}\n\tif a.Tag > b.Tag {{\n\t\treturn 1\n\t}}"
         )?;
         let any_fields = shape
             .variants
@@ -54,7 +54,7 @@ pub(super) fn write_ord(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Res
         if !any_fields {
             return writeln!(go, "\treturn 0\n}}");
         }
-        writeln!(go, "\tswitch a.tag {{")?;
+        writeln!(go, "\tswitch a.Tag {{")?;
     }
     for (vi, variant) in shape.variants.iter().enumerate() {
         let indent = if shape.has_discriminant() {
@@ -65,7 +65,7 @@ pub(super) fn write_ord(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Res
         };
         for f in &variant.fields {
             if let Some(pool) = f.pool {
-                let expr = adt_slot_cmp_expr(&format!("a.f{pool}"), &format!("b.f{pool}"), &f.slot);
+                let expr = adt_slot_cmp_expr(&format!("a.F{pool}"), &format!("b.F{pool}"), &f.slot);
                 writeln!(
                     go,
                     "{indent}if c := {expr}; c != 0 {{\n{indent}\treturn c\n{indent}}}"
@@ -98,7 +98,7 @@ pub(super) fn write_hash(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Re
         return writeln!(go, "\treturn h\n}}");
     }
     if shape.has_discriminant() {
-        writeln!(go, "\tswitch v.tag {{")?;
+        writeln!(go, "\tswitch v.Tag {{")?;
     }
     for (vi, variant) in shape.variants.iter().enumerate() {
         let indent = if shape.has_discriminant() {
@@ -164,7 +164,7 @@ pub(super) fn write_show(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Re
         return writeln!(go, "\treturn {expr}\n}}");
     }
     if shape.has_discriminant() {
-        writeln!(go, "\tswitch v.tag {{")?;
+        writeln!(go, "\tswitch v.Tag {{")?;
     }
     for (vi, variant) in shape.variants.iter().enumerate() {
         let indent = if shape.has_discriminant() {
@@ -210,7 +210,7 @@ pub(super) fn write_tag(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Res
     if !shape.has_discriminant() {
         return writeln!(go, "\treturn {}\n}}", names::string(&shape.variants[0].tag));
     }
-    writeln!(go, "\tswitch v.tag {{")?;
+    writeln!(go, "\tswitch v.Tag {{")?;
     for (vi, variant) in shape.variants.iter().enumerate() {
         writeln!(
             go,
@@ -223,14 +223,14 @@ pub(super) fn write_tag(go: &mut String, shape: &AdtShape, ty: &str) -> fmt::Res
 
 fn field_hash_expr(var: &str, pool: Option<usize>, slot: &AdtSlot) -> String {
     match pool {
-        Some(idx) => adt_slot_hash_expr(&format!("{var}.f{idx}"), slot),
+        Some(idx) => adt_slot_hash_expr(&format!("{var}.F{idx}"), slot),
         None => "int32(0)".to_owned(),
     }
 }
 
 fn field_show_expr(var: &str, pool: Option<usize>, slot: &AdtSlot) -> String {
     match pool {
-        Some(idx) => adt_slot_show_expr(&format!("{var}.f{idx}"), slot),
+        Some(idx) => adt_slot_show_expr(&format!("{var}.F{idx}"), slot),
         None => "\"()\"".to_owned(),
     }
 }

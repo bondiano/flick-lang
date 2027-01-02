@@ -247,8 +247,8 @@ pub(super) fn file(types: &Owned) -> String {
                 let params = params.join(", ");
                 write!(
                     go,
-                    "\ntype {ty} struct{{ f [{n}]flickrt.Value }}\n\n\
-                     func (p *{ty}) Fields() []flickrt.Value {{ return p.f[:] }}\n\n\
+                    "\ntype {ty} struct{{ F [{n}]flickrt.Value }}\n\n\
+                     func (p *{ty}) Fields() []flickrt.Value {{ return p.F[:] }}\n\n\
                      func {make}({params} flickrt.Value) flickrt.Value {{\n\
                      \treturn &{ty}{{[{n}]flickrt.Value{{{params}}}}}\n}}\n\n\
                      var _ = flickrt.Owned({tag}, func(f []flickrt.Value) flickrt.Value {{\n\
@@ -285,14 +285,14 @@ fn write_record_ctor(
         .fields
         .iter()
         .enumerate()
-        .map(|(i, (_, slot))| equal_with_expr(&format!("p.rec.f{i}"), &format!("q.rec.f{i}"), slot))
+        .map(|(i, (_, slot))| equal_with_expr(&format!("p.Rec.F{i}"), &format!("q.Rec.F{i}"), slot))
         .collect();
     write!(
         go,
-        "\ntype {ty} struct {{\n\trec {rec_ty}\n}}\n\n\
-         func (p *{ty}) Fields() []flickrt.Value {{ return []flickrt.Value{{p.rec}} }}\n\n\
-         func {make}(rec {rec_ty}) flickrt.Value {{\n\treturn &{ty}{{rec: rec}}\n}}\n\n\
-         func {of}(r flickrt.Value) flickrt.Value {{\n\treturn &{ty}{{rec: {as_fn}(r)}}\n}}\n\n\
+        "\ntype {ty} struct {{\n\tRec {rec_ty}\n}}\n\n\
+         func (p *{ty}) Fields() []flickrt.Value {{ return []flickrt.Value{{p.Rec}} }}\n\n\
+         func {make}(rec {rec_ty}) flickrt.Value {{\n\treturn &{ty}{{Rec: rec}}\n}}\n\n\
+         func {of}(r flickrt.Value) flickrt.Value {{\n\treturn &{ty}{{Rec: {as_fn}(r)}}\n}}\n\n\
          func (p *{ty}) EqualConstructed(other flickrt.Value, strictZero bool) (bool, bool) {{\n\
          \tq, ok := other.(*{ty})\n\
          \tif !ok {{\n\t\treturn false, false\n\t}}\n\
@@ -314,11 +314,11 @@ fn write_scalar_struct(
     writeln!(go, "\ntype {ty} struct {{")?;
     for i in order {
         let go_ty = slots[i].map_or("flickrt.Value", Native::go);
-        writeln!(go, "\tf{i} {go_ty}")?;
+        writeln!(go, "\tF{i} {go_ty}")?;
     }
     writeln!(go, "}}")?;
 
-    let fields_list: Vec<String> = (0..slots.len()).map(|i| format!("p.f{i}")).collect();
+    let fields_list: Vec<String> = (0..slots.len()).map(|i| format!("p.F{i}")).collect();
     writeln!(
         go,
         "\nfunc (p *{ty}) Fields() []flickrt.Value {{ return []flickrt.Value{{{}}} }}",
@@ -330,7 +330,7 @@ fn write_scalar_struct(
         .enumerate()
         .map(|(i, slot)| format!("f{i} {}", slot.map_or("flickrt.Value", Native::go)))
         .collect();
-    let inits: Vec<String> = (0..slots.len()).map(|i| format!("f{i}: f{i}")).collect();
+    let inits: Vec<String> = (0..slots.len()).map(|i| format!("F{i}: f{i}")).collect();
     writeln!(
         go,
         "\nfunc {make}({}) flickrt.Value {{\n\treturn &{ty}{{{}}}\n}}",
@@ -343,7 +343,7 @@ fn write_scalar_struct(
         .enumerate()
         .map(|(i, slot)| {
             let rslot = slot.map_or(RecordSlot::Value, RecordSlot::Scalar);
-            equal_with_expr(&format!("p.f{i}"), &format!("q.f{i}"), &rslot)
+            equal_with_expr(&format!("p.F{i}"), &format!("q.F{i}"), &rslot)
         })
         .collect();
     writeln!(
@@ -359,8 +359,8 @@ fn write_scalar_struct(
         .iter()
         .enumerate()
         .map(|(i, slot)| match slot {
-            Some(native) => format!("f{i}: flickrt.As{}(f[{i}])", native.name()),
-            None => format!("f{i}: f[{i}]"),
+            Some(native) => format!("F{i}: flickrt.As{}(f[{i}])", native.name()),
+            None => format!("F{i}: f[{i}]"),
         })
         .collect();
     writeln!(

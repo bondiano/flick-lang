@@ -442,27 +442,31 @@ fn a_module_that_drops_out_leaves_no_go_file_behind() {
             (mine[1], "mine"),
         ],
     );
-    let build = || {
+    let build = |source: &str, profile: &str| {
+        fs::write(dir.join("A.fl"), source).expect("write");
         let args = [
             "build",
             "A.fl",
             "--target",
             "go",
+            "--profile",
+            profile,
             "--out-dir",
             "out",
             "--allow-tool",
             "go",
         ];
-        flick_in(&dir, &args)
+        let built = flick_in(&dir, &args);
+        assert!(built.status.success(), "{profile}: {built:?}");
+        ["m_B", "m_A"].map(|module| {
+            let package = dir.join("out/go/main").join(module);
+            package.join(format!("{module}.go")).is_file()
+        })
     };
-    let first = build();
-    assert!(first.status.success(), "{first:?}");
-    let dropped = dir.join("out/go/main/m_B.go");
-    assert!(dropped.is_file());
-    fs::write(dir.join("A.fl"), without).expect("write");
-    let second = build();
-    assert!(second.status.success(), "{second:?}");
-    assert!(!dropped.exists());
+    assert_eq!(build(with, "debug"), [true, true]);
+    assert_eq!(build(without, "debug"), [false, true]);
+    assert_eq!(build(without, "release"), [false, true]);
+    assert_eq!(build(with, "debug"), [true, true]);
     for file in mine {
         assert_eq!(fs::read_to_string(dir.join(file)).expect(file), "mine");
     }

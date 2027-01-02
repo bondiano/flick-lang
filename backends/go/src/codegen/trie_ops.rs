@@ -364,14 +364,14 @@ impl<'a> Gen<'a> {
         let p_ty = pair_gt.go_type();
         let v_ty = self.go_type_name(v_go.as_ref());
         let v_expr = if v_go.is_some() {
-            "p.f1".to_owned()
+            "p.F1".to_owned()
         } else {
-            tuple_slot_box_expr("p.f1", &ts.fields[1])
+            tuple_slot_box_expr("p.F1", &ts.fields[1])
         };
         let list_gt = GoType::List(pair_gt);
         let v = self.eval_list_args(args, piped, &[Some(list_gt), None]);
         let unpack = self.a.text(self.a.alloc_str(&format!(
-            "func(p {p_ty}) (string, {v_ty}) {{ return p.f0, {v_expr} }}"
+            "func(p {p_ty}) (string, {v_ty}) {{ return p.F0, {v_expr} }}"
         )));
         let callee = self
             .a
@@ -413,12 +413,12 @@ impl<'a> Gen<'a> {
         let v_ty = self.go_type_name(v_go.as_ref());
         let v = self.eval_list_args(args, piped, &[Some(list_gt)]);
         let v_expr = if v_go.is_some() {
-            "p.f1".to_owned()
+            "p.F1".to_owned()
         } else {
-            tuple_slot_box_expr("p.f1", &ts.fields[1])
+            tuple_slot_box_expr("p.F1", &ts.fields[1])
         };
         let unpack = self.a.text(self.a.alloc_str(&format!(
-            "func(p {p_ty}) (string, {v_ty}) {{ return p.f0, {v_expr} }}"
+            "func(p {p_ty}) (string, {v_ty}) {{ return p.F0, {v_expr} }}"
         )));
         let callee = self
             .a
@@ -488,7 +488,7 @@ impl<'a> Gen<'a> {
             None => self.a.text("nil"),
         };
         let pack = self.a.text(self.a.alloc_str(&format!(
-            "func(k string, v {v_ty}) {tup_ty} {{ return {tup_ty}{{f0: k, f1: v}} }}"
+            "func(k string, v {v_ty}) {tup_ty} {{ return {tup_ty}{{F0: k, F1: v}} }}"
         )));
         let v = self.eval_list_args(args, piped, &[Some(GoType::Scalar(Native::String)), None]);
         let callee = self.a.alloc_str(&format!(
