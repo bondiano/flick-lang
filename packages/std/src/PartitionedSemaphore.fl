@@ -1,53 +1,105 @@
-/// One pool of permits shared fairly by partitions, so that no key starves
-/// the others. Keys are compared by `==`.
+/// A shared permit pool that distributes permits fairly across keyed
+/// partitions so no single key starves the others.
+///
+/// Every partition shares one global permit budget (`capacity`), while queued
+/// waiters are grouped by key `k` (compared structurally by `==`) and serviced
+/// in round-robin fashion across active partitions. If one noisy tenant queues
+/// hundreds of tasks, other tenants still receive their turn as permits free
+/// up.
+///
+/// ## When to use `PartitionedSemaphore`
+///
+/// - Use `PartitionedSemaphore` for multi-tenant, per-host, or per-user
+///   concurrency limits backed by a single global budget where fairness across
+///   keys matters.
+/// - Use [Semaphore](Semaphore.md) when all callers share a single FIFO queue
+///   with no per-key fairness requirement.
+/// - Use [TxSemaphore](TxSemaphore.md) when permit acquisition must compose
+///   inside [Tx.atomically](Tx.md) transactions.
+///
+/// ## Interruption safety
+///
+/// Prefer `with_permit`, `with_permits`, and `with_permits_if_available` over
+/// manual `take` and `release`: the bracketed helpers guarantee permits are
+/// returned even if the task fails, defects, or is interrupted.
+///
+/// ## Example
+///
+/// ```flick
+/// import PartitionedSemaphore
+///
+/// handle_tenant : PartitionedSemaphore.Partitioned String -> String ->{State} String
+/// let handle_tenant sem tenant =
+///   PartitionedSemaphore.with_permit sem tenant (task { "served " ++ tenant })
+/// ```
 module PartitionedSemaphore exposing (..)
 
 // Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
 // run their fibers on one thread, so what tasks share is the keys.
 @capability Share when Share k
-/// A pool of permits whose waiters are grouped by keys of `k`.
+/// A shared permit pool whose waiting fibers are grouped fairly by keys of
+/// type `k`.
 type PartitionedSemaphore k
 
-/// Another name for a partitioned semaphore.
+/// Shorthand type alias for `PartitionedSemaphore k`.
 type alias Partitioned k = PartitionedSemaphore k
 
-/// A partitioned semaphore with `permits` permits in all.
+/// Allocates a partitioned semaphore with a global budget of `permits`
+/// permits shared across all partition keys.
 make : { permits : Int } ->{Alloc} PartitionedSemaphore k
 foreign effect make from "flick:PartitionedSemaphore" "make"
 
-/// The permits free now.
+/// Returns the number of permits currently free across the global pool.
 available : PartitionedSemaphore k ->{State} Int
 foreign effect available from "flick:PartitionedSemaphore" "available"
 
-/// The permits in all.
+/// Returns the total permit capacity the semaphore was created with.
 capacity : PartitionedSemaphore k -> Int
 foreign pure capacity from "flick:PartitionedSemaphore" "capacity"
 
-/// Takes `permits` permits for the partition `key`, waiting its turn.
+/// Manually acquires `permits` permits under partition `key`, waiting fairly
+/// for its partition's turn if insufficient permits are free.
+///
+/// Prefer `with_permits` so permits are released automatically on failure or
+/// interruption.
 take : k -> Int -> PartitionedSemaphore k ->{Async} Unit
 foreign effect take from "flick:PartitionedSemaphore" "take"
   arity 2
 
-/// Gives back `permits` permits; the permits free after.
+/// Releases `permits` permits back to the global pool, waking the next fair
+/// partition's waiters, and returns the number of permits available afterwards.
 release : Int -> PartitionedSemaphore k ->{State} Int
 foreign effect release from "flick:PartitionedSemaphore" "release"
   arity 1
 
-/// Runs `task` holding `permits` permits for the partition `key`; they are
-/// given back however it ends.
+/// Acquires `permits` permits for partition `key` (waiting fairly if needed),
+/// runs `task`, and releases the permits however `task` ends (success, typed
+/// error, defect, or interruption).
 with_permits : PartitionedSemaphore k -> k -> Int -> (Eff r e a)^c ->{State | r; e} a
 foreign effect with_permits from "flick:PartitionedSemaphore" "withPermits"
   arity 3
   retention call
 
-/// `with_permits` with one permit.
+/// Runs `task` while holding one permit for partition `key`; shorthand for
+/// `with_permits sem key 1 task`. Permits are released even on failure or
+/// interruption.
 with_permit : PartitionedSemaphore k -> k -> (Eff r e a)^c ->{State | r; e} a
 foreign effect with_permit from "flick:PartitionedSemaphore" "withPermit"
   arity 2
   retention call
 
-/// Runs `task` with `permits` permits if they are free now, `None` without
-/// running it otherwise.
+/// Non-blocking acquisition: if `permits` permits are free right now, acquires
+/// them, runs `task`, releases them on exit, and returns `Some result`;
+/// otherwise returns `None` immediately without running `task`.
+///
+/// Takes no partition key because it never enters a wait queue.
+///
+/// ```flick
+/// import PartitionedSemaphore
+///
+/// try_batch : PartitionedSemaphore.Partitioned String ->{State} Option Int
+/// let try_batch sem = PartitionedSemaphore.with_permits_if_available sem 2 (task { 2 })
+/// ```
 with_permits_if_available : PartitionedSemaphore k -> Int -> (Eff r e a)^c ->{State | r; e} Option a
 foreign effect with_permits_if_available from "flick:PartitionedSemaphore" "withPermitsIfAvailable"
   arity 2

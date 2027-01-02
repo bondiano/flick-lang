@@ -1,48 +1,135 @@
-/// Regular expressions and the string operations that take one. A regular
-/// expression is an immutable value: the sticky flag `y` is refused, and no
-/// operation keeps a position.
+/// Immutable regular expressions with standard ECMAScript/UTF-16 pattern
+/// semantics for searching, matching, and replacement.
+///
+/// Every `RegExp` is `DeepImmutable` and stateless: the sticky flag `y` is
+/// rejected at construction time, and no match or search mutates cursor state,
+/// so a compiled pattern can be safely reused across calls and fibers. Indices
+/// in `Match` and `search` count UTF-16 code units (see [String](String.md)).
+///
+/// For literal (non-regex) substring matching and replacement, prefer
+/// [String.contains](String.md#contains) and
+/// [String.replace_all](String.md#replace_all), or escape user input with
+/// `RegExp.escape`.
+///
+/// ```flick
+/// import RegExp
+///
+/// let matches =
+///   RegExp.make "([a-z]+)=([0-9]+)" "g"
+///   |> Result.map (fun re -> List.map (fun m -> (m.matched, m.captures)) (RegExp.match_all re "a=1 b=22"))
+///
+/// matches // => Ok [("a=1", [Some "a", Some "1"]), ("b=22", [Some "b", Some "22"])]
+/// ```
 module RegExp exposing (..)
 
 // Immutable from Flick on every target: Go's compiled regexp is safe for
 // concurrent use, the JS runtime clones a pattern before a search that would
 // move its lastIndex, and the VM keeps a compiled pattern.
 @capability DeepImmutable
-/// A JS regular expression with its flags.
+/// An immutable compiled regular expression with its flags, using standard
+/// ECMAScript/UTF-16 pattern semantics.
 type RegExp
 
-/// A pattern or flags JS refuses.
+/// Returned by `RegExp.make` when a pattern has invalid syntax or specifies
+/// unsupported or duplicate flags (including the forbidden sticky flag `y`).
 type error RegExpError = RegExpError String
   deriving Eq, Show
 
-/// One match: the matched text, where it starts, and each capture group
-/// (`None` when the group took no part).
+/// One regular-expression match: the matched substring (`matched`), its
+/// zero-based UTF-16 starting index (`index`), and its capture groups in order
+/// (`None` for any optional capture group that did not participate).
 type alias Match = { matched : String; index : Int; captures : List (Option String) }
 
-/// The regular expression of `pattern` with the flags (`"gi"`, `""`, …).
+/// Compiles `pattern` with `flags` (such as `""`, `"i"`, `"g"`, `"m"`, `"s"`,
+/// `"u"`), returning `Err (RegExpError ...)` on invalid syntax or unsupported
+/// flags (the stateful sticky flag `"y"` is always rejected).
+///
+/// ```flick
+/// import RegExp
+///
+/// Result.is_ok (RegExp.make "^[0-9]+$" "") // => true
+/// Result.is_err (RegExp.make "[unclosed" "") // => true
+/// Result.is_err (RegExp.make "abc" "y") // => true
+/// ```
 make : String -> String -> Result RegExpError RegExp
 foreign pure make from "flick:RegExp" "flickMake"
 
-/// `text` with every character a pattern treats specially escaped.
+/// Escapes every regular-expression metacharacter in `text` so it matches
+/// literally inside a pattern passed to `RegExp.make`.
+///
+/// ```flick
+/// import RegExp
+///
+/// let literal = RegExp.escape "price ($5.00)?"
+/// Result.map (RegExp.search _ "total: price ($5.00)?") (RegExp.make literal "") // => Ok (Some 7)
+/// ```
 escape : String -> String
 foreign pure escape from "flick:RegExp" "escape"
 
-/// The first match in the string.
+/// Returns the first `Match` of `re` in `s`, or `None` if it does not match.
+///
+/// ```flick
+/// import RegExp
+///
+/// let found =
+///   RegExp.make "([a-z]+)-([0-9]+)" ""
+///   |> Result.map (fun re -> Option.map (fun m -> (m.matched, m.index, m.captures)) (RegExp.match_first re "id: ok-42!"))
+/// found // => Ok (Some ("ok-42", 4, [Some "ok", Some "42"]))
+/// ```
 match_first : RegExp -> String -> Option Match
 foreign pure match_first from "flick:RegExp" "flickMatch"
 
-/// Every match in the string, first to last, with or without the flag `g`.
+/// Returns every non-overlapping `Match` of `re` in `s` from left to right,
+/// regardless of whether `re` was compiled with the `"g"` flag.
+///
+/// ```flick
+/// import RegExp
+///
+/// let nums =
+///   RegExp.make "[0-9]+" ""
+///   |> Result.map (fun re -> List.map .matched (RegExp.match_all re "a1 b22 c333"))
+/// nums // => Ok ["1", "22", "333"]
+/// ```
 match_all : RegExp -> String -> List Match
 foreign pure match_all from "flick:RegExp" "flickMatchAll"
 
-/// Where the first match starts.
+/// Returns the zero-based UTF-16 code-unit index where the first match of `re`
+/// starts in `s`, or `None` if there is no match.
+///
+/// ```flick
+/// import RegExp
+///
+/// Result.map (RegExp.search _ "abc123") (RegExp.make "[0-9]+" "") // => Ok (Some 3)
+/// Result.map (RegExp.search _ "abcdef") (RegExp.make "[0-9]+" "") // => Ok None
+/// ```
 search : RegExp -> String -> Option Int
 foreign pure search from "flick:String" "flickSearch"
 
-/// The first match replaced, or every one with the flag `g`; `$1` and `$&`
-/// in `replacement` name the groups and the match, as in JS.
+/// Replaces the first match of `re` in `s` — or every match when `re` was
+/// compiled with the `"g"` flag — using `replacement`.
+///
+/// Supports standard ECMAScript replacement templates (`$&` for the full
+/// match, `$1`..`$99` for numbered captures, `` $` `` / `$'` for prefix/suffix,
+/// and `$$` for a literal `$`). Use `replace_all` to always replace every
+/// match regardless of flags.
+///
+/// ```flick
+/// import RegExp
+///
+/// Result.map (RegExp.replace _ "[$1]" "a1 b2") (RegExp.make "([0-9]+)" "") // => Ok "a[1] b2"
+/// Result.map (RegExp.replace _ "[$1]" "a1 b2") (RegExp.make "([0-9]+)" "g") // => Ok "a[1] b[2]"
+/// ```
 replace : RegExp -> String -> String -> String
 foreign pure replace from "flick:String" "flickReplace"
 
-/// Every match replaced, with or without the flag `g`.
+/// Replaces every match of `re` in `s` with `replacement`, regardless of
+/// whether `re` was compiled with the `"g"` flag. Supports standard
+/// replacement templates (`$1`, `$&`, `$$`).
+///
+/// ```flick
+/// import RegExp
+///
+/// Result.map (RegExp.replace_all _ "#" "a1 b2 c3") (RegExp.make "[0-9]+" "") // => Ok "a# b# c#"
+/// ```
 replace_all : RegExp -> String -> String -> String
 foreign pure replace_all from "flick:RegExp" "flickReplaceAll"

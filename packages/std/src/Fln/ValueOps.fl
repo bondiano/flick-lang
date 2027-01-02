@@ -8,6 +8,7 @@ import List
 import Result
 import String
 
+/// Structural view of an FLN value used by single-line and pretty formatters.
 type RenderView a =
   | Leaf (Result String String)
   | Tuple (List a)
@@ -45,8 +46,11 @@ let flat view parens v =
         )
         args)
 
+/// Target line width and current indentation depth for pretty-printing.
 type alias Layout = { width : Int; indent : Int }
 
+/// Formats a value within `layout.width`, breaking compound nodes onto indented
+/// lines when the flat form does not fit.
 pretty : (a -> RenderView a)^c -> (a -> Bool)^d -> Layout -> a -> Result String String
 let pretty view parens layout v =
   let { width; indent } = layout

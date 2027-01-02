@@ -1,23 +1,46 @@
-/// What `todo`, `echo` and a failing `let assert` compile to. Programs
-/// write the keywords, not these names; the warnings for `todo` and `echo`
-/// keep them out of packages. Each names the place of its keyword.
+/// Compiler lowering targets for the `todo`, `echo`, and `let assert` keywords.
+///
+/// Programs should write the language keywords directly rather than calling
+/// these functions: compiler warnings for `todo` and `echo` help keep temporary
+/// stubs and debug prints out of published packages. Each function accepts a
+/// compiler-provided [CallSite](CallSite.md) constraint so output and defect
+/// messages include the originating `Module:line`.
+///
+/// For explicit invariant failures in library code, see
+/// [Flick.Defect](Flick.Defect.md).
+///
+/// ```flick
+/// import CallSite exposing (CallSite)
+/// import Flick.Debug
+///
+/// unimplemented : CallSite => String -> a
+/// let unimplemented feature = Flick.Debug.todo_at ("not implemented: " ++ feature)
+/// ```
 module Flick.Debug exposing (todo_at, echo_at, assert_at)
 
 import CallSite exposing (CallSite)
 
 @lang todo_at
-/// Fails with `message`, after the place of the `todo`.
+/// Raises an unrecoverable defect prefixed with the caller's `CallSite.place`
+/// and `message`.
+///
+/// This is the lowering target of `todo "message"`.
 todo_at : CallSite => String -> a
 let todo_at message = todo_failed (CallSite.place ++ ": " ++ message)
 
 @lang echo_at
-/// Writes the place of the `echo` and `value` to stderr, and returns `value`.
+/// Prints the caller's `CallSite.place` and `value` to stderr, then returns
+/// `value` unchanged.
+///
+/// This is the lowering target of `echo expr`.
 echo_at : CallSite => a -> a
 let echo_at value = echoed CallSite.place value
 
 @lang assert_at
-/// Fails with `message`, after the place of the `let assert`, and the
-/// `value` its pattern did not match.
+/// Raises an unrecoverable defect prefixed with the caller's `CallSite.place`,
+/// `message`, and the mismatched `value`.
+///
+/// This is the lowering target of a failing `let assert` pattern match.
 assert_at : CallSite => String -> a -> b
 let assert_at message value = assert_failed (CallSite.place ++ ": " ++ message) value
 

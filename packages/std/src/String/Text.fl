@@ -129,8 +129,8 @@ let second_half s i =
       false
   | None -> false
 
-/// JS's `Array.from`: the code points, a pair of surrogates as one string,
-/// a lone surrogate as its own; halving the string, never a pair.
+/// Splits `s` into its Unicode code points (a surrogate pair stays one string
+/// and a lone surrogate stands alone) by halving without breaking a pair.
 chars : String -> List String
 let chars s =
   range : Int -> Int -> List String
@@ -157,7 +157,8 @@ let occurrences separator s =
     | None -> b_done acc
   every 0 b_empty
 
-/// JS's `split` of a string separator; `"".split("")` is `[""]` here.
+/// Splits `s` on literal `separator`; an empty separator splits into UTF-16
+/// code units, yielding `[""]` for `""`.
 split : String -> String -> List String
 let split separator s =
   let n = length_of s
@@ -180,8 +181,9 @@ let split separator s =
       | None -> n
     build (k + 1) (fun i -> part (start i) (stop i) s)
 
-/// JS's `replaceAll` of a string by a string, `$` taken as it is: an
-/// empty pattern before each unit and at the end.
+/// Replaces every literal occurrence of `pattern` with `replacement` (`$` is
+/// treated literally); an empty pattern inserts `replacement` before every
+/// UTF-16 code unit and at the end.
 replace_all : String -> String -> String -> String
 let replace_all pattern replacement s =
   let n = length_of s
@@ -205,8 +207,8 @@ let replace_all pattern replacement s =
 repeat : Int -> String -> String
 let repeat n s = if n <= 0 then "" else joined (build n (fun _ -> s))
 
-/// The `fill` that pads `s` to `target` units, repeated and cut: JS's
-/// `padStart` and `padEnd` add it.
+/// Builds the repeated, truncated `fill` string needed to pad `s` to `target`
+/// UTF-16 code units for `String.pad_start` and `String.pad_end`.
 padding : Int -> String -> String -> String
 let padding target fill s =
   let missing = target - length_of s

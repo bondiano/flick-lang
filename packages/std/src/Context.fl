@@ -1,81 +1,298 @@
-/// Built services as a value. A `Context r` holds the implementations of
-/// the services of `r`; `Layer.build` makes one from a layer and
-/// `Layer.succeed_context` turns one back into a layer. A `Reference` is a
-/// value with a default that a task may replace for a body.
+/// Built service collections (`Context r`) and dynamically scoped fiber
+/// references (`Reference a`).
+///
+/// A `Context r` is an immutable, type-indexed map holding the concrete
+/// implementations of every service in row `r`. Most application code supplies
+/// services declaratively through [Layer](Layer.md) and `provide layer { ... }`;
+/// use `Context` directly when inspecting or assembling service records as
+/// first-class values, converting between the two via `Layer.build` and
+/// `Layer.succeed_context`.
+///
+/// A `Reference a` represents a keyed ambient setting with a default value
+/// that can be read via `read` and lexically overridden for a task (and its
+/// child fibers) via `with_reference`. For built-in runtime references such as
+/// log levels and tracer flags, see [References](References.md).
+///
+/// ```flick
+/// import Context
+///
+/// service Config =
+///   base_url : Unit -> String
+///
+/// service Greeter =
+///   greet : String -> String
+///
+/// build_context : Unit -> String
+/// let build_context () =
+///   let ctx =
+///     Context.make Config { base_url = fun () -> "https://api.example.com" }
+///     |> Context.add Greeter { greet = ("hello " ++) }
+///   let greeter = Context.get Greeter ctx
+///   greeter.greet "ada"
+/// ```
 module Context exposing (..)
 
 import Layer
 
-/// The implementations of the services of `r`.
+/// Immutable collection holding the implementations for every service in
+/// row `r`.
+///
+/// Alias for [Layer.Context](Layer.md). Turn a `Context r` into a layer with
+/// `Layer.succeed_context`, or obtain one from a layer inside a `scope` with
+/// `Layer.build`.
 type alias Context (r : ServiceRow) = Layer.Context r
 
-/// A value looked up like a service, with a default when none is given.
+/// A keyed ambient value with a lazy default, readable by any `{IO}` task and
+/// lexically overridable per task via `with_reference`.
+///
+/// References are identified by their string key; child fibers inherit the
+/// overridden value in effect when they are spawned.
 type Reference a
 
-/// No services.
+/// Constructs an empty `Context none` containing no services.
+///
+/// ```flick
+/// import Context
+///
+/// empty_ctx : Unit -> Context.Context none
+/// let empty_ctx () = Context.empty ()
+/// ```
 empty : Unit -> Context none
 foreign pure empty from "flick:Context" "empty"
   arity 0
 
-/// The one service of `tag`.
+/// Constructs a single-service `Context r` associating `tag` with `impl`.
+///
+/// ```flick
+/// import Context
+///
+/// service Clock =
+///   now : Unit -> Int
+///
+/// single_ctx : Unit -> Context.Context {Clock}
+/// let single_ctx () = Context.make Clock { now = fun () -> 0 }
+/// ```
 make : ServiceTag r -> ServiceImpl r -> Context r
 foreign pure make from "flick:Context" "make"
 
-/// `context` with the service of `tag` added or replaced.
+/// Returns a new context with `tag` mapped to `impl`, adding it or replacing
+/// any existing implementation for `tag`.
+///
+/// Designed for pipelines: `ctx |> Context.add Tag impl`.
+///
+/// ```flick
+/// import Context
+///
+/// service A =
+///   a : Unit -> Int
+///
+/// service B =
+///   b : Unit -> Int
+///
+/// both_ctx : Unit -> Context.Context {A, B}
+/// let both_ctx () =
+///   Context.make A { a = fun () -> 1 } |> Context.add B { b = fun () -> 2 }
+/// ```
 add : ServiceTag r -> ServiceImpl r -> Context rest -> Context (r + rest)
 foreign pure add from "flick:Context" "add"
   arity 2
 
-/// `add` for `Some impl`; for `None`, `context` without the service of `tag`.
+/// Replaces `tag` with `impl` when given `Some impl`, or removes `tag` from
+/// `context` when given `None`.
+///
+/// Because removal happens dynamically on `None`, the returned type narrows
+/// from `Context (r + rest)` to `Context rest`.
+///
+/// ```flick
+/// import Context
+///
+/// service Feature =
+///   enabled : Unit -> Bool
+///
+/// maybe_drop : Context.Context {Feature} -> Context.Context none
+/// let maybe_drop ctx = Context.add_or_omit Feature None ctx
+/// ```
 add_or_omit : ServiceTag r -> Option (ServiceImpl r) -> Context (r + rest) -> Context rest
 foreign pure add_or_omit from "flick:Context" "addOrOmit"
   arity 2
 
-/// The service of `tag`, which the type says `context` has.
+/// Retrieves the implementation for `tag` from a context whose type proves
+/// `r` is present.
+///
+/// For contexts that may omit `tag`, use `get_option` or `get_or_else`.
+///
+/// ```flick
+/// import Context
+///
+/// service Config =
+///   host : Unit -> String
+///
+/// read_host : Context.Context {Config} -> String
+/// let read_host ctx = (Context.get Config ctx).host ()
+/// ```
 get : ServiceTag r -> Context (r + rest) -> ServiceImpl r
 foreign pure get from "flick:Context" "get"
   arity 1
 
-/// The service of `tag` if `context` has it.
+/// Looks up `tag` in `context`, returning `Some impl` if present or `None` if
+/// absent.
+///
+/// ```flick
+/// import Context
+/// import Option
+///
+/// service Config =
+///   host : Unit -> String
+///
+/// has_config : Context.Context none -> Bool
+/// let has_config ctx = Option.is_some (Context.get_option Config ctx)
+/// ```
 get_option : ServiceTag r -> Context rest -> Option (ServiceImpl r)
 foreign pure get_option from "flick:Context" "getOption"
   arity 1
 
-/// The service of `tag`, or what `fallback` returns if `context` lacks it.
+/// Looks up `tag` in `context`, or lazily evaluates `fallback ()` when `tag`
+/// is absent.
+///
+/// ```flick
+/// import Context
+///
+/// service Config =
+///   host : Unit -> String
+///
+/// host_or_local : Context.Context none -> String
+/// let host_or_local ctx =
+///   let cfg = Context.get_or_else Config (fun () -> { host = fun () -> "localhost" }) ctx
+///   cfg.host ()
+/// ```
 get_or_else : ServiceTag r -> (Unit -> ServiceImpl r) -> Context rest -> ServiceImpl r
 foreign pure get_or_else from "flick:Context" "getOrElse"
   arity 2
 
-/// The services of both; those of `that` replace the same ones of `context`.
+/// Combines two contexts into `Context (r1 + r2)`; on colliding tags, the
+/// first argument (`that`) overrides the second (`context`).
+///
+/// Designed for pipelines: `base |> Context.merge overrides`.
+///
+/// ```flick
+/// import Context
+///
+/// service A =
+///   a : Unit -> Int
+///
+/// service B =
+///   b : Unit -> Int
+///
+/// combined : Unit -> Context.Context {A, B}
+/// let combined () =
+///   let ca = Context.make A { a = fun () -> 1 }
+///   let cb = Context.make B { b = fun () -> 2 }
+///   ca |> Context.merge cb
+/// ```
 merge : Context r1 -> Context r2 -> Context (r1 + r2)
 foreign pure merge from "flick:Context" "merge"
   arity 1
 
-/// The services of `first` and every context of `rest`, later ones
-/// replacing earlier ones.
+/// Merges `first` with every context in `rest` in order, with later contexts
+/// overriding earlier implementations of the same service.
+///
+/// ```flick
+/// import Context
+///
+/// service Config =
+///   env : Unit -> String
+///
+/// effective_env : Unit -> String
+/// let effective_env () =
+///   let dev = Context.make Config { env = fun () -> "dev" }
+///   let prod = Context.make Config { env = fun () -> "prod" }
+///   let merged = Context.merge_all dev [prod]
+///   (Context.get Config merged).env ()
+/// ```
 merge_all : Context r -> List (Context r) -> Context r
 foreign pure merge_all from "flick:Context" "flickMergeAll"
 
-/// Only the service of `tag`.
+/// Projects `context` down to a single-service context containing only `tag`.
+///
+/// ```flick
+/// import Context
+///
+/// service A =
+///   a : Unit -> Int
+///
+/// service B =
+///   b : Unit -> Int
+///
+/// only_a : Context.Context {A, B} -> Context.Context {A}
+/// let only_a ctx = Context.pick A ctx
+/// ```
 pick : ServiceTag r -> Context (r + rest) -> Context r
 foreign pure pick from "flick:Context" "pick"
   arity 1
 
-/// `context` without the service of `tag`.
+/// Returns a new context containing every service of `context` except `tag`.
+///
+/// ```flick
+/// import Context
+///
+/// service A =
+///   a : Unit -> Int
+///
+/// service B =
+///   b : Unit -> Int
+///
+/// drop_a : Context.Context {A, B} -> Context.Context {B}
+/// let drop_a ctx = Context.omit A ctx
+/// ```
 omit : ServiceTag r -> Context (r + rest) -> Context rest
 foreign pure omit from "flick:Context" "omit"
   arity 1
 
-/// A reference named `key` whose value is `default ()` until a task gives
-/// another with `with_reference`; references are told apart by their key.
+/// Defines a `Reference a` identified by `key`, falling back to `default ()`
+/// whenever no enclosing `with_reference` overrides it.
+///
+/// Two references with the same `key` refer to the same fiber slot; use a
+/// module-qualified key such as `"MyApp.request_locale"` to avoid collisions.
+///
+/// ```flick
+/// import Context
+///
+/// locale : Context.Reference String
+/// let locale = Context.reference "MyApp.locale" (fun () -> "en-US")
+/// ```
 reference : String -> (Unit -> a) -> Reference a
 foreign pure reference from "flick:Context" "flickReference"
 
-/// The current value of `ref`.
+/// Reads the current value of `ref` on this fiber, returning its default if no
+/// enclosing `with_reference` has overridden it.
+///
+/// ```flick
+/// import Context
+///
+/// locale : Context.Reference String
+/// let locale = Context.reference "MyApp.locale" (fun () -> "en-US")
+///
+/// current_locale : Unit ->{IO} String
+/// let current_locale () = Context.read locale
+/// ```
 read : Reference a ->{IO} a
 foreign effect read from "flick:Context" "flickRead"
 
-/// Runs `task` with `value` as the value of `ref`.
+/// Runs `task` with `ref` bound to `value`, restoring the previous value once
+/// `task` completes.
+///
+/// Child fibers spawned while `task` executes inherit `value`.
+///
+/// ```flick
+/// import Context
+///
+/// locale : Context.Reference String
+/// let locale = Context.reference "MyApp.locale" (fun () -> "en-US")
+///
+/// in_french : Unit ->{IO} String
+/// let in_french () =
+///   Context.with_reference locale "fr-FR" (task { Context.read locale })
+/// ```
 with_reference : Reference a -> a -> (Eff r e b)^c ->{r; e} b
 foreign effect with_reference from "flick:Context" "flickWithReference"
   arity 2

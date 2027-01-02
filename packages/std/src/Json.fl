@@ -1,18 +1,102 @@
-/// JSON text: parsing it gives inert data a codec can decode.
+/// Parses and serializes JSON text and bridges raw `Json` values with
+/// [Codec](Codec.md).
+///
+/// Typed JSON handling in Flick splits parsing from validation:
+///
+/// 1. [`parse`](#parse) turns JSON text into inert `Unknown` data.
+/// 2. `Codec.decode_result` (with a codec from [Codec](Codec.md) and
+///    [Schema](Schema.md)) validates and decodes `Unknown` into a typed Flick value.
+/// 3. `Codec.encode_result` converts a typed value into `Json`, and
+///    [`stringify`](#stringify) writes it back to JSON text.
+///
+/// For structural JSON manipulation and schema interop, see
+/// [JsonPointer](JsonPointer.md) (RFC 6901), [JsonPatch](JsonPatch.md)
+/// (RFC 6902), and [JsonSchema](JsonSchema.md).
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// type alias Item = { id : Int; label : String }
+///   deriving Schema
+///
+/// let codec = Codec.json Item.schema
+/// let decoded = Json.parse "{\"id\":1,\"label\":\"pen\"}" |> Result.bind (Codec.decode_result codec)
+/// decoded
+/// // => Ok { id = 1; label = "pen" }
+///
+/// Result.bind (Codec.encode_result codec) decoded |> Result.map Json.stringify
+/// // => Ok "{\"id\":1,\"label\":\"pen\"}"
+/// ```
 module Json exposing (parse, stringify, to_unknown, json)
 
-/// The value of JSON text, or the reason it is not JSON.
+/// Parses JSON text into inert `Unknown` data ready for decoding by a
+/// [Codec](Codec.md), or returns `Err (SchemaError …)` when the input is not
+/// valid JSON.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// Json.parse "[1, 2]"
+/// |> Result.bind (Codec.decode_result (Codec.json (Schema.list Schema.int)))
+/// // => Ok [1, 2]
+///
+/// Result.is_err (Json.parse "{invalid")
+/// // => true
+/// ```
 parse : String -> Result SchemaError Unknown
 foreign pure parse from "flick:rt" "jsonParse"
 
-/// The JSON text of a value.
+/// Serializes a `Json` value to compact JSON text.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// Codec.encode_result (Codec.json (Schema.list Schema.int)) [1, 2, 3]
+/// |> Result.map Json.stringify
+/// // => Ok "[1,2,3]"
+/// ```
 stringify : Json -> String
 foreign pure stringify from "flick:rt" "jsonStringify"
 
-/// A JSON value as input for decoding.
+/// Widens a `Json` value to inert `Unknown` so it can be decoded through a
+/// [Codec](Codec.md) or validated with `Schema.validate`.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+/// import Schema
+///
+/// let encoded = Codec.encode_result (Codec.json Schema.int) 42
+/// Result.bind (fun j -> Codec.decode_result (Codec.json Schema.int) (Json.to_unknown j)) encoded
+/// // => Ok 42
+/// ```
 to_unknown : Json -> Unknown
 foreign pure to_unknown from "flick:rt" "identity"
 
-/// Any JSON value, kept as it is.
+/// Pass-through codec accepting any valid `Json` value unchanged.
+///
+/// Useful for keeping raw JSON subtrees in records, or parsing JSON documents
+/// for [JsonPatch](JsonPatch.md) and [JsonSchema](JsonSchema.md).
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Result
+///
+/// parse_raw : String -> Result SchemaError Json
+/// let parse_raw text = Json.parse text |> Result.bind (Codec.decode_result Json.json)
+/// ```
 json : PureCodec Json Json
 foreign pure json from "flick:Schema" "Json"

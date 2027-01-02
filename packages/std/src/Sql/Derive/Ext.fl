@@ -1,3 +1,4 @@
+/// @doc hidden
 /// Compiler-emitted witnesses and pure runtime assembly helpers for
 /// `Sql.Fn`, `Sql.Expr`, CTEs, `like`/`ilike`, and window clauses.
 module Sql.Derive.Ext exposing (..)

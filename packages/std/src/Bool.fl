@@ -1,57 +1,177 @@
-/// Booleans: the connectives as functions, for pipelines and for passing
-/// where `&&` and `||` cannot go.
+/// Boolean connectives, list quantifiers, branching, and reducers as
+/// first-class functions.
+///
+/// Prefer the built-in operators `not`, `&&`, and `||` in direct expressions
+/// (note that `&&` and `||` short-circuit their right operand, whereas the
+/// functions `Bool.and` and `Bool.or` evaluate both arguments eagerly). Use
+/// `Bool` functions in pipelines (`|>`), higher-order calls (`List.map`), or
+/// list folds (`every`, `some`, `reducer_and`, `reducer_or`). For combining
+/// boolean-returning functions `a -> Bool`, see [Predicate](Predicate.md).
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.every [true, true, true] // => true
+/// Bool.xor true false // => true
+/// true |> Bool.implies false // => false
+/// ```
 module Bool exposing (..)
 
 import Reducer
 
-/// `not`, as a function.
+/// Logical negation as a function (`not`).
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.not_ true // => false
+/// Bool.not_ false // => true
+/// ```
 not_ : Bool -> Bool
 foreign pure not_ from "flick:Boolean" "not"
 
-/// Both hold.
+/// Logical conjunction: `true` when both arguments are `true`.
+///
+/// Evaluates both arguments eagerly (unlike short-circuiting `&&`).
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.and true true // => true
+/// Bool.and true false // => false
+/// ```
 and : Bool -> Bool -> Bool
 foreign pure and from "flick:Boolean" "flickAnd"
 
-/// Not both hold.
+/// Negated conjunction: `false` only when both arguments are `true`.
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.nand true true // => false
+/// Bool.nand true false // => true
+/// ```
 nand : Bool -> Bool -> Bool
 foreign pure nand from "flick:Boolean" "flickNand"
 
-/// Either holds.
+/// Logical disjunction: `true` when at least one argument is `true`.
+///
+/// Evaluates both arguments eagerly (unlike short-circuiting `||`).
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.or false true // => true
+/// Bool.or false false // => false
+/// ```
 or : Bool -> Bool -> Bool
 foreign pure or from "flick:Boolean" "flickOr"
 
-/// Neither holds.
+/// Negated disjunction: `true` only when both arguments are `false`.
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.nor false false // => true
+/// Bool.nor false true // => false
+/// ```
 nor : Bool -> Bool -> Bool
 foreign pure nor from "flick:Boolean" "flickNor"
 
-/// Exactly one holds.
+/// Exclusive disjunction: `true` when exactly one argument is `true`.
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.xor true false // => true
+/// Bool.xor true true // => false
+/// ```
 xor : Bool -> Bool -> Bool
 foreign pure xor from "flick:Boolean" "flickXor"
 
-/// Both are the same.
+/// Logical equivalence (biconditional): `true` when both arguments are equal.
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.eqv false false // => true
+/// Bool.eqv true false // => false
+/// ```
 eqv : Bool -> Bool -> Bool
 foreign pure eqv from "flick:Boolean" "flickEqv"
 
-/// `self |> implies that`: `that` holds whenever `self` does.
+/// Material implication: `self |> Bool.implies that` is `false` only when
+/// `self` is `true` and `that` is `false`.
+///
+/// ```flick
+/// import Bool
+///
+/// true |> Bool.implies true // => true
+/// true |> Bool.implies false // => false
+/// false |> Bool.implies false // => true
+/// ```
 implies : Bool -> Bool -> Bool
 foreign pure implies from "flick:Boolean" "flickImplies"
 
-/// Every element holds; `true` for the empty list.
+/// Returns `true` when every element in the list is `true`, and `true` for
+/// the empty list.
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.every [true, true] // => true
+/// Bool.every [true, false] // => false
+/// Bool.every [] // => true
+/// ```
 every : List Bool -> Bool
 foreign pure every from "flick:Boolean" "every"
 
-/// Some element holds; `false` for the empty list.
+/// Returns `true` when at least one element in the list is `true`, and
+/// `false` for the empty list.
+///
+/// ```flick
+/// import Bool
+///
+/// Bool.some [false, true] // => true
+/// Bool.some [false, false] // => false
+/// Bool.some [] // => false
+/// ```
 some : List Bool -> Bool
 foreign pure some from "flick:Boolean" "some"
 
-/// `onTrue ()` or `onFalse ()`.
+/// Branches on a `Bool` in a pipeline, calling `onTrue ()` or `onFalse ()`
+/// lazily so only the chosen branch runs.
+///
+/// ```flick
+/// import Bool
+///
+/// true |> Bool.match_ { onTrue = fun () -> "yes"; onFalse = fun () -> "no" } // => "yes"
+/// false |> Bool.match_ { onTrue = fun () -> "yes"; onFalse = fun () -> "no" } // => "no"
+/// ```
 match_ : { onFalse : Unit -> a; onTrue : Unit -> a } -> Bool -> a
 foreign pure match_ from "flick:Boolean" "flickMatch"
 
-/// `&&` over a list, from `true`.
+/// Conjunction [Reducer](Reducer.md) over `Bool`, starting from `true`.
+///
+/// ```flick
+/// import Bool
+/// import Reducer
+///
+/// Reducer.combine_all Bool.reducer_and [true, true] // => true
+/// Reducer.combine_all Bool.reducer_and [true, false] // => false
+/// Reducer.combine_all Bool.reducer_and [] // => true
+/// ```
 reducer_and : Reducer.Reducer Bool
 foreign pure reducer_and from "flick:Boolean" "ReducerAnd"
 
-/// `||` over a list, from `false`.
+/// Disjunction [Reducer](Reducer.md) over `Bool`, starting from `false`.
+///
+/// ```flick
+/// import Bool
+/// import Reducer
+///
+/// Reducer.combine_all Bool.reducer_or [false, true] // => true
+/// Reducer.combine_all Bool.reducer_or [] // => false
+/// ```
 reducer_or : Reducer.Reducer Bool
 foreign pure reducer_or from "flick:Boolean" "ReducerOr"

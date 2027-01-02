@@ -1,4 +1,31 @@
-/// Immutable hash maps; each map keeps the witness of its keys.
+/// Persistent HAMT maps carrying their [EqHash](EqHash.md) key witness `w` in the type.
+///
+/// ## Witness identity (`w`)
+///
+/// - `empty` / `from_list EqHash.canonical` use canonical `Eq`/`Hash` (`w = EqHash.Canonical`).
+/// - `EqHash.with eq hash body` mints a fresh unforgeable witness scoped to `body`.
+/// - `union` rejects mismatched witnesses at compile time; call `rehash` to migrate.
+///
+/// ## Complexity and alternatives
+///
+/// - `O(1)` `size`/`is_empty`; `O(1)` avg `lookup`/`get`/`has`/`insert`/`remove`/`modify` (use `from_list_bounded` for untrusted keys); `O(size right)` right-biased `union`.
+/// - Traversal follows HAMT hash order, not key order; use [OrderedMap](OrderedMap.md) for sorted `Ord` ranges or [Trie](Trie.md) for string prefixes.
+/// - `to_seq`/`from_seq` integrate with [Seq](Seq.md) and `for`. Implements `Eq`, `Show`, `Functor`, `Foldable`, `Traversable`, `Semigroup`, `Monoid` (`Canonical`), `Index`, and [Collections](Collections.md); proved `has` unlocks unboxed `get`.
+///
+/// ```flick
+/// import EqHash
+/// import HashMap
+///
+/// let counts = HashMap.empty |> HashMap.insert "a" 1 |> HashMap.insert "b" 2
+/// HashMap.lookup "a" counts // => Some 1
+///
+/// // Custom case-insensitive witness via `EqHash.with`:
+/// EqHash.with
+///   (fun a b -> String.to_lower a == String.to_lower b)
+///   (fun s -> hash (String.to_lower s))
+///   (fun w -> HashMap.with w |> HashMap.insert "Content-Type" "json" |> HashMap.lookup "content-type")
+/// // => Some "json"
+/// ```
 module HashMap exposing (..)
 
 import EqHash
@@ -20,17 +47,17 @@ import Seq
 type HashMap w k v = MapTrie (EqHash.EqHash w k) (Trie.Node k v) Int
   @native when js || go || vm
 
-/// The empty map of the witness.
+/// Empty map under witness `w`.
 with : EqHash.EqHash w k -> HashMap w k v
 let with witness = MapTrie witness Trie.Empty 0
   @native "flick:rt" "hashMapWith" when js || go || vm
 
-/// The empty map of the canonical instances.
+/// Empty canonical map (`EqHash.Canonical`).
 empty : Hash k => HashMap EqHash.Canonical k v
 let empty = MapTrie EqHash.canonical Trie.Empty 0
   @native "flick:rt" "hashMapEmpty" when js || go || vm
 
-/// The map with `key` bound to `value`.
+/// Inserts or replaces `key -> value` (`O(1)` avg).
 insert : k -> v -> HashMap w k v -> HashMap w k v
 let insert key value m =
   match m with
@@ -41,7 +68,7 @@ let insert key value m =
       MapTrie witness next n
   @native "flick:rt" "hashMapInsert" when js || go || vm
 
-/// The map without `key`.
+/// Removes `key` (`O(1)` avg); no-op if absent.
 remove : k -> HashMap w k v -> HashMap w k v
 let remove key m =
   match m with
@@ -52,7 +79,7 @@ let remove key m =
       MapTrie witness next n
   @native "flick:rt" "hashMapRemove" when js || go || vm
 
-/// The value of `key`, if the map has it.
+/// Looks up `key` (`O(1)` avg), or `None` if absent.
 lookup : k -> HashMap w k v -> Option v
 let lookup key m =
   match m with
@@ -65,32 +92,28 @@ let lookup key m =
   @native "flick:rt" "hashMapGet" when js || go || vm
 
 @lang hash_map_get_proven
-/// The value of `key`, where the code around the call proves that this map
-/// has it: `if HashMap.has key m then …`. Any other call is `FLICK-T142`, and
-/// so is one on a map whose witness is not `EqHash.Canonical`; `lookup` answers
-/// for them.
+/// Unboxed lookup when `has key m` is proved on a canonical map (`FLICK-T142` otherwise).
 get : k -> HashMap w k v -> v
 let get key m =
   match lookup key m with
   | Some value -> value
   | None -> Proven.out_of_reach ()
 
-/// The number of entries.
+/// Entry count in `O(1)`.
 size : HashMap w k v -> Int
 let size m =
   match m with
   | MapTrie _ _ size -> size
   @native "flick:rt" "hashMapSize" when js || go || vm
 
-/// The entries, in no particular order.
+/// All `(key, value)` pairs in HAMT hash order (unsorted).
 to_list : HashMap w k v -> List (k, v)
 let to_list m =
   match m with
   | MapTrie _ root _ -> Trie.entries root
   @native "flick:rt" "hashMapToList" when js || go || vm
 
-/// The entries of both maps, the second's value for a key both have; their
-/// witness must be the same.
+/// Right-biased merge (`O(size right)` avg); requires matching witness `w`.
 union : HashMap w k v -> HashMap w k v -> HashMap w k v
 let union left right =
   match left with
@@ -107,7 +130,7 @@ let union left right =
         MapTrie witness next n
   @native "flick:rt" "hashMapUnion" when js || go || vm
 
-/// The same entries under another witness of the keys.
+/// Rebuilds `m` under witness `x` in `O(n)`; colliding keys keep later entry.
 rehash : EqHash.EqHash x k -> HashMap w k v -> HashMap x k v
 let rehash witness m =
   match witness with
@@ -122,8 +145,7 @@ let rehash witness m =
       MapTrie witness next n
   @native "flick:rt" "hashMapRehash" when js || go || vm
 
-/// The map of the entries under the witness; a later entry for a key
-/// replaces an earlier one.
+/// Builds a map from pairs under `witness` (`O(n)` avg; later duplicates win).
 from_list : EqHash.EqHash w k -> List (k, v) -> HashMap w k v
 let from_list witness entries =
   match witness with
@@ -136,9 +158,7 @@ let from_list witness entries =
     MapTrie witness root size
   @native "flick:HashMap" "flickFromList" when js || go || vm
 
-/// The map of the pairs of a sequence, such as a `for` that yields them,
-/// consumed once in order without a temporary list:
-/// `HashMap.from_seq EqHash.canonical (for { … } yield (k, v))`.
+/// Builds a map from a finite [Seq](Seq.md) in one pass (later duplicates win).
 from_seq : EqHash.EqHash w k -> (Seq (k, v))^d -> HashMap w k v
 let from_seq witness entries =
   match witness with
@@ -152,14 +172,14 @@ let from_seq witness entries =
   @native "flick:rt" "hashMapFromSeq" when js || go || vm
     retention call
 
-/// The entries as a lazy, restartable sequence in traversal order: a source of `for`.
+/// Lazy restartable [Seq](Seq.md) of `(key, value)` pairs in HAMT order.
 to_seq : HashMap w k v -> Seq (k, v)
 let to_seq m =
   match m with
   | MapTrie _ root _ -> Trie.to_seq root
   @native "flick:rt" "hashMapToSeq" when js || go || vm
 
-/// Whether the map has no entries.
+/// `true` when empty (`O(1)`).
 is_empty : HashMap w k v -> Bool
 let is_empty m =
   match m with
@@ -167,7 +187,7 @@ let is_empty m =
   @native "flick:HashMap" "flickIsEmpty" when js || go || vm
 
 @lang hash_map_has
-/// Whether the map has `key`.
+/// `true` if `key` is bound in `m` (`O(1)` avg).
 has : k -> HashMap w k v -> Bool
 let has key m =
   match m with
@@ -179,9 +199,7 @@ let has key m =
       | None -> false
   @native "flick:HashMap" "flickHas" when js || go || vm
 
-/// Builds a canonical map with at most `limit` distinct keys per full hash.
-/// Replacing a key keeps its place. Returns `Err` for a nonpositive limit or
-/// the first excess key. The resulting map has ordinary insertion semantics.
+/// Canonical map capping keys per hash at `limit` (`InvalidLimit` if `<= 0`, `CollisionLimit` on overflow).
 from_list_bounded :
   Hash k => Int -> List (k, v) -> Result EqHash.LimitError (HashMap EqHash.Canonical k v)
 let from_list_bounded limit entries =
@@ -191,8 +209,7 @@ let from_list_bounded limit entries =
     empty
     entries
 
-/// `lookup` with the key's hash already computed by the map's witness; another
-/// hash finds nothing.
+/// Lookup with precomputed witness `key_hash`.
 get_hash : k -> Int -> HashMap w k v -> Option v
 let get_hash key key_hash m =
   match m with
@@ -204,7 +221,7 @@ let get_hash key key_hash m =
       | None -> None
   @native "flick:HashMap" "flickGetHash" when js || go || vm
 
-/// `has` with the key's hash already computed by the map's witness.
+/// Membership check with precomputed witness `key_hash`.
 has_hash : k -> Int -> HashMap w k v -> Bool
 let has_hash key key_hash m =
   match m with
@@ -216,7 +233,7 @@ let has_hash key key_hash m =
       | None -> false
   @native "flick:HashMap" "flickHasHash" when js || go || vm
 
-/// Whether some entry satisfies `f value key`.
+/// `true` if any entry satisfies `f value key` (value first), short-circuiting.
 has_by : (v -> k -> Bool)^c -> HashMap w k v -> Bool
 let has_by f m =
   match m with
@@ -228,22 +245,21 @@ let has_by f m =
     arity 2
     retention call
 
-/// The keys, in no particular order.
+/// All keys in HAMT traversal order (unsorted).
 keys : HashMap w k v -> List k
 let keys m =
   match m with
   | MapTrie _ root _ -> List.map (fun (key, _) -> key) (Trie.entries root)
   @native "flick:HashMap" "flickKeys" when js || go || vm
 
-/// The values, in no particular order.
+/// All values in HAMT traversal order (unsorted).
 values : HashMap w k v -> List v
 let values m =
   match m with
   | MapTrie _ root _ -> List.map (fun (_, value) -> value) (Trie.entries root)
   @native "flick:HashMap" "flickValues" when js || go || vm
 
-/// The map with the entry of `key` decided by `f`: it gets the current value,
-/// if any, and `None` removes the key.
+/// Upserts/removes `key` via `f (Option v)` (`Some` sets, `None` removes).
 modify_at : k -> (Option v -> Option v)^c -> (HashMap w k v -> HashMap w k v)^c
 let modify_at key f m =
   match m with
@@ -263,7 +279,7 @@ let modify_at key f m =
     arity 3
     retention call
 
-/// `modify_at` with the key's hash already computed by the map's witness.
+/// Like `modify_at`, using a precomputed `key_hash`.
 modify_hash : k -> Int -> (Option v -> Option v)^c -> (HashMap w k v -> HashMap w k v)^c
 let modify_hash key key_hash f m =
   match m with
@@ -283,7 +299,7 @@ let modify_hash key key_hash f m =
     arity 4
     retention call
 
-/// The map with the value of `key` replaced by `f value`, if it has the key.
+/// Updates `key`'s value with `f value` when present; no-op if absent.
 modify : k -> (v -> v)^c -> (HashMap w k v -> HashMap w k v)^c
 let modify key f m =
   match m with
@@ -299,7 +315,7 @@ let modify key f m =
     arity 3
     retention call
 
-/// The map without any of the keys.
+/// Removes all keys in `keys`; absent keys are ignored.
 remove_many : List k -> HashMap w k v -> HashMap w k v
 let remove_many keys m =
   match m with
@@ -311,7 +327,7 @@ let remove_many keys m =
       MapTrie witness next n
   @native "flick:HashMap" "flickRemoveMany" when js || go || vm
 
-/// The map with each entry inserted in order.
+/// Inserts all pairs left-to-right (later entries win).
 insert_many : List (k, v) -> HashMap w k v -> HashMap w k v
 let insert_many entries m =
   match m with
@@ -326,7 +342,7 @@ let insert_many entries m =
       MapTrie witness next n
   @native "flick:HashMap" "flickSetMany" when js || go || vm
 
-/// Each value mapped by `f value key`.
+/// Maps values via `f value key`, keeping keys and witness `w`.
 map : (v -> k -> b)^c -> HashMap w k v -> HashMap w k b
 let map f m =
   match m with
@@ -343,7 +359,7 @@ let map f m =
     arity 2
     retention call
 
-/// The union of the maps `f value key` gives for each entry.
+/// Maps each `(value, key)` to a `HashMap w k b` and merges them.
 flat_map : (v -> k -> HashMap w k b)^c -> HashMap w k v -> HashMap w k b
 let flat_map f m =
   match m with
@@ -364,7 +380,7 @@ let flat_map f m =
     arity 2
     retention call
 
-/// Folds the entries in no particular order: `f acc value key`.
+/// Folds in HAMT hash order with `f acc value key`; prefer order-independent `f`.
 reduce : z -> (z -> v -> k -> z)^c -> (HashMap w k v -> z)^c
 let reduce zero f m =
   match m with
@@ -373,7 +389,7 @@ let reduce zero f m =
     arity 3
     retention call
 
-/// The entries for which `f value key` holds.
+/// Keeps only entries where `f value key` (value first) is `true`.
 filter : (v -> k -> Bool)^c -> HashMap w k v -> HashMap w k v
 let filter f m =
   match m with
@@ -392,7 +408,7 @@ let filter f m =
     arity 2
     retention call
 
-/// The entries whose value is `Some`, unwrapped.
+/// Unwraps `Some` values and drops `None` entries.
 compact : HashMap w k (Option v) -> HashMap w k v
 let compact m =
   match m with
@@ -411,7 +427,7 @@ let compact m =
       MapTrie witness next n
   @native "flick:HashMap" "flickCompact" when js || go || vm
 
-/// The entries `f value key` keeps with `Ok`, mapped to its value.
+/// Maps via `f value key`, keeping `Ok` values and dropping `Err`.
 filter_map : (v -> k -> Result x b)^c -> HashMap w k v -> HashMap w k b
 let filter_map f m =
   match m with
@@ -432,7 +448,7 @@ let filter_map f m =
     arity 2
     retention call
 
-/// Some entry for which `f value key` holds, if any.
+/// First `(key, value)` in traversal order matching `f value key`, or `None`.
 find_first : (v -> k -> Bool)^c -> HashMap w k v -> Option (k, v)
 let find_first f m =
   match m with
@@ -441,7 +457,7 @@ let find_first f m =
     arity 2
     retention call
 
-/// Whether `f value key` holds for some entry.
+/// Returns `true` if `f value key` holds for any entry, short-circuiting.
 some : (v -> k -> Bool)^c -> HashMap w k v -> Bool
 let some f m =
   match m with
@@ -453,7 +469,7 @@ let some f m =
     arity 2
     retention call
 
-/// Whether `f value key` holds for every entry.
+/// `true` if `f value key` holds for every entry (vacuously `true` if empty).
 every : (v -> k -> Bool)^c -> HashMap w k v -> Bool
 let every f m =
   match m with
@@ -465,18 +481,16 @@ let every f m =
     arity 2
     retention call
 
-/// Runs `f value key` on each entry, in no particular order.
+/// Runs `f value key` on each entry, short-circuiting on typed failure.
 for_each : (v -> k ->{r; e} Unit)^c -> HashMap w k v ->{r; e} Unit
 let for_each f m = List.each (fun (key, value) -> f value key) (to_list m)
 
-/// A map as a JSON array of `[key, value]` pairs, rebuilt with the
-/// canonical instances; of a repeated key the last pair wins.
+/// JSON codec for canonical `HashMap` as `[key, value]` pairs (last duplicate wins).
 json :
   Hash k => PureCodec Json k -> PureCodec Json v -> PureCodec Json (HashMap EqHash.Canonical k v)
 foreign pure json from "flick:Schema" "flickHashMapJson"
 
-/// Maps each value with access to its key, preserving the keys and their
-/// equality and hash witness.
+/// Maps values with access to keys, preserving capture `d` and witness `w`.
 map_values_held : (v^u -> k -> b)^c -> (HashMap w k v)^d -> (HashMap w k b)^(c + d)
 let map_values_held f m =
   match m with
@@ -493,7 +507,7 @@ let map_values_held f m =
     arity 2
     retention call
 
-/// Opens a lazy sequence of key-value pairs in the map's traversal order.
+/// Lazy `(key, value)` sequence preserving capture `d`.
 to_seq_held : (HashMap w k v)^d -> (Seq (k, v))^d
 let to_seq_held m =
   match m with

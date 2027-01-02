@@ -1,5 +1,39 @@
-/// Cron expressions: sets of seconds, minutes, hours, days, months and
-/// weekdays, optionally in a time zone; `Schedule.cron` runs by one.
+/// Recurring calendar schedules expressed as cron fields in an explicit time zone.
+///
+/// A `Cron` represents sets of allowed seconds, minutes, hours, days of month,
+/// months, and days of week evaluated in a required [DateTime](DateTime.md)
+/// `TimeZone` so matching never implicitly depends on the host machine's local
+/// zone. Pair a parsed `Cron` with `Schedule.cron` in [Schedule](Schedule.md)
+/// to drive recurring tasks with [Effect](Effect.md).
+///
+/// ## Expression syntax
+///
+/// `parse` accepts standard 5-field expressions (`minute hour day month weekday`,
+/// defaulting seconds to `0`) and 6-field expressions with a leading seconds
+/// field (`second minute hour day month weekday`), supporting `*`, lists
+/// (`1,15`), ranges (`1-5`), and steps (`*/15`).
+///
+/// ## Choosing a time module
+///
+/// - Use `Cron` for recurring wall-clock calendar schedules.
+/// - Use [Schedule](Schedule.md) for retry/backoff policies and composable
+///   repetition (including `Schedule.cron`).
+/// - Use [DateTime](DateTime.md) for single UTC or zoned instants.
+/// - Use [Duration](Duration.md) for elapsed intervals and delays.
+/// - Use [Clock](Clock.md) to read current time from `Host.Clock`.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// let monday = Result.with_default (DateTime.unsafe_from_epoch_millis 0) (DateTime.make "2024-03-11T08:00:00Z")
+/// let next_run =
+///   Result.to_option (Cron.parse utc "0 9 * * 1-5")
+///     |> Option.bind (Cron.next monday)
+///     |> Option.map DateTime.format_iso
+/// next_run // => Some "2024-03-11T09:00:00.000Z"
+/// ```
 module Cron exposing (..)
 
 import DateTime
@@ -7,16 +41,24 @@ import DateTime
 // Immutable on every target: Go keeps the sorted tables it builds while
 // parsing and never updates, JS Effect's cron, the VM a heap value.
 @capability DeepImmutable
-/// A parsed cron expression.
+/// An immutable parsed cron schedule bound to a specific `DateTime.TimeZone`.
+///
+/// Implements `Eq` via `equals_cron`.
 type Cron
 
-/// Why a cron expression or its fields were refused.
+/// Error returned by `parse` or `make` when a cron expression is syntactically
+/// invalid or any field value lies outside its legal range.
 type error CronParseError = CronParseError String
   deriving Eq, Show
 
-/// The fields of `make`; an empty list is every value, `seconds` defaults
-/// to `[0]`; with `and`, both the days and the weekdays must match. The
-/// zone is required, so matching never depends on the machine's zone.
+/// Structured field specification for `make`.
+///
+/// - An empty list in `minutes`, `hours`, `days`, `months`, or `weekdays`
+///   matches every valid value for that field (`*`).
+/// - `seconds` defaults to `Some [0]` when `None`.
+/// - When `and` is `Some true`, both `days` and `weekdays` must match
+///   simultaneously instead of either matching.
+/// - `tz` is mandatory so matching never depends on ambient host settings.
 type alias Fields = {
   seconds : Option (List Int)
   minutes : List Int
@@ -28,36 +70,146 @@ type alias Fields = {
   tz : DateTime.TimeZone
 }
 
-/// A cron of the fields; an error when a value is out of its range.
+/// Constructs a `Cron` from explicit `Fields`.
+///
+/// Returns `Err (CronParseError ...)` if any field contains an out-of-range value.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// let made =
+///   Cron.make {
+///     seconds = None
+///     minutes = [0, 30]
+///     hours = [9]
+///     days = []
+///     months = []
+///     weekdays = [1, 2, 3, 4, 5]
+///     and = None
+///     tz = utc
+///   }
+/// Result.map (Cron.format { includeSeconds = None }) made // => Ok "0,30 9 * * 1-5"
+/// ```
 make : Fields -> Result CronParseError Cron
 foreign pure make from "flick:Cron" "flickMake"
 
-/// Parses `"0 9 * * 1-5"` (five fields, or six with seconds first), in the
-/// zone (`DateTime.zone_make_local ()` for the machine's).
+/// Parses a 5-field (`min hour day month weekday`) or 6-field
+/// (`sec min hour day month weekday`) cron expression in `tz`.
+///
+/// Pass `DateTime.zone_make_offset 0` for UTC, `DateTime.zone_make_named` for
+/// an IANA zone, or `DateTime.zone_make_local ()` for the host zone.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// Result.is_ok (Cron.parse utc "0 9 * * 1-5") // => true
+/// Result.is_err (Cron.parse utc "0 99 * * *") // => true
+/// ```
 parse : DateTime.TimeZone -> String -> Result CronParseError Cron
 foreign pure parse from "flick:Cron" "flickParse"
 
-/// The expression; seconds only when not just 0 or with `includeSeconds`.
+/// Formats a `Cron` back to its canonical expression string.
+///
+/// The leading seconds field is omitted when it is `[0]` unless
+/// `includeSeconds = Some true`.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// let c = Cron.parse utc "0 9 * * 1-5"
+/// Result.map (Cron.format { includeSeconds = None }) c // => Ok "0 9 * * 1-5"
+/// Result.map (Cron.format { includeSeconds = Some true }) c // => Ok "0 0 9 * * 1-5"
+/// ```
 format : { includeSeconds : Option Bool } -> Cron -> String
 foreign pure format from "flick:Cron" "flickFormat"
 
-/// Whether the date-time matches the cron.
+/// Returns `true` if `date` matches the cron schedule in its configured zone.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// let monday = Result.with_default (DateTime.unsafe_from_epoch_millis 0) (DateTime.make "2024-03-11T09:00:00Z")
+/// let sunday = Result.with_default (DateTime.unsafe_from_epoch_millis 0) (DateTime.make "2024-03-10T09:00:00Z")
+/// Result.map (Cron.match_ monday) (Cron.parse utc "0 9 * * 1-5") // => Ok true
+/// Result.map (Cron.match_ sunday) (Cron.parse utc "0 9 * * 1-5") // => Ok false
+/// ```
 match_ : DateTime.DateTime -> Cron -> Bool
 foreign pure match_ from "flick:Cron" "flickMatch"
 
-/// The first matching date-time after `now`; `None` when there is none.
+/// Returns the first matching instant strictly after `now`, or `None` if no
+/// future date matches (for example February 30).
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// let friday = Result.with_default (DateTime.unsafe_from_epoch_millis 0) (DateTime.make "2024-03-08T10:00:00Z")
+/// let next_iso =
+///   Result.to_option (Cron.parse utc "0 9 * * 1-5")
+///     |> Option.bind (Cron.next friday)
+///     |> Option.map DateTime.format_iso
+/// next_iso // => Some "2024-03-11T09:00:00.000Z"
+/// ```
 next : DateTime.DateTime -> Cron -> Option DateTime.DateTime
 foreign pure next from "flick:Cron" "flickNext"
 
-/// The last matching date-time before `now`; `None` when there is none.
+/// Returns the last matching instant strictly before `now`, or `None` if none exists.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// let monday = Result.with_default (DateTime.unsafe_from_epoch_millis 0) (DateTime.make "2024-03-11T09:00:00Z")
+/// let prev_iso =
+///   Result.to_option (Cron.parse utc "0 9 * * 1-5")
+///     |> Option.bind (Cron.prev monday)
+///     |> Option.map DateTime.format_iso
+/// prev_iso // => Some "2024-03-08T09:00:00.000Z"
+/// ```
 prev : DateTime.DateTime -> Cron -> Option DateTime.DateTime
 foreign pure prev from "flick:Cron" "flickPrev"
 
-/// The first `n` matching date-times after `now`.
+/// Returns up to the first `n` matching instants strictly after `now`, in chronological order.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// let start = Result.with_default (DateTime.unsafe_from_epoch_millis 0) (DateTime.make "2024-03-11T08:00:00Z")
+/// let runs =
+///   match Cron.parse utc "0 9 * * 1-5" with
+///   | Ok c -> List.map DateTime.format_iso (Cron.sequence 2 start c)
+///   | Err _ -> []
+/// runs // => ["2024-03-11T09:00:00.000Z", "2024-03-12T09:00:00.000Z"]
+/// ```
 sequence : Int -> DateTime.DateTime -> Cron -> List DateTime.DateTime
 foreign pure sequence from "flick:Cron" "flickSequence"
 
-/// Whether two crons have the same fields and zone.
+/// Returns `true` when two cron schedules have identical normalized fields and time zone.
+///
+/// Backing function for `Eq Cron`.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+///
+/// let utc = DateTime.zone_make_offset 0
+/// match (Cron.parse utc "0 9 * * 1-5", Cron.parse utc "0 0 9 * * 1-5") with
+/// | (Ok a, Ok b) -> Cron.equals_cron a b
+/// | _ -> false
+/// // => true
+/// ```
 equals_cron : Cron -> Cron -> Bool
 foreign pure equals_cron from "flick:Cron" "Equivalence"
 

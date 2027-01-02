@@ -1,6 +1,48 @@
-/// Cryptographic randomness and digests as a service; `Crypto.system`
-/// provides it from the platform's Web Crypto. Bytes are lists of numbers
-/// from 0 to 255.
+/// Cryptographic randomness, digests, HMAC, PBKDF2, password hashing, and identifiers.
+///
+/// Operations requiring randomness or platform hashing declare the `Crypto`
+/// service in their effect row. Provide `Crypto.system` at your program's entry
+/// boundary to bind the service to the platform's Web Crypto implementation
+/// (`globalThis.crypto`), or substitute a deterministic test layer.
+///
+/// ## Byte representation
+///
+/// `Crypto` functions represent raw byte sequences as `List Int` with each
+/// element in `0..255`. Use `Bytes.from_list`, `Bytes.to_list`,
+/// `Bytes.from_string`, and `Bytes.to_base64url` from [Bytes](Bytes.md) when
+/// bridging to packed `Bytes` values or UTF-8 text. Compare secret digests and
+/// MACs with `Bytes.equal` or `Bytes.equal_constant_time`.
+///
+/// ## Password hashing
+///
+/// `hash_password` derives a 32-byte key with PBKDF2-HMAC-SHA256 using 600,000
+/// iterations and a fresh 16-byte random salt, formatted as
+/// `$pbkdf2-sha256$i=<rounds>$<salt>$<hash>` with unpadded URL-safe base64.
+/// `verify_password` parses the stored format, re-derives using the stored
+/// iteration count, and compares in constant time.
+///
+/// For signed JSON Web Tokens built on top of `hmac`, see [Jwt](Jwt.md). To
+/// keep keys and secrets out of logs, wrap them with [Redacted](Redacted.md).
+///
+/// ```flick
+/// import Bytes
+/// import Crypto
+///
+/// main : Unit ->{IO, Async} Unit
+/// let main () =
+///   try
+///     provide Crypto.system {
+///       let key = Bytes.from_string "signing-key"
+///       let msg = Bytes.from_string "hello"
+///       let tag1 = Crypto.hmac Crypto.Sha256 key msg
+///       let tag2 = Crypto.hmac Crypto.Sha256 key msg
+/// #       if Bytes.equal tag1 tag2 && List.length tag1 == 32 then () else Flick.Defect.defect "hmac mismatch"
+///       let _ = Bytes.equal tag1 tag2
+///       ()
+///     }
+///   with
+///   | Crypto.CryptoError _ -> ()
+/// ```
 module Crypto exposing (
   CryptoError(..),
   DigestAlgorithm(..),
@@ -31,48 +73,88 @@ import List
 import Option
 import String
 
-/// What the platform refused: a bad size or a failed digest.
+/// Raised when the platform refuses a cryptographic operation, such as a
+/// negative byte length, invalid PBKDF2 parameters, malformed stored password
+/// hash, or a failed digest.
 type error CryptoError = CryptoError String
   deriving Eq, Show
 
-/// The hash functions of `digest`.
+/// Hash algorithms supported by `digest`, `hmac`, and `pbkdf2`:
+/// - `Sha1`: 20-byte SHA-1 (legacy interoperability only; avoid for new security protocols).
+/// - `Sha256`: 32-byte SHA-256.
+/// - `Sha384`: 48-byte SHA-384.
+/// - `Sha512`: 64-byte SHA-512.
 type DigestAlgorithm = Sha1 | Sha256 | Sha384 | Sha512
 
-/// Cryptographically strong randomness and digests.
+/// Service providing cryptographically strong randomness, digests, and IDs.
+///
+/// Provide `Crypto.system` in production to back this service with the
+/// platform's Web Crypto API (`globalThis.crypto`).
 service Crypto =
-  /// Draws the requested number of random bytes. A negative size fails.
+  /// Draws the requested number of cryptographically random bytes. Fails with
+  /// `CryptoError` when the requested size is negative.
   random_bytes : Int ->{; CryptoError} List Int
-  /// Hashes the supplied bytes with the selected digest algorithm.
+  /// Computes the cryptographic digest of the supplied bytes using the chosen algorithm.
   digest : DigestAlgorithm -> List Int ->{Async; CryptoError} List Int
-  /// Draws a random number in the interval [0, 1).
+  /// Draws a cryptographically random floating-point number in `[0, 1)`.
   random : Unit -> Float
-  /// Draws a random Boolean.
+  /// Draws a cryptographically random `Bool`.
   random_boolean : Unit -> Bool
-  /// Draws a random integer across the signed 32-bit range.
+  /// Draws a cryptographically random signed 32-bit `Int`.
   random_int : Unit -> Int
-  /// Draws a random floating-point number from the lower bound up to the
-  /// upper bound.
+  /// Draws a cryptographically random `Float` in `[min, max)`.
   random_between : Float -> Float -> Float
-  /// Draws a random integer between the two inclusive bounds.
+  /// Draws a cryptographically random `Int` in `[min, max]` (both bounds inclusive).
   random_int_between : Int -> Int -> Int
-  /// Returns a random permutation of the input list.
+  /// Returns a cryptographically shuffled permutation of the input list.
   random_shuffle : forall a. List a -> List a
-  /// Draws a random UUID in version 4 format.
+  /// Generates a random version 4 UUID in lowercase hyphenated hexadecimal.
   random_uuid_v4 : Unit ->{; CryptoError} String
-  /// Combines the current time with random bits in a version 7 UUID.
+  /// Generates a time-ordered version 7 UUID combining epoch milliseconds with random bits.
   random_uuid_v7 : Unit ->{; CryptoError} String
-  /// Combines the current time with random bits in a Crockford base-32 ULID.
+  /// Generates a time-ordered ULID encoded in Crockford base-32.
   random_ulid : Unit ->{; CryptoError} String
 
-/// `size` random bytes; the size must not be negative.
+/// Draws `size` cryptographically random bytes in `0..255`.
+///
+/// Fails with `CryptoError` when `size` is negative.
+///
+/// ```flick
+/// import Crypto
+///
+/// token_bytes : Unit ->{Crypto.Crypto; Crypto.CryptoError} List Int
+/// let token_bytes () = Crypto.random_bytes 32
+/// ```
 random_bytes : Int ->{Crypto; CryptoError} List Int
 let random_bytes size = Crypto.random_bytes size
 
-/// The digest of the bytes by the algorithm.
+/// Computes the digest of `data` using `algorithm` (`Sha1`, `Sha256`, `Sha384`, or `Sha512`).
+///
+/// ```flick
+/// import Bytes
+/// import Crypto
+///
+/// sha256_text : String ->{Async, Crypto.Crypto; Crypto.CryptoError} List Int
+/// let sha256_text text = Crypto.digest Crypto.Sha256 (Bytes.from_string text)
+/// ```
 digest : DigestAlgorithm -> List Int ->{Async, Crypto; CryptoError} List Int
 let digest algorithm data = Crypto.digest algorithm data
 
-/// The HMAC of the message under the key (RFC 2104), over `digest`.
+/// Computes the RFC 2104 HMAC of `message` under `key` over `digest`.
+///
+/// Uses a 64-byte block size for `Sha1`/`Sha256` and a 128-byte block size for
+/// `Sha384`/`Sha512`. Compare two MACs using `Bytes.equal` from [Bytes](Bytes.md)
+/// for constant-time equality.
+///
+/// ```flick
+/// import Bytes
+/// import Crypto
+///
+/// sign_payload : String -> String ->{Async, Crypto.Crypto; Crypto.CryptoError} String
+/// let sign_payload secret payload =
+///   let mac = Crypto.hmac Crypto.Sha256 (Bytes.from_string secret) (Bytes.from_string payload)
+///   Bytes.to_base64url mac
+/// ```
 hmac : DigestAlgorithm -> List Int -> List Int ->{Async, Crypto; CryptoError} List Int
 let hmac algorithm key message =
   let block =
@@ -85,16 +167,49 @@ let hmac algorithm key message =
   let inner = Crypto.digest algorithm (List.map (Int.bit_xor 54) padded ++ message)
   Crypto.digest algorithm (List.map (Int.bit_xor 92) padded ++ inner)
 
-/// The HMAC digest, positive number of rounds and positive output length in bytes.
+/// Parameters for `pbkdf2`: the HMAC `algorithm`, positive `iterations` count,
+/// and positive derived key `length` in bytes.
 type alias Pbkdf2Options = { algorithm : DigestAlgorithm; iterations : Int; length : Int }
 
-/// Derives a key from the salt and password with PBKDF2 (RFC 8018).
+/// Derives a key from `salt` and `password` using PBKDF2-HMAC (RFC 8018).
+///
+/// Fails with `CryptoError` if `iterations` or `length` is not positive or the
+/// underlying platform rejects the derivation. For user password storage,
+/// prefer `hash_password` and `verify_password`.
+///
+/// ```flick
+/// import Bytes
+/// import Crypto
+///
+/// main : Unit ->{Async} Unit
+/// let main () =
+///   try
+///     let derived =
+///       Crypto.pbkdf2
+///         { algorithm = Crypto.Sha256; iterations = 1000; length = 32 }
+///         (Bytes.from_string "salt")
+///         (Bytes.from_string "passphrase")
+/// #     if List.length derived == 32 then () else Flick.Defect.defect "unexpected pbkdf2 length"
+///     let _ = List.length derived
+///     ()
+///   with
+///   | Crypto.CryptoError _ -> ()
+/// ```
 pbkdf2 : Pbkdf2Options -> List Int -> List Int ->{Async; CryptoError} List Int
 foreign effect pbkdf2 from "flick:Crypto" "flickPbkdf2"
 
-/// A hash of the password to store: PBKDF2-HMAC-SHA256 with 600000 rounds
-/// and a random 16-byte salt, written
-/// `$pbkdf2-sha256$i=600000$<salt>$<hash>` in URL-safe base64.
+/// Hashes `password` into a self-describing string suitable for storage.
+///
+/// Uses PBKDF2-HMAC-SHA256 with 600,000 rounds and a fresh 16-byte random salt,
+/// encoded as `$pbkdf2-sha256$i=600000$<salt>$<hash>` using unpadded URL-safe
+/// base64. Verify stored hashes with `verify_password`.
+///
+/// ```flick
+/// import Crypto
+///
+/// register_hash : String ->{Async, Crypto.Crypto; Crypto.CryptoError} String
+/// let register_hash plain = Crypto.hash_password plain
+/// ```
 hash_password : String ->{Async, Crypto; CryptoError} String
 let hash_password password =
   let salt = Crypto.random_bytes 16
@@ -111,9 +226,18 @@ let hash_password password =
     Bytes.to_base64url hash,
   ]
 
-/// Whether the password is the one `hash_password` hashed into `stored`, in
-/// its rounds, compared in constant time. A stored text of another form is a
-/// `CryptoError`.
+/// Verifies `password` against a `stored` hash produced by `hash_password`.
+///
+/// Parses the `$pbkdf2-sha256$i=<rounds>$<salt>$<hash>` format, derives a key
+/// with the stored round count and salt, and compares digests in constant time.
+/// Fails with `CryptoError` if `stored` is malformed.
+///
+/// ```flick
+/// import Crypto
+///
+/// check_login : String -> String ->{Async; Crypto.CryptoError} Bool
+/// let check_login candidate stored = Crypto.verify_password candidate stored
+/// ```
 verify_password : String -> String ->{Async; CryptoError} Bool
 let verify_password password stored =
   let parts = String.split "$" stored
@@ -139,39 +263,105 @@ let verify_password password stored =
 malformed_hash : Unit ->{; CryptoError} Bool
 let malformed_hash () = Fail.fail (CryptoError "not a password hash written by hash_password")
 
-/// A random number from 0 up to 1.
+/// Draws a cryptographically random floating-point number in `[0, 1)`.
+///
+/// ```flick
+/// import Crypto
+///
+/// sample : Unit ->{Crypto.Crypto} Float
+/// let sample () = Crypto.random ()
+/// ```
 random : Unit ->{Crypto} Float
 let random () = Crypto.random ()
 
-/// A random `Bool`.
+/// Draws a cryptographically random `Bool`.
+///
+/// ```flick
+/// import Crypto
+///
+/// coin_flip : Unit ->{Crypto.Crypto} Bool
+/// let coin_flip () = Crypto.random_boolean ()
+/// ```
 random_boolean : Unit ->{Crypto} Bool
 let random_boolean () = Crypto.random_boolean ()
 
-/// A random `Int`, over its whole 32-bit range.
+/// Draws a cryptographically random signed 32-bit `Int`.
+///
+/// ```flick
+/// import Crypto
+///
+/// nonce_int : Unit ->{Crypto.Crypto} Int
+/// let nonce_int () = Crypto.random_int ()
+/// ```
 random_int : Unit ->{Crypto} Int
 let random_int () = Crypto.random_int ()
 
-/// A random number from `min` up to `max`.
+/// Draws a cryptographically random `Float` from `min` (inclusive) up to `max` (exclusive).
+///
+/// ```flick
+/// import Crypto
+///
+/// jitter_factor : Unit ->{Crypto.Crypto} Float
+/// let jitter_factor () = Crypto.random_between 0.8 1.2
+/// ```
 random_between : Float -> Float ->{Crypto} Float
 let random_between min max = Crypto.random_between min max
 
-/// A random integer from `min` to `max`, both included.
+/// Draws a cryptographically random `Int` between `min` and `max`, both inclusive.
+///
+/// ```flick
+/// import Crypto
+///
+/// roll_d6 : Unit ->{Crypto.Crypto} Int
+/// let roll_d6 () = Crypto.random_int_between 1 6
+/// ```
 random_int_between : Int -> Int ->{Crypto} Int
 let random_int_between min max = Crypto.random_int_between min max
 
-/// The list in a random order.
+/// Returns a new list with the elements of `xs` in a cryptographically random order.
+///
+/// ```flick
+/// import Crypto
+///
+/// shuffle_deck : List Int ->{Crypto.Crypto} List Int
+/// let shuffle_deck cards = Crypto.random_shuffle cards
+/// ```
 random_shuffle : List a ->{Crypto} List a
 let random_shuffle xs = Crypto.random_shuffle xs
 
-/// A random version 4 UUID, in lower-case hex with dashes.
+/// Generates a random version 4 UUID in lowercase hyphenated hexadecimal.
+///
+/// ```flick
+/// import Crypto
+///
+/// request_id : Unit ->{Crypto.Crypto; Crypto.CryptoError} String
+/// let request_id () = Crypto.random_uuid_v4 ()
+/// ```
 random_uuid_v4 : Unit ->{Crypto; CryptoError} String
 let random_uuid_v4 () = Crypto.random_uuid_v4 ()
 
-/// A version 7 UUID: the current time, then random bits.
+/// Generates a version 7 UUID combining the current timestamp with random bits.
+///
+/// Version 7 UUIDs sort chronologically by creation time while preserving random uniqueness.
+///
+/// ```flick
+/// import Crypto
+///
+/// event_id : Unit ->{Crypto.Crypto; Crypto.CryptoError} String
+/// let event_id () = Crypto.random_uuid_v7 ()
+/// ```
 random_uuid_v7 : Unit ->{Crypto; CryptoError} String
 let random_uuid_v7 () = Crypto.random_uuid_v7 ()
 
-/// A ULID: the current time, then random bits, in Crockford's base 32.
+/// Generates a time-ordered ULID (Universally Unique Lexicographically Sortable
+/// Identifier) in Crockford base-32.
+///
+/// ```flick
+/// import Crypto
+///
+/// record_id : Unit ->{Crypto.Crypto; Crypto.CryptoError} String
+/// let record_id () = Crypto.random_ulid ()
+/// ```
 random_ulid : Unit ->{Crypto; CryptoError} String
 let random_ulid () = Crypto.random_ulid ()
 
@@ -214,8 +404,24 @@ system_random_ulid : Unit ->{; CryptoError} String
 foreign effect system_random_ulid from "flick:Crypto" "flickRandomUlid"
   arity 0
 
-/// The `Crypto` service over the platform's Web Crypto
+/// Live layer providing the `Crypto` service via the platform's Web Crypto API
 /// (`globalThis.crypto`).
+///
+/// ```flick
+/// import Crypto
+///
+/// main : Unit ->{IO} Unit
+/// let main () =
+///   try
+///     provide Crypto.system {
+///       let id = Crypto.random_uuid_v4 ()
+/// #       if String.length id == 36 then () else Flick.Defect.defect "bad uuid length"
+///       let _ = id
+///       ()
+///     }
+///   with
+///   | Crypto.CryptoError _ -> ()
+/// ```
 system : Layer {IO} none {Crypto}
 let system =
   Layer.succeed Crypto {

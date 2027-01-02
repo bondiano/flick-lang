@@ -1,5 +1,45 @@
-/// A cell whose reads and writes take part in the enclosing `Tx.atomically`
-/// transaction.
+/// A mutable cell whose reads and writes participate in composable
+/// [Tx.atomically](Tx.md) transactions.
+///
+/// Every read or write on a `TxRef` requires the `Tx.Transaction` service.
+/// Changes across any number of `TxRef` cells (and other transactional
+/// structures) commit atomically together or roll back completely on error,
+/// conflict, or `Tx.retry ()`.
+///
+/// ## When to use `TxRef`
+///
+/// - Use `TxRef` when invariants span multiple mutable values that must update
+///   atomically together or wait reactively via `Tx.retry ()`.
+/// - Use [Ref](Ref.md) for fast single-cell synchronous updates that do not
+///   need multi-cell transactions.
+/// - Use [AtomicRef](AtomicRef.md) for wait-free snapshot reads and optimistic
+///   single-cell CAS over `DeepImmutable` values.
+/// - Use [SynchronizedRef](SynchronizedRef.md) when updates must run
+///   asynchronous or effectful I/O while holding exclusive access.
+/// - Use [TxSubscriptionRef](TxSubscriptionRef.md) when subscribers also need
+///   a scoped stream of every committed change.
+///
+/// ## Argument order
+///
+/// Update operations take the new value or function first and the `TxRef` last
+/// so they compose cleanly with `|>`.
+///
+/// ## Example
+///
+/// ```flick
+/// import Tx
+/// import TxRef
+///
+/// swap_cells : TxRef.TxRef a -> TxRef.TxRef a -> Unit
+/// let swap_cells left right =
+///   Tx.atomically
+///     (task {
+///       let a = TxRef.get left
+///       let b = TxRef.get right
+///       TxRef.set b left
+///       TxRef.set a right
+///     })
+/// ```
 module TxRef exposing (..)
 
 import Tx
@@ -7,29 +47,48 @@ import Tx
 // Shared by its tasks: its storage changes only in STM transactions, which Go
 // commits under the transaction lock, and JS and the VM run on one thread.
 @capability Share when Share a
-/// A transactional cell holding an `a`.
+/// A transactional mutable cell holding a value of `a`.
+///
+/// Carries `Share` when `a` is `Share`.
 type TxRef a
 
-/// A new cell holding `initial`.
+/// Allocates a new `TxRef` initialized with `initial`.
+///
+/// Allocation requires only `{Alloc}` and does not need to run inside
+/// `Tx.atomically`.
 make : a ->{Alloc} TxRef a
 foreign effect make from "flick:TxRef" "make"
 
-/// The value the transaction sees.
+/// Reads the cell's value as seen by the current transaction (reflecting
+/// uncommitted writes made earlier in the same transaction) and records the
+/// cell in the transaction's read set for conflict detection and `Tx.retry`.
 get : TxRef a ->{Tx.Transaction} a
 foreign effect get from "flick:TxRef" "get"
 
-/// Replaces the value.
+/// Stages a new value for the cell within the current transaction; visible
+/// immediately to subsequent reads in this transaction and committed globally
+/// only if the enclosing `Tx.atomically` commits.
 set : a -> TxRef a ->{Tx.Transaction} Unit
 foreign effect set from "flick:TxRef" "set"
   arity 1
 
-/// Replaces the value with `f` of it.
+/// Applies pure function `f` to the cell's transactional value and stages the
+/// result.
 update : (a -> a)^c -> TxRef a ->{Tx.Transaction} Unit
 foreign effect update from "flick:TxRef" "update"
   arity 1
   retention call
 
-/// Replaces the value with the second of `f` of it; returns the first.
+/// Applies pure function `f` to the cell's transactional value to produce
+/// `(result, next)`, stages `next`, and returns `result`.
+///
+/// ```flick
+/// import Tx
+/// import TxRef
+///
+/// take_ticket : TxRef.TxRef Int -> Int
+/// let take_ticket seq = Tx.atomically (task { TxRef.modify (fun n -> (n, n + 1)) seq })
+/// ```
 modify : (a -> (b, a))^c -> TxRef a ->{Tx.Transaction} b
 foreign effect modify from "flick:TxRef" "modify"
   arity 1

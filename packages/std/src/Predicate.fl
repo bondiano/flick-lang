@@ -1,61 +1,175 @@
-/// Predicates as values: combinators over functions `a -> Bool`. The
-/// combined predicate keeps the ones it is made of.
+/// First-class predicates (`Predicate a = a -> Bool`) and boolean combinators.
+///
+/// Use `Predicate` when composing reusable tests for `List.filter`, `List.any`,
+/// or domain validation rules without repeatedly writing inline lambdas. If a
+/// test should also transform or refine the value (or carry a structured
+/// rejection reason), see [Filter](Filter.md); for operations on `Bool` values
+/// themselves, see [Bool](Bool.md).
+///
+/// Binary combinators follow pipe-last style (`p |> Predicate.and q`,
+/// `p |> Predicate.implies q`).
+///
+/// ```flick
+/// import Predicate
+///
+/// let in_range = (> 0) |> Predicate.and (< 10)
+/// List.filter in_range [-2, 0, 3, 9, 10, 15] // => [3, 9]
+/// ```
 module Predicate exposing (..)
 
-/// A test of a value.
+/// A boolean test over values of type `a`.
 type alias Predicate a = a -> Bool
 
-/// `p |> map_input f` tests `f x` with `p`.
+/// Contramaps a predicate through `f`: `p |> Predicate.map_input f` tests
+/// `p (f x)`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let is_long = (> 3) |> Predicate.map_input String.length
+/// is_long "flick" // => true
+/// is_long "hi" // => false
+/// ```
 map_input : (b -> a) -> Predicate a -> Predicate b
 foreign pure map_input from "flick:Predicate" "mapInput"
   arity 1
 
-/// Holds when `p` does not.
+/// Logical negation: holds when `p` returns `false`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let non_empty = Predicate.not_ String.is_empty
+/// non_empty "hi" // => true
+/// non_empty "" // => false
+/// ```
 not_ : Predicate a -> Predicate a
 foreign pure not_ from "flick:Predicate" "not"
   arity 1
 
-/// Holds when both do.
+/// Logical conjunction: `p |> Predicate.and q` holds when both `p x` and `q x`
+/// are `true`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let even_positive = (> 0) |> Predicate.and (fun n -> n % 2 == 0)
+/// even_positive 4 // => true
+/// even_positive (-4) // => false
+/// ```
 and : Predicate a -> Predicate a -> Predicate a
 foreign pure and from "flick:Predicate" "and"
   arity 1
 
-/// Holds when either does.
+/// Logical disjunction: `p |> Predicate.or q` holds when either `p x` or `q x`
+/// is `true`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let extreme = (< 0) |> Predicate.or (> 100)
+/// extreme (-1) // => true
+/// extreme 50 // => false
+/// ```
 or : Predicate a -> Predicate a -> Predicate a
 foreign pure or from "flick:Predicate" "or"
   arity 1
 
-/// Holds when exactly one does.
+/// Exclusive disjunction: holds when exactly one of the two predicates is
+/// `true`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let either_not_both = (> 0) |> Predicate.xor (< 10)
+/// either_not_both 5 // => false
+/// either_not_both 20 // => true
+/// ```
 xor : Predicate a -> Predicate a -> Predicate a
 foreign pure xor from "flick:Predicate" "xor"
   arity 1
 
-/// Holds when both agree.
+/// Logical equivalence (biconditional): holds when both predicates return the
+/// same boolean result.
+///
+/// ```flick
+/// import Predicate
+///
+/// let same_sign_check = (> 0) |> Predicate.eqv (>= 1)
+/// same_sign_check 3 // => true
+/// same_sign_check 0 // => true
+/// ```
 eqv : Predicate a -> Predicate a -> Predicate a
 foreign pure eqv from "flick:Predicate" "eqv"
   arity 1
 
-/// `p |> implies q` holds when `q` does whenever `p` does.
+/// Material implication: `p |> Predicate.implies q` holds whenever `q x` is
+/// `true` or `p x` is `false`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let if_big_then_even = (>= 10) |> Predicate.implies (fun n -> n % 2 == 0)
+/// if_big_then_even 3 // => true
+/// if_big_then_even 12 // => true
+/// if_big_then_even 11 // => false
+/// ```
 implies : Predicate a -> Predicate a -> Predicate a
 foreign pure implies from "flick:Predicate" "implies"
   arity 1
 
-/// Holds when not both do.
+/// Negated conjunction: holds unless both predicates are `true`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let not_small_pos = (> 0) |> Predicate.nand (< 10)
+/// not_small_pos 5 // => false
+/// not_small_pos 15 // => true
+/// ```
 nand : Predicate a -> Predicate a -> Predicate a
 foreign pure nand from "flick:Predicate" "nand"
   arity 1
 
-/// Holds when neither does.
+/// Negated disjunction: holds only when both predicates return `false`.
+///
+/// ```flick
+/// import Predicate
+///
+/// let neither = (< 0) |> Predicate.nor (> 10)
+/// neither 5 // => true
+/// neither 12 // => false
+/// ```
 nor : Predicate a -> Predicate a -> Predicate a
 foreign pure nor from "flick:Predicate" "nor"
   arity 1
 
-/// Holds when every predicate of the list does.
+/// Conjunction over a list of predicates: holds when every predicate in the
+/// list returns `true` (and always `true` for an empty list).
+///
+/// ```flick
+/// import Predicate
+///
+/// let valid = Predicate.every [(> 0), (< 10), (fun n -> n % 2 == 0)]
+/// valid 6 // => true
+/// valid 7 // => false
+/// Predicate.every [] 99 // => true
+/// ```
 every : List (Predicate a) -> Predicate a
 foreign pure every from "flick:Predicate" "every"
   arity 1
 
-/// Holds when some predicate of the list does.
+/// Disjunction over a list of predicates: holds when at least one predicate in
+/// the list returns `true` (and always `false` for an empty list).
+///
+/// ```flick
+/// import Predicate
+///
+/// let special = Predicate.some [(== 0), (== 42)]
+/// special 42 // => true
+/// special 7 // => false
+/// Predicate.some [] 42 // => false
+/// ```
 some : List (Predicate a) -> Predicate a
 foreign pure some from "flick:Predicate" "some"
   arity 1

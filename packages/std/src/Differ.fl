@@ -1,26 +1,117 @@
-/// A differ gives the difference of two values as a patch `p`, and applies
-/// a patch to a value. `json_patch` makes one from a codec.
+/// Structural differencing and patching (`Differ a p`): compute a patch `p`
+/// between two values of type `a`, compose patches sequentially, and apply a
+/// patch to reconstruct the updated value.
+///
+/// Build a differ for any JSON-serializable type from its `PureCodec Json a`
+/// using `json_patch`, which produces RFC 6902 JSON Patch documents. For
+/// working directly with RFC 6902 JSON patches on raw `Json` values, see
+/// [JsonPatch](JsonPatch.md).
+///
+/// ```flick
+/// import Codec
+/// import Differ
+///
+/// type alias Counter = { count : Int; label : String }
+///   deriving Schema
+///
+/// let d = Differ.json_patch (Codec.json Counter.schema)
+/// let old_val = { count = 1; label = "a" }
+/// let new_val = { count = 2; label = "b" }
+/// let delta = Differ.diff old_val new_val d
+///
+/// Differ.patch old_val delta d // => { count = 2; label = "b" }
+/// ```
 module Differ exposing (..)
 
-/// Computes, combines and applies patches `p` of values `a`.
+/// A strategy for computing, combining, and applying patches `p` over values
+/// of type `a`.
 type Differ a p
 
-/// The patches of the values' JSON form, as an RFC 6902 JSON Patch.
+/// Derives a `Differ a Json` from a `PureCodec Json a`, encoding differences as
+/// RFC 6902 JSON Patch documents.
+///
+/// ```flick
+/// import Codec
+/// import Differ
+///
+/// type alias Note = { title : String }
+///   deriving Schema
+///
+/// let d = Differ.json_patch (Codec.json Note.schema)
+/// let p = Differ.diff { title = "draft" } { title = "final" } d
+/// Differ.patch { title = "draft" } p d // => { title = "final" }
+/// ```
 json_patch : PureCodec Json a -> Differ a Json
 foreign pure json_patch from "flick:Schema" "toDifferJsonPatch"
 
-/// The patch that changes nothing.
+/// Returns the identity patch for `d` that leaves any value unchanged when
+/// applied with `patch`.
+///
+/// ```flick
+/// import Codec
+/// import Differ
+///
+/// type alias Box = { n : Int }
+///   deriving Schema
+///
+/// let d = Differ.json_patch (Codec.json Box.schema)
+/// Differ.patch { n = 5 } (Differ.empty d) d // => { n = 5 }
+/// ```
 empty : Differ a p -> p
 foreign pure empty from "flick:Differ" "flickEmpty"
 
-/// The patch from `old` to `new`.
+/// Computes the patch transforming `old` into `new` under `d`:
+/// `Differ.patch old (Differ.diff old new d) d == new`.
+///
+/// ```flick
+/// import Codec
+/// import Differ
+///
+/// type alias Point = { x : Int; y : Int }
+///   deriving Schema
+///
+/// let d = Differ.json_patch (Codec.json Point.schema)
+/// let p = Differ.diff { x = 1; y = 2 } { x = 1; y = 9 } d
+/// Differ.patch { x = 1; y = 2 } p d // => { x = 1; y = 9 }
+/// ```
 diff : a -> a -> Differ a p -> p
 foreign pure diff from "flick:Differ" "flickDiff"
 
-/// The first patch, then the second.
+/// Composes two patches sequentially: applying `combine p1 p2 d` has the same
+/// effect as applying `p1` followed by `p2`.
+///
+/// ```flick
+/// import Codec
+/// import Differ
+///
+/// type alias State = { a : Int; b : Int }
+///   deriving Schema
+///
+/// let d = Differ.json_patch (Codec.json State.schema)
+/// let s0 = { a = 1; b = 1 }
+/// let s1 = { a = 2; b = 1 }
+/// let s2 = { a = 2; b = 9 }
+/// let both = Differ.combine (Differ.diff s0 s1 d) (Differ.diff s1 s2 d) d
+/// Differ.patch s0 both d // => { a = 2; b = 9 }
+/// ```
 combine : p -> p -> Differ a p -> p
 foreign pure combine from "flick:Differ" "flickCombine"
 
-/// The value with the patch applied; a patch that does not fit is a defect.
+/// Applies patch `p` to `value` using `d`.
+///
+/// Raises a defect if the patch cannot be applied to `value` (for example, an
+/// invalid path or a patched JSON document that fails to decode back into `a`).
+///
+/// ```flick
+/// import Codec
+/// import Differ
+///
+/// type alias Tag = { name : String }
+///   deriving Schema
+///
+/// let d = Differ.json_patch (Codec.json Tag.schema)
+/// let p = Differ.diff { name = "v1" } { name = "v2" } d
+/// Differ.patch { name = "v1" } p d // => { name = "v2" }
+/// ```
 patch : a -> p -> Differ a p -> a
 foreign pure patch from "flick:Differ" "flickPatch"

@@ -1,6 +1,62 @@
-/// A pool of items acquired ahead and lent to tasks, at most `concurrency`
-/// tasks per item. Items are released when the `scope` owning the pool's
-/// region closes.
+/// A scoped pool of pre-acquired or dynamically scaled resources lent safely
+/// to concurrent fibers.
+///
+/// A `Pool s e a` manages interchangeable resource instances (such as database
+/// connections or worker handles) owned by the [Scope](Scope.md) of region
+/// `s`. When `s` closes, every pooled item is finalized.
+///
+/// ## Borrowing, failure health, and invalidation
+///
+/// - **Prefer `use` for single-step borrows**: `Pool.use f pool` borrows an
+///   item for the duration of `f` and statically prevents the handle from
+///   escaping (`forall t. a^{t} -> ...`). Use `get` when a lease must span a
+///   wider `scope { ... }` block.
+/// - **Automatic broken-item replacement**: if a borrow exits normally or with
+///   a typed error, the item is returned to the pool for reuse. If a borrow
+///   exits with a **defect** or **interruption** (which may have left the
+///   underlying resource in an unknown state), the pool discards the item,
+///   runs its finalizers, and acquires a replacement.
+/// - **Explicit replacement & exclusivity**: call `invalidate` to retire a
+///   known-bad item manually; when `concurrency` is greater than `1`, call
+///   `reserve` to hold a multiplexed item exclusively for the current scope.
+///
+/// ## Fixed vs dynamic sizing
+///
+/// - `make` maintains up to `size` items with optional per-item `concurrency`
+///   and `targetUtilization`.
+/// - `make_with_ttl` dynamically scales between `min` and `max` items and
+///   releases excess items beyond `min` after `timeToLive` (measured from
+///   `Creation` or last `Usage`).
+///
+/// ## When to use `Pool`
+///
+/// - Use `Pool` when concurrent tasks borrow interchangeable stateful
+///   resources (connections, sockets, scratch workers).
+/// - Use [Semaphore](Semaphore.md) when you only need to limit concurrency
+///   with abstract permits and have no resource handles to manage.
+/// - Use [RcRef](RcRef.md) when all callers share a single resource instance
+///   rather than checking out distinct items.
+/// - Use [ScopedCache](ScopedCache.md) or [RcMap](RcMap.md) when resources are
+///   distinct per key.
+///
+/// ## Example
+///
+/// ```flick
+/// import Pool
+/// import Resource
+///
+/// pooled_query : Unit ->{State} String
+/// let pooled_query () = scope {
+///   let pool : Pool.Pool s none String =
+///     Pool.make {
+///       acquire = task { Resource.acquire_release (task { "conn" }) (fun _ -> ()) }
+///       size = 4
+///       concurrency = None
+///       targetUtilization = None
+///     }
+///   Pool.use ("ok:" ++) pool
+/// }
+/// ```
 module Pool exposing (..)
 
 import Duration
@@ -10,19 +66,25 @@ import Fiber
 // and lent items and acquisition errors may be read from any fiber, so both
 // must be `Share`.
 @capability Share when Share a, Share e
-/// A pool of items of `a` of region `s`, whose acquisition fails with `e`.
+/// A scoped pool of region `s` lending items of `a`, whose acquisition may
+/// fail with typed error `e`.
+///
+/// Carries `Share` when both `a` and `e` are `Share`.
 type Pool (s : Region) (e : ErrorRow) a
 
-/// When an item of `make_with_ttl` expires: counted from its acquisition,
-/// or from its last use.
+/// Strategy determining when an excess item created by `make_with_ttl` expires:
+/// - `Creation`: counted from the time the item was acquired.
+/// - `Usage`: counted from the last time the item was returned after use.
 type TimeToLiveStrategy = Creation | Usage
 
-/// A pool of `size` items owned by the innermost `scope` (or the one of
-/// region `s`); `acquire` runs with the services of this call, whose
-/// providers must outlive `s`. Each item serves `concurrency` tasks at once
-/// (`None`: one), and the pool grows when `targetUtilization` of it is in
-/// use (`None`: all of it). Each acquisition has a fresh region `t`, where
-/// releases may use those services; a type that names `t` cannot escape.
+/// Allocates a fixed-size pool of `size` items owned by the enclosing `scope`
+/// of region `s`.
+///
+/// `acquire` must capture no owner-local storage (`^{}`) and runs in a fresh
+/// per-item region `t` using services `r` whose providers outlive `s`
+/// (`Fiber.Provided r s`). Each item serves at most `concurrency` tasks at
+/// once (`None` defaults to `1`), and the pool acquires additional items when
+/// active utilization reaches `targetUtilization` (`None` defaults to `1.0`).
 make :
   Fiber.Provided r s =>
   {
@@ -34,8 +96,31 @@ make :
   Pool s e a
 foreign effect make from "flick:Pool" "flickMake"
 
-/// `make` with `min` to `max` items, where an item beyond `min` is released
-/// after `timeToLive` (by `timeToLiveStrategy`; `None`: `Usage`).
+/// Allocates a dynamically sized pool keeping at least `min` and at most `max`
+/// items, releasing excess items beyond `min` once `timeToLive` elapses
+/// according to `timeToLiveStrategy` (`None` defaults to `Usage`).
+///
+/// ```flick
+/// import Duration
+/// import Pool
+/// import Resource
+///
+/// dynamic_pool : Unit ->{State} String
+/// let dynamic_pool () = scope {
+///   let ttl = Result.with_default Duration.zero (Duration.seconds 60)
+///   let pool : Pool.Pool s none String =
+///     Pool.make_with_ttl {
+///       acquire = task { Resource.acquire_release (task { "worker" }) (fun _ -> ()) }
+///       min = 1
+///       max = 8
+///       concurrency = Some 2
+///       targetUtilization = Some 0.75
+///       timeToLive = ttl
+///       timeToLiveStrategy = Some Pool.Usage
+///     }
+///   Pool.use ("active:" ++) pool
+/// }
+/// ```
 make_with_ttl :
   Fiber.Provided r s =>
   {
@@ -50,32 +135,51 @@ make_with_ttl :
   Pool s e a
 foreign effect make_with_ttl from "flick:Pool" "flickMakeWithTtl"
 
-/// An item, waiting for one to be free; the innermost `scope` (or the one
-/// of region `t`) holds it until it closes. When that scope ends with a
-/// defect or an interruption, which may have broken the item, the pool
-/// releases it and acquires another; otherwise it lends the item again.
+/// Borrows an item from the pool into the enclosing `scope` of region `t`,
+/// suspending until one is free.
+///
+/// When `t` closes normally or with a typed error, the item returns to the
+/// pool. When `t` ends with a defect or interruption, the pool discards and
+/// replaces the item. The returned `a^{t}` cannot escape region `t`.
 get : Pool s e a ->{Scope t; e} a^{t}
 foreign effect get from "flick:Pool" "get"
   retention call
 
-/// Runs `f` with an item, given back when `f` ends; released instead when
-/// `f` ends with a defect or an interruption, as with `get`. The item has
-/// the lease's region `t`, so `f` can neither return it nor keep it.
+/// Borrows an item, runs `f` with it, and returns the item to the pool when
+/// `f` finishes (or discards and replaces it if `f` ends with a defect or
+/// interruption).
+///
+/// The rank-2 region `t` (`a^{t}`) statically prevents `f` from returning or
+/// storing the borrowed handle outside the call.
 use : (forall t. a^{t} ->{r; e2} b)^c -> Pool s e a ->{State | r; e + e2} b
 foreign effect use from "flick:Pool" "use"
   arity 1
   retention call
 
-/// Releases `item`, the very value `get` gave, once its tasks are done;
-/// the pool acquires another when it needs one.
+/// Marks a borrowed `item` (the exact value returned by `get`) as invalid so
+/// it is finalized once its active borrowers finish and replaced on demand.
 invalidate : a -> Pool s e a ->{Async} Unit
 foreign effect invalidate from "flick:Pool" "invalidate"
   arity 1
   retention call
 
-/// Keeps the borrowed `item` for this task alone until the innermost
-/// `scope` (or the one of region `t`) closes; with a `concurrency` of one
-/// it changes nothing.
+/// Temporarily claims exclusive access to a borrowed `item` for the enclosing
+/// `scope` of region `t`, preventing other tasks from multiplexing onto it
+/// until `t` closes.
+///
+/// Has no effect when the pool's `concurrency` is `1`.
+///
+/// ```flick
+/// import Pool
+///
+/// exclusive_step : Pool.Pool s none String ->{Async} String
+/// let exclusive_step pool = scope {
+///   let item = Pool.get pool
+///   Pool.reserve item pool
+///   Pool.invalidate item pool
+///   item
+/// }
+/// ```
 reserve : a -> Pool s e a ->{Scope t} Unit
 foreign effect reserve from "flick:Pool" "reserve"
   arity 1

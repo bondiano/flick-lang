@@ -1,12 +1,42 @@
-/// The arguments and standard streams of the process as a service; `node`
-/// is those of Node.js. stdin as a stream is `Stream.stdin`; the `stdout`
-/// and `stderr` sinks are not wrapped yet: `write_stdout` and
-/// `write_stderr` write text through them.
+/// Process arguments, TTY detection, and error-checked standard stream writes
+/// as a service.
+///
+/// Compared with [Platform](Platform.md) (which routes through infallible
+/// `Host.Console` and `Host.Arguments` operations), `Stdio` additionally
+/// reports whether `stdin`, `stdout`, and `stderr` are attached to interactive
+/// terminals and returns [PlatformError.PlatformError](PlatformError.md) on
+/// stream write failures. For terminal dimensions and interactive line
+/// reading, see [Terminal](Terminal.md); for streaming standard input, use
+/// `Stream.stdin` from the `stream` package.
+///
+/// Provide `Stdio.node` on Node.js or substitute a custom record via
+/// `Layer.succeed Stdio.Stdio` in tests:
+///
+/// ```flick
+/// import Stdio
+///
+/// is_interactive : Unit ->{Stdio.Stdio} Bool
+/// let is_interactive () = Stdio.stdin_is_terminal () && Stdio.stdout_is_terminal ()
+///
+/// let tty =
+///   Layer.succeed Stdio.Stdio {
+///     args = fun () -> ["--color"]
+///     stdin_is_terminal = fun () -> true
+///     stdout_is_terminal = fun () -> true
+///     stderr_is_terminal = fun () -> false
+///     write_stdout = fun _ -> ()
+///     write_stderr = fun _ -> ()
+///   }
+///
+/// provide tty { is_interactive () } // => true
+/// provide tty { Stdio.args () } // => ["--color"]
+/// ```
 module Stdio exposing (..)
 
 import PlatformError
 
-/// The operations of `Stdio`; the functions below call them.
+/// Process standard stream and argument operations; the top-level functions
+/// below delegate to this service.
 service Stdio =
   /// The command-line arguments supplied when the program started.
   args : Unit -> List String
@@ -21,35 +51,47 @@ service Stdio =
   /// Writes the supplied text to stderr without adding a newline.
   write_stderr : String ->{; PlatformError.PlatformError} Unit
 
-/// The arguments the program was started with.
+/// Returns the command-line arguments supplied when the program started.
 args : Unit ->{Stdio} List String
 let args () = Stdio.args ()
 
-/// Whether stdin is a terminal.
+/// Returns `true` when standard input is connected to an interactive terminal.
 stdin_is_terminal : Unit ->{Stdio} Bool
 let stdin_is_terminal () = Stdio.stdin_is_terminal ()
 
-/// Whether stdout is a terminal.
+/// Returns `true` when standard output is connected to an interactive terminal
+/// (for example to decide whether to emit ANSI colors).
 stdout_is_terminal : Unit ->{Stdio} Bool
 let stdout_is_terminal () = Stdio.stdout_is_terminal ()
 
-/// Whether stderr is a terminal.
+/// Returns `true` when standard error is connected to an interactive terminal.
 stderr_is_terminal : Unit ->{Stdio} Bool
 let stderr_is_terminal () = Stdio.stderr_is_terminal ()
 
-/// Writes the text to stdout as it is.
+/// Writes `text` verbatim to standard output without appending a newline,
+/// failing with `PlatformError` if the stream write fails.
+///
+/// ```flick
+/// import PlatformError
+/// import Stdio
+///
+/// write_status : String ->{Stdio.Stdio; PlatformError.PlatformError} Unit
+/// let write_status msg = Stdio.write_stdout (msg ++ "\n")
+/// ```
 write_stdout : String ->{Stdio; PlatformError.PlatformError} Unit
 let write_stdout text = Stdio.write_stdout text
 
-/// Writes the text to stderr as it is.
+/// Writes `text` verbatim to standard error without appending a newline,
+/// failing with `PlatformError` if the stream write fails.
 write_stderr : String ->{Stdio; PlatformError.PlatformError} Unit
 let write_stderr text = Stdio.write_stderr text
 
-/// Provides Node.js standard input, output, and error streams under the
-/// supplied tag.
+/// Low-level constructor providing Node.js standard streams under an explicit
+/// service tag; wrapped by `node`.
 node_of : ServiceTag {Stdio} -> Layer none none {Stdio}
 foreign pure node_of from "flick:Stdio" "flickNode"
 
-/// The arguments and standard streams of the Node.js process.
+/// Layer providing `Stdio` backed by the Node.js process arguments and
+/// standard streams.
 node : Layer none none {Stdio}
 let node = node_of Stdio

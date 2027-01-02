@@ -1,6 +1,36 @@
-/// A buffer with a capacity in its type and a checked view of initialized elements.
-/// Build a capacity with `zero`, `one`, `next` and `double`, or use `with_size`
-/// for an integer discovered at run time.
+/// Immutable read-only buffer views with type-level `Nat` capacity and checked initialized bounds.
+///
+/// `Buffer m n a` pairs a statically tracked capacity `n : Nat` and placement
+/// tag `m` with a read-only window (`offset`, `length`) over its initialized
+/// prefix. Construct static capacities with `zero`, `one`, `next`, and `double`,
+/// or introduce an existentially quantified capacity for a runtime integer with
+/// `with_size`.
+///
+/// ## Choosing a buffer or byte module
+///
+/// - Use `Buffer` for immutable views with type-level capacity (`Size n`) and
+///   bounded index tokens (`Fin n`).
+/// - Use [Bytes](Bytes.md) for packed immutable raw bytes (UTF-8, base64url,
+///   constant-time compare).
+/// - Use [Buffer.Local](Buffer.Local.md) for mutable buffers confined to a `mut`
+///   region that freeze into a `Buffer` via `Buffer.Local.build`.
+/// - Use [Buffer.Range](Buffer.Range.md) for zero-copy region-scoped read and
+///   write slices lent from `Buffer.Local`, `Arena`, or `BufferPool`.
+/// - Use [Buffer.Frame](Buffer.Frame.md) for portable byte-budgeted frame buffers
+///   (`VmFrame`) or [Buffer.Stack](Buffer.Stack.md) for native physical host
+///   stack buffers (`HostStack`).
+/// - Use [Arena](Arena.md), [BufferPool](BufferPool.md), or [Static](Static.md)
+///   for region-owned, pooled, or program-lifetime placed buffers.
+///
+/// ```flick
+/// import Buffer
+///
+/// let cap = Buffer.double (Buffer.double Buffer.one)
+/// let view = Buffer.from_list cap [10, 20, 30]
+/// Option.map Buffer.capacity view // => Some 4
+/// Option.map Buffer.length view // => Some 3
+/// Option.bind (Buffer.at 1) view // => Some 20
+/// ```
 module Buffer exposing (
   Managed,
   Size,
@@ -36,25 +66,36 @@ import Proven
 
 // Phantom placement tag with no runtime values.
 @capability DeepImmutable
-/// Ordinary target-managed storage. No physical placement is promised.
+/// Phantom placement tag for ordinary target-managed storage with no physical
+/// memory placement promise. See [Memory.Placement](Memory.Placement.md) for
+/// host-certified locations.
 type Managed
 
-/// A capacity, including a size that has grown beyond the range of `Int`.
+/// Runtime witness of type-level capacity `n : Nat`, tracking overflow when
+/// repeated `next`/`double` steps exceed `Int.max_value`.
 opaque type Size (n : Nat) = Size Int | TooLarge
 
-/// A zero-based index strictly below `n`. The bound says nothing about
-/// which elements have been initialized or are visible in a slice.
+/// Zero-based index token proven to satisfy `0 <= i < n` for capacity `n`.
+///
+/// Note that a `Fin n` proves the index fits within the buffer's *capacity*,
+/// not necessarily within its currently visible or initialized prefix; `read`
+/// still returns `Option a`.
 opaque unboxed type Fin (n : Nat) = Fin Int
 
-/// A read-only window onto a buffer in location `m` with capacity `n`.
-/// Only the initialized prefix has elements in the backing list.
+/// Read-only view onto a buffer in placement `m` with capacity `n : Nat`.
+///
+/// Tracks the backing capacity, initialized prefix, and visible slice window
+/// `[offset, offset + length)`. Implements `Index` via `at`.
 opaque type Buffer m (n : Nat) a =
   | Buffer { capacity : Int; items : List a; offset : Int; length : Int }
 
-/// Why the range of `count` elements from `start` was refused: a number below
-/// zero, an end past the `length` there is, a write that would skip elements
-/// after the first `length`, which are the initialized ones, or a copy between
-/// two ranges with `shared` elements in both.
+/// Reason a slice, copy, fill, or borrow range was rejected:
+/// - `NegativeRange { start; count }`: `start < 0` or `count < 0`.
+/// - `RangeOutOfBounds { start; count; length }`: `start + count` exceeds `length`.
+/// - `RangeLeavesGap { start; length }`: a write to `Buffer.Local` starting past
+///   the initialized prefix `length` would leave uninitialized slots.
+/// - `RangesOverlap { shared }`: a `Buffer.Range.read_into` copy overlaps its
+///   target by `shared` elements.
 type RangeError =
   | NegativeRange { start : Int; count : Int }
   | RangeOutOfBounds { start : Int; count : Int; length : Int }
@@ -62,62 +103,128 @@ type RangeError =
   | RangesOverlap { shared : Int }
   deriving Eq, Show
 
-/// The capacity zero.
+/// Capacity witness for `0` elements.
+///
+/// ```flick
+/// import Buffer
+///
+/// Buffer.size Buffer.zero // => Some 0
+/// ```
 zero : Size 0
 let zero = Size 0
 
-/// The capacity one.
+/// Capacity witness for `1` element.
+///
+/// ```flick
+/// import Buffer
+///
+/// Buffer.size Buffer.one // => Some 1
+/// ```
 one : Size 1
 let one = Size 1
 
-/// The successor of a capacity.
+/// Type-level successor `n + 1` of a `Nat` capacity, returned by `next`.
 type Next : Nat -> Nat
 type let Next n = n + 1
 
-/// One more element, checking for overflow before addition.
+/// Increments a capacity witness by 1, transitioning to overflow (`size == None`)
+/// instead of wrapping past `Int.max_value`.
+///
+/// ```flick
+/// import Buffer
+///
+/// Buffer.size (Buffer.next Buffer.one) // => Some 2
+/// ```
 next : Size n -> Size (Next n)
 let next bound =
   match bound with
   | Size n -> if n < Int.max_value then Size (n + 1) else TooLarge
   | TooLarge -> TooLarge
 
-/// Twice a capacity.
+/// Type-level doubling `n + n` of a `Nat` capacity, returned by `double`.
 type Twice : Nat -> Nat
 type let Twice n = n + n
 
-/// Twice the capacity, checking for overflow before addition.
+/// Doubles a capacity witness, checking for overflow before addition.
+///
+/// ```flick
+/// import Buffer
+///
+/// Buffer.size (Buffer.double (Buffer.double Buffer.one)) // => Some 4
+/// ```
 double : Size n -> Size (Twice n)
 let double bound =
   match bound with
   | Size n -> if n <= Int.max_value - n then Size (n + n) else TooLarge
   | TooLarge -> TooLarge
 
-/// The size in elements, or `None` if it does not fit an `Int`.
+/// Extracts the capacity as an `Int`, or `None` if it overflowed `Int.max_value`.
+///
+/// ```flick
+/// import Buffer
+///
+/// Buffer.size (Buffer.next (Buffer.double Buffer.one)) // => Some 3
+/// ```
 size : Size n -> Option Int
 let size bound =
   match bound with
   | Size n -> Some n
   | TooLarge -> None
 
-/// Call `body` with a fresh size for a nonnegative integer. The caller
-/// cannot choose the index or return a value whose type depends on it.
+/// Introduces a fresh existentially quantified `Size n` for a non-negative runtime
+/// integer `n`, returning `None` if `n < 0`.
+///
+/// Rank-2 quantification prevents `n` (or any `Fin n` / `Buffer m n a` depending
+/// on it) from escaping `body`.
+///
+/// ```flick
+/// import Buffer
+///
+/// Buffer.with_size 5 Buffer.size // => Some (Some 5)
+/// Buffer.with_size (-1) Buffer.size // => None
+/// ```
 with_size : Int -> (forall n. Size n -> b)^c -> Option b
 let with_size n body = if n < 0 then None else Some (body (Size n))
 
-/// Check the lower and upper bounds once, including for a dynamic size.
+/// Validates `0 <= i < n` once and returns a bounded `Fin n` index token, or
+/// `None` if out of bounds or `bound` overflowed.
+///
+/// ```flick
+/// import Buffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// Option.map Buffer.index (Buffer.fin three 2) // => Some 2
+/// Buffer.fin three 3 // => None
+/// Buffer.fin three (-1) // => None
+/// ```
 fin : Size n -> Int -> Option (Fin n)
 let fin bound i =
   match bound with
   | Size n -> if i >= 0 && i < n then Some (Fin i) else None
   | TooLarge -> None
 
-/// The checked index as an integer.
+/// Extracts the underlying non-negative `Int` from a `Fin n` token.
+///
+/// ```flick
+/// import Buffer
+///
+/// Option.map Buffer.index (Buffer.fin Buffer.one 0) // => Some 0
+/// ```
 index : Fin n -> Int
 let index i =
   match i with
   | Fin value -> value
 
-/// Use the list as the initialized prefix. Reject a list longer than the capacity.
+/// Creates a `Buffer Managed n a` whose initialized prefix is `xs`, returning
+/// `None` if `List.length xs` exceeds `bound` or `bound` overflowed.
+///
+/// ```flick
+/// import Buffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// Option.map Buffer.length (Buffer.from_list four [1, 2]) // => Some 2
+/// Option.is_none (Buffer.from_list Buffer.one [1, 2]) // => true
+/// ```
 from_list : Size n -> List a -> Option (Buffer Managed n a)
 let from_list bound xs =
   let count = List.length xs
@@ -129,40 +236,89 @@ let from_list bound xs =
       None
   | TooLarge -> None
 
-/// Require a list of exactly the chosen size.
+/// Creates a completely initialized `Buffer Managed n a` requiring `List.length xs == n`.
+///
+/// ```flick
+/// import Buffer
+///
+/// let two = Buffer.double Buffer.one
+/// Option.map Buffer.to_list (Buffer.exact two [10, 20]) // => Some [10, 20]
+/// Option.is_none (Buffer.exact two [10]) // => true
+/// ```
 exact : Size n -> List a -> Option (Buffer Managed n a)
 let exact bound xs =
   match bound with
   | Size n -> if List.length xs == n then from_list bound xs else None
   | TooLarge -> None
 
-/// The capacity of the original buffer, in elements.
+/// Returns the backing capacity of the original buffer, in elements.
+///
+/// ```flick
+/// import Buffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// Option.map Buffer.capacity (Buffer.from_list four [1]) // => Some 4
+/// ```
 capacity : Buffer m n a -> Int
 let capacity b =
   match b with
   | Buffer view -> view.capacity
 
-/// The number of initialized elements in the backing buffer.
+/// Returns the total number of initialized elements in the backing buffer,
+/// which may exceed `length` after slicing.
+///
+/// ```flick
+/// import Buffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// Option.map Buffer.initialized (Buffer.from_list four [1, 2, 3]) // => Some 3
+/// ```
 initialized : Buffer m n a -> Int
 let initialized b =
   match b with
   | Buffer view -> List.length view.items
 
-/// The position of the first visible element relative to the original buffer.
+/// Returns the starting index of this view relative to the backing buffer (`0` before slicing).
+///
+/// ```flick
+/// import Buffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// let sliced = Option.bind (fun b -> Result.to_option (Buffer.slice 1 2 b)) (Buffer.from_list three [10, 20, 30])
+/// Option.map Buffer.offset sliced // => Some 1
+/// ```
 offset : Buffer m n a -> Int
 let offset b =
   match b with
   | Buffer view -> view.offset
 
 @lang buffer_length
-/// The number of elements accessible through this view.
+/// Returns the number of elements currently visible through this view.
+///
+/// ```flick
+/// import Buffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// Option.map Buffer.length (Buffer.from_list three [10, 20]) // => Some 2
+/// ```
 length : Buffer m n a -> Int
 let length b =
   match b with
   | Buffer view -> view.length
 
-/// A subview starting at `start` within this view, with `count` elements.
-/// Check the remaining length before computing the new offset.
+/// Returns a narrower view of `count` elements starting at `start` within `b`.
+///
+/// Fails with `Err (NegativeRange ...)` or `Err (RangeOutOfBounds ...)` if the
+/// requested subview falls outside `[0, length b]`.
+///
+/// ```flick
+/// import Buffer
+///
+/// let four = Buffer.double (Buffer.double Buffer.one)
+/// let b = Buffer.from_list four [10, 20, 30, 40]
+/// Option.map (fun v -> Result.map Buffer.to_list (Buffer.slice 1 2 v)) b // => Some (Ok [20, 30])
+/// Option.map (fun v -> Result.is_err (Buffer.slice 3 2 v)) b // => Some true
+/// ```
 slice : Int -> Int -> Buffer m n a -> Result RangeError (Buffer m n a)
 let slice start count b =
   match b with
@@ -181,26 +337,67 @@ let slot_at i b =
   match b with
   | Buffer view -> if i < view.length then List.at (view.offset + i) view.items else None
 
-/// Read by a run-time index relative to the beginning of the view.
+/// Reads the element at zero-based index `i` relative to this view, or `None`
+/// outside `0 .. length b - 1`. Also backs `Index (Buffer m n a)`.
+///
+/// ```flick
+/// import Buffer
+///
+/// let two = Buffer.double Buffer.one
+/// let b = Buffer.from_list two [7, 8]
+/// Option.bind (Buffer.at 1) b // => Some 8
+/// Option.bind (Buffer.at 2) b // => None
+/// ```
 at : Int -> Buffer m n a -> Option a
 let at i b = if i < 0 then None else slot_at i b
 
 @lang buffer_get_proven
-/// The element at `index`, where the code around the call proves that `index`
-/// is within the visible part of the view: `if i >= 0 && i < Buffer.length b then …`. Any other
-/// call is `FLICK-T142`; `at` answers for an index that is not proven.
+/// Reads the element at `index` when surrounding guards statically prove
+/// `0 <= index && index < Buffer.length b`.
+///
+/// Calls without a static bounds proof are rejected with `FLICK-T142`; use `at`
+/// for unchecked runtime indices.
+///
+/// ```flick
+/// import Buffer
+///
+/// let two = Buffer.double Buffer.one
+/// let first =
+///   match Buffer.from_list two [42] with
+///   | Some b -> if 0 < Buffer.length b then Buffer.get 0 b else 0
+///   | None -> 0
+/// first // => 42
+/// ```
 get : Int -> Buffer m n a -> a
 let get index b =
   match at index b with
   | Some x -> x
   | None -> Proven.out_of_reach ()
 
-/// Read by a bounded index. A capacity proof does not authorize reading
-/// outside the visible initialized range.
+/// Reads by a capacity-bounded `Fin n` index, returning `None` if the index lies
+/// beyond the visible initialized slice.
+///
+/// ```flick
+/// import Buffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// let res =
+///   match (Buffer.from_list three [10, 20], Buffer.fin three 1, Buffer.fin three 2) with
+///   | (Some b, Some i1, Some i2) -> (Buffer.read i1 b, Buffer.read i2 b)
+///   | _ -> (None, None)
+/// res // => (Some 20, None)
+/// ```
 read : Fin n -> Buffer m n a -> Option a
 let read i b = slot_at (index i) b
 
-/// The accessible elements, in order.
+/// Copies the visible elements of the view into a `List a` in order.
+///
+/// ```flick
+/// import Buffer
+///
+/// let three = Buffer.next (Buffer.double Buffer.one)
+/// Option.map Buffer.to_list (Buffer.from_list three [1, 2]) // => Some [1, 2]
+/// ```
 to_list : Buffer m n a -> List a
 let to_list b =
   match b with

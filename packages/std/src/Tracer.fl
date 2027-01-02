@@ -1,36 +1,71 @@
-/// Spans around tasks, with their attributes, links and parents.
-/// `with_span` runs a task in a new span of the current tracer (the native
-/// one by default); `parent_span` is the span a task runs in.
+/// Distributed tracing spans with attributes, links, parent propagation, and
+/// OpenTelemetry span kinds.
+///
+/// ## Wrapping work in spans
+///
+/// `with_span name options task` opens a new span around `task` and ends it
+/// automatically when `task` finishes, fails, or is interrupted. Nested
+/// `with_span` calls inherit the enclosing span as their parent (readable via
+/// `parent_span ()`), unless `root = true` starts a fresh trace or an explicit
+/// `parent` is supplied.
+///
+/// Use stable operation names (such as `"checkout"` or `"db.query"`) and put
+/// request-specific context in `attributes`. To link or continue a trace from
+/// another process, construct a parent or link with `external_span`.
+///
+/// ## Exporting spans
+///
+/// By default, `native_tracer` keeps spans in memory only. Provide an OTLP or
+/// DevTools exporter layer (from the `observability` package) or install a
+/// scoped tracer with `with_tracer` to ship spans to a collector. For numeric
+/// aggregations see [Metric](Metric.md); for log records see [Logger](Logger.md).
+///
+/// ```flick
+/// import Tracer
+///
+/// let remote =
+///   Tracer.external_span {
+///     spanId = "00f067aa0ba902b7"
+///     traceId = "4bf92f3577b34da6a3ce929d0e0e4736"
+///     sampled = true
+///   }
+///
+/// Tracer.span_id remote // => "00f067aa0ba902b7"
+/// Tracer.sampled remote // => true
+/// show Tracer.server // => "server"
+/// ```
 module Tracer exposing (..)
 
 import LogLevel
 
-/// A span of the tracer, or an external one from another process.
+/// An active or completed span created by a `Tracer`, or an external span
+/// reference from another process created with `external_span`.
 type Span
 
-/// A tracer: what makes the spans.
+/// A tracer implementation responsible for creating and recording spans.
 type Tracer
 
-/// The role of a span, as OpenTelemetry names it.
+/// OpenTelemetry role of a span (`internal`, `server`, `client`, `producer`,
+/// or `consumer`).
 opaque unboxed type SpanKind = SpanKind String
 
-/// The span kind for work internal to one service.
+/// Span kind for internal work within a single service (the default choice).
 internal : SpanKind
 let internal = SpanKind "internal"
 
-/// The span kind for handling an inbound request.
+/// Span kind for handling an incoming synchronous RPC or HTTP request.
 server : SpanKind
 let server = SpanKind "server"
 
-/// The span kind for making an outbound request.
+/// Span kind for making an outgoing synchronous RPC or HTTP request.
 client : SpanKind
 let client = SpanKind "client"
 
-/// The span kind for sending a message for asynchronous handling.
+/// Span kind for enqueuing or publishing an asynchronous message.
 producer : SpanKind
 let producer = SpanKind "producer"
 
-/// The span kind for processing a received message.
+/// Span kind for processing a received asynchronous message.
 consumer : SpanKind
 let consumer = SpanKind "consumer"
 
@@ -44,18 +79,31 @@ instance Show SpanKind =
     match k with
     | SpanKind name -> name
 
-/// A running span with its start, or an ended one with its start and end,
-/// in nanoseconds.
+/// Lifecycle state of a span with nanosecond timestamps: either still
+/// `Started start_nanos` or `Ended start_nanos end_nanos`.
 type SpanStatus = Started BigInt | Ended BigInt BigInt
   deriving Eq, Show
 
-/// A span linked to another, with attributes of the link.
+/// Reference linking a span to another causal `span` with optional link
+/// `attributes`.
 type alias SpanLink = { span : Span; attributes : List (String, String) }
 
-/// How `with_span` makes its span: `parent` (by default the current span)
-/// unless `root`; `level` is checked against `with_minimum_trace_level`;
-/// `disablePropagation` makes a span that is not traced and that the spans
-/// inside skip when they look for their parent.
+/// Configuration for `with_span`.
+///
+/// - `attributes`: initial key-value attributes attached to the span.
+/// - `links`: causal `SpanLink` references to related spans.
+/// - `parent`: explicit parent span; defaults to the active span unless `root`
+///   is `true`.
+/// - `root`: when `true`, starts a new root trace instead of inheriting the
+///   current span.
+/// - `kind_`: OpenTelemetry `SpanKind` (`internal`, `server`, `client`,
+///   `producer`, or `consumer`).
+/// - `sampled`: optional explicit sampling override.
+/// - `level`: optional [LogLevel](LogLevel.md) filtered against
+///   `with_minimum_trace_level`.
+/// - `captureStackTrace`: whether to record a stack trace on the span.
+/// - `disablePropagation`: creates an untraced span that child spans skip when
+///   resolving their parent.
 type alias SpanOptions = {
   attributes : List (String, String)
   links : List SpanLink
@@ -68,75 +116,119 @@ type alias SpanOptions = {
   disablePropagation : Bool
 }
 
-/// Runs `task` in a new span with the name, which ends with the task.
+/// Runs `task` inside a new span named `name` configured by `options`, ending
+/// the span automatically when `task` completes, fails, or is interrupted.
+///
+/// ```flick
+/// import Tracer
+///
+/// traced_sum : Int -> Int ->{} Int
+/// let traced_sum a b =
+///   let opts : Tracer.SpanOptions = {
+///     attributes = [("op", "add")]
+///     links = []
+///     parent = None
+///     root = false
+///     kind_ = Tracer.internal
+///     sampled = None
+///     level = None
+///     captureStackTrace = false
+///     disablePropagation = false
+///   }
+///   Tracer.with_span "math.add" opts (task { a + b })
+/// ```
 with_span : String -> SpanOptions -> (Eff r e a)^c ->{r; e} a
 foreign effect with_span from "flick:Tracer" "flickWithSpan"
   arity 2
   retention call
 
-/// The span the current task runs in.
+/// Returns the currently active span of the executing fiber, or `None` when
+/// running outside any `with_span`.
 parent_span : Unit ->{IO} Option Span
 foreign effect parent_span from "flick:Tracer" "flickParentSpan"
   arity 0
 
-/// A span of another process, to use as a parent or a link.
+/// Constructs a lightweight `Span` reference representing a remote span from
+/// another process (for example parsed from a `traceparent` header), suitable
+/// for `SpanOptions.parent` or `SpanLink.span`.
+///
+/// ```flick
+/// import Tracer
+///
+/// let ext =
+///   Tracer.external_span {
+///     spanId = "1122334455667788"
+///     traceId = "0123456789abcdef0123456789abcdef"
+///     sampled = false
+///   }
+///
+/// Tracer.trace_id ext // => "0123456789abcdef0123456789abcdef"
+/// Tracer.span_name ext // => None
+/// ```
 external_span : { spanId : String; traceId : String; sampled : Bool } -> Span
 foreign pure external_span from "flick:Tracer" "flickExternalSpan"
 
-/// Reads the identifier of this span within its trace.
+/// Returns the span identifier uniquely identifying this span within its trace.
 span_id : Span -> String
 foreign pure span_id from "flick:Tracer" "flickSpanId"
 
-/// Reads the identifier shared by spans in this trace.
+/// Returns the trace identifier shared by all spans belonging to this trace.
 trace_id : Span -> String
 foreign pure trace_id from "flick:Tracer" "flickTraceId"
 
-/// Reports whether the span's trace context is flagged as sampled.
+/// Returns `true` if this span's trace context is marked as sampled.
 sampled : Span -> Bool
 foreign pure sampled from "flick:Tracer" "flickSampled"
 
-/// The name of a span of the tracer; `None` for an external one.
+/// Returns the operation name of a locally created span, or `None` for an
+/// `external_span`.
 span_name : Span -> Option String
 foreign pure span_name from "flick:Tracer" "flickSpanName"
 
-/// The kind of a span of the tracer; `None` for an external one.
+/// Returns the `SpanKind` of a locally created span, or `None` for an
+/// `external_span`.
 span_kind : Span -> Option SpanKind
 foreign pure span_kind from "flick:Tracer" "flickSpanKind"
 
-/// The parent of a span of the tracer.
+/// Returns the parent span of a locally created span, if any.
 parent : Span -> Option Span
 foreign pure parent from "flick:Tracer" "flickParent"
 
-/// The links of a span of the tracer.
+/// Returns the `SpanLink` list attached to a locally created span.
 links : Span -> List SpanLink
 foreign pure links from "flick:Tracer" "flickLinks"
 
-/// Whether the span still runs; it changes when it ends.
+/// Reads the current `SpanStatus` (`Started` or `Ended`), which transitions
+/// once the span completes.
 status : Span ->{IO} SpanStatus
 foreign status from "flick:Tracer" "flickStatus"
 
-/// The attributes of the span so far, as text.
+/// Reads the attributes currently recorded on `span` as `(key, value)` pairs.
 attributes : Span ->{IO} List (String, String)
 foreign attributes from "flick:Tracer" "flickAttributes"
 
-/// The native tracer, which keeps spans in memory only.
+/// Built-in default tracer that records spans in memory without exporting them.
 native_tracer : Tracer
 foreign pure native_tracer from "flick:Tracer" "nativeTracer"
 
-/// Runs `task` with the tracer making its spans; a tracer of a scope, such
-/// as `Otlp.tracer`'s, only inside it.
+/// Runs `task` using `tracer` to create its spans.
+///
+/// Accepts a region-qualified `Tracer^d` (such as a scoped `Otlp.tracer`),
+/// ensuring the tracer is only used within its owning scope.
 with_tracer : Tracer^d -> (Eff r e a)^c ->{r; e} a
 foreign effect with_tracer from "flick:Tracer" "flickWithTracer"
   arity 1
   retention call
 
-/// Runs `task` with the level its spans get when they name none.
+/// Runs `task` with `level` as the default [LogLevel](LogLevel.md) for spans
+/// whose `SpanOptions.level` is `None`.
 with_trace_level : LogLevel.LogLevel -> (Eff r e a)^c ->{r; e} a
 foreign effect with_trace_level from "flick:Tracer" "flickWithTraceLevel"
   arity 1
   retention call
 
-/// Runs `task` tracing only the spans of at least the level.
+/// Runs `task` tracing only spans whose effective [LogLevel](LogLevel.md) is
+/// at least `level`.
 with_minimum_trace_level : LogLevel.LogLevel -> (Eff r e a)^c ->{r; e} a
 foreign effect with_minimum_trace_level from "flick:Tracer" "flickWithMinimumTraceLevel"
   arity 1

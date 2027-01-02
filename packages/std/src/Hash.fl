@@ -1,11 +1,45 @@
-/// Hashing beyond the class `Hash`: mixing hashes, for writing `hash` of an
-/// instance from the hashes of its parts.
+/// Low-level hash mixing utilities for implementing custom `Hash` instances
+/// and [EqHash](EqHash.md) witnesses.
+///
+/// Most types can derive `Hash` automatically with `deriving Hash`. Use
+/// `Hash.combine` and `Hash.optimize` when writing a manual `Hash` instance
+/// that must stay consistent with a custom `Eq` instance: whenever `a == b`,
+/// `hash a == hash b` must hold.
+///
+/// ```flick
+/// import Hash
+///
+/// let pair_hash = fun a b ->
+///   Hash.optimize (hash a |> Hash.combine (hash b))
+///
+/// pair_hash "x" 1 == pair_hash "x" 1 // => true
+/// pair_hash "x" 1 != pair_hash "x" 2 // => true
+/// ```
 module Hash exposing (..)
 
-/// Mixes the hash `b` into `self`: `hash x |> Hash.combine (hash y)`.
+/// Mixes hash `b` into accumulator hash `self`:
+/// `hash first |> Hash.combine (hash second)`.
+///
+/// Order-sensitive (`combine a b` generally differs from `combine b a`), which
+/// avoids trivial collisions between swapped fields or reversed tuples.
+///
+/// ```flick
+/// import Hash
+///
+/// let h1 = hash "a" |> Hash.combine (hash "b")
+/// let h2 = hash "b" |> Hash.combine (hash "a")
+/// h1 != h2 // => true
+/// ```
 combine : Int -> Int -> Int
 foreign pure combine from "flick:Hash" "flickCombine"
 
-/// Spreads the bits of a hash into a 32-bit integer.
+/// Finalizes and spreads the bits of a raw hash into a well-distributed 32-bit
+/// `Int`.
+///
+/// ```flick
+/// import Hash
+///
+/// Hash.optimize (hash 42) == Hash.optimize (hash 42) // => true
+/// ```
 optimize : Int -> Int
 foreign pure optimize from "flick:Hash" "optimize"

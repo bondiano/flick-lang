@@ -1,4 +1,24 @@
-/// Fixed-width binary fields in an explicit order, independent of record and host layout.
+/// Deterministic fixed-width binary wire layouts independent of host and record representation.
+///
+/// Describe a binary packet or hardware register frame as an explicit sequence
+/// of `Field` descriptors (`U8`, `U16`, `U32`, `Pad`, `Align`) and compile it
+/// once with `layout`. `encode` and `decode` serialize to and from packed
+/// [Bytes](Bytes.md) with explicit byte order and strict validation of message
+/// length and zero padding bytes.
+///
+/// For raw untyped bytes see [Bytes](Bytes.md); for memory-region placement and
+/// DMA direction markers see [Memory.Placement](Memory.Placement.md).
+///
+/// ```flick
+/// import Bytes
+/// import Memory.Layout as Layout exposing (Endian(..), Field(..), Value(..))
+///
+/// let header = Layout.layout [U8, Align 2, U16 Big]
+/// Option.map Layout.width header // => Some 4
+/// let wire = Option.bind (Layout.encode _ [V8 1u8, V16 513u16]) header
+/// Option.map Bytes.to_list wire // => Some [1, 0, 2, 1]
+/// Option.bind (fun l -> Option.bind (Layout.decode l) wire) header // => Some [V8 1u8, V16 513u16]
+/// ```
 module Memory.Layout exposing (
   Endian(..),
   Field(..),
@@ -18,14 +38,23 @@ import UInt8
 import UInt16
 import UInt32
 
-/// Byte order within one multi-byte field.
+/// Byte order within a multi-byte integer field:
+/// - `Little`: least-significant byte first (LSB).
+/// - `Big`: most-significant byte first (MSB / network byte order).
 type Endian = Little | Big
 
-/// Fields appear in wire order. `Align n` advances to the next multiple of `n`
-/// relative to the beginning of the message. Both forms of padding use zero bytes.
+/// Wire-order field specification for `layout`:
+/// - `U8`: 1-byte unsigned integer.
+/// - `U16 order`: 2-byte unsigned integer in `order`.
+/// - `U32 order`: 4-byte unsigned integer in `order`.
+/// - `Pad n`: `n` explicit zero padding bytes (`n >= 0`).
+/// - `Align n`: zero padding bytes advancing the offset to the next multiple of
+///   power-of-two `n` relative to byte `0` of the message.
 type Field = U8 | U16 Endian | U32 Endian | Pad Int | Align Int
 
-/// One value per non-padding field, in order.
+/// Typed scalar value matching one non-padding field in wire order (`V8`, `V16`, `V32`).
+///
+/// Implements `Eq` and `Show`.
 type Value = V8 UInt8 | V16 UInt16 | V32 UInt32
   deriving Show
 
@@ -40,7 +69,7 @@ instance Eq Value =
 
 type Part = Zeros Int | Number Int Endian
 
-/// A validated sequence of fields with a representable byte length.
+/// A validated binary layout with a precomputed representable total byte width.
 opaque type Layout = Layout Int (List Part)
 
 part : Int -> Field -> Option Part
@@ -72,11 +101,29 @@ let compile offset parts fields =
       else
         compile (offset + size piece) ([piece] ++ parts) rest
 
-/// Reject negative padding, non-power-of-two alignment and size overflow.
+/// Validates and compiles a sequence of `Field` descriptors into a `Layout`.
+///
+/// Returns `None` if any `Pad` count is negative, any `Align` is not a positive
+/// power of two, or the cumulative byte length overflows `Int`.
+///
+/// ```flick
+/// import Memory.Layout as Layout exposing (Endian(..), Field(..))
+///
+/// Option.map Layout.width (Layout.layout [U8, Align 4, U32 Little]) // => Some 8
+/// Option.is_none (Layout.layout [Align 3]) // => true
+/// Option.is_none (Layout.layout [Pad (-1)]) // => true
+/// ```
 layout : List Field -> Option Layout
 let layout fields = compile 0 [] fields
 
-/// Total encoded length including padding, in bytes.
+/// Returns the exact encoded length of a `Layout` in bytes, including all `Pad`
+/// and `Align` padding.
+///
+/// ```flick
+/// import Memory.Layout as Layout exposing (Endian(..), Field(..))
+///
+/// Option.map Layout.width (Layout.layout [U8, Pad 1, U16 Big]) // => Some 4
+/// ```
 width : Layout -> Int
 let width schema =
   match schema with
@@ -115,7 +162,20 @@ let pack parts values chunks =
       pack rest tail ([bytes] ++ chunks)
   | _ -> None
 
-/// Encode exactly the declared field types and count.
+/// Encodes `values` according to `schema` into packed `Bytes`.
+///
+/// Returns `None` if the number of values or any value width (`V8`, `V16`, `V32`)
+/// does not match the non-padding fields of `schema`. Padding bytes are written as `0`.
+///
+/// ```flick
+/// import Bytes
+/// import Memory.Layout as Layout exposing (Endian(..), Field(..), Value(..))
+///
+/// let schema = Layout.layout [U16 Little, Pad 1, U8]
+/// Option.bind (Layout.encode _ [V16 258u16, V8 9u8]) schema |> Option.map Bytes.to_list
+/// // => Some [2, 1, 0, 9]
+/// Option.bind (Layout.encode _ [V8 9u8]) schema // => None
+/// ```
 encode : Layout -> List Value -> Option Bytes.Bytes
 let encode schema values =
   match schema with
@@ -147,7 +207,21 @@ let unpack parts bytes acc =
       let word = List.fold_left (fun x b -> Int.bit_or (Int.shift_left x 8) b) 0 ordered
       unpack rest tail ([number n word] ++ acc)
 
-/// Decode one complete message. Reject trailing bytes and nonzero padding.
+/// Decodes one exact message from `bytes` according to `schema`.
+///
+/// Returns `None` if `Bytes.length bytes != width schema` (missing or trailing
+/// bytes) or if any `Pad`/`Align` padding byte is non-zero.
+///
+/// ```flick
+/// import Bytes
+/// import Memory.Layout as Layout exposing (Endian(..), Field(..), Value(..))
+///
+/// let schema = Layout.layout [U8, Pad 1, U16 Big]
+/// let good = Result.with_default Bytes.empty (Bytes.from_list [7, 0, 1, 2])
+/// let bad_pad = Result.with_default Bytes.empty (Bytes.from_list [7, 1, 1, 2])
+/// Option.bind (Layout.decode _ good) schema // => Some [V8 7u8, V16 258u16]
+/// Option.bind (Layout.decode _ bad_pad) schema // => None
+/// ```
 decode : Layout -> Bytes.Bytes -> Option (List Value)
 let decode schema bytes =
   match schema with

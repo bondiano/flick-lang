@@ -1,12 +1,40 @@
-/// Shared collection capabilities: restartable `Seq` traversal, finite size,
-/// zero-based indexed access, keyed lookup, and membership.
+/// Shared collection capabilities and minimal-capability generic consumers.
 ///
-/// The classes of the Prelude and `Std.Prelude` (`Functor`, `Foldable`,
-/// `Traversable`, `Semigroup`, `Monoid`) handle compatible mapping, folding,
-/// effectful traversal, and combination. Each class here captures one
-/// capability shared by at least two
-/// collections under the same laws, so generic consumers request only what
-/// they need.
+/// The Prelude and `Std.Prelude` provide algebraic type classes (`Functor`,
+/// `Foldable`, `Traversable`, `Applicative`, `Monad`, `Alternative`,
+/// `Semigroup`, `Monoid`) and tight indexing (`Index`, `IndexMut`). This module
+/// adds five small capability classes shared across Flick's collections under
+/// uniform laws, so generic functions request only the capabilities they need:
+///
+/// - `ToSeq`: restartable lazy traversal via [Seq](Seq.md) (open counterpart to
+///   the closed `Iterable` class that powers `for` loops).
+/// - `Sized`: finite, non-negative element count (intentionally omitted by
+///   potentially infinite [Seq](Seq.md)).
+/// - `Indexed`: zero-based positional access (`Sized` superclass).
+/// - `Keyed`: lookup by key under the collection's own equivalence (`Sized`).
+/// - `Member`: membership testing under the collection's own equivalence (`Sized`).
+///
+/// Every capability uses functional dependencies on the concrete collection
+/// type `c`, so polymorphic containers ([List](List.md), [Chunk](Chunk.md),
+/// [HashMap](HashMap.md), [OrderedMap](OrderedMap.md)), single-keyed maps
+/// ([Trie](Trie.md)), and monomorphic packed collections ([Bytes](Bytes.md))
+/// participate uniformly.
+///
+/// ```flick
+/// import Collections exposing (Keyed(..), Member(..), Sized(..), ToSeq(..))
+/// import HashMap
+/// import HashSet
+/// import EqHash
+///
+/// let scores = HashMap.from_list EqHash.canonical [("ada", 10), ("lin", 7)]
+/// let allowed = HashSet.from_list EqHash.canonical ["ada", "grace"]
+///
+/// Collections.lookup_or 0 "ada" scores // => 10
+/// Collections.lookup_or 0 "grace" scores // => 0
+/// Seq.to_list (Collections.lookup_all ["ada", "grace"] scores) // => [("ada", 10)]
+/// Seq.to_list (Collections.filter_members allowed ["lin", "ada", "grace"]) // => ["ada", "grace"]
+/// Collections.endpoints [10, 20, 30] // => Some (10, 30)
+/// ```
 module Collections exposing (
   ToSeq(..),
   Sized(..),
@@ -162,76 +190,219 @@ instance Indexed (NonEmpty.NonEmpty a) a =
 instance Eq a => Member (NonEmpty.NonEmpty a) a =
   let member value xs = List.contains value (NonEmpty.to_list xs)
 
-/// The first `n` elements as a lazy sequence; works on infinite `Seq`.
+/// The first `n` elements as a lazy, restartable [Seq](Seq.md).
+///
+/// Non-positive counts yield an empty sequence. Pulls at most `n` elements,
+/// so it terminates on infinite sequences.
+///
+/// ```flick
+/// import Collections
+///
+/// Seq.to_list (Collections.take 3 (Seq.from 10)) // => [10, 11, 12]
+/// Seq.to_list (Collections.take 2 [1, 2, 3, 4]) // => [1, 2]
+/// Seq.to_list (Collections.take 0 [1, 2, 3]) // => []
+/// ```
 take : ToSeq c a => Int -> c^d -> (Seq a)^d
 let take n xs = Seq.take n (to_seq xs)
 
-/// The first element satisfying `p`, short-circuiting on the first match.
+/// Returns the first element satisfying `p`, or `None` if none matches.
+///
+/// Short-circuits on the first match, so it terminates on infinite sequences
+/// when a matching element exists.
+///
+/// ```flick
+/// import Collections
+///
+/// Collections.find (> 10) [3, 12, 20] // => Some 12
+/// Collections.find (> 100) [3, 12, 20] // => None
+/// Collections.find (fun x -> x % 7 == 0) (Seq.from 1) // => Some 7
+/// ```
 find : ToSeq c a => (a -> Bool)^f -> c^d -> Option a
 let find p xs = Seq.find p (to_seq xs)
 
-/// Whether some element satisfies `p`, short-circuiting on the first match.
+/// Returns `true` if at least one element satisfies `p`, `false` otherwise.
+///
+/// Short-circuits on the first match; returns `false` for empty collections.
+///
+/// ```flick
+/// import Collections
+///
+/// Collections.any (fun x -> x % 2 == 0) [1, 3, 4, 5] // => true
+/// Collections.any (< 0) ([] : List Int) // => false
+/// Collections.any (== 5) (Seq.from 0) // => true
+/// ```
 any : ToSeq c a => (a -> Bool)^f -> c^d -> Bool
 let any p xs = Seq.any p (to_seq xs)
 
-/// Whether every element satisfies `p`, short-circuiting on the first mismatch.
+/// Returns `true` if every element satisfies `p`, `false` otherwise.
+///
+/// Short-circuits on the first mismatch; vacuously returns `true` for empty
+/// collections.
+///
+/// ```flick
+/// import Collections
+///
+/// Collections.all (> 0) [1, 2, 3] // => true
+/// Collections.all (> 0) [1, 0, 3] // => false
+/// Collections.all (> 0) ([] : List Int) // => true
+/// ```
 all : ToSeq c a => (a -> Bool)^f -> c^d -> Bool
 let all p xs = Seq.all p (to_seq xs)
 
 /// Runs `f` on each element in traversal order, short-circuiting on typed
 /// failure.
+///
+/// Works for both pure and effectful callbacks. Does not terminate on an
+/// infinite [Seq](Seq.md) unless `f` fails early.
 each : ToSeq c a => (a ->{r; e} Unit)^f -> c^d ->{r; e} Unit
 let each f xs = Seq.each f (to_seq xs)
 
-/// Deprecated alias for `Collections.each`.
+/// Deprecated alias for `Collections.each`. Use `Collections.each` directly;
+/// it accepts both pure and effectful callbacks.
 each_effect : ToSeq c a => (a ->{r; e} Unit)^f -> c^d ->{r; e} Unit
 let each_effect f xs = Seq.each f (to_seq xs)
 
-/// Folds elements in traversal order: pure when `f` is pure, and
-/// short-circuits on typed failure when `f` is effectful.
+/// Folds elements left-to-right in traversal order starting from `init`.
+///
+/// Pure when `f` is pure; runs sequentially and short-circuits on the first
+/// typed failure when `f` is effectful. Does not terminate on an infinite
+/// [Seq](Seq.md) unless `f` fails early.
+///
+/// ```flick
+/// import Collections
+/// import Chunk
+///
+/// Collections.fold (+) 0 (Chunk.from_list [1, 2, 3, 4]) // => 10
+/// Collections.fold (+) 0 ([] : List Int) // => 0
+/// ```
 fold : ToSeq c a => (b -> a ->{r; e} b)^f -> b -> c^d ->{r; e} b
 let fold f init xs = Seq.fold f init (to_seq xs)
 
-/// Deprecated alias for `Collections.fold`.
+/// Deprecated alias for `Collections.fold`. Use `Collections.fold` directly;
+/// it accepts both pure and effectful callbacks.
 fold_effect : ToSeq c a => (b -> a ->{r; e} b)^f -> b -> c^d ->{r; e} b
 let fold_effect f init xs = Seq.fold f init (to_seq xs)
 
-/// Materializes any finite traversable collection into a `List` in traversal
-/// order. Refuses potentially infinite `Seq` at compile time via `Sized`.
+/// Materializes any finite traversable collection into a [List](List.md) in
+/// traversal order.
+///
+/// Requires `Sized`, so passing a potentially infinite [Seq](Seq.md) is
+/// rejected at compile time.
+///
+/// ```flick
+/// import Collections
+/// import OrderedSet
+///
+/// let set = OrderedSet.from_seq (Seq.of_list [3, 1, 2, 1])
+/// Collections.to_list set // => [1, 2, 3]
+/// ```
 to_list : (Sized c, ToSeq c a) => c^d -> List a
 let to_list xs = Seq.to_list (to_seq xs)
 
 /// Counts how many elements of a finite traversable collection satisfy `p`.
+///
+/// Requires `Sized`, rejecting potentially infinite [Seq](Seq.md) at compile
+/// time.
+///
+/// ```flick
+/// import Collections
+///
+/// Collections.count (fun x -> x % 2 == 0) [1, 2, 3, 4, 6] // => 3
+/// Collections.count (> 0) ([] : List Int) // => 0
+/// ```
 count : (Sized c, ToSeq c a) => (a -> Bool)^f -> c^d -> Int
 let count p xs = Seq.fold (fun n x -> if p x then n + 1 else n) 0 (to_seq xs)
 
-/// The value bound to `key`, or `fallback` when absent.
+/// Returns the value bound to `key` in `m`, or `fallback` when absent.
+///
+/// ```flick
+/// import Collections
+/// import OrderedMap
+///
+/// let m = OrderedMap.from_seq (Seq.of_list [("a", 1), ("b", 2)])
+/// Collections.lookup_or 0 "b" m // => 2
+/// Collections.lookup_or 0 "z" m // => 0
+/// ```
 lookup_or : Keyed c k v => v -> k -> c -> v
 let lookup_or fallback key m = Option.with_default fallback (lookup key m)
 
-/// Looks up every key yielded by `keys` in `m`, keeping found `(key, value)`
-/// pairs lazily in key-sequence order.
+/// Lazily looks up every key yielded by `keys` in `m`, keeping present
+/// `(key, value)` pairs in the order `keys` produces them.
+///
+/// Missing keys are skipped. Works with any `Keyed` container
+/// ([HashMap](HashMap.md), [OrderedMap](OrderedMap.md), [Trie](Trie.md)).
+///
+/// ```flick
+/// import Collections
+/// import Trie
+///
+/// let t = Trie.from_list [("go", 1), ("rust", 2)]
+/// Seq.to_list (Collections.lookup_all ["rust", "zig", "go"] t) // => [("rust", 2), ("go", 1)]
+/// ```
 lookup_all : (Keyed c k v, ToSeq ks k) => ks^d -> c -> (Seq (k, v))^d
 let lookup_all keys m =
   Seq.filter_map (fun k -> Option.map (fun v -> (k, v)) (lookup k m)) (to_seq keys)
 
-/// Lazily yields the elements of `xs` that are members of `allowed`.
+/// Lazily yields the elements of `xs` that belong to `allowed`, in the order
+/// `xs` produces them.
+///
+/// Because `xs` only needs `ToSeq`, this works on lazy prefixes of infinite
+/// sequences as well as finite collections.
+///
+/// ```flick
+/// import Collections
+/// import OrderedSet
+///
+/// let allowed = OrderedSet.from_seq (Seq.of_list [2, 4, 6])
+/// Seq.to_list (Collections.filter_members allowed [1, 2, 3, 4, 5]) // => [2, 4]
+/// ```
 filter_members : (ToSeq c a, Member s a) => s -> c^d -> (Seq a)^d
 let filter_members allowed xs = Seq.filter (fun x -> member x allowed) (to_seq xs)
 
-/// Whether every element of `xs` belongs to `allowed`, short-circuiting on the
-/// first element not in `allowed`.
+/// Returns `true` if every element of `xs` belongs to `allowed`.
+///
+/// Short-circuits on the first element not in `allowed`; returns `true` when
+/// `xs` is empty.
+///
+/// ```flick
+/// import Collections
+/// import OrderedSet
+///
+/// let allowed = OrderedSet.from_seq (Seq.of_list ["a", "b", "c"])
+/// Collections.all_in allowed ["a", "c"] // => true
+/// Collections.all_in allowed ["a", "d"] // => false
+/// ```
 all_in : (ToSeq c a, Member s a) => s -> c^d -> Bool
 let all_in allowed xs = Seq.all (fun x -> member x allowed) (to_seq xs)
 
-/// The first and last elements of an indexed collection, or `None` when empty.
+/// Returns `Some (first, last)` for a non-empty indexed collection, or `None`
+/// when empty.
+///
+/// For a single-element collection `[x]`, returns `Some (x, x)`.
+///
+/// ```flick
+/// import Collections
+///
+/// Collections.endpoints [10, 20, 30] // => Some (10, 30)
+/// Collections.endpoints [7] // => Some (7, 7)
+/// Collections.endpoints ([] : List Int) // => None
+/// ```
 endpoints : Indexed c a => c -> Option (a, a)
 let endpoints xs =
   match (at 0 xs, last xs) with
   | (Some a, Some b) -> Some (a, b)
   | _ -> None
 
-/// The element `n` positions from the end (`0` is the last), or `None` out of
-/// bounds.
+/// Returns the element `n` positions from the end (`0` is the last element),
+/// or `None` when `n < 0` or `n >= size xs`.
+///
+/// ```flick
+/// import Collections
+///
+/// Collections.nth_from_end 0 ["a", "b", "c"] // => Some "c"
+/// Collections.nth_from_end 2 ["a", "b", "c"] // => Some "a"
+/// Collections.nth_from_end 3 ["a", "b", "c"] // => None
+/// Collections.nth_from_end (-1) ["a", "b", "c"] // => None
+/// ```
 nth_from_end : Indexed c a => Int -> c -> Option a
 let nth_from_end n xs = if n < 0 then None else at (size xs - 1 - n) xs

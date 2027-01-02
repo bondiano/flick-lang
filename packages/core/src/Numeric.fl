@@ -1,13 +1,59 @@
-/// The numeric types as classes, for functions over any of them: `Numeric`
-/// holds `Int`, `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`,
-/// `UInt64`, `Float`, `Float32` and `BigInt`; `Integer` holds the integers;
-/// `Floating` holds `Float` and `Float32`. The classes are closed: this module
-/// has every instance, and a program cannot declare another. On a type
-/// variable with one of them, the operators and number literals use its
-/// methods.
+/// Closed type classes unifying Flick's built-in numeric types for generic
+/// arithmetic, comparisons, and conversions.
+///
+/// The hierarchy has three closed classes whose complete set of instances lives
+/// in this module (user code cannot declare additional instances):
+///
+/// - `Numeric` (subclass of `Ord`): all 11 built-in numeric types—`Int`,
+///   `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float`,
+///   `Float32`, and `BigInt`.
+/// - `Integer` (subclass of `Numeric`): the 9 exact integer types (`Int`,
+///   `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`,
+///   `BigInt`), adding lossless `to_bigint`.
+/// - `Floating` (subclass of `Numeric`): the IEEE-754 binary floating-point
+///   types (`Float`, `Float32`), adding `from_float`.
+///
+/// On a type variable constrained by `Numeric`, `Integer`, or `Floating`,
+/// arithmetic operators (`+`, `-`, `*`, `/`, `%`, `**`, unary `-`),
+/// relational comparisons (`<`, `<=`, `>`, `>=`), and numeric literals dispatch
+/// automatically through these class methods.
+///
+/// For type-specific operations (checked arithmetic, bitwise ops, rounding,
+/// parsing), see [Int](Int.md), [Float](Float.md), [BigInt](BigInt.md),
+/// [Int64](Int64.md), [Float32](Float32.md), and [BigDecimal](BigDecimal.md).
+///
+/// ```flick
+/// import Numeric exposing (Numeric)
+///
+/// square : Numeric a => a -> a
+/// let square x = x * x
+///
+/// square (5 : Int) // => 25
+/// square (2.5 : Float) // => 6.25
+/// square (10n : BigInt) // => 100n
+/// ```
 module Numeric exposing (..)
 
 @lang numeric
+/// Closed type class implemented by all built-in numeric types (`Int`,
+/// `Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float`,
+/// `Float32`, and `BigInt`).
+///
+/// Provides the semantics of `+`, `-`, `*`, `/`, `%`, `**`, unary `-`, `<`,
+/// `<=`, `>`, `>=`, integer literals (`from_int`), and conversion to binary64
+/// `Float` (`to_float`). Note that `lt`/`le`/`gt`/`ge` follow IEEE-754
+/// unordered `NaN` semantics for floats, whereas superclass `Ord` defines a
+/// total order with `NaN` greatest.
+///
+/// ```flick
+/// import Numeric exposing (Numeric)
+///
+/// clamp_zero : Numeric a => a -> a
+/// let clamp_zero x = if x < 0 then 0 else x
+///
+/// clamp_zero (-3 : Int) // => 0
+/// clamp_zero (4.5 : Float) // => 4.5
+/// ```
 class Ord a => Numeric a =
   @lang add
   /// Adds the operands with the numeric type's `+` semantics.
@@ -56,11 +102,36 @@ class Ord a => Numeric a =
   ge : a -> a -> Bool
 
 @lang integer
+/// Closed subclass of `Numeric` for exact integer types (`Int`, `Int8`,
+/// `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, and `BigInt`).
+///
+/// ```flick
+/// import Numeric exposing (Integer)
+///
+/// widen_sum : Integer a => a -> a -> BigInt
+/// let widen_sum a b = Numeric.to_bigint a + Numeric.to_bigint b
+///
+/// widen_sum (40 : Int) 2 // => 42n
+/// ```
 class Numeric a => Integer a =
   /// Converts an integer exactly to arbitrary precision.
   to_bigint : a -> BigInt
 
 @lang floating
+/// Closed subclass of `Numeric` for IEEE-754 binary floating-point types
+/// (`Float` and `Float32`).
+///
+/// Allows floating-point literals and conversions from binary64 `Float` via
+/// `from_float`.
+///
+/// ```flick
+/// import Numeric exposing (Floating)
+///
+/// midpoint : Floating a => a -> a -> a
+/// let midpoint a b = (a + b) * 0.5
+///
+/// midpoint (2.0 : Float) 8.0 // => 5.0
+/// ```
 class Numeric a => Floating a =
   @lang from_float
   /// Converts a binary64 `Float` to the chosen floating-point type, rounding

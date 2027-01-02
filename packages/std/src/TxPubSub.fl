@@ -1,6 +1,48 @@
-/// A hub that hands each published element to every subscriber, inside
-/// `Tx.atomically` transactions. A subscription belongs to the `scope` that
-/// owns its region and ends when it closes.
+/// A transactional broadcast hub delivering every published value to all
+/// scoped subscribers inside [Tx.atomically](Tx.md) transactions.
+///
+/// Every active `Subscription s a` belongs to the [Scope](Scope.md) owning
+/// region `s`, receives every value published after it subscribed in order,
+/// and automatically unsubscribes when `s` closes. Because publishing and
+/// taking run inside `Tx.Transaction`, broadcasting an event and updating a
+/// [TxRef](TxRef.md) commit atomically together (or roll back together).
+///
+/// ## Backpressure and shutdown
+///
+/// - `bounded`: `publish` calls `Tx.retry ()` while any subscriber's buffer is
+///   at `capacity`.
+/// - `dropping`: `publish` drops the new element and returns `false` when full.
+/// - `sliding`: `publish` evicts the oldest unread element to make room.
+/// - `unbounded`: never blocks publishers (`capacity` is `Infinity`).
+/// - `shutdown`: stops accepting publishes and causes takes on subscriptions
+///   to interrupt their calling fiber.
+///
+/// ## When to use `TxPubSub`
+///
+/// - Use `TxPubSub` when broadcast delivery must compose atomically with other
+///   STM primitives inside `Tx.atomically`.
+/// - Use [PubSub](PubSub.md) for non-transactional broadcast hubs with replay
+///   windows or sentinel `end`.
+/// - Use [TxQueue](TxQueue.md) for point-to-point FIFO delivery.
+/// - Use [TxSubscriptionRef](TxSubscriptionRef.md) when subscribers need the
+///   current state plus every committed update.
+///
+/// ## Example
+///
+/// ```flick
+/// import Tx
+/// import TxPubSub
+///
+/// fan_out : Unit ->{Alloc, Async} (String, String)
+/// let fan_out () =
+///   let hub : TxPubSub.TxPubSub String = TxPubSub.bounded 8
+///   scope {
+///     let a = TxPubSub.subscribe hub
+///     let b = TxPubSub.subscribe hub
+///     let _ = Tx.atomically (task { TxPubSub.publish "event" hub })
+///     Tx.atomically (task { (TxPubSub.take a, TxPubSub.take b) })
+///   }
+/// ```
 module TxPubSub exposing (..)
 
 import Tx
@@ -9,95 +51,123 @@ import NonEmpty
 // Shared by its tasks: its storage changes only in STM transactions, which Go
 // commits under the transaction lock, and JS and the VM run on one thread.
 @capability Share when Share a
-/// A transactional hub of `a`.
+/// A transactional broadcast hub delivering elements of `a` to all active
+/// subscribers.
+///
+/// Carries `Share` when `a` is `Share`.
 type TxPubSub a
 
-/// The queue of a subscriber of region `s`: what was published since it
-/// subscribed, in order.
+/// A scoped subscriber queue of region `s` receiving elements of `a` published
+/// after subscribing, automatically unsubscribed when region `s` closes.
 type Subscription (s : Region) a
 
-/// A new hub that holds at most `capacity` elements a subscriber has not
-/// taken; a publish to a full one waits.
+/// Allocates a bounded hub holding at most `capacity` unread elements per
+/// subscriber; `publish` retries the enclosing transaction while full.
 bounded : Int ->{Alloc} TxPubSub a
 foreign effect bounded from "flick:TxPubSub" "bounded"
 
-/// A new bounded hub that drops what a full one is given.
+/// Allocates a bounded hub holding at most `capacity` unread elements per
+/// subscriber; `publish` drops the new element and returns `false` while full.
 dropping : Int ->{Alloc} TxPubSub a
 foreign effect dropping from "flick:TxPubSub" "dropping"
 
-/// A new bounded hub that drops the oldest element when it is full.
+/// Allocates a bounded hub holding at most `capacity` unread elements per
+/// subscriber; `publish` evicts the oldest unread element to make room when
+/// full.
 sliding : Int ->{Alloc} TxPubSub a
 foreign effect sliding from "flick:TxPubSub" "sliding"
 
-/// A new hub without a bound.
+/// Allocates an unbounded hub (`capacity` is `Infinity`) whose `publish` never
+/// retries for space.
 unbounded : Unit ->{Alloc} TxPubSub a
 foreign effect unbounded from "flick:TxPubSub" "unbounded"
   arity 0
 
-/// The bound it was made with (`Infinity` for an unbounded hub).
+/// Returns the configured capacity of the hub (`Infinity` for an `unbounded`
+/// hub).
 capacity : TxPubSub a -> Float
 foreign pure capacity from "flick:TxPubSub" "capacity"
 
-/// The most elements a subscriber has not taken yet.
+/// Returns the maximum number of unread elements currently queued across
+/// active subscribers.
 size : TxPubSub a ->{Tx.Transaction} Int
 foreign effect size from "flick:TxPubSub" "size"
 
-/// Whether every subscriber has taken everything.
+/// Returns `true` if no subscriber has any unread elements pending.
 is_empty : TxPubSub a ->{Tx.Transaction} Bool
 foreign effect is_empty from "flick:TxPubSub" "isEmpty"
 
-/// Whether a subscriber has an element to take.
+/// Returns `true` if at least one subscriber has an unread element pending.
 is_non_empty : TxPubSub a ->{Tx.Transaction} Bool
 foreign effect is_non_empty from "flick:TxPubSub" "isNonEmpty"
 
-/// Whether a subscriber holds as many elements as the capacity.
+/// Returns `true` if at least one subscriber buffer is currently at `capacity`.
 is_full : TxPubSub a ->{Tx.Transaction} Bool
 foreign effect is_full from "flick:TxPubSub" "isFull"
 
-/// Whether it was shut down.
+/// Returns `true` if the hub has been shut down.
 is_shutdown : TxPubSub a ->{Tx.Transaction} Bool
 foreign effect is_shutdown from "flick:TxPubSub" "isShutdown"
 
-/// Hands the element to every subscriber; false when it was dropped or
+/// Publishes an element to every active subscriber within the current
+/// transaction, retrying on a full `bounded` hub.
+///
+/// Returns `true` if accepted, or `false` if dropped by a `dropping` hub or if
 /// the hub is shut down.
 publish : a -> TxPubSub a ->{Async, Tx.Transaction} Bool
 foreign effect publish from "flick:TxPubSub" "publish"
   arity 1
 
-/// Publishes the elements in order; false when one was dropped.
+/// Publishes every element in the list in order within the current
+/// transaction; returns `true` if all were accepted and `false` if any were
+/// dropped or the hub is shut down.
 publish_all : List a -> TxPubSub a ->{Async, Tx.Transaction} Bool
 foreign effect publish_all from "flick:TxPubSub" "publishAll"
   arity 1
 
-/// Subscribes until the scope of region `s` closes.
+/// Creates a subscription owned by the enclosing `scope` of region `s`;
+/// automatically unsubscribes when `s` closes.
 subscribe : TxPubSub a ->{Scope s} Subscription s a
 foreign effect subscribe from "flick:TxPubSub" "subscribe"
 
-/// Shuts it down: later publishes are refused and takes from its
-/// subscriptions interrupt the fiber.
+/// Shuts the hub down within the current transaction: refuses subsequent
+/// publishes and interrupts fibers taking from its subscriptions.
 shutdown : TxPubSub a ->{Tx.Transaction} Unit
 foreign effect shutdown from "flick:TxPubSub" "shutdown"
 
-/// Retries the transaction until the hub is shut down.
+/// Calls `Tx.retry ()` until the hub has been shut down.
 await_shutdown : TxPubSub a ->{Async, Tx.Transaction} Unit
 foreign effect await_shutdown from "flick:TxPubSub" "awaitShutdown"
 
-/// Removes the oldest element of the subscription, waiting for one.
+/// Removes and returns the oldest unread element of the subscription, retrying
+/// the enclosing transaction while empty.
 take : Subscription s a ->{Tx.Transaction} a
 foreign effect take from "flick:TxQueue" "take"
   retention call
 
-/// Removes the oldest element of the subscription, if there is one.
+/// Non-blocking take: removes and returns `Some oldest` if available, or
+/// `None` immediately without retrying if the subscription is empty.
+///
+/// ```flick
+/// import Tx
+/// import TxPubSub
+///
+/// try_next : TxPubSub.Subscription s a -> Option a
+/// let try_next sub = Tx.atomically (task { TxPubSub.poll sub })
+/// ```
 poll : Subscription s a ->{Tx.Transaction} Option a
 foreign effect poll from "flick:TxQueue" "poll"
   retention call
 
-/// Removes every element of the subscription, waiting for at least one.
+/// Removes and returns all unread elements of the subscription as a
+/// [NonEmpty](NonEmpty.md) list, retrying the enclosing transaction until at
+/// least one element is available.
 take_all : Subscription s a ->{Tx.Transaction} NonEmpty.NonEmpty a
 foreign effect take_all from "flick:TxQueue" "takeAll"
   retention call
 
-/// The number of elements waiting in the subscription.
+/// Returns the number of unread elements currently queued in this
+/// subscription.
 pending : Subscription s a ->{Tx.Transaction} Int
 foreign effect pending from "flick:TxQueue" "size"
   retention call

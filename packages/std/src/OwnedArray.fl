@@ -1,6 +1,52 @@
-/// Exclusive owned contiguous array ranges with consuming split, checked
-/// provenance rejoin (`#1305`), and structured parallel chunk execution
-/// (`#1306`, `#2569`).
+/// Exclusively owned affine contiguous arrays with zero-copy splitting, provenance-checked rejoining, and structured parallel chunk execution.
+///
+/// An `OwnedArray a` is an affine value owning a half-open range `[start, end)`
+/// of a mutable backing array. Single-owner discipline makes `OwnedArray a`
+/// safely `Send` (whenever `a` is `Send`), enables zero-copy consuming
+/// `split_at` and provenance-checked `join`, and powers data-race-free parallel
+/// mutation via `parallel_chunks` and `try_parallel_chunks`.
+///
+/// ## Choosing an array module
+///
+/// - Use [Local.Array](Local.Array.md) for mutable scratch arrays confined to a
+///   single pure `mut` block.
+/// - Use [MutableArray](MutableArray.md) for fiber-local shared mutable arrays
+///   that outlive a `mut` block (not `Send`).
+/// - Use `OwnedArray` when ownership moves across fibers, when you need
+///   zero-copy range splitting or freezing (`freeze_unique` / `thaw_unique` /
+///   `freeze_zero_copy`), or when mutating disjoint partitions in parallel.
+///
+/// ## Key capabilities
+///
+/// - **Disjoint splitting & rejoining**: `split_at` partitions a range without
+///   copying; `join` merges adjacent ranges from the same `BackingId`.
+/// - **Synchronous borrowing**: `borrow` lends a region-scoped `Slice s a` that
+///   cannot escape its callback (`slice_get`, `slice_set`, `slice_swap`,
+///   `slice_update`).
+/// - **Exclusive child elements**: `from_owned_list`, `initialize_owned`,
+///   `swap`, and `slice_swap` support affine `Owned r` elements.
+/// - **Structured parallel chunks**: `parallel_chunks` and `try_parallel_chunks`
+///   run worker fibers over disjoint slices, drain and join every worker before
+///   returning the reassembled `OwnedArray`, and return results in chunk-index order.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// main : Unit ->{Alloc, State, Async} Unit
+/// let main () =
+///   let arr = OwnedArray.from_list [1, 2, 3, 4]
+///   let cfg = OwnedArray.workers_config 2 2
+///   let (sums, arr) =
+///     OwnedArray.parallel_chunks cfg arr (fun (_, s) ->
+///       ignore (OwnedArray.slice_update s 0 (* 10))
+///       ignore (OwnedArray.slice_update s 1 (* 10))
+///       List.fold_left (+) 0 (OwnedArray.slice_to_list s)
+///     )
+///   let out = OwnedArray.into_list arr
+/// #   if sums == [30, 70] && out == [10, 20, 30, 40] then () else Flick.Defect.defect "parallel_chunks mismatch"
+///   let _ = (sums, out)
+///   ()
+/// ```
 module OwnedArray exposing (
   OwnedArray,
   FrozenArray,
@@ -237,14 +283,25 @@ let join_indexed_fibers fibers i n acc =
 
 /// Splits `arr` into deterministic disjoint half-open partitions of size
 /// `config.chunk_size`, lends each partition to `f (chunk_index, slice)` using
-/// dynamic work replenishment without batch barriers (`#2569`), joins all
-/// workers before returning the reassembled `OwnedArray` (reusing the same
-/// backing), and returns chunk results in chunk-index order.
+/// dynamic work replenishment without batch barriers, joins all workers before
+/// returning the reassembled `OwnedArray` (reusing the same backing), and
+/// returns chunk results in chunk-index order.
 ///
-/// Capturing outside mutable state is rejected statically by `^{}` (`FLICK-G001` /
-/// `FLICK-T108`); retaining or returning a borrowed `Slice s a` is rejected by
-/// rank-2 region quantification; runtime effects (`IO`, `Async`, `Console`) are
-/// rejected by `->{State}`.
+/// Static guarantees:
+/// - Capturing outside mutable state is rejected by `^{}` (`FLICK-G001` / `FLICK-T108`).
+/// - Retaining or returning a borrowed `Slice s a` is rejected by rank-2 region quantification.
+/// - Runtime effects (`IO`, `Async`, `Console`) are rejected by `->{State}`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// scale_parallel : OwnedArray.OwnedArray Int ->{State, Async} (List Int, OwnedArray.OwnedArray Int)
+/// let scale_parallel arr =
+///   OwnedArray.parallel_chunks (OwnedArray.workers_config 2 4) arr (fun (_, s) ->
+///     ignore (OwnedArray.slice_update s 0 (* 2))
+///     OwnedArray.slice_length s
+///   )
+/// ```
 parallel_chunks :
   forall (affine a) b.
   (Send a, Send b) =>
@@ -370,11 +427,34 @@ let classify_try_exit ex live owner_arr =
           owner_arr,
         )
 
-/// Structured parallel chunk runner with explicit cancellation, draining, and
-/// post-drain owner recovery. When any worker returns `Err _`, defects, or is
-/// interrupted while siblings are running or paused, all siblings are
-/// interrupted and drained (`live_writers_after_drain == 0`) before `owner_arr`
-/// is returned in `Err (failure, owner_arr)`.
+/// Structured parallel chunk runner with explicit cancellation, worker draining,
+/// and post-drain owner recovery.
+///
+/// When any chunk returns `Err _`, raises a defect, or is interrupted while
+/// sibling workers are running or suspended, every sibling is interrupted and
+/// drained (`live_writers_after_drain == 0`) before the reassembled `OwnedArray`
+/// is returned inside `Err (failure, owner_arr)`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// main : Unit ->{Alloc, State, Async} Unit
+/// let main () =
+///   let arr = OwnedArray.from_list [1, 2, 3, 4]
+///   let cfg = OwnedArray.workers_config 2 2
+///   match
+///     OwnedArray.try_parallel_chunks cfg arr (fun (idx, s) ->
+///       ignore (OwnedArray.slice_set s 0 (idx + 10))
+///       Ok idx
+///     )
+///   with
+///   | Ok (idxs, back) ->
+///     let out = OwnedArray.into_list back
+/// #     if idxs == [0, 1] && out == [10, 2, 11, 4] then () else Flick.Defect.defect "try_parallel_chunks mismatch"
+///     let _ = (idxs, out)
+///     ()
+///   | Err (_, back) -> ignore back
+/// ```
 try_parallel_chunks :
   (DeepImmutable a, Send b) =>
   ChunkConfig ->

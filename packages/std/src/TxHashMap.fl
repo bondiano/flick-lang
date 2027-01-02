@@ -1,6 +1,40 @@
-/// A hash map in a transactional cell, read and changed inside
-/// `Tx.atomically` transactions. Like `HashMap`, each map keeps the witness
-/// of its keys.
+/// A transactional hash map keyed by an [EqHash](EqHash.md) witness, read and
+/// updated inside [Tx.atomically](Tx.md) transactions.
+///
+/// Just like immutable [HashMap](HashMap.md), every `TxHashMap w k v` carries
+/// a phantom witness `w` supplied by [EqHash](EqHash.md) (such as
+/// `EqHash.canonical`), guaranteeing consistent key equality and hashing
+/// across all lookups, updates, and `union` merges.
+///
+/// ## In-place updates vs derived maps
+///
+/// - `set`, `remove`, `clear`, `modify`, `modify_at`, `union`, `set_many`, and
+///   `remove_many` mutate the map within the enclosing transaction (rolling
+///   back automatically if the transaction aborts or retries).
+/// - `map`, `filter`, `filter_map`, `compact`, and `flat_map` allocate and
+///   return a new `TxHashMap` while leaving the source map unchanged.
+/// - `snapshot` atomically captures an immutable [HashMap](HashMap.md) view.
+/// - Callbacks on entry combinators receive `(value, key)` (and
+///   `(acc, value, key)` for `reduce`), in unspecified hash order.
+///
+/// ## Example
+///
+/// ```flick
+/// import EqHash
+/// import Tx
+/// import TxHashMap
+///
+/// increment_score : TxHashMap.TxHashMap EqHash.Canonical String Int -> String -> Option Int
+/// let increment_score scores player =
+///   Tx.atomically
+///     (task {
+///       TxHashMap.modify_at
+///         player
+///         (fun cur -> Some (Option.with_default 0 cur + 1))
+///         scores
+///       TxHashMap.get player scores
+///     })
+/// ```
 module TxHashMap exposing (..)
 
 import EqHash
@@ -11,128 +45,162 @@ import Tx
 // commits under the transaction lock, and JS and the VM run on one thread.
 // Its witness keeps functions that capture nothing (`EqHash.with`).
 @capability Share when Share k, Share v
-/// A transactional hash map from `k` to `v` under the witness `w`.
+/// A transactional hash map from keys of `k` to values of `v` under
+/// [EqHash](EqHash.md) witness `w`.
+///
+/// Carries `Share` when both `k` and `v` are `Share`.
 type TxHashMap w k v
 
-/// A new empty map under the witness.
+/// Allocates a new empty `TxHashMap` using the given [EqHash](EqHash.md) key
+/// witness.
 empty : EqHash.EqHash w k ->{Alloc} TxHashMap w k v
 foreign effect empty from "flick:TxHashMap" "flickEmpty"
 
-/// A new map of the entries under the witness; a later entry wins.
+/// Allocates a new `TxHashMap` populated from `(key, value)` pairs under the
+/// given witness; if a key appears more than once, the later value wins.
 make : EqHash.EqHash w k -> List (k, v) ->{Alloc} TxHashMap w k v
 foreign effect make from "flick:TxHashMap" "flickMake"
 
-/// A new map of the entries under the witness, as `make`.
+/// Alias for `make`: allocates a new `TxHashMap` from a list of `(key, value)`
+/// pairs under the given witness.
 from_iterable : EqHash.EqHash w k -> List (k, v) ->{Alloc} TxHashMap w k v
 foreign effect from_iterable from "flick:TxHashMap" "flickFromIterable"
 
-/// The value of the key, if any.
+/// Looks up the value associated with the key in the current transaction,
+/// returning `Some value` or `None`.
 get : k -> TxHashMap w k v ->{Tx.Transaction} Option v
 foreign effect get from "flick:TxHashMap" "flickGet"
 
-/// Sets the value of the key.
+/// Inserts or overwrites the value for the key within the current transaction.
 set : k -> v -> TxHashMap w k v ->{Tx.Transaction} Unit
 foreign effect set from "flick:TxHashMap" "flickSet"
 
-/// Whether the key has a value.
+/// Returns `true` if the key is currently present in the map.
 has : k -> TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect has from "flick:TxHashMap" "flickHas"
 
-/// Removes the key; whether it had a value.
+/// Removes the key from the map within the current transaction, returning
+/// `true` if an entry was present and removed or `false` if absent.
 remove : k -> TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect remove from "flick:TxHashMap" "flickRemove"
 
-/// Removes every entry.
+/// Removes every entry from the map within the current transaction.
 clear : TxHashMap w k v ->{Tx.Transaction} Unit
 foreign effect clear from "flick:TxHashMap" "flickClear"
 
-/// The number of entries.
+/// Returns the number of entries currently stored in the map.
 size : TxHashMap w k v ->{Tx.Transaction} Int
 foreign effect size from "flick:TxHashMap" "flickSize"
 
-/// Whether it has no entries.
+/// Returns `true` if the map currently contains no entries.
 is_empty : TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect is_empty from "flick:TxHashMap" "flickIsEmpty"
 
-/// Whether it has an entry.
+/// Returns `true` if the map currently contains at least one entry.
 is_non_empty : TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect is_non_empty from "flick:TxHashMap" "flickIsNonEmpty"
 
-/// Replaces the value of the key, if it has one, with `f` of it; the old
-/// value.
+/// Updates the entry for the key by applying `f` if present, returning
+/// `Some old_value` if it existed or `None` without inserting if absent.
 modify : k -> (v -> v)^c -> (TxHashMap w k v ->{Tx.Transaction} Option v)^c
 foreign effect modify from "flick:TxHashMap" "flickModify"
   retention call
 
-/// Sets or removes the key by `f` of its value.
+/// Atomically inserts, updates, or deletes the key in one step by passing its
+/// current `Option v` to `f`: `Some next` sets the key to `next`, and `None`
+/// removes it.
 modify_at : k -> (Option v -> Option v)^c -> (TxHashMap w k v ->{Tx.Transaction} Unit)^c
 foreign effect modify_at from "flick:TxHashMap" "flickModifyAt"
   retention call
 
-/// The keys, in no particular order.
+/// Returns all keys currently in the map, in unspecified order.
 keys : TxHashMap w k v ->{Tx.Transaction} List k
 foreign effect keys from "flick:TxHashMap" "flickKeys"
 
-/// The values, in no particular order.
+/// Returns all values currently in the map, in unspecified order.
 values : TxHashMap w k v ->{Tx.Transaction} List v
 foreign effect values from "flick:TxHashMap" "flickValues"
 
-/// The entries, in no particular order.
+/// Returns all `(key, value)` entries currently in the map, in unspecified
+/// order.
 entries : TxHashMap w k v ->{Tx.Transaction} List (k, v)
 foreign effect entries from "flick:TxHashMap" "flickEntries"
 
-/// The entries, as `entries`.
+/// Alias for `entries`: returns all `(key, value)` pairs in unspecified order.
 to_entries : TxHashMap w k v ->{Tx.Transaction} List (k, v)
 foreign effect to_entries from "flick:TxHashMap" "flickToEntries"
 
-/// The values, as `values`.
+/// Alias for `values`: returns all values in unspecified order.
 to_values : TxHashMap w k v ->{Tx.Transaction} List v
 foreign effect to_values from "flick:TxHashMap" "flickToValues"
 
-/// The immutable map the transaction sees.
+/// Atomically captures the map's current contents as an immutable
+/// [HashMap](HashMap.md) sharing the same witness `w`.
+///
+/// Later mutations to the `TxHashMap` do not affect the returned snapshot.
+///
+/// ```flick
+/// import EqHash
+/// import HashMap
+/// import Tx
+/// import TxHashMap
+///
+/// freeze_map : TxHashMap.TxHashMap EqHash.Canonical String Int -> HashMap.HashMap EqHash.Canonical String Int
+/// let freeze_map m = Tx.atomically (task { TxHashMap.snapshot m })
+/// ```
 snapshot : TxHashMap w k v ->{Tx.Transaction} HashMap.HashMap w k v
 foreign effect snapshot from "flick:TxHashMap" "flickSnapshot"
 
-/// Sets the entries of the immutable map.
+/// Merges every entry from an immutable [HashMap](HashMap.md) (with matching
+/// witness `w`) into the transactional map, overwriting colliding keys.
 union : HashMap.HashMap w k v -> TxHashMap w k v ->{Tx.Transaction} Unit
 foreign effect union from "flick:TxHashMap" "flickUnion"
 
-/// Removes the keys.
+/// Removes every key in the list from the map within the current transaction.
 remove_many : List k -> TxHashMap w k v ->{Tx.Transaction} Unit
 foreign effect remove_many from "flick:TxHashMap" "flickRemoveMany"
 
-/// Sets the entries.
+/// Inserts or overwrites every `(key, value)` pair in the list within the
+/// current transaction.
 set_many : List (k, v) -> TxHashMap w k v ->{Tx.Transaction} Unit
 foreign effect set_many from "flick:TxHashMap" "flickSetMany"
 
-/// `get` with the key's hash, which must be the witness's hash of it.
+/// Like `get`, using a precomputed key hash that must match the map's
+/// [EqHash](EqHash.md) witness hash for that key.
 get_hash : k -> Int -> TxHashMap w k v ->{Tx.Transaction} Option v
 foreign effect get_hash from "flick:TxHashMap" "flickGetHash"
 
-/// `has` with the key's hash, which must be the witness's hash of it.
+/// Like `has`, using a precomputed key hash that must match the map's
+/// [EqHash](EqHash.md) witness hash for that key.
 has_hash : k -> Int -> TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect has_hash from "flick:TxHashMap" "flickHasHash"
 
-/// A new map of `f value key` for each entry.
+/// Allocates a new `TxHashMap` containing `f value key` for each entry,
+/// leaving the source map unchanged.
 map : (v -> k -> b)^c -> TxHashMap w k v ->{Tx.Transaction} TxHashMap w k b
 foreign effect map from "flick:TxHashMap" "flickMap"
   retention call
 
-/// A new map of the entries the predicate accepts.
+/// Allocates a new `TxHashMap` containing only entries where `pred value key`
+/// returns `true`, leaving the source map unchanged.
 filter : (v -> k -> Bool)^c -> TxHashMap w k v ->{Tx.Transaction} TxHashMap w k v
 foreign effect filter from "flick:TxHashMap" "flickFilter"
   retention call
 
-/// A new map of the `Ok` values of `f value key`.
+/// Allocates a new `TxHashMap` containing the `Ok` values produced by
+/// `f value key`, discarding `Err` entries and leaving the source map
+/// unchanged.
 filter_map : (v -> k -> Result x b)^c -> TxHashMap w k v ->{Tx.Transaction} TxHashMap w k b
 foreign effect filter_map from "flick:TxHashMap" "flickFilterMap"
   retention call
 
-/// A new map of the `Some` values.
+/// Allocates a new `TxHashMap` keeping only `Some` values unwrapped and
+/// dropping `None` entries.
 compact : TxHashMap w k (Option a) ->{Tx.Transaction} TxHashMap w k a
 foreign effect compact from "flick:TxHashMap" "flickCompact"
 
-/// A new map of the entries of the maps `f value key` makes.
+/// Allocates a new `TxHashMap` by applying `f value key` to each entry and
+/// merging all resulting maps together.
 flat_map :
   (v -> k ->{Tx.Transaction | r; e} TxHashMap w k b)^c ->
   TxHashMap w k v ->{Tx.Transaction | r; e}
@@ -140,32 +208,40 @@ flat_map :
 foreign effect flat_map from "flick:TxHashMap" "flickFlatMap"
   retention call
 
-/// Folds the entries, in no particular order, from `zero`.
+/// Folds all entries in unspecified order starting from `zero`, passing
+/// `(accumulator, value, key)` to `f`.
 reduce : a -> (a -> v -> k -> a)^c -> (TxHashMap w k v ->{Tx.Transaction} a)^c
 foreign effect reduce from "flick:TxHashMap" "flickReduce"
   retention call
 
-/// Whether the predicate accepts an entry.
+/// Returns `true` if at least one entry satisfies `pred value key`.
 has_by : (v -> k -> Bool)^c -> TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect has_by from "flick:TxHashMap" "flickHasBy"
   retention call
 
-/// Whether the predicate accepts an entry, as `has_by`.
+/// Alias for `has_by`: returns `true` if at least one entry satisfies
+/// `pred value key`.
 some : (v -> k -> Bool)^c -> TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect some from "flick:TxHashMap" "flickSome"
   retention call
 
-/// Whether the predicate accepts every entry.
+/// Returns `true` if every entry satisfies `pred value key` (`true` for an
+/// empty map).
 every : (v -> k -> Bool)^c -> TxHashMap w k v ->{Tx.Transaction} Bool
 foreign effect every from "flick:TxHashMap" "flickEvery"
   retention call
 
-/// An entry the predicate accepts, if any.
+/// Returns `Some (key, value)` for an entry satisfying `pred value key`, or
+/// `None` if no entry matches.
 find_first : (v -> k -> Bool)^c -> TxHashMap w k v ->{Tx.Transaction} Option (k, v)
 foreign effect find_first from "flick:TxHashMap" "flickFindFirst"
   retention call
 
-/// Runs `f value key` for each entry, in no particular order.
+/// Runs `f value key` for each entry in unspecified order within the current
+/// transaction.
+///
+/// Avoid irreversible external side effects inside `f` because STM
+/// transactions may re-execute on conflict or retry.
 for_each : (v -> k ->{r; e} Unit)^c -> TxHashMap w k v ->{Tx.Transaction | r; e} Unit
 foreign effect for_each from "flick:TxHashMap" "flickForEach"
   retention call

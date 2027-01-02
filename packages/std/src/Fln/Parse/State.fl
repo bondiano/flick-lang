@@ -1,5 +1,5 @@
 /// Resource limits, span tracking and builders shared by the recursive parser.
-module Fln.Parse.State exposing (..)
+private module Fln.Parse.State exposing (..)
 
 import Fln.Lex
 import Fln.Number
@@ -42,11 +42,13 @@ let has_key_rev key fields =
   | Fln.Lex.RNil -> false
   | Fln.Lex.RCons (k, _, _) t -> if k == key then true else has_key_rev key t
 
+/// Immutable parser configuration threaded through recursive FLN parse calls.
 type alias Parser a = {
   keep_spans : Bool
   limits : Limits
   builders : Fln.Number.Builders a
 }
 
+/// Constructs a `Parser` bundling span mode, resource limits, and AST builders.
 make_parser : Bool -> Limits -> Fln.Number.Builders a -> Parser a
 let make_parser keep_spans lim b = { keep_spans; limits = lim; builders = b }

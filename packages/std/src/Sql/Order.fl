@@ -1,20 +1,85 @@
-/// Combinators for composing reusable checked SQL `ORDER BY` clauses
+/// Combinators for composing reusable, type-checked SQL `ORDER BY` clauses
 /// (`Sql.Order`).
+///
+/// Build individual `Sql.Order d tables` values with `sql order` blocks from
+/// [Sql](Sql.md), combine them dynamically with [`empty`](#empty),
+/// [`concat`](#concat), and [`all`](#all), and splice the result into a query
+/// with `order_by $(sort)`. Pair with [Sql.Scope](Sql.Scope.md) for reusable
+/// pagination, filtering, and sorting pipelines executed through
+/// [Database](Database.md).
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Sql exposing (Pg)
+/// import Sql.Order
+///
+/// sql table Articles "articles" {
+///   id : bigint primary key generated always as BigInt
+///   title : text not null as String
+///   created_at : text not null as String
+/// }
+///
+/// by_title : Sql.Order Pg { a : Articles }
+/// let by_title = sql order (a in Articles) { asc a.title }
+///
+/// newest : Sql.Order Pg { a : Articles }
+/// let newest = sql order (a in Articles) { desc a.created_at, desc a.id }
+///
+/// list_articles : Sql.Order Pg { a : Articles } -> Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+/// let list_articles sort = sql {
+///   from a in Articles
+///   order_by $(sort)
+///   select a.id
+/// }
+///
+/// title_then_newest : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+/// let title_then_newest = list_articles (Sql.Order.concat by_title newest)
+/// ```
 module Sql.Order exposing (empty, concat, all)
 
 import List
 import Sql
 import Sql.Derive as Derive
 
-/// An empty ordering that emits no `ORDER BY` clause when spliced alone.
+/// An empty ordering that emits no `ORDER BY` clause when spliced alone, and
+/// acts as the identity element for [`concat`](#concat) and [`all`](#all).
 empty : Sql.Order d tables
 let empty = Derive.wrap_order { items = []; tables = [] }
 
-/// Concatenates two order specifications, `first` before `second`.
+/// Concatenates two `Sql.Order` specifications, ordering by `first` and
+/// breaking ties with `second`.
+///
+/// Empty inputs contribute no sort terms.
 concat : Sql.Order d tables -> Sql.Order d tables -> Sql.Order d tables
 let concat first second = all [first, second]
 
-/// Concatenates a list of order specifications in sequence.
+/// Concatenates a list of `Sql.Order` specifications from left to right,
+/// omitting any empty orderings.
+///
+/// ```flick
+/// import Sql exposing (Pg)
+/// import Sql.Order
+///
+/// sql table Items "items" {
+///   id : bigint primary key generated always as BigInt
+///   rank : int not null as Int
+/// }
+///
+/// ranked : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+/// let ranked =
+///   let sort =
+///     Sql.Order.all [
+///       Sql.Order.empty,
+///       sql order (i in Items) { desc i.rank },
+///       sql order (i in Items) { asc i.id },
+///     ]
+///   sql {
+///     from i in Items
+///     order_by $(sort)
+///     select i.id
+///   }
+/// ```
 all : List (Sql.Order d tables) -> Sql.Order d tables
 let all orders =
   let items =

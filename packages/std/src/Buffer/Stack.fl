@@ -1,19 +1,57 @@
-/// Fixed-capacity scalar buffers placed on the physical host task stack
-/// (`Memory.Placement.HostStack`, `#2038`).
+/// Fixed-capacity scalar buffers placed directly on the physical host task stack (`Memory.Placement.HostStack`).
 ///
-/// Unlike `Buffer` (managed heap) and `Buffer.Frame` (portable bounded VM frame
-/// storage), every `Buffer.Stack` request requires:
-/// - a constant scalar `Arena.Element` and power-of-two alignment (at least the
-///   element width, at most 4,096 bytes);
-/// - a statically known `Nat` capacity (never dynamic `Buffer.with_size`);
-/// - a proven byte budget covering backing bytes, alignment padding, nested
-///   call frames and 4,096 bytes of cleanup headroom (without recursion);
+/// Unlike [Buffer](Buffer.md) (managed heap) and [Buffer.Frame](Buffer.Frame.md)
+/// (portable bounded VM frame storage), `Buffer.Stack` guarantees physical host
+/// stack allocation and never silently promotes to the heap. Every allocation
+/// site is statically verified by the compiler and must satisfy all four rules:
+///
+/// - a constant scalar `Arena.Element` from [Arena](Arena.md) and a power-of-two
+///   alignment between the element width and 4,096 bytes;
+/// - a statically known constant `Nat` capacity (dynamic capacities from
+///   `Buffer.with_size` are rejected);
+/// - a statically provable byte budget covering backing payload, alignment
+///   padding, descriptor, nested call frames, and 4,096 bytes of cleanup
+///   headroom, with no recursion through the stack buffer site;
 /// - a target that certifies `memory.host-stack` (`linux-x86_64`, `linux-aarch64`).
 ///
-/// Unsupported targets (JS, Go, Wasm, VM), dynamic capacities, unproven bounds
-/// and escaping handles are refused with `FLICK-T150` without silent heap
-/// promotion. Ordinary `Buffer`, `Buffer.Local` and `Buffer.Frame` remain legal
-/// on every target.
+/// Unsupported targets (JS, Go, Wasm, VM), dynamic capacities, unproven bounds,
+/// closure captures, and escaping handles are rejected at compile time with
+/// `FLICK-T150`. For portable bounded scratch storage across every target, use
+/// [Buffer.Frame](Buffer.Frame.md) or [Buffer.Local](Buffer.Local.md).
+///
+/// ```flick ignore
+/// import Arena
+/// import Buffer
+/// import Buffer.Stack as Stack
+///
+/// // Valid on native targets certifying `memory.host-stack` (`linux-x86_64`, `linux-aarch64`):
+/// scratch_sum : Unit -> Int
+/// let scratch_sum () =
+///   let four = Buffer.double (Buffer.double Buffer.one)
+///   let layout = { element = Arena.i32; align = 16; capacity = four }
+///   Stack.with_buffer layout 0 (fun b ->
+///     ignore (Stack.set b 0 10)
+///     ignore (Stack.set b 1 20)
+///     Option.with_default 0 (Stack.get b 0) + Option.with_default 0 (Stack.get b 1)
+///   )
+/// ```
+///
+/// Dynamic capacities such as `Buffer.with_size` are always rejected with
+/// `FLICK-T150` on every target:
+///
+/// ```flick fail T150
+/// import Arena
+/// import Buffer
+/// import Buffer.Stack as Stack
+///
+/// rejected_dynamic : Int -> Option Int
+/// let rejected_dynamic n =
+///   Buffer.with_size n (fun cap ->
+///     Stack.with_buffer { element = Arena.i32; align = 16; capacity = cap } 0 (fun b ->
+///       Stack.length b + 0
+///     )
+///   )
+/// ```
 module Buffer.Stack exposing (
   StackBuffer,
   make,
@@ -33,18 +71,53 @@ import Arena exposing (Layout)
 import Buffer exposing (Fin)
 
 @lang stack_buffer
-/// Fixed-capacity scalar buffer backed by physical host stack bytes in region `s`.
+/// Fixed-capacity scalar buffer backed by physical host task-stack bytes in
+/// region `s` with constant capacity `n : Nat`.
+///
+/// Cannot escape its `mut s` region or be captured by a closure (`FLICK-T150`).
 type StackBuffer (s : Region) (n : Nat) a
 
 @lang stack_buffer_make
-/// Allocate a host stack buffer inside the current `mut s` region.
+/// Allocates a physical host stack buffer of `layout` initialized to `fill`
+/// inside the current `mut s` region.
+///
+/// Prefer `with_buffer` or `with_budget` to open a scoped region directly.
+/// Rejected with `FLICK-T150` on targets without `memory.host-stack` or if
+/// static capacity, alignment, or stack-budget checks fail.
+///
+/// ```flick ignore
+/// import Arena
+/// import Buffer
+/// import Buffer.Stack as Stack
+///
+/// make_in_mut : Unit -> List Int
+/// let make_in_mut () = mut {
+///   let two = Buffer.double Buffer.one
+///   let b = Stack.make { element = Arena.i32; align = 16; capacity = two } 7
+///   Stack.copy_out b
+/// }
+/// ```
 make : Layout a n -> a ->{mut s} StackBuffer s n a
 let make _ _ = Flick.Defect.defect "Buffer.Stack.make requires a statically checked host stack site"
 
 @lang stack_buffer_with
-/// Run `body` with a host stack buffer scoped to region `s` under the default
-/// frame budget (64 KiB, or 16 KiB inside concurrent fibers, including 4 KiB
-/// cleanup headroom).
+/// Runs `body` with a host stack buffer scoped to region `s` under the default
+/// frame budget (64 KiB on the main thread, or 16 KiB inside concurrent fibers,
+/// including 4 KiB cleanup headroom).
+///
+/// Rejected with `FLICK-T150` on targets without `memory.host-stack`, on
+/// dynamic sizes, or when the static stack frame exceeds the default budget.
+///
+/// ```flick ignore
+/// import Arena
+/// import Buffer
+/// import Buffer.Stack as Stack
+///
+/// run_default_budget : Unit -> List Int
+/// let run_default_budget () =
+///   let four = Buffer.double (Buffer.double Buffer.one)
+///   Stack.with_buffer { element = Arena.i32; align = 16; capacity = four } 1 Stack.copy_out
+/// ```
 with_buffer : Layout a n -> a -> (forall (s : Region). StackBuffer s n a ->{mut s; e} b)^c ->{; e} b
 let with_buffer layout fill body = mut {
   let b = make layout fill
@@ -52,9 +125,22 @@ let with_buffer layout fill body = mut {
 }
 
 @lang stack_buffer_with_budget
-/// Like `with_buffer`, enforcing an explicit constant byte budget (which must
-/// cover backing bytes, alignment padding, nested call frames and 4 KiB cleanup
-/// headroom).
+/// Like `with_buffer`, enforcing an explicit constant byte budget (first
+/// argument) that must cover payload bytes, alignment padding, descriptor,
+/// nested call frames, and 4 KiB cleanup headroom.
+///
+/// Rejected with `FLICK-T150` if the static byte requirement exceeds the budget.
+///
+/// ```flick ignore
+/// import Arena
+/// import Buffer
+/// import Buffer.Stack as Stack
+///
+/// run_explicit_budget : Unit -> List Int
+/// let run_explicit_budget () =
+///   let four = Buffer.double (Buffer.double Buffer.one)
+///   Stack.with_budget 4160 { element = Arena.i32; align = 32; capacity = four } 0 Stack.copy_out
+/// ```
 with_budget :
   Int -> Layout a n -> a -> (forall (s : Region). StackBuffer s n a ->{mut s; e} b)^c ->{; e} b
 let with_budget _ layout fill body = mut {
@@ -82,27 +168,71 @@ raw_addr : StackBuffer s n a ->{mut s} Int64
 foreign raw_addr from "flick:storage" "stackBufferAddr"
   retention call
 
-/// The constant element count of the host stack buffer.
+/// Returns the constant element count of the host stack buffer.
+///
+/// ```flick
+/// import Buffer.Stack as Stack
+///
+/// count_slots : Stack.StackBuffer s n a ->{mut s} Int
+/// let count_slots b = Stack.length b
+/// ```
 length : StackBuffer s n a ->{mut s} Int
 let length b = raw_length b
 
-/// The capacity in elements (equal to `length`).
+/// Returns the capacity in elements (always equal to `length`).
+///
+/// ```flick
+/// import Buffer.Stack as Stack
+///
+/// slot_capacity : Stack.StackBuffer s n a ->{mut s} Int
+/// let slot_capacity b = Stack.capacity b
+/// ```
 capacity : StackBuffer s n a ->{mut s} Int
 let capacity b = raw_length b
 
-/// Read the element at a statically bounded index without heap allocation.
+/// Reads the element at a statically bounded `Fin n` index without heap allocation.
+///
+/// ```flick
+/// import Buffer exposing (Fin)
+/// import Buffer.Stack as Stack
+///
+/// read_slot : Stack.StackBuffer s n a -> Fin n ->{mut s} a
+/// let read_slot b i = Stack.read b i
+/// ```
 read : StackBuffer s n a -> Fin n ->{mut s} a
 let read b i = raw_load b (Buffer.index i)
 
-/// Write the element at a statically bounded index in place without heap allocation.
+/// Writes `x` at a statically bounded `Fin n` index in place without heap allocation.
+///
+/// ```flick
+/// import Buffer exposing (Fin)
+/// import Buffer.Stack as Stack
+///
+/// write_slot : Stack.StackBuffer s n a -> Fin n -> a ->{mut s} Unit
+/// let write_slot b i x = Stack.write b i x
+/// ```
 write : StackBuffer s n a -> Fin n -> a ->{mut s} Unit
 let write b i x = raw_store b (Buffer.index i) x
 
-/// Checked read by a dynamic index.
+/// Checked read by a dynamic index, returning `None` when out of bounds.
+///
+/// ```flick
+/// import Buffer.Stack as Stack
+///
+/// read_checked : Stack.StackBuffer s n a -> Int ->{mut s} Option a
+/// let read_checked b i = Stack.get b i
+/// ```
 get : StackBuffer s n a -> Int ->{mut s} Option a
 let get b i = if i >= 0 && i < raw_length b then Some (raw_load b i) else None
 
-/// Checked write by a dynamic index. Returns `false` when out of bounds.
+/// Checked write by a dynamic index; returns `false` without mutating when out of bounds.
+///
+/// ```flick
+/// import Buffer.Stack as Stack
+///
+/// write_checked : Stack.StackBuffer s n a -> Int -> a ->{mut s} Bool
+/// let write_checked b i x = Stack.set b i x
+/// ```
 set : StackBuffer s n a -> Int -> a ->{mut s} Bool
 let set b i x =
   if i >= 0 && i < raw_length b then
@@ -111,11 +241,26 @@ let set b i x =
   else
     false
 
-/// Explicitly copy the stack buffer's elements into an ordinary managed `List`.
+/// Explicitly copies every element of the host stack buffer into an ordinary
+/// managed `List a` that may outlive the `mut s` region.
+///
+/// ```flick
+/// import Buffer.Stack as Stack
+///
+/// export_elements : Stack.StackBuffer s n a ->{mut s} List a
+/// let export_elements b = Stack.copy_out b
+/// ```
 copy_out : StackBuffer s n a ->{mut s} List a
 let copy_out b = raw_copy_out b
 
-/// Physical byte address of slot 0 on the host stack, for layout and alignment
-/// instrumentation on native targets.
+/// Returns the physical byte address of slot `0` on the host stack, intended
+/// for native layout and alignment verification.
+///
+/// ```flick
+/// import Buffer.Stack as Stack
+///
+/// start_address : Stack.StackBuffer s n a ->{mut s} Int64
+/// let start_address b = Stack.backing_address b
+/// ```
 backing_address : StackBuffer s n a ->{mut s} Int64
 let backing_address b = raw_addr b

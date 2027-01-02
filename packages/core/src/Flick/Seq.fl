@@ -1,51 +1,126 @@
-/// What a range compiles to: `[a..]`, `[a..b]` and `[a..<b]` are sequences
-/// of these, and a range in a list or a strict `for` is its `to_list`. What a
-/// `for` means: a comprehension is `flat_map`, `singleton` and `empty` of its
-/// clauses, and `for … do` is `each_effect`, as the reference model and the
-/// formal elaboration read it; the compiler lowers `for` itself. Programs
-/// write the ranges and the `for`, not these names; the module `Seq` of `std`
-/// has the same functions to call.
+/// Compiler lowering targets for range expressions and `for` loops.
+///
+/// Range literals (`[a..]`, `[a..b]`, `[a..<b]`) lower to `from`, `range_to`,
+/// and `range` (plus `to_list` when materialized into a `List`). `for`
+/// comprehensions elaborate into `flat_map`, `singleton`, and `empty`, and
+/// `for ... do` loops elaborate into `each_effect`.
+///
+/// Application code should write range syntax, `for` expressions, or call the
+/// user-facing [Seq](Seq.md) and [List](List.md) modules in `std` rather
+/// than importing `Flick.Seq` directly.
+///
+/// ```flick
+/// [1..4] // => [1, 2, 3, 4]
+/// [1..<4] // => [1, 2, 3]
+/// [for x <- [1..4] if x % 2 == 0 yield x * 10] // => [20, 40]
+/// ```
 module Flick.Seq exposing (from, range, range_to, to_list, flat_map, singleton, empty, each_effect)
 
 @lang seq_from
-/// `n`, `n + 1`, … without end.
+/// Yields the infinite ascending integer sequence `n, n + 1, n + 2, ...`.
+///
+/// Backing function for open-ended ranges `[n..]`. Never pass the result
+/// directly to `to_list` without bounding it first (for example via `Seq.take`).
+///
+/// ```flick
+/// import Flick.Seq
+///
+/// Flick.Seq.from 10 |> Seq.take 4 |> Flick.Seq.to_list // => [10, 11, 12, 13]
+/// ```
 from : Int -> Seq Int
 foreign pure from from "flick:rt" "seqFrom"
 
 @lang seq_range
-/// `[from, from + 1, …]` below `until`.
+/// Yields integers from `start` up to, but excluding, `until`.
+///
+/// Backing function for half-open ranges `start..<until`. Returns an empty
+/// sequence when `start >= until`.
+///
+/// ```flick
+/// import Flick.Seq
+///
+/// Flick.Seq.range 2 5 |> Flick.Seq.to_list // => [2, 3, 4]
+/// Flick.Seq.range 5 2 |> Flick.Seq.to_list // => []
+/// ```
 range : Int -> Int -> Seq Int
 foreign pure range from "flick:rt" "seqRange"
   arity 2
 
 @lang seq_range_to
-/// The numbers from `start` up to `end`, `end` too: what `start..end` is.
+/// Yields integers from `start` through `end`, inclusive of both endpoints.
+///
+/// Backing function for inclusive ranges `start..end`. Returns an empty
+/// sequence when `start > end`.
+///
+/// ```flick
+/// import Flick.Seq
+///
+/// Flick.Seq.range_to 2 5 |> Flick.Seq.to_list // => [2, 3, 4, 5]
+/// Flick.Seq.range_to 5 2 |> Flick.Seq.to_list // => []
+/// ```
 range_to : Int -> Int -> Seq Int
 foreign pure range_to from "flick:rt" "seqRangeTo"
   arity 2
 
 @lang seq_to_list
-/// All the elements: never ends on an infinite sequence.
+/// Materializes every element of a sequence into a `List`.
+///
+/// Does not terminate on an infinite sequence such as `from 0`.
+///
+/// ```flick
+/// import Flick.Seq
+///
+/// Flick.Seq.range_to 1 3 |> Flick.Seq.to_list // => [1, 2, 3]
+/// ```
 to_list : (Seq a)^d -> List a
 foreign pure to_list from "flick:rt" "seqToList"
   retention call
 
-/// One sequence after another: those the function gives for the elements,
-/// in order, as a clause `x <- xs` of a comprehension yields them.
+/// Applies `f` to each element and concatenates the resulting sequences lazily,
+/// in order.
+///
+/// Backing operation for `x <- source` generator clauses in `for`
+/// comprehensions.
+///
+/// ```flick
+/// import Flick.Seq
+///
+/// Flick.Seq.range_to 1 3
+///   |> Flick.Seq.flat_map (Flick.Seq.range_to 1 _)
+///   |> Flick.Seq.to_list // => [1, 1, 2, 1, 2, 3]
+/// ```
 flat_map : (a^v -> (Seq b)^(c + v))^c -> (Seq a)^d -> (Seq b)^(c + d)
 foreign pure flat_map from "flick:rt" "seqFlatMap"
   arity 2
   retention call
 
-/// The one element a comprehension's `yield` gives.
+/// Returns a one-element sequence containing `x`.
+///
+/// Backing operation for the `yield` body of a `for` comprehension.
+///
+/// ```flick
+/// import Flick.Seq
+///
+/// Flick.Seq.singleton 42 |> Flick.Seq.to_list // => [42]
+/// ```
 singleton : a -> Seq a
 let singleton x = of_list [x]
 
-/// No element: what a clause whose pattern or guard fails gives.
+/// A sequence containing no elements.
+///
+/// Backing value for a `for` comprehension guard or pattern that does not match.
+///
+/// ```flick
+/// import Flick.Seq
+///
+/// (Flick.Seq.empty : Seq Int) |> Flick.Seq.to_list // => []
+/// ```
 empty : Seq a
 let empty = of_list []
 
-/// Runs a runtime function on each element in order, as `for … do` does.
+/// Runs an effectful callback on each element of the sequence in order.
+///
+/// Backing operation for `for ... do` loops.
 each_effect : (a ->{r; e} Unit)^c -> (Seq a)^d ->{r; e} Unit
 foreign effect each_effect from "flick:rt" "seqEachEffect"
   retention call

@@ -1,5 +1,27 @@
-/// Filters: functions that let a value pass, maybe changed, as `Ok`, or
-/// refuse it as `Err`, and their combinators.
+/// Composable refining filters (`Filter i p f = i -> Result f p`) that either
+/// accept and optionally transform an input (`Ok p`) or reject it with a
+/// failure value (`Err f`).
+///
+/// Use `Filter` instead of [Predicate](Predicate.md) when matching an input
+/// also narrows its type, extracts a parsed result, or needs to retain a
+/// structured failure reason. Filters compose sequentially (`compose`,
+/// `compose_passthrough`), in parallel on the same input (`zip`, `zip_with`,
+/// `and_left`, `and_right`), or as fallbacks (`or`).
+///
+/// Combinators follow pipe-last order: `left |> Filter.compose right` runs
+/// `left` first and feeds its accepted output into `right`.
+///
+/// ```flick
+/// import Filter
+///
+/// let parse_positive =
+///   Filter.from_predicate_option Int.parse
+///   |> Filter.compose_passthrough (Filter.from_predicate (> 0))
+///
+/// parse_positive "42" // => Ok 42
+/// parse_positive "-3" // => Err "-3"
+/// parse_positive "abc" // => Err "abc"
+/// ```
 module Filter exposing (
   Filter,
   FilterEffect,
@@ -22,98 +44,280 @@ module Filter exposing (
   compose_passthrough,
 )
 
-/// Passes `p` or fails with `f` for an input `i`.
+/// A pure filter from input `i` that either accepts `Ok p` or rejects `Err f`.
 type alias Filter i p f = i -> Result f p
 
-/// A filter whose decision is a runtime step.
+/// An effectful filter from input `i` that may use services `r` and raise
+/// errors `e` while deciding `Result f p`.
 type alias FilterEffect (r : ServiceRow) (e : ErrorRow) i p f = i ->{r; e} Result f p
 
-/// The function as a filter: pure when `f` is pure (`Filter i p f`), or an
-/// effectful `FilterEffect r e i p f`.
+/// Wraps a pure or effectful `Result`-returning function as a `Filter` or
+/// `FilterEffect`.
+///
+/// Pure functions specialize to `Filter i p f`; effectful functions yield
+/// `FilterEffect r e i p f`.
+///
+/// ```flick
+/// import Filter
+///
+/// let non_zero = Filter.make (fun n -> if n == 0 then Err "zero" else Ok n)
+/// non_zero 5 // => Ok 5
+/// non_zero 0 // => Err "zero"
+/// ```
 make : (i ->{r; e} Result f p) -> FilterEffect r e i p f
 foreign pure make from "flick:Filter" "makeEffect"
   arity 1
   @specialize pure "make"
 
-/// Deprecated alias for `Filter.make`.
+/// Deprecated alias for `make`.
+///
+/// `make` already supports both pure and effectful filter functions; prefer
+/// `make` in new code.
 make_effect : (i ->{r; e} Result f p) -> FilterEffect r e i p f
 let make_effect = make
 
-/// The failures mapped by `f`.
+/// Transforms the failure value produced when a filter rejects its input,
+/// leaving accepted `Ok` values untouched.
+///
+/// ```flick
+/// import Filter
+///
+/// let positive =
+///   Filter.from_predicate (> 0)
+///   |> Filter.map_fail (fun n -> "not positive: " ++ Int.to_string n)
+///
+/// positive 3 // => Ok 3
+/// positive (-2) // => Err "not positive: -2"
+/// ```
 map_fail : (f -> f2) -> Filter i p f -> Filter i p f2
 foreign pure map_fail from "flick:Filter" "mapFail"
   arity 1
 
-/// Passes the values that satisfy `p`, fails with the others.
+/// Builds a filter from a boolean [Predicate](Predicate.md): values satisfying
+/// `p` pass as `Ok x`; others fail as `Err x`.
+///
+/// ```flick
+/// import Filter
+///
+/// let even = Filter.from_predicate (fun n -> n % 2 == 0)
+/// even 4 // => Ok 4
+/// even 5 // => Err 5
+/// ```
 from_predicate : (a -> Bool) -> Filter a a a
 foreign pure from_predicate from "flick:Filter" "fromPredicate"
   arity 1
 
-/// Passes the `Some` of `f`, fails with the input for `None`.
+/// Builds a refining filter from an `Option`-returning function: `Some b`
+/// passes as `Ok b`, while `None` rejects with the original input `Err a`.
+///
+/// ```flick
+/// import Filter
+///
+/// let parse_int = Filter.from_predicate_option Int.parse
+/// parse_int "42" // => Ok 42
+/// parse_int "bad" // => Err "bad"
+/// ```
 from_predicate_option : (a -> Option b) -> Filter a b a
 foreign pure from_predicate_option from "flick:Filter" "fromPredicateOption"
   arity 1
 
-/// Whether the filter passes the value.
+/// Converts a filter into a boolean [Predicate](Predicate.md), discarding the
+/// accepted or rejected payload.
+///
+/// ```flick
+/// import Filter
+///
+/// let is_int = Filter.to_predicate (Filter.from_predicate_option Int.parse)
+/// is_int "123" // => true
+/// is_int "abc" // => false
+/// ```
 to_predicate : Filter a p f -> a -> Bool
 foreign pure to_predicate from "flick:Filter" "toPredicate"
   arity 1
 
-/// What passes, as `Some`.
+/// Converts a filter into an `Option`-returning function: `Ok p` becomes
+/// `Some p` and `Err _` becomes `None`.
+///
+/// ```flick
+/// import Filter
+///
+/// let keep_pos = Filter.to_option (Filter.from_predicate (> 0))
+/// keep_pos 5 // => Some 5
+/// keep_pos (-1) // => None
+/// ```
 to_option : Filter a p f -> a -> Option p
 foreign pure to_option from "flick:Filter" "toOption"
   arity 1
 
-/// The filter as the function it is.
+/// Runs a filter as a plain function `a -> Result f p`.
+///
+/// ```flick
+/// import Filter
+///
+/// Filter.to_result (Filter.from_predicate (> 0)) 7 // => Ok 7
+/// ```
 to_result : Filter a p f -> a -> Result f p
 foreign pure to_result from "flick:Filter" "toResult"
   arity 1
 
-/// Passes values `==` to `value`.
+/// Passes inputs equal to `value` under canonical structural equality (`==`),
+/// rejecting all other inputs with `Err input`.
+///
+/// Note that under canonical equality `0.0 == -0.0` and `NaN == NaN`; use
+/// `equals_strict` when `0.0` and `-0.0` must be distinguished.
+///
+/// ```flick
+/// import Filter
+///
+/// let is_yes = Filter.equals "yes"
+/// is_yes "yes" // => Ok "yes"
+/// is_yes "no" // => Err "no"
+/// ```
 equals : a -> Filter a a a
 foreign pure equals from "flick:Filter" "equals"
   arity 1
 
 /// Passes values strictly equivalent to `value`: structural equality that
 /// distinguishes `0.0` from `-0.0` and compares mutable cells and foreign
-/// values by identity, without observing the storage identity or written
-/// field order of data values, records, or tuples.
+/// values by identity, without observing the storage identity or written field
+/// order of data values, records, or tuples.
+///
+/// ```flick
+/// import Filter
+///
+/// let pos_zero = Filter.equals_strict 0.0
+/// Result.is_ok (pos_zero 0.0) // => true
+/// Result.is_err (pos_zero (-0.0)) // => true
+/// ```
 equals_strict : a -> Filter a a a
 foreign pure equals_strict from "flick:Filter" "equalsStrict"
   arity 1
 
-/// `self |> or that`: what `self` passes, else what `that` passes or its failure.
+/// Tries `self` first and falls back to `that` on rejection:
+/// `self |> Filter.or that`.
+///
+/// If both filters reject the input, returns `that`'s failure.
+///
+/// ```flick
+/// import Filter
+///
+/// let yes_or_ok = Filter.equals "yes" |> Filter.or (Filter.equals "ok")
+/// yes_or_ok "ok" // => Ok "ok"
+/// yes_or_ok "no" // => Err "no"
+/// ```
 or : Filter i p f2 -> Filter i p f -> Filter i p f2
 foreign pure or from "flick:Filter" "or"
   arity 1
 
-/// `left |> zip_with right f`: passes `f` of what both pass; the first failure.
+/// Runs both `left` and `right` on the same input and combines their accepted
+/// outputs with `f`: `left |> Filter.zip_with right f`.
+///
+/// Short-circuits on the first rejection (`left` first, then `right`).
+///
+/// ```flick
+/// import Filter
+///
+/// let f =
+///   Filter.from_predicate (> 0)
+///   |> Filter.zip_with (Filter.from_predicate (< 10)) (+)
+///
+/// f 4 // => Ok 8
+/// f 20 // => Err 20
+/// ```
 zip_with : Filter i b f -> (a -> b -> c) -> Filter i a f -> Filter i c f
 foreign pure zip_with from "flick:Filter" "zipWith"
   arity 2
 
-/// `left |> zip right`: passes what both pass, as a pair.
+/// Runs both `left` and `right` on the same input and returns both accepted
+/// results as a pair: `left |> Filter.zip right`.
+///
+/// Short-circuits on the first rejection.
+///
+/// ```flick
+/// import Filter
+///
+/// let f =
+///   Filter.from_predicate_option Int.parse
+///   |> Filter.zip (Filter.from_predicate (fun s -> String.length s == 2))
+///
+/// f "42" // => Ok (42, "42")
+/// f "7" // => Err "7"
+/// ```
 zip : Filter i b f -> Filter i a f -> Filter i (a, b) f
 foreign pure zip from "flick:Filter" "zip"
   arity 1
 
-/// `left |> and_left right`: passes what `left` passes when both pass.
+/// Runs both `left` and `right` on the same input and keeps `left`'s output
+/// when both pass: `left |> Filter.and_left right`.
+///
+/// ```flick
+/// import Filter
+///
+/// let two_digit_int =
+///   Filter.from_predicate_option Int.parse
+///   |> Filter.and_left (Filter.from_predicate (fun s -> String.length s == 2))
+///
+/// two_digit_int "42" // => Ok 42
+/// two_digit_int "7" // => Err "7"
+/// ```
 and_left : Filter i b f -> Filter i a f -> Filter i a f
 foreign pure and_left from "flick:Filter" "andLeft"
   arity 1
 
-/// `left |> and_right right`: passes what `right` passes when both pass.
+/// Runs both `left` and `right` on the same input and keeps `right`'s output
+/// when both pass: `left |> Filter.and_right right`.
+///
+/// ```flick
+/// import Filter
+///
+/// let two_digit_int =
+///   Filter.from_predicate (fun s -> String.length s == 2)
+///   |> Filter.and_right (Filter.from_predicate_option Int.parse)
+///
+/// two_digit_int "42" // => Ok 42
+/// two_digit_int "ab" // => Err "ab"
+/// ```
 and_right : Filter i b f -> Filter i a f -> Filter i b f
 foreign pure and_right from "flick:Filter" "andRight"
   arity 1
 
-/// `left |> compose right`: `right` on what `left` passes.
+/// Pipes the accepted output of `left` into `right`:
+/// `left |> Filter.compose right`.
+///
+/// Both filters must share the same failure type `f`. When the two filters have
+/// different failure types and you want to reject with the original input `i`,
+/// use `compose_passthrough`.
+///
+/// ```flick
+/// import Filter
+///
+/// let even_positive =
+///   Filter.from_predicate (> 0)
+///   |> Filter.compose (Filter.from_predicate (fun n -> n % 2 == 0))
+///
+/// even_positive 6 // => Ok 6
+/// even_positive 5 // => Err 5
+/// ```
 compose : Filter a b f -> Filter i a f -> Filter i b f
 foreign pure compose from "flick:Filter" "compose"
   arity 1
 
-/// `left |> compose_passthrough right`: `compose`, failing with the
-/// original input.
+/// Pipes the accepted output of `left` into `right`, returning the original
+/// input `Err i` if either stage rejects:
+/// `left |> Filter.compose_passthrough right`.
+///
+/// Unlike `compose`, `left` and `right` may have unrelated failure types.
+///
+/// ```flick
+/// import Filter
+///
+/// let positive_int =
+///   Filter.from_predicate_option Int.parse
+///   |> Filter.compose_passthrough (Filter.from_predicate (> 0))
+///
+/// positive_int "12" // => Ok 12
+/// positive_int "-5" // => Err "-5"
+/// ```
 compose_passthrough : Filter a b f2 -> Filter i a f -> Filter i b i
 foreign pure compose_passthrough from "flick:Filter" "composePassthrough"
   arity 1

@@ -1,5 +1,32 @@
-/// Operations and explicit conversions on `Int16`, the 16-bit signed integers
-/// (`-32768..=32767`). Operators wrap around; `/` and `%` by zero yield `0`.
+/// Operations and explicit conversions on `Int16`, 16-bit signed
+/// two's-complement integers (`-32768..=32767`, literal suffix `i16`).
+///
+/// Choose `Int16` for 16-bit audio samples, compact signed coordinates, or
+/// fixed-layout binary protocols; prefer [Int](Int.md) for general integer
+/// arithmetic and [BigInt](BigInt.md) when arbitrary precision is required.
+///
+/// ## Overflow, division, and conversions
+///
+/// - Arithmetic operators `+`, `-`, and `*` wrap modulo `2^16`
+///   (`32767i16 + 1i16 == -32768i16`); `abs min_value` wraps to `min_value`.
+/// - `/` truncates toward zero; `/` and `%` by zero yield `0i16`, and
+///   `min_value / -1i16` wraps to `min_value`.
+/// - Use `checked_*` (or `divide` / `remainder`) for `Result Int.ArithmeticError`,
+///   or `unsafe_div` / `unsafe_rem` to defect on zero.
+/// - `Int16` widens losslessly via `into` to [Int](Int.md), [Int64](Int64.md),
+///   [BigInt](BigInt.md), [Float32](Float32.md), and [Float](Float.md), and
+///   accepts lossless widenings from [Int8](Int8.md) and [UInt8](UInt8.md).
+///   Narrowing conversions come in checked (`from_*`), clamping
+///   (`saturating_from_*`), and modular (`wrapping_from_*`) forms.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.parse "-32768" // => Some (-32768i16)
+/// Int16.from_int 40000 // => None
+/// Int16.saturating_from_int 40000 // => 32767i16
+/// Int16.wrapping_from_int 32768 // => -32768i16
+/// ```
 module Int16 exposing (..)
 
 import BigInt
@@ -28,8 +55,16 @@ let max_bigint = 32767n
 to_string : Int16 -> String
 let to_string n = display n
 
-/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
-/// outside the `Int16` range return `None`.
+/// Parses a signed decimal integer as [BigInt.parse](BigInt.md) does.
+///
+/// Returns `None` on invalid text or values outside `-32768..=32767`.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.parse "32767" // => Some 32767i16
+/// Int16.parse "32768" // => None
+/// ```
 parse : String -> Option Int16
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
@@ -49,16 +84,35 @@ foreign pure to_bigint from "flick:rt" "toBigInt"
 to_int : Int16 -> Int
 foreign pure to_int from "flick:rt" "toInt32"
 
-/// Converts an `Int8` exactly to `Int16`.
+/// Losslessly widens an [Int8](Int8.md) to `Int16`. Equivalent to `into n`.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.from_int8 (-128i8) // => -128i16
+/// ```
 from_int8 : Int8 -> Int16
 let from_int8 n = into n
 
-/// Converts a `UInt8` exactly to `Int16`.
+/// Losslessly widens a [UInt8](UInt8.md) (`0..=255`) to `Int16`. Equivalent to
+/// `into n`.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.from_uint8 255u8 // => 255i16
+/// ```
 from_uint8 : UInt8 -> Int16
 let from_uint8 n = into n
 
 /// Keeps the low 16 bits of an `Int` and interprets them as a signed
-/// two's-complement integer.
+/// two's-complement `Int16`.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.wrapping_from_int 32768 // => -32768i16
+/// ```
 wrapping_from_int : Int -> Int16
 foreign pure wrapping_from_int from "flick:rt" "toInt16"
 
@@ -97,8 +151,15 @@ foreign pure wrapping_from_bigint from "flick:rt" "toInt16"
 from_bigint : BigInt -> Option Int16
 let from_bigint n = if n < min_bigint || n > max_bigint then None else Some (wrapping_from_bigint n)
 
-/// Converts an `Int` when it fits in `Int16`, returning `None` on overflow or
-/// underflow.
+/// Converts an `Int` when it fits in `-32768..=32767`, returning `None` on
+/// overflow or underflow.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.from_int 1000 // => Some 1000i16
+/// Int16.from_int 40000 // => None
+/// ```
 from_int : Int -> Option Int16
 let from_int n = if n < -32768 || n > 32767 then None else Some (wrapping_from_int n)
 
@@ -143,8 +204,15 @@ saturating_from_bigint : BigInt -> Int16
 let saturating_from_bigint n =
   if n < min_bigint then min_value else if n > max_bigint then max_value else wrapping_from_bigint n
 
-/// Converts an `Int`, clamping to `min_value` or `max_value` outside the
-/// `Int16` range.
+/// Converts an `Int`, clamping to `min_value` (`-32768i16`) or `max_value`
+/// (`32767i16`) outside the `Int16` range.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.saturating_from_int (-99999) // => -32768i16
+/// Int16.saturating_from_int 99999 // => 32767i16
+/// ```
 saturating_from_int : Int -> Int16
 let saturating_from_int n =
   if n < -32768 then min_value else if n > 32767 then max_value else wrapping_from_int n
@@ -218,7 +286,15 @@ let min a b = if a <= b then a else b
 max : Int16 -> Int16 -> Int16
 let max a b = if a >= b then a else b
 
-/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
+/// Returns `Ok (a + b)` if the sum fits in `-32768..=32767`, or
+/// `Err Int.ArithmeticError` on overflow.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.checked_add 30000i16 2767i16 // => Ok 32767i16
+/// Result.is_err (Int16.checked_add 30000i16 3000i16) // => true
+/// ```
 checked_add : Int16 -> Int16 -> Result Int.ArithmeticError Int16
 let checked_add a b =
   let r = a + b
@@ -245,8 +321,15 @@ let checked_mul a b =
   else
     Ok (wrapping_from_int p)
 
-/// Divides and rounds toward zero. Returns `Err` for division by zero and for
-/// `min_value / -1`.
+/// Divides `a` by `b`, rounding toward zero. Returns `Err Int.ArithmeticError`
+/// when `b == 0i16` or on signed overflow (`min_value / -1i16`).
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.checked_div (-9i16) 2i16 // => Ok (-4i16)
+/// Result.is_err (Int16.checked_div Int16.min_value (-1i16)) // => true
+/// ```
 checked_div : Int16 -> Int16 -> Result Int.ArithmeticError Int16
 let checked_div a b =
   if b == 0i16 then
@@ -317,8 +400,14 @@ let shift_left a n = wrapping_from_int (Int.shift_left (to_int a) (Int.bit_and n
 shift_right : Int16 -> Int -> Int16
 let shift_right a n = wrapping_from_int (Int.shift_right (to_int a) (Int.bit_and n 15))
 
-/// Shifts right by the count modulo 16 and fills high bits with zeros. The
-/// resulting bits are read as `Int16`.
+/// Logical right shift by `n` modulo 16, filling high bits with zeros and
+/// reading the resulting 16 bits as a signed `Int16`.
+///
+/// ```flick
+/// import Int16
+///
+/// Int16.shift_right_unsigned (-1i16) 8 // => 255i16
+/// ```
 shift_right_unsigned : Int16 -> Int -> Int16
 let shift_right_unsigned a n =
   wrapping_from_int (Int.shift_right_unsigned (Int.bit_and (to_int a) 65535) (Int.bit_and n 15))

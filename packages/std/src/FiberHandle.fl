@@ -1,33 +1,90 @@
-/// A handle of at most one child at a time, owned by a `scope` and
-/// interrupted when it closes; running another interrupts the last. `join`
-/// waits for its failure, so the handle supervises its child.
+/// A scoped supervisor slot holding at most one running child fiber at a time.
+///
+/// A `FiberHandle s e a` belongs to the [Scope](Scope.md) owning region `s`.
+/// Starting or installing a new child via `run` or `set` interrupts any
+/// currently running child (unless `onlyIfMissing = true`), and closing the
+/// owning scope interrupts whatever child is active. Calling `join` supervises
+/// the slot, failing as soon as its child fails.
+///
+/// ## When to use `FiberHandle`
+///
+/// - Use `FiberHandle` for single-instance background work where a new request
+///   supersedes the previous one (such as debounced search, live reload, or a
+///   single reconnect loop).
+/// - Use [FiberMap](FiberMap.md) when you need at most one running child per
+///   key (for example, per user or per connection).
+/// - Use [FiberSet](FiberSet.md) when you want to supervise an arbitrary
+///   collection of concurrent children without replacing earlier ones.
+/// - Use [Fiber](Fiber.md) directly (`Fiber.spawn`) for a one-off child fiber
+///   with no replacement slot.
+///
+/// ## Supervision and capture rules
+///
+/// - `run` enforces `(Send c, Send a, Send e, Fiber.Outlives c s)` so the
+///   child captures no owner-local storage and only references values that
+///   outlive region `s`.
+/// - `join` waits until `s` closes or the child fails (reproducing its typed
+///   error `e`, defect, or interruption if `propagateInterruption = true`).
+/// - `await_empty` waits until no child is currently running without failing
+///   on child errors.
+///
+/// ## Example
+///
+/// ```flick
+/// import FiberHandle
+///
+/// latest_worker : Unit ->{State, Async} Int
+/// let latest_worker () = scope s {
+///   let handle : FiberHandle.FiberHandle s none Int = FiberHandle.make ()
+///   let opts = { onlyIfMissing = false; propagateInterruption = false; startImmediately = false }
+///   let _ = FiberHandle.run opts (task { 1 }) handle
+///   let latest = FiberHandle.run opts (task { 2 }) handle
+///   FiberHandle.await_empty handle
+///   Fiber.join latest
+/// }
+/// ```
 module FiberHandle exposing (..)
 
 import Fiber
 
 @capability Share when Share a, Share e
-/// A child of region `s` that fails with an error of `e` or gives `a`.
+/// A scoped supervisor slot of region `s` holding at most one child fiber
+/// that fails with typed error `e` or succeeds with `a`.
+///
+/// Carries `Share` when both `a` and `e` are `Share`.
 type FiberHandle (s : Region) (e : ErrorRow) a
 
-/// How `set` keeps a child: `onlyIfMissing` leaves a running one;
-/// `propagateInterruption` makes an interruption fail `join`.
+/// Policy controlling how `set` installs a child fiber:
+/// - `onlyIfMissing`: when `true`, leaves any already-running child in place
+///   instead of interrupting and replacing it.
+/// - `propagateInterruption`: when `true`, interruption of the child causes
+///   `join` to fail as an interruption.
 type alias SetOptions = { onlyIfMissing : Bool; propagateInterruption : Bool }
 
-/// `SetOptions` for `run`; `startImmediately` runs the child before `run`
-/// returns.
+/// Policy controlling how `run` spawns and installs a child fiber:
+/// - `onlyIfMissing`: when `true`, leaves any already-running child in place.
+/// - `propagateInterruption`: when `true`, child interruption fails `join`.
+/// - `startImmediately`: when `true`, begins running the child fiber eagerly
+///   before `run` returns.
 type alias RunOptions = {
   onlyIfMissing : Bool
   propagateInterruption : Bool
   startImmediately : Bool
 }
 
-/// An empty handle owned by the innermost `scope` (or the one of region `s`).
+/// Allocates an empty `FiberHandle` owned by the enclosing `scope` of region
+/// `s`.
+///
+/// Any child still running when `s` closes is automatically interrupted.
 make : Unit ->{Scope s} FiberHandle s e a
 foreign effect make from "flick:FiberHandle" "flickMake"
   arity 0
 
-/// Runs `task` as the child of the handle; it may hold only what outlives
-/// the handle's region and carries no owner-local storage.
+/// Spawns `task` as the handle's child fiber, interrupting any previous child
+/// unless `onlyIfMissing` is `true`, and returns the resulting [Fiber](Fiber.md).
+///
+/// Requires `(Send c, Send a, Send e, Fiber.Outlives c s)` so `task` holds
+/// no owner-local storage and only references values outliving `s`.
 run :
   (Send c, Send a, Send e, Fiber.Outlives c s) =>
   RunOptions -> (Eff {Scope s | r} e a)^c -> FiberHandle s e a ->{State | r} Fiber.Fiber e a
@@ -35,28 +92,40 @@ foreign effect run from "flick:FiberHandle" "flickRun"
   arity 1
   retention owner
 
-/// Keeps a child spawned elsewhere as the one of the handle.
+/// Installs an already-spawned [Fiber](Fiber.md) into the handle, interrupting
+/// any previously installed child unless `onlyIfMissing` is `true`.
 set : SetOptions -> Fiber.Fiber e a -> FiberHandle s e a ->{Async} Unit
 foreign effect set from "flick:FiberHandle" "flickSet"
   arity 1
   retention call
 
-/// The child, if one is running.
+/// Non-blocking inspection returning `Some fiber` if a child is currently
+/// running, or `None` if the handle is empty.
 get : FiberHandle s e a ->{State} Option (Fiber.Fiber e a)
 foreign effect get from "flick:FiberHandle" "flickGet"
   retention call
 
-/// Interrupts the child and empties the handle.
+/// Interrupts the currently running child (if any) and empties the handle.
 clear : FiberHandle s e a ->{Async} Unit
 foreign effect clear from "flick:FiberHandle" "clear"
   retention call
 
-/// Waits until the scope closes or the child fails, and fails as it did.
+/// Supervises the handle: suspends until the owning `scope` closes or the
+/// active child fails, reproducing the child's failure (including interruption
+/// when `propagateInterruption` was `true`).
+///
+/// ```flick
+/// import FiberHandle
+///
+/// supervise : FiberHandle.FiberHandle s e a ->{Async; e} Unit
+/// let supervise handle = FiberHandle.join handle
+/// ```
 join : FiberHandle s e a ->{Async; e} Unit
 foreign effect join from "flick:FiberHandle" "join"
   retention call
 
-/// Waits until no child is running.
+/// Suspends until no child fiber is running in the handle, returning `()` even
+/// if the child ended with an error.
 await_empty : FiberHandle s e a ->{Async} Unit
 foreign effect await_empty from "flick:FiberHandle" "awaitEmpty"
   retention call

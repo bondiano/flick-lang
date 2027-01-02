@@ -1,16 +1,48 @@
-/// Where unhandled failures are reported. A reporter hands each report to
-/// an `Events.Listener`, whose handler runs as a child of its scope;
-/// `layer` installs reporters for a body.
+/// Scoped reporting of unhandled failures and defects.
+///
+/// An `ErrorReporter s` forwards each failure `Report` to an
+/// [Events.Listener](Events.md#listener) owned by region `s`. Reporters skip
+/// fiber interruptions and deduplicate causes so the same underlying failure
+/// is reported once.
+///
+/// Install one or more reporters around application work with
+/// `provide (ErrorReporter.layer ...)`, keeping the listener's owning `scope`
+/// alive for the entire duration of the `provide` block. Call `report`
+/// directly to forward a captured `Failure e` manually.
+///
+/// ```flick
+/// import ErrorReporter
+/// import Events
+/// import Host
+/// import Platform
+///
+/// with_stderr_reporter : (Unit ->{IO, Host.Console} Unit) ->{IO, Host.Console} Unit
+/// let with_stderr_reporter work =
+///   scope s {
+///     let listener =
+///       Events.listen s (Events.queue 16) (fun _ -> ()) (fun (r : ErrorReporter.Report) -> task {
+///         Platform.stderr_line ("unhandled failure: " ++ r.message)
+///       })
+///     let reporter = ErrorReporter.make listener
+///     provide (ErrorReporter.layer [reporter] { mergeWithExisting = true }) {
+///       work ()
+///     }
+///   }
+/// ```
 module ErrorReporter exposing (..)
 
 import Events
 import LogLevel
 
-/// Hands reports to a listener of region `s`.
+/// A failure reporter forwarding `Report` values to a listener owned by region
+/// `s`. Cannot outlive that owning scope.
 type ErrorReporter (s : Region)
 
-/// One reason of a reported failure: the whole cause, the reason as a
-/// message, its severity and attributes, and when, in nanoseconds.
+/// Diagnostic record produced for each distinct reason in a reported failure.
+///
+/// Contains the underlying `RawCause`, human-readable `message`,
+/// [LogLevel.Severity](LogLevel.md#severity), key-value `attributes`, and
+/// `timestamp` in nanoseconds since the Unix epoch.
 type alias Report = {
   cause : RawCause
   message : String
@@ -19,20 +51,27 @@ type alias Report = {
   timestamp : BigInt
 }
 
-/// Whether `layer` keeps the reporters already installed.
+/// Controls whether `layer` keeps existing reporters (`mergeWithExisting = true`)
+/// or replaces them (`mergeWithExisting = false`).
 type alias LayerOptions = { mergeWithExisting : Bool }
 
-/// A reporter sending each report to `listener`; an interruption is not
-/// reported, and a cause is reported once.
+/// Creates an `ErrorReporter s` that dispatches every reported failure to
+/// `listener`.
+///
+/// Interruptions are not reported, and each failure cause is reported at most
+/// once.
 make : Events.Listener s Report -> ErrorReporter s
 foreign pure make from "flick:ErrorReporter" "flickMake"
   retention owner
 
-/// Installs `reporters` for the body of a `provide`.
+/// Builds a layer installing `reporters` for the body of a `provide`.
+///
+/// The layer retains region `s` so every reporter's listener is statically
+/// guaranteed to outlive the `provide` block.
 layer : List (ErrorReporter s) -> LayerOptions -> (Layer none none none)^{s}
 foreign pure layer from "flick:ErrorReporter" "flickLayer"
   retention owner
 
-/// Reports `failure` to the reporters installed.
+/// Forwards a captured `Failure e` to all currently installed error reporters.
 report : Failure e ->{IO} Unit
 foreign effect report from "flick:ErrorReporter" "flickReport"

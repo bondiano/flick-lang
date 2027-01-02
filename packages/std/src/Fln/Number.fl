@@ -1,5 +1,5 @@
 /// Numeric literal parser and AST builder interface for `Fln.Parse`.
-module Fln.Number exposing (
+private module Fln.Number exposing (
   Builders,
   min_i128,
   max_i128,
@@ -21,6 +21,8 @@ import Float
 import Option
 import String
 
+/// AST node constructors invoked by `Fln.Parse` and `Fln.Number` to build
+/// either `Fln.Value` or `Fln.SpannedValue` trees.
 type alias Builders a = {
   unit : Fln.Lex.Span -> a
   bool : Fln.Lex.Span -> Bool -> a

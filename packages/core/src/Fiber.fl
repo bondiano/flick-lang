@@ -1,5 +1,39 @@
-/// Children of a `scope`: a child runs until its owner's scope closes, and
-/// its supervisor observes how it failed.
+/// Structured concurrency with scope-owned child fibers.
+///
+/// Every child `Fiber e a` is spawned into the `Owner s` of an enclosing
+/// `scope s { ... }` block ([Scope](Scope.md)). No child can outlive its
+/// owner: when the scope closes, any still-running children are interrupted
+/// and awaited before the scope's own finalizers execute.
+///
+/// Each spawned child takes a supervisor callback (`Failure e -> ...`) that
+/// observes any failure, defect, or interruption. Call `join` (or `join_all`)
+/// to wait for a result and re-raise any failure, `await_` (or `await_all`) to
+/// observe the full [Exit](Exit.md) without failing, or `interrupt` to cancel
+/// a running child explicitly.
+///
+/// ## Ownership and safety bounds
+///
+/// - Captures `c`, results `a`, and errors `e` must satisfy `Send` so values
+///   cross fiber boundaries safely without leaking owner-local mutable state.
+/// - Use `spawn` for reusable tasks and `spawn_once` to transfer an `Owned` or
+///   `linear` capture atomically into a child fiber.
+/// - For common fork-join patterns without manual supervision, prefer the
+///   combinators in [Std.Prelude](Std.Prelude.md) (`parallel`, `parallel_all`,
+///   `race_success`, `timeout`) or managed handles in
+///   [FiberHandle](FiberHandle.md) and [FiberMap](FiberMap.md).
+///
+/// ```flick
+/// import Flick.Defect
+///
+/// main : Unit ->{Async} Unit
+/// let main () =
+///   let total = scope s {
+///     let left = Fiber.spawn s (fun _ -> ()) (task { 20 })
+///     let right = Fiber.spawn s (fun _ -> ()) (task { 22 })
+///     Fiber.join left + Fiber.join right
+///   }
+///   if total == 42 then () else Flick.Defect.defect "unexpected sum"
+/// ```
 module Fiber exposing (
   Owner,
   Fiber,
@@ -21,7 +55,11 @@ module Fiber exposing (
 // Shared by its children: Go guards its child set with a mutex, and JS and the
 // VM run their fibers on one thread; region `s` keeps its lifetime sound.
 @capability Share
-/// The owner of a `scope`; `scope s { … }` names it `s`.
+/// Capability handle for the structured owner of region `s`, bound by
+/// `scope s { ... }` (see [Scope](Scope.md)).
+///
+/// Passing `s` to `spawn` or `spawn_once` attaches a child fiber to that
+/// scope's lifetime.
 type Owner (s : Region)
 
 // A child fiber transfers its result `a` and failure row `e` to its joiner.
@@ -29,24 +67,36 @@ type Owner (s : Region)
 // unrestricted `Share` payloads allow sharing the handle.
 @capability Send when Send a, Send e
 @capability Share when Share a, Share e
-/// A running child that fails with an error of `e` or succeeds with `a`.
+/// Handle to a child fiber that finishes with either a value of type `a` or a
+/// [Failure](Failure.md) in error row `e`.
+///
+/// Wait for completion with `join` (propagating failures) or `await_`
+/// (returning an [Exit](Exit.md)), or cancel early with `interrupt`.
 type Fiber (e : ErrorRow) a
 
 @lang outlives
-/// The captures `c` end no earlier than the region `s`. The compiler
-/// decides it from the scopes; a program cannot declare instances of it.
+/// Proves that every region referenced by capture row `c` outlives region `s`.
+///
+/// Solved automatically by the compiler from lexical scope nesting; programs
+/// cannot declare instances of `Outlives`.
 class Outlives (c : CaptureRow) (s : Region)
 
 @lang provided
-/// The services `r` come from providers that end no earlier than the
-/// region `s`: a child of its owner runs with them after the code that
-/// started it. The compiler decides it from the `provide`s and scopes; a
-/// signature names it for an owner and services its caller gives.
+/// Proves that every service in `r` is provided by a `provide` block that
+/// outlives region `s`.
+///
+/// Because child fibers and scoped resources in region `s` may use `r` until
+/// `s` closes (including during release), the compiler checks `Provided r s`
+/// automatically from enclosing `provide` and `scope` blocks. Signatures name
+/// it explicitly when accepting an `Owner s` and polymorphic services from a
+/// caller (for example `Layer.build`).
 class Provided (r : ServiceRow) (s : Region)
 
-/// Starts `task` as a child of `owner`; `supervisor` observes its failure.
-/// Both may hold only what outlives the owner and carries no owner-local
-/// mutable storage (`Send`).
+/// Starts `task` concurrently as a child of `owner`; `supervisor` runs if the
+/// child fails, dies, or is interrupted.
+///
+/// Both `supervisor` and `task` may capture only `Send` values that outlive
+/// `owner`, and the result `a` and error row `e` must be `Send`.
 spawn :
   forall (s : Region) (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (Send c, Send a, Send e) =>
@@ -54,10 +104,12 @@ spawn :
 foreign effect spawn from "flick:rt" "fiberSpawn"
   retention owner
 
-/// Starts a one-shot `task` (which may capture affine or linear owners) as a
-/// child of `owner`, transferring its captures atomically into the child fiber.
-/// The child runs up to its first `Async` operation even if it is interrupted
-/// earlier: register the cleanup of a moved owner before that.
+/// Starts a one-shot `task` as a child of `owner`, transferring any `affine`
+/// or `linear` captures (such as `Owned` storage) atomically into the child.
+///
+/// Even if interrupted immediately after spawning, the child is guaranteed to
+/// execute up to its first `Async` suspension point so it can register
+/// cleanup (for example via `Scope.defer`) for any transferred linear owner.
 spawn_once :
   forall (s : Region) (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   (Send c, Send a, Send e) =>
@@ -66,44 +118,66 @@ foreign effect spawn_once from "flick:rt" "fiberSpawn"
   retention owner
   owned 2
 
-/// Waits for the child: its result, or its failure with the original cause.
+/// Suspends until the child fiber completes and returns its value, or
+/// re-raises its failure (preserving the original cause, defects, and
+/// interruptions).
+///
+/// Use `await_` instead to inspect the outcome as an [Exit](Exit.md) without
+/// failing the caller.
 join : forall (e : ErrorRow) (linear a). Fiber e a ->{Async; e} a
 foreign effect join from "flick:rt" "fiberJoin"
   owned 0
 
-/// Waits for the child and gives how it ended, without failing.
+/// Suspends until the child fiber completes and returns its full
+/// [Exit](Exit.md) without propagating failures into the caller.
+///
+/// ```flick
+/// import Flick.Defect
+///
+/// main : Unit ->{Async} Unit
+/// let main () =
+///   let exit = scope s {
+///     let child = Fiber.spawn s (fun _ -> ()) (task { 99 })
+///     Fiber.await_ child
+///   }
+///   if Exit.value exit == Some 99 then () else Flick.Defect.defect "wrong value"
+/// ```
 await_ : forall (e : ErrorRow) (linear a). Fiber e a ->{Async} Exit e a
 foreign effect await_ from "flick:Fiber" "flickAwait"
   owned 0
 
-/// Waits for every child; how each ended, in order.
+/// Waits for every fiber in the list and returns their [Exit](Exit.md)
+/// outcomes in the same order, never failing the caller.
 await_all : forall (e : ErrorRow) (linear a). List (Fiber e a) ->{Async} List (Exit e a)
 foreign effect await_all from "flick:Fiber" "flickAwaitAll"
   owned 0
 
-/// Waits for every child: their results in order, or the first failure.
+/// Waits for every fiber in the list and returns their results in the same
+/// order, or fails with the first failure encountered.
 join_all : forall (e : ErrorRow) (linear a). List (Fiber e a) ->{Async; e} List a
 foreign effect join_all from "flick:Fiber" "flickJoinAll"
   owned 0
 
-/// Interrupts the child and waits until it ended; its supervisor sees the
-/// interruption.
+/// Requests interruption of the child fiber and waits until it finishes
+/// running its finalizers; the child's supervisor observes the interruption.
 interrupt : forall (e : ErrorRow) (affine a). Fiber e a ->{Async} Unit
 foreign effect interrupt from "flick:Fiber" "flickInterrupt"
   owned 0
 
-/// `interrupt`, naming the fiber id of the interruption.
+/// Interrupts the child fiber like `interrupt`, attributing the cancellation
+/// to the given fiber ID if provided.
 interrupt_as : forall (e : ErrorRow) (affine a). Option Float -> Fiber e a ->{Async} Unit
 foreign effect interrupt_as from "flick:Fiber" "flickInterruptAs"
   arity 1
   owned 1
 
-/// Interrupts every child and waits until they ended.
+/// Interrupts every fiber in the list and waits until all of them have ended.
 interrupt_all : forall (e : ErrorRow) (affine a). List (Fiber e a) ->{Async} Unit
 foreign effect interrupt_all from "flick:Fiber" "flickInterruptAll"
   owned 0
 
-/// `interrupt_all`, naming the fiber id of the interruption.
+/// Interrupts every fiber in the list like `interrupt_all`, attributing the
+/// cancellation to `fiber_id`.
 interrupt_all_as : forall (e : ErrorRow) (affine a). Float -> List (Fiber e a) ->{Async} Unit
 foreign effect interrupt_all_as from "flick:Fiber" "flickInterruptAllAs"
   arity 1

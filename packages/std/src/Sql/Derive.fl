@@ -1,3 +1,4 @@
+/// @doc hidden
 /// What the plugin of std writes for `sql table`, `sql { … }`, `sql scope`
 /// and `sql order` blocks: column codecs, phantom typing witnesses, and pure
 /// runtime assembly of dynamic SQL fragments.

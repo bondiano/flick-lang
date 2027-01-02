@@ -1,20 +1,78 @@
-/// The tokens of an RFC 6901 JSON Pointer, as the paths of `JsonPatch` use
-/// them.
+/// Escapes, unescapes, parses, and formats RFC 6901 JSON Pointer tokens and URI
+/// fragment identifiers.
+///
+/// JSON Pointer identifies a specific value inside a [Json](Json.md) document
+/// using `/`-separated reference tokens, and serves as the path syntax for
+/// [JsonPatch](JsonPatch.md) operations. Inside a token, `~` is encoded as `~0`
+/// and `/` as `~1`.
+///
+/// ## Quick start
+///
+/// ```flick
+/// import JsonPointer
+///
+/// roundtrip_pointer : List String -> Option (List String)
+/// let roundtrip_pointer keys =
+///   keys |> JsonPointer.format_uri_fragment |> JsonPointer.parse_uri_fragment
+/// ```
 module JsonPointer exposing (..)
 
-/// A key as a pointer token: `~` as `~0`, `/` as `~1`.
+/// Escapes an object key as an RFC 6901 reference token (`~` becomes `~0` and
+/// `/` becomes `~1`).
+///
+/// For example, `escape_token "m~n/0"` returns `"m~0n~10"`.
+///
+/// ```flick
+/// import JsonPointer
+///
+/// pointer_segment : String -> String
+/// let pointer_segment key = "/" ++ JsonPointer.escape_token key
+/// ```
 escape_token : String -> String
 foreign pure escape_token from "flick:JsonPointer" "escapeToken"
 
-/// The key of a pointer token.
+/// Reverses RFC 6901 token escaping (`~1` becomes `/` and `~0` becomes `~`).
+///
+/// For example, `unescape_token "m~0n~10"` returns `"m~n/0"`.
+///
+/// ```flick
+/// import JsonPointer
+///
+/// decode_segment : String -> String
+/// let decode_segment token = JsonPointer.unescape_token token
+/// ```
 unescape_token : String -> String
 foreign pure unescape_token from "flick:JsonPointer" "unescapeToken"
 
-/// The keys of a URI fragment pointer (`#/a/b`); `None` when it is not one.
+/// Parses an RFC 6901 URI fragment pointer (such as `"#/a/b"` or `"#"`) into
+/// its unescaped path tokens, returning `None` if the string is not a valid URI
+/// fragment pointer.
+///
+/// For example, `parse_uri_fragment "#/items/0/a~1b"` returns
+/// `Some ["items", "0", "a/b"]`, while `parse_uri_fragment "/not-a-fragment"`
+/// returns `None`.
+///
+/// ```flick
+/// import JsonPointer
+///
+/// fragment_tokens : String -> Option (List String)
+/// let fragment_tokens frag = JsonPointer.parse_uri_fragment frag
+/// ```
 parse_uri_fragment : String -> Option (List String)
 foreign pure parse_uri_fragment from "flick:JsonPointer" "parseUriFragment"
   nullable
 
-/// The URI fragment pointer of the keys.
+/// Formats a list of unescaped keys as an RFC 6901 URI fragment pointer
+/// starting with `#`.
+///
+/// For example, `format_uri_fragment []` returns `"#"` and
+/// `format_uri_fragment ["a", "b/c"]` returns `"#/a/b~1c"`.
+///
+/// ```flick
+/// import JsonPointer
+///
+/// build_fragment : List String -> String
+/// let build_fragment keys = JsonPointer.format_uri_fragment keys
+/// ```
 format_uri_fragment : List String -> String
 foreign pure format_uri_fragment from "flick:JsonPointer" "formatUriFragment"

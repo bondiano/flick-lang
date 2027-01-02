@@ -1,17 +1,30 @@
 /// The part of `Effect` that runs a task per element of a list, and the
 /// checks of a task's result.
-module Effect.Collections exposing (..)
+private module Effect.Collections exposing (..)
 
 import Cause
 import Effect.Core exposing (Concurrency)
 import List
 import NonEmpty
 
-/// Every typed error of `validate`, in the order of the elements.
+/// Typed error raised by `validate` containing every element failure in
+/// input order as a [NonEmpty](NonEmpty.md) list.
 type error ValidationError (e : ErrorRow) = ValidationError (NonEmpty.NonEmpty (Errors e))
 
-/// Runs `f` on each element, as many at once as `concurrency` lets; the
-/// results in order. The first typed failure stops the others.
+/// Applies an effectful function `f` to every element of `xs` under
+/// `concurrency`, returning all results in input order.
+///
+/// Short-circuits on the first typed failure, defect, or interruption,
+/// interrupting any in-flight sibling tasks. To collect every failure instead
+/// of short-circuiting, use `partition` or `validate`.
+///
+/// ```flick
+/// import Effect
+///
+/// double_all : Unit -> List Int
+/// let double_all () =
+///   Effect.for_each (Effect.Bounded 4) (* 2) [1, 2, 3, 4]
+/// ```
 for_each :
   (Detached r, Share c, Send a, Send b, Send e) =>
   Concurrency -> (a ->{r; e} b)^c -> List a ->{r; e} List b
@@ -19,15 +32,40 @@ foreign effect for_each from "flick:Effect" "flickForEach"
   arity 2
   retention call
 
-/// Runs every task, as many at once as `concurrency` lets; the results in
-/// order. The first typed failure stops the others.
+/// Executes every cold task in the list under `concurrency` and returns their
+/// results in input order.
+///
+/// Short-circuits on the first typed failure, defect, or interruption,
+/// interrupting all remaining in-flight tasks.
+///
+/// ```flick
+/// import Effect
+///
+/// load_both : Unit -> List Int
+/// let load_both () =
+///   Effect.all Effect.Unbounded [task { 10 }, task { 20 }]
+/// ```
 all : (Detached r, Send c, Send a, Send e) => Concurrency -> List ((Eff r e a)^c) ->{r; e} List a
 foreign effect all from "flick:Effect" "flickAll"
   arity 1
   retention call
 
-/// Runs `f` on every element: the results and the typed errors apart, in
-/// order; it fails only with a defect or an interruption.
+/// Applies `f` to every element under `concurrency` without short-circuiting on
+/// typed failures, returning `(successes, errors)` in input order.
+///
+/// Typed errors in row `e` are collected into the second list rather than
+/// failing the call; defects and interruptions still abort immediately.
+///
+/// ```flick
+/// import Effect
+///
+/// type error Odd = Odd Int
+///
+/// split_even : Unit -> (List Int, List (Errors {Odd}))
+/// let split_even () =
+///   let check n = if n % 2 == 0 then n else Fail.fail (Odd n)
+///   Effect.partition Effect.Sequential check [1, 2, 3, 4]
+/// ```
 partition :
   (Detached r, Share c, Send a, Send b, Send e) =>
   Concurrency -> (a ->{r; e} b)^c -> List a ->{r} (List b, List (Errors e))
@@ -35,7 +73,24 @@ foreign effect partition from "flick:Effect" "flickPartition"
   arity 2
   retention call
 
-/// Runs `f` on every element: all the results, or every typed error.
+/// Applies `f` to every element under `concurrency`, returning all results if
+/// every element succeeds or failing with `ValidationError e` containing every
+/// typed error in input order.
+///
+/// Unlike `for_each`, `validate` runs every element even after earlier typed
+/// failures occur (effectful counterpart to [Validation](Validation.md)).
+/// Defects and interruptions still abort immediately.
+///
+/// ```flick
+/// import Effect
+///
+/// type error Bad = Bad Int
+///
+/// check_all : Unit ->{; Effect.ValidationError {Bad}} List Int
+/// let check_all () =
+///   let positive n = if n > 0 then n else Fail.fail (Bad n)
+///   Effect.validate Effect.Sequential positive [1, -2, 3, -4]
+/// ```
 validate :
   (Detached r, Share c, Send a, Send b, Send e) =>
   Concurrency -> (a ->{r; e} b)^c -> List a ->{r; ValidationError e} List b
@@ -43,7 +98,18 @@ foreign effect validate from "flick:Effect" "flickValidate"
   arity 2
   retention call
 
-/// The elements `f` keeps, in order.
+/// Keeps every element of `xs` for which the effectful predicate `f` returns
+/// `true`, preserving input order under `concurrency`.
+///
+/// Short-circuits on the first typed failure, defect, or interruption.
+///
+/// ```flick
+/// import Effect
+///
+/// keep_even : Unit -> List Int
+/// let keep_even () =
+///   Effect.filter (Effect.Bounded 2) (fun n -> n % 2 == 0) [1, 2, 3, 4]
+/// ```
 filter :
   (Detached r, Share c, Send a, Send e) =>
   Concurrency -> (a ->{r; e} Bool)^c -> List a ->{r; e} List a
@@ -51,7 +117,17 @@ foreign effect filter from "flick:Effect" "flickFilter"
   arity 2
   retention call
 
-/// The values the filter passes, in order.
+/// Purely maps `xs` with a [Result](Result.md)-returning filter `f`, keeping
+/// each `Ok` value in input order and dropping every `Err`.
+///
+/// For an effectful or concurrent filter, use `filter_map_effect`.
+///
+/// ```flick
+/// import Effect
+///
+/// let positive n = if n > 0 then Ok (n * 10) else Err "non-positive"
+/// Effect.filter_map positive [-1, 2, 0, 5] // => [20, 50]
+/// ```
 filter_map : (a -> Result x b)^c -> List a -> List b
 let filter_map f xs =
   List.filter_map
@@ -62,9 +138,22 @@ let filter_map f xs =
     )
     xs
 
-/// The values the runtime filter passes, in order, under the given
-/// `Concurrency` policy (requiring `Detached r`). Kept separate from
-/// sequential `List.filter_map` because of concurrent execution and `Detached r`.
+/// Applies an effectful [Result](Result.md)-returning filter `f` to each
+/// element under `concurrency`, keeping every `Ok` value in input order and
+/// dropping every `Err`.
+///
+/// Unlike pure `filter_map`, `filter_map_effect` runs effects under
+/// `concurrency` (requiring `Detached r` and `Share c`) and short-circuits on
+/// typed errors in row `e`, defects, or interruptions.
+///
+/// ```flick
+/// import Effect
+///
+/// parse_positive : Unit -> List Int
+/// let parse_positive () =
+///   let check n = if n > 0 then Ok (n + 1) else Err "skip"
+///   Effect.filter_map_effect (Effect.Bounded 2) check [-1, 2, 3]
+/// ```
 filter_map_effect :
   (Detached r, Share c, Send a, Send b, Send e) =>
   Concurrency -> (a ->{r; e} Result x b)^c -> List a ->{r; e} List b
@@ -72,56 +161,161 @@ foreign effect filter_map_effect from "flick:Effect" "flickFilterMapEffect"
   arity 2
   retention call
 
-/// The first element `f` holds for, trying one after another.
+/// Sequentially tests elements of `xs` with `f`, returning `Some` of the first
+/// element for which `f` returns `true`, or `None` if none match.
+///
+/// Stops as soon as a matching element is found without evaluating later
+/// elements.
+///
+/// ```flick
+/// import Effect
+///
+/// first_large : Unit -> Option Int
+/// let first_large () =
+///   Effect.find_first (> 10) [3, 8, 12, 20]
+/// ```
 find_first : (a ->{r; e} Bool)^c -> List a ->{r; e} Option a
 foreign effect find_first from "flick:Effect" "findFirst"
   arity 1
   retention call
 
-/// The first value the runtime filter passes.
+/// Sequentially applies `f` to elements of `xs`, returning `Some` of the first
+/// `Ok` output, or `None` if every element yields `Err`.
+///
+/// Stops at the first `Ok` without evaluating later elements.
+///
+/// ```flick
+/// import Effect
+///
+/// first_even_double : Unit -> Option Int
+/// let first_even_double () =
+///   let check n = if n % 2 == 0 then Ok (n * 2) else Err "odd"
+///   Effect.find_first_filter check [1, 3, 4, 6]
+/// ```
 find_first_filter : (a ->{r; e} Result x b)^c -> List a ->{r; e} Option b
 foreign effect find_first_filter from "flick:Effect" "findFirstFilter"
   arity 1
   retention call
 
-/// The result of the first task to succeed, trying one after another; the
-/// last failure when all fail.
+/// Runs tasks in the list one by one, returning the value of the first task
+/// that succeeds or failing with the last typed error if every task fails.
+///
+/// If the list is empty, dies with a defect. Stops immediately if any task
+/// dies with a defect or is interrupted.
+///
+/// ```flick
+/// import Effect
+///
+/// type error Miss = Miss String
+///
+/// read_with_fallback : Unit ->{; Miss} String
+/// let read_with_fallback () =
+///   Effect.first_success_of [task { Fail.fail (Miss "l1") }, task { "from-l2" }]
+/// ```
 first_success_of : List ((Eff r e a)^c) ->{r; e} a
 foreign effect first_success_of from "flick:Effect" "firstSuccessOf"
   retention call
 
-/// The first element of the list `task` gives.
+/// Runs `task` and returns the first element of its list, or fails with
+/// [Cause.NoSuchElementError](Cause.md) when the list is empty.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+///
+/// first_item : Unit ->{; Cause.NoSuchElementError} Int
+/// let first_item () =
+///   Effect.head (task { [10, 20, 30] })
+/// ```
 head : (Eff r e (List a))^c ->{r; Cause.NoSuchElementError | e} a
 foreign effect head from "flick:Effect" "flickHead"
   retention call
 
-/// Folds the list from `zero` with the runtime `f`, from the first element.
+/// Sequentially left-folds `xs` from `zero` using the effectful step `f`.
+///
+/// Short-circuits on the first typed failure, defect, or interruption.
+///
+/// ```flick
+/// import Effect
+///
+/// sum_items : Unit -> Int
+/// let sum_items () =
+///   Effect.reduce 0 (+) [1, 2, 3, 4]
+/// ```
 reduce : b -> (b -> a ->{r; e} b)^c -> List a ->{r; e} b
 foreign effect reduce from "flick:Effect" "flickReduce"
   arity 2
   retention call
 
-/// The result of `task` if `p` holds for it, else `fallback` of it.
+/// Runs `task`; keeps its result if `p` holds, otherwise runs `fallback` on
+/// that result.
+///
+/// Designed for pipelines: `task |> Effect.filter_or_else p fallback`.
+///
+/// ```flick
+/// import Effect
+///
+/// clamp_positive : Eff none none Int -> Int
+/// let clamp_positive read =
+///   read |> Effect.filter_or_else (> 0) (fun _ -> 1)
+/// ```
 filter_or_else : (a -> Bool)^c -> (a ->{r2; e2} a)^c -> (Eff r e a)^c ->{r + r2; e + e2} a
 foreign effect filter_or_else from "flick:Effect" "filterOrElse"
   arity 2
   retention call
 
-/// The value the filter passes of `task`'s result, else `fallback` of what
-/// it refused.
+/// Runs `task` and filters its value with `f`, returning `y` for `Ok y` or
+/// running `fallback x` for `Err x`.
+///
+/// Designed for pipelines: `task |> Effect.filter_map_or_else f fallback`.
+///
+/// ```flick
+/// import Effect
+///
+/// parse_or_default : Eff none none Int -> Int
+/// let parse_or_default read =
+///   let check n = if n >= 0 then Ok n else Err "neg"
+///   read |> Effect.filter_map_or_else check (fun _ -> 0)
+/// ```
 filter_map_or_else : (a -> Result x b)^c -> (x ->{r2; e2} b)^c -> (Eff r e a)^c ->{r + r2; e + e2} b
 foreign effect filter_map_or_else from "flick:Effect" "filterMapOrElse"
   arity 2
   retention call
 
-/// The result of `task` if `p` holds for it, else fails with `f` of it.
+/// Runs `task`; keeps its result when `p` holds, otherwise fails with the
+/// typed error returned by `f`.
+///
+/// Designed for pipelines: `task |> Effect.filter_or_fail p f`.
+///
+/// ```flick
+/// import Effect
+///
+/// type error NonPositive = NonPositive Int
+///
+/// require_positive : Eff none none Int ->{; NonPositive} Int
+/// let require_positive read =
+///   read |> Effect.filter_or_fail (> 0) NonPositive
+/// ```
 filter_or_fail : (a -> Bool)^c -> (a -> Errors e2)^c -> (Eff r e a)^c ->{r; e + e2} a
 foreign effect filter_or_fail from "flick:Effect" "filterOrFail"
   arity 2
   retention call
 
-/// The value the filter passes of `task`'s result, else fails with `f` of
-/// what it refused.
+/// Runs `task` and filters its result with `f`, returning `y` for `Ok y` or
+/// failing with the typed error returned by `on_err x` for `Err x`.
+///
+/// Designed for pipelines: `task |> Effect.filter_map_or_fail f on_err`.
+///
+/// ```flick
+/// import Effect
+///
+/// type error Invalid = Invalid String
+///
+/// check_non_empty : Eff none none String ->{; Invalid} String
+/// let check_non_empty read =
+///   let non_empty s = if s == "" then Err "empty" else Ok s
+///   read |> Effect.filter_map_or_fail non_empty Invalid
+/// ```
 filter_map_or_fail : (a -> Result x b)^c -> (x -> Errors e2)^c -> (Eff r e a)^c ->{r; e + e2} b
 foreign effect filter_map_or_fail from "flick:Effect" "filterMapOrFail"
   arity 2

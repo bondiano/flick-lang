@@ -1,7 +1,51 @@
-/// Mutable cells. Every operation runs through the runtime, so a fresh cell
-/// is never generalized. Each operation is atomic, since nothing else runs
-/// during it.
-/// A cell's capture bound covers both its current contents and every later write.
+/// Mutable heap-allocated cells with synchronous, single-step atomic updates.
+///
+/// Every operation on a `Ref` runs synchronously through the runtime without
+/// suspending the fiber, so a fresh cell is never generalized and each single
+/// operation (`get`, `set`, `modify`) completes indivisibly with respect to
+/// other operations on that cell.
+///
+/// ## When to use `Ref`
+///
+/// - Use `Ref` for lightweight mutable state with synchronous, pure updates
+///   (`{Alloc}` and `{State}`).
+/// - Use [Atomic](Atomic.md) or [Atomic.Ordered](Atomic.Ordered.md) for
+///   lock-free scalar fields (`Bool` and fixed-width integers) stored inline
+///   in records.
+/// - Use [AtomicRef](AtomicRef.md) when sharing whole `DeepImmutable`
+///   snapshots across fibers with ABA-free versioned compare-and-swap.
+/// - Use [SynchronizedRef](SynchronizedRef.md) when an update callback needs
+///   to perform asynchronous or effectful work while holding exclusive update
+///   access.
+/// - Use [SubscriptionRef](SubscriptionRef.md) when subscribers need to observe
+///   each change as a stream.
+/// - Use [TxRef](TxRef.md) inside [Tx.atomically](Tx.md) when updates across
+///   multiple cells must commit together or roll back as one transaction.
+///
+/// ## Capture bounds, identity, and argument order
+///
+/// A cell's type `Ref (a^c)` fixes a single capture bound `c` covering both its
+/// initial contents and every later write.
+///
+/// Cells deliberately have no `Eq` or `Hash` instances because mutating a cell
+/// would alter its value-based equality or hash; use `same` to test whether two
+/// handles refer to the exact same cell. Unlike `SynchronizedRef` and `TxRef`,
+/// every function in `Ref` takes the cell as its first argument.
+///
+/// ## Example
+///
+/// ```flick
+/// import Ref
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let counter = Ref.make 0
+///   Ref.update counter (+ 1)
+///   let prev = Ref.get_and_update counter (* 10)
+///   let current = Ref.get counter
+///   let _ = (prev, current)
+///   ()
+/// ```
 module Ref exposing (
   make,
   get,
@@ -27,27 +71,60 @@ module Ref exposing (
   toggle,
 )
 
-/// A fresh cell holding `value`.
+/// Allocates a fresh cell initialized with `value`.
+///
+/// Because allocation carries the `{Alloc}` effect, each call creates a
+/// distinct cell identity (tested with `same`) and is never polymorphically
+/// generalized.
 make : a^c ->{Alloc} Ref (a^c)
 foreign make from "flick:rt" "refMake"
   retention call
 
-/// The current contents.
+/// Reads the cell's current contents without waiting.
 get : (Ref a)^c ->{State} a^c
 foreign get from "flick:rt" "refGet"
   retention call
 
-/// Whether both are the same cell. Cells have no `Eq` or `Hash`: a write
-/// would change what they compare by.
+/// Returns `true` if and only if both arguments refer to the exact same cell.
+///
+/// `Ref` has no `Eq` or `Hash` instance because a later write would change
+/// structural equality; `same` compares cell identity regardless of contents.
+///
+/// ```flick
+/// import Ref
+///
+/// main : Unit ->{Alloc} Unit
+/// let main () =
+///   let a = Ref.make 1
+///   let b = Ref.make 1
+///   let _ = (Ref.same a a, Ref.same a b)
+///   ()
+/// ```
 same : Ref a -> Ref a -> Bool
 foreign pure same from "flick:rt" "refSame"
 
-/// Replaces the contents.
+/// Replaces the cell's contents with `value`.
 set : (Ref a)^c -> a^c ->{State} Unit
 foreign set from "flick:rt" "refSet"
   retention call
 
-/// `f` gives the result and the new contents, in one step.
+/// Atomically computes a `(result, next)` pair from the current contents,
+/// stores `next`, and returns `result`.
+///
+/// Because `f` is pure and executes in a single runtime step, no other write
+/// can interleave between reading the old value and storing `next`. For
+/// effectful or asynchronous updates, use [SynchronizedRef.modify](SynchronizedRef.md).
+///
+/// ```flick
+/// import Ref
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let tickets = Ref.make 100
+///   let issued = Ref.modify tickets (fun n -> (n, n + 1))
+///   let _ = (issued, Ref.get tickets)
+///   ()
+/// ```
 modify : (Ref a)^c -> (a^c -> (b^x, a^c))^d ->{State} b^x
 foreign modify from "flick:rt" "refModify"
   retention call
@@ -59,23 +136,37 @@ let or_old old next =
   | Some value -> value
   | None -> old
 
-/// Replaces the contents, giving the previous ones.
+/// Replaces the cell's contents with `value` and returns the previous value.
 get_and_set : (Ref a)^c -> a^c ->{State} a^c
 let get_and_set ref value = modify ref (fun old -> (old, value))
 
-/// Applies `f` to the contents, giving the previous ones.
+/// Applies `f` to the cell's contents, stores the result, and returns the
+/// previous value.
 get_and_update : (Ref a)^c -> (a^c -> a^c)^d ->{State} a^c
 let get_and_update ref f = modify ref (fun old -> (old, f old))
 
-/// Applies `f` where it gives `Some`, giving the previous contents.
+/// Applies `f` to the cell's contents; stores `next` if `f` returns
+/// `Some next` or keeps the current value on `None`, returning the previous
+/// value in both cases.
 get_and_update_some : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{State} a^c
 let get_and_update_some ref f = modify ref (fun old -> (old, or_old old (f old)))
 
-/// Replaces the contents, giving the new ones.
+/// Replaces the cell's contents with `value` and returns `value`.
 set_and_get : (Ref a)^c -> a^c ->{State} a^c
 let set_and_get ref value = modify ref (fun _ -> (value, value))
 
-/// `modify` where `f` may leave the contents as they are with `None`.
+/// Like `modify`, but leaves the cell unchanged when `f` returns
+/// `(result, None)` and stores `next` when `f` returns `(result, Some next)`.
+///
+/// ```flick
+/// import Ref
+///
+/// withdraw : Ref Int -> Int ->{State} Bool
+/// let withdraw balance amount =
+///   Ref.modify_some balance (fun cur ->
+///     if cur >= amount then (true, Some (cur - amount)) else (false, None)
+///   )
+/// ```
 modify_some : (Ref a)^c -> (a^c -> (b^x, (Option a)^c))^d ->{State} b^x
 let modify_some ref f =
   modify ref (fun old ->
@@ -83,11 +174,12 @@ let modify_some ref f =
     (result, or_old old next)
   )
 
-/// Applies `f` to the contents.
+/// Applies `f` to the cell's contents and stores the result.
 update : (Ref a)^c -> (a^c -> a^c)^d ->{State} Unit
 let update ref f = modify ref (fun old -> ((), f old))
 
-/// Applies `f` to the contents, giving the new ones.
+/// Applies `f` to the cell's contents, stores the result, and returns the new
+/// value.
 update_and_get : (Ref a)^c -> (a^c -> a^c)^d ->{State} a^c
 let update_and_get ref f =
   modify ref (fun old ->
@@ -95,11 +187,13 @@ let update_and_get ref f =
     (next, next)
   )
 
-/// Applies `f` where it gives `Some`.
+/// Applies `f` to the cell's contents and stores `next` if it returns
+/// `Some next`, leaving the cell unchanged on `None`.
 update_some : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{State} Unit
 let update_some ref f = modify ref (fun old -> ((), or_old old (f old)))
 
-/// Applies `f` where it gives `Some`, giving the contents after.
+/// Applies `f` to the cell's contents, storing `next` on `Some next` or
+/// leaving the cell unchanged on `None`, and returns the resulting contents.
 update_some_and_get : (Ref a)^c -> (a^c -> (Option a)^c)^d ->{State} a^c
 let update_some_and_get ref f =
   modify ref (fun old ->
@@ -107,35 +201,54 @@ let update_some_and_get ref f =
     (next, next)
   )
 
-/// Sets the contents to `next` only if they equal `expected`; whether it did.
+/// Atomically replaces the contents with `next` if the current value equals
+/// `expected` by `Eq`, returning `true` if the swap succeeded and `false`
+/// otherwise.
+///
+/// Compares by structural value equality (`Eq a`). If you need ABA-free
+/// publication-identity CAS across fibers without requiring `Eq`, use
+/// [AtomicRef.compare_and_set](AtomicRef.md).
+///
+/// ```flick
+/// import Ref
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let state = Ref.make "idle"
+///   let first = Ref.compare_and_set state "idle" "running"
+///   let second = Ref.compare_and_set state "idle" "done"
+///   let _ = (first, second, Ref.get state)
+///   ()
+/// ```
 compare_and_set : Eq a => (Ref a)^c -> a^c -> a^c ->{State} Bool
 let compare_and_set ref expected next =
   modify ref (fun a -> if a == expected then (true, next) else (false, a))
 
-/// Adds one.
+/// Adds `1` to a `Ref Float` cell.
 increment : Ref Float ->{State} Unit
 let increment ref = update ref (fun n -> n + 1)
 
-/// Subtracts one.
+/// Subtracts `1` from a `Ref Float` cell.
 decrement : Ref Float ->{State} Unit
 let decrement ref = update ref (fun n -> n - 1)
 
-/// Adds one, giving the new count.
+/// Adds `1` to a `Ref Float` cell and returns the incremented value.
 increment_and_get : Ref Float ->{State} Float
 let increment_and_get ref = update_and_get ref (fun n -> n + 1)
 
-/// Subtracts one, giving the new count.
+/// Subtracts `1` from a `Ref Float` cell and returns the decremented value.
 decrement_and_get : Ref Float ->{State} Float
 let decrement_and_get ref = update_and_get ref (fun n -> n - 1)
 
-/// Adds one, giving the count before.
+/// Adds `1` to a `Ref Float` cell and returns the value before incrementing.
 get_and_increment : Ref Float ->{State} Float
 let get_and_increment ref = get_and_update ref (fun n -> n + 1)
 
-/// Subtracts one, giving the count before.
+/// Subtracts `1` from a `Ref Float` cell and returns the value before
+/// decrementing.
 get_and_decrement : Ref Float ->{State} Float
 let get_and_decrement ref = get_and_update ref (fun n -> n - 1)
 
-/// Negates the flag.
+/// Negates a `Ref Bool` cell in place (`true` becomes `false`, and vice versa).
 toggle : Ref Bool ->{State} Unit
 let toggle ref = update ref not

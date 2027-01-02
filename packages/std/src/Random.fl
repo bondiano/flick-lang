@@ -1,6 +1,24 @@
-/// Random draws, through the `Host.Random` service: each operation is made
-/// of draws in [0, 1), so a fake `Host.Random` fixes them all, and
-/// `with_seed` makes the draws of a task repeatable.
+/// Pseudorandom draws over the `Host.Random` service, with deterministic
+/// seeding via `with_seed`.
+///
+/// Every function in this module derives its output solely from
+/// `Host.Random.next` draws in `[0, 1)`. Providing a fixed `Host.Random` layer
+/// makes any caller completely deterministic in unit tests, and `with_seed`
+/// isolates a task with a repeatable seeded generator.
+///
+/// These generators are **not** cryptographically secure; for tokens, salts,
+/// keys, or UUIDs, use [Crypto](Crypto.md) instead.
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{Host.Random} Unit
+/// let main () =
+///   let a = Random.with_seed 42.0 (task { Random.next_int_between { halfOpen = None } 1 6 })
+///   let b = Random.with_seed 42.0 (task { Random.next_int_between { halfOpen = None } 1 6 })
+///   if a == b then () else Flick.Defect.defect "expected repeatable draws"
+/// ```
 module Random exposing (
   next,
   next_boolean,
@@ -19,11 +37,35 @@ import List
 import NonEmpty
 import Option
 
-/// A number in [0, 1).
+/// Draws a uniform floating-point number in the half-open interval `[0.0, 1.0)`.
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{} Unit
+/// let main () =
+///   let fixed = Layer.succeed Host.Random { next = fun () -> 0.25 }
+///   let x = provide fixed { Random.next () }
+///   if x == 0.25 then () else Flick.Defect.defect "unexpected"
+/// ```
 next : Unit ->{Host.Random} Float
 let next () = Host.Random.next ()
 
-/// `true` or `false`.
+/// Draws a boolean (`true` when `Host.Random.next () > 0.5`, `false`
+/// otherwise).
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{} Unit
+/// let main () =
+///   let hi = Layer.succeed Host.Random { next = fun () -> 0.75 }
+///   let lo = Layer.succeed Host.Random { next = fun () -> 0.25 }
+///   if provide hi { Random.next_boolean () } && not (provide lo { Random.next_boolean () }) then ()
+///   else Flick.Defect.defect "unexpected"
+/// ```
 next_boolean : Unit ->{Host.Random} Bool
 let next_boolean () = Host.Random.next () > 0.5
 
@@ -31,15 +73,51 @@ let next_boolean () = Host.Random.next () > 0.5
 below : Float ->{Host.Random} Int
 let below n = Int.truncate (Float.floor (Host.Random.next () * n))
 
-/// An `Int`, over its whole 32-bit range.
+/// Draws a 32-bit signed `Int` across the full range
+/// `Int.min_value..=Int.max_value`.
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{} Unit
+/// let main () =
+///   let zero = Layer.succeed Host.Random { next = fun () -> 0.0 }
+///   if provide zero { Random.next_int () } == Int.min_value then ()
+///   else Flick.Defect.defect "unexpected"
+/// ```
 next_int : Unit ->{Host.Random} Int
 let next_int () = Int.truncate (Float.floor (Host.Random.next () * 4294967296) - 2147483648)
 
-/// A number in [min, max).
+/// Draws a `Float` uniformly in the half-open interval `[min, max)`.
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{} Unit
+/// let main () =
+///   let half = Layer.succeed Host.Random { next = fun () -> 0.5 }
+///   if provide half { Random.next_between 10.0 20.0 } == 15.0 then ()
+///   else Flick.Defect.defect "unexpected"
+/// ```
 next_between : Float -> Float ->{Host.Random} Float
 let next_between min max = min + Host.Random.next () * (max - min)
 
-/// An integer in [min, max], or [min, max) with `halfOpen`.
+/// Draws an `Int` in `[min, max]` (both bounds inclusive), or `[min, max)`
+/// when `options.halfOpen` is `Some true`.
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{} Unit
+/// let main () =
+///   let half = Layer.succeed Host.Random { next = fun () -> 0.5 }
+///   let die = provide half { Random.next_int_between { halfOpen = None } 1 6 }
+///   let idx = provide half { Random.next_int_between { halfOpen = Some true } 0 4 }
+///   if die == 4 && idx == 2 then () else Flick.Defect.defect "unexpected"
+/// ```
 next_int_between : { halfOpen : Option Bool } -> Int -> Int ->{Host.Random} Int
 let next_int_between options min max =
   // in floats, as the span of the whole `Int` range does not fit one
@@ -60,19 +138,57 @@ let shuffle_down i elements =
       shuffle_down (i - 1) (List.set index at_i (List.set i at_index elements))
     | _ -> elements
 
-/// The elements in a random order.
+/// Returns a new list containing the same elements in a random permutation
+/// (Fisher-Yates shuffle).
+///
+/// Note that the current persistent-list implementation takes O(n²) time
+/// because each swap copies the list.
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{Host.Random} Unit
+/// let main () =
+///   let shuffled = Random.with_seed 7.0 (task { Random.shuffle [1, 2, 3, 4] })
+///   if List.sort shuffled == [1, 2, 3, 4] then () else Flick.Defect.defect "unexpected"
+/// ```
 shuffle : List a ->{Host.Random} List a
 // shortcut: O(n²), each swap copies the list; draw into a mutable buffer once long lists are shuffled
 let shuffle elements = shuffle_down (List.length elements - 1) elements
 
-/// One of the elements.
+/// Picks one element uniformly at random from a [NonEmpty](NonEmpty.md) list.
+///
+/// ```flick
+/// import Host
+/// import NonEmpty
+/// import Random
+///
+/// main : Unit ->{} Unit
+/// let main () =
+///   let half = Layer.succeed Host.Random { next = fun () -> 0.5 }
+///   let picked = provide half { Random.choice (NonEmpty.cons "a" ["b", "c"]) }
+///   if picked == "b" then () else Flick.Defect.defect "unexpected"
+/// ```
 choice : NonEmpty.NonEmpty a ->{Host.Random} a
 let choice elements =
   let n = NonEmpty.length elements
   let index = Int.min (n - 1) (below (Int.to_float n))
   Option.with_default (NonEmpty.head elements) (List.at index (NonEmpty.to_list elements))
 
-/// Runs `task` with a generator seeded by `seed`: the same seed, the same draws.
+/// Runs `task` with a deterministic pseudorandom generator seeded by `seed`:
+/// identical seeds produce identical sequences of `Host.Random` draws.
+///
+/// ```flick
+/// import Host
+/// import Random
+///
+/// main : Unit ->{Host.Random} Unit
+/// let main () =
+///   let a = Random.with_seed 99.0 (task { Random.next () })
+///   let b = Random.with_seed 99.0 (task { Random.next () })
+///   if a == b then () else Flick.Defect.defect "expected identical draws"
+/// ```
 with_seed : Float -> (Eff r e a)^c ->{r; e} a
 foreign effect with_seed from "flick:Random" "withSeed"
   arity 1

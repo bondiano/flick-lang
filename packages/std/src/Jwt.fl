@@ -1,6 +1,55 @@
-/// JSON Web Tokens signed with HMAC-SHA256 (RFC 7519 with `alg` `HS256`,
-/// RFC 7515 compact form). The claims are a value of a JSON codec; `exp` and
-/// `iat` are whole seconds since the epoch, read from the `Host.Clock`.
+/// JSON Web Tokens signed and verified with HMAC-SHA256 (`HS256`).
+///
+/// Implements RFC 7519 claims over RFC 7515 compact serialization
+/// (`<header>.<payload>.<signature>`) with a fixed `{"alg":"HS256","typ":"JWT"}`
+/// header. Claims are encoded and decoded through any `PureCodec Json` from
+/// [Codec](Codec.md).
+///
+/// ## Verification guarantees
+///
+/// `verify` enforces all three checks before returning decoded claims:
+/// 1. The header must be valid JSON specifying `"alg": "HS256"` (rejecting
+///    `"alg": "none"` and other algorithms with `JwtError Malformed`).
+/// 2. The HMAC-SHA256 signature must match in constant time via
+///    [Crypto](Crypto.md) and `Bytes.equal` (`JwtError BadSignature` otherwise).
+/// 3. If the payload includes a numeric `exp` claim (epoch seconds), the
+///    `Host.Clock` from [Host](Host.md) must not have reached or passed it
+///    (`JwtError Expired` otherwise).
+///
+/// Use `now` and `expires_in` to populate standard `iat` and `exp` fields in
+/// whole seconds since 1970-01-01T00:00:00Z, and consider wrapping the signing
+/// secret in [Redacted](Redacted.md).
+///
+/// ```flick
+/// import Bytes
+/// import Codec
+/// import Crypto
+/// import Host
+/// import Jwt
+///
+/// type alias Session = { sub : String; iat : Float; exp : Float }
+///   deriving Schema
+///
+/// session_json : PureCodec Json Session
+/// let session_json = Codec.json Session.schema
+///
+/// main : Unit ->{IO, Async} Unit
+/// let main () =
+///   try
+///     provide (Layer.merge Crypto.system Host.clock) {
+///       let secret = Bytes.from_string "super-secret-signing-key"
+///       let claims = { sub = "ada"; iat = Jwt.now (); exp = Jwt.expires_in 3600 }
+///       let token = Jwt.sign session_json secret claims
+///       let verified = Jwt.verify session_json secret token
+/// #       if verified == claims then () else Flick.Defect.defect "jwt round-trip mismatch"
+///       let _ = verified
+///       ()
+///     }
+///   with
+///   | Crypto.CryptoError _ -> ()
+///   | Jwt.JwtError _ -> ()
+///   | SchemaError _ -> ()
+/// ```
 module Jwt exposing (Problem(..), JwtError(..), sign, verify, now, expires_in)
 
 import Bytes
@@ -16,11 +65,16 @@ import Option
 import Result
 import String
 
-/// Why a token was refused.
+/// Specific reason `verify` rejected a token:
+/// - `Malformed`: wrong segment count, invalid base64url/JSON, header `alg`
+///   other than `"HS256"`, or payload failing the claims codec.
+/// - `BadSignature`: the HMAC-SHA256 signature did not match `secret`.
+/// - `Expired`: the payload's `exp` timestamp (epoch seconds) is at or before
+///   the current `Host.Clock` time.
 type Problem = Malformed | BadSignature | Expired
   deriving Eq, Show
 
-/// A token that `verify` refused.
+/// Error raised by `verify` when a token is malformed, forged, or expired.
 type error JwtError = JwtError Problem
   deriving Eq, Show
 
@@ -51,7 +105,25 @@ let signed_header = Bytes.to_base64url (Bytes.from_string "{\"alg\":\"HS256\",\"
 signature : List Int -> String ->{Async, Crypto.Crypto; Crypto.CryptoError} List Int
 let signature secret input = Crypto.hmac Crypto.Sha256 secret (Bytes.from_string input)
 
-/// The token of the claims, signed with the secret.
+/// Encodes `claims` with `wire` and signs the compact JWT using HMAC-SHA256 and `secret`.
+///
+/// Always emits the header `{"alg":"HS256","typ":"JWT"}`. Fails with
+/// `SchemaError` if encoding fails or `Crypto.CryptoError` if the crypto
+/// backend fails.
+///
+/// ```flick
+/// import Bytes
+/// import Codec
+/// import Crypto
+/// import Jwt
+///
+/// type alias UserClaim = { sub : String }
+///   deriving Schema
+///
+/// issue_token : String -> List Int ->{Async, Crypto.Crypto; Crypto.CryptoError, SchemaError} String
+/// let issue_token user_id secret =
+///   Jwt.sign (Codec.json UserClaim.schema) secret { sub = user_id }
+/// ```
 sign :
   PureCodec Json c -> List Int -> c ->{Async, Crypto.Crypto; Crypto.CryptoError, SchemaError} String
 let sign wire secret claims =
@@ -71,9 +143,28 @@ let segment text =
 refuse : Problem ->{; JwtError} a
 let refuse problem = Fail.fail (JwtError problem)
 
-/// The claims of a token signed with the secret: its header names `HS256`,
-/// its signature matches (compared in constant time), and its `exp`, when it
-/// has one, is still ahead of the clock.
+/// Verifies an `HS256` compact JWT and decodes its claims using `wire`.
+///
+/// Rejects non-`HS256` headers or invalid JSON/codecs with `JwtError Malformed`,
+/// mismatched signatures (checked in constant time) with `JwtError BadSignature`,
+/// and tokens whose `exp` (in epoch seconds) is `<=` the current `Host.Clock`
+/// with `JwtError Expired`.
+///
+/// ```flick
+/// import Codec
+/// import Crypto
+/// import Host
+/// import Jwt
+///
+/// type alias UserClaim = { sub : String }
+///   deriving Schema
+///
+/// authenticate :
+///   List Int -> String ->{Async, Crypto.Crypto, Host.Clock; Crypto.CryptoError} Option String
+/// let authenticate secret token =
+///   try Some (Jwt.verify (Codec.json UserClaim.schema) secret token).sub with
+///   | Jwt.JwtError _ -> None
+/// ```
 verify :
   PureCodec Json c ->
   List Int ->
@@ -109,10 +200,28 @@ let claims wire payload =
     | _ -> refuse Malformed
   | None -> refuse Malformed
 
-/// The clock's time, in whole seconds since the epoch: an `iat`.
+/// Returns the current `Host.Clock` time in whole seconds since 1970-01-01 UTC,
+/// suitable for a JWT `iat` (issued-at) claim.
+///
+/// ```flick
+/// import Host
+/// import Jwt
+///
+/// issued_at : Unit ->{Host.Clock} Float
+/// let issued_at () = Jwt.now ()
+/// ```
 now : Unit ->{Host.Clock} Float
 let now () = Float.floor (Host.Clock.current_time_millis () / 1000)
 
-/// The time `seconds` from now, in whole seconds since the epoch: an `exp`.
+/// Returns the timestamp `seconds` after `now ()` in whole epoch seconds,
+/// suitable for a JWT `exp` (expiration) claim.
+///
+/// ```flick
+/// import Host
+/// import Jwt
+///
+/// one_hour_expiry : Unit ->{Host.Clock} Float
+/// let one_hour_expiry () = Jwt.expires_in 3600
+/// ```
 expires_in : Float ->{Host.Clock} Float
 let expires_in seconds = now () + seconds

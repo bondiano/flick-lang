@@ -1,8 +1,30 @@
-/// The release of the Effect library the program runs on.
+/// Version metadata for the active runtime adapter.
+///
+/// Call `Version.current ()` to inspect the semantic version string reported
+/// by the host runtime adapter at execution time (for example `"4.1.2"`).
+///
+/// ```flick
+/// import Host
+/// import Platform
+/// import Version
+///
+/// print_runtime_version : Unit ->{IO, Host.Console} Unit
+/// let print_runtime_version () =
+///   Platform.stdout_line ("runtime adapter " ++ Version.current ())
+/// ```
 module Version exposing (..)
 
-/// The version the Effect library reports, as `"4.1.2"`; JS code may change
-/// it, so reading it is runtime.
+/// Returns the version string of the active runtime adapter, such as `"4.1.2"`.
+///
+/// Reading it requires `{IO}` because the version is supplied dynamically by
+/// the host runtime environment.
+///
+/// ```flick
+/// import Version
+///
+/// runtime_banner : Unit ->{IO} String
+/// let runtime_banner () = "flick-rt/" ++ Version.current ()
+/// ```
 current : Unit ->{IO} String
 foreign current from "flick:Version" "getCurrentVersion"
   arity 0

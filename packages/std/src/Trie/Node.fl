@@ -1,5 +1,4 @@
-/// Pure ternary search tree nodes and traversal helpers for `Trie` on targets
-/// without a native trie runtime (JS, VM, Wasm, and the reference model).
+/// Pure ternary search tree nodes and traversal helpers backing `Trie`.
 private module Trie.Node exposing (..)
 
 import Option

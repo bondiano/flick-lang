@@ -1,4 +1,59 @@
-/// Immutable hash sets; each set keeps its witness.
+/// Persistent hash sets that carry their element equality and hash witness in
+/// the type.
+///
+/// ## Witness identity (`w`)
+///
+/// Every `HashSet w a` keeps the [EqHash](EqHash.md) witness it was built with,
+/// and its phantom identity `w` is part of the type:
+///
+/// - `HashSet.empty` and `HashSet.from_list EqHash.canonical` use the canonical
+///   `Eq` and `Hash` instances (`w` is `EqHash.Canonical`).
+/// - `EqHash.with eq hash body` creates a witness of a fresh identity and
+///   passes it to `body`, which cannot return anything mentioning that
+///   identity.
+/// - Insertion and membership use the set's own witness. Combining sets with
+///   different witnesses (`union`, `intersection`, `difference`, `is_subset`)
+///   is a compile-time type error; migrate one set with `rehash` first.
+///
+/// ## Complexity and choosing `HashSet` vs `OrderedSet`
+///
+/// - `size` and `is_empty`: `O(1)`.
+/// - `member`, `insert`, and `remove`: `O(1)` average (`O(log_32 n)` depth;
+///   use `from_list_bounded` when building from untrusted input).
+/// - `union`: `O(m)` average.
+/// - Traversal (`to_list`, `to_seq`, `reduce`) visits elements in 5-bit HAMT
+///   hash order (insertion order on collisions), **not** sorted order.
+/// - Choose [OrderedSet](OrderedSet.md) when you need ascending `Ord` order,
+///   `min`/`max`, or inclusive ranges (`range`).
+///
+/// ## Sequences and type classes
+///
+/// `from_seq` consumes a finite [Seq](Seq.md) once without allocating an
+/// intermediate list, and `to_seq` yields a lazy, restartable traversal usable
+/// directly in `for x <- HashSet.to_seq s do ...`.
+///
+/// Implements `Eq`, `Show`, `Foldable`, `Semigroup` (same witness `w`),
+/// `Monoid` (`EqHash.Canonical` only), and [Collections](Collections.md)
+/// (`ToSeq`, `Sized`, `Member`). Intentionally omits `Functor` and
+/// `Traversable` because mapping elements can change equality and collapse
+/// entries; use `HashSet.map` with an explicit target witness instead.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let tags = HashSet.from_list EqHash.canonical ["flick", "typed", "flick"]
+/// HashSet.size tags // => 2
+/// HashSet.member "typed" tags // => true
+///
+/// // Case-insensitive set via `EqHash.with`:
+/// let case_blind =
+///   EqHash.with
+///     (fun a b -> String.to_lower a == String.to_lower b)
+///     (fun s -> hash (String.to_lower s))
+///     (fun witness -> HashSet.size (HashSet.insert "ADA" (HashSet.insert "ada" (HashSet.with witness))))
+/// case_blind // => 1
+/// ```
 module HashSet exposing (..)
 
 import EqHash
@@ -19,17 +74,41 @@ import Seq
 type HashSet w a = SetTrie (EqHash.EqHash w a) (Trie.Node a Unit) Int
   @native when js || go || vm
 
-/// The empty set of the witness.
+/// An empty set using the supplied [EqHash](EqHash.md) witness `w`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let s = HashSet.with EqHash.canonical |> HashSet.insert "x"
+/// HashSet.member "x" s // => true
+/// ```
 with : EqHash.EqHash w a -> HashSet w a
 let with witness = SetTrie witness Trie.Empty 0
   @native "flick:rt" "hashSetWith" when js || go || vm
 
-/// The empty set of the canonical instances.
+/// An empty set using the canonical `Eq` and `Hash` instances
+/// (`EqHash.Canonical`).
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.is_empty (HashSet.empty : HashSet.HashSet EqHash.Canonical Int) // => true
+/// ```
 empty : Hash a => HashSet EqHash.Canonical a
 let empty = SetTrie EqHash.canonical Trie.Empty 0
   @native "flick:rt" "hashSetEmpty" when js || go || vm
 
-/// The set of the elements under the witness.
+/// Builds a set from a [List](List.md) under `witness` in `O(n)` average time.
+/// Duplicate elements under `witness` keep the first representative.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.size (HashSet.from_list EqHash.canonical [1, 2, 2, 3]) // => 3
+/// ```
 from_list : EqHash.EqHash w a -> List a -> HashSet w a
 let from_list witness values =
   match witness with
@@ -39,8 +118,16 @@ let from_list witness values =
     SetTrie witness root size
   @native "flick:rt" "hashSetFromList" when js || go || vm
 
-/// The set of the elements of a sequence, such as a `for`, consumed once in
-/// order without a temporary list.
+/// Consumes a finite [Seq](Seq.md) once without building a temporary list,
+/// returning a set under `witness`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let s = HashSet.from_seq EqHash.canonical (Seq.range 1 5)
+/// (HashSet.size s, HashSet.member 3 s) // => (4, true)
+/// ```
 from_seq : EqHash.EqHash w a -> (Seq a)^d -> HashSet w a
 let from_seq witness values =
   match witness with
@@ -51,14 +138,32 @@ let from_seq witness values =
   @native "flick:rt" "hashSetFromSeq" when js || go || vm
     retention call
 
-/// The elements as a lazy, restartable sequence in traversal order: a source of `for`.
+/// Returns a lazy, restartable [Seq](Seq.md) of the elements in HAMT traversal
+/// order, usable directly as the source of a `for` loop.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let s = HashSet.from_list EqHash.canonical [1, 2, 3]
+/// Seq.fold (+) 0 (HashSet.to_seq s) // => 6
+/// ```
 to_seq : HashSet w a -> Seq a
 let to_seq set =
   match set with
   | SetTrie _ root _ -> Seq.map (fun (value, _) -> value) (Trie.to_seq root)
   @native "flick:rt" "hashSetToSeq" when js || go || vm
 
-/// The set with the element.
+/// Returns a set containing `value` in `O(1)` average time.
+/// If an equivalent element is already present, the existing representative is
+/// kept.
+///
+/// ```flick
+/// import HashSet
+///
+/// let s = HashSet.empty |> HashSet.insert 1 |> HashSet.insert 1 |> HashSet.insert 2
+/// HashSet.size s // => 2
+/// ```
 insert : a -> HashSet w a -> HashSet w a
 let insert value set =
   match set with
@@ -69,7 +174,16 @@ let insert value set =
       SetTrie witness next n
   @native "flick:rt" "hashSetInsert" when js || go || vm
 
-/// The set without the element.
+/// Returns a set without `value` in `O(1)` average time; returns an equivalent
+/// set unchanged when `value` is absent.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let s = HashSet.from_list EqHash.canonical [1, 2] |> HashSet.remove 1
+/// (HashSet.member 1 s, HashSet.member 2 s) // => (false, true)
+/// ```
 remove : a -> HashSet w a -> HashSet w a
 let remove value set =
   match set with
@@ -80,7 +194,17 @@ let remove value set =
       SetTrie witness next n
   @native "flick:rt" "hashSetRemove" when js || go || vm
 
-/// Whether the set has the element.
+/// Returns `true` if `set` contains an element equivalent to `value` under the
+/// set's witness in `O(1)` average time.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let s = HashSet.from_list EqHash.canonical ["a", "b"]
+/// HashSet.member "a" s // => true
+/// HashSet.member "z" s // => false
+/// ```
 member : a -> HashSet w a -> Bool
 let member value set =
   match set with
@@ -92,28 +216,66 @@ let member value set =
       | None -> false
   @native "flick:rt" "hashSetMember" when js || go || vm
 
-/// Builds a canonical set with at most `limit` distinct elements per full
-/// hash. Repetitions keep their place. Returns `Err` for a nonpositive limit
-/// or the first excess element. Later insertions have ordinary semantics.
+/// Builds a canonical set from untrusted values while capping distinct
+/// elements per full hash at `limit`.
+///
+/// Returns `Err EqHash.InvalidLimit` for `limit <= 0`, and
+/// `Err EqHash.CollisionLimit` before inserting the first distinct element
+/// over `limit` for any full hash. Repetitions keep their position. Later
+/// insertions on the returned set are unrestricted.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// Result.map HashSet.size (HashSet.from_list_bounded 8 [1, 2, 2, 3]) // => Ok 3
+/// Result.map_err show (HashSet.from_list_bounded 0 [1]) // => Err "InvalidLimit"
+/// ```
 from_list_bounded : Hash a => Int -> List a -> Result EqHash.LimitError (HashSet EqHash.Canonical a)
 let from_list_bounded limit values =
   Trie.bounded limit { key_of = fun x -> x; has = member; step = insert } empty values
 
-/// The number of elements.
+/// Returns the number of elements in `O(1)`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.size (HashSet.from_list EqHash.canonical [10, 20, 10]) // => 2
+/// ```
 size : HashSet w a -> Int
 let size set =
   match set with
   | SetTrie _ _ size -> size
   @native "flick:rt" "hashSetSize" when js || go || vm
 
-/// The elements, in no particular order.
+/// Materializes all elements into a [List](List.md) in HAMT traversal order
+/// (not sorted).
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// List.sort (HashSet.to_list (HashSet.from_list EqHash.canonical [3, 1, 2])) // => [1, 2, 3]
+/// ```
 to_list : HashSet w a -> List a
 let to_list set =
   match set with
   | SetTrie _ root _ -> List.map (fun (value, _) -> value) (Trie.entries root)
   @native "flick:rt" "hashSetToList" when js || go || vm
 
-/// Both sets: their witness must be the same.
+/// Returns the union of `left` and `right` in `O(size right)` average time.
+/// Both sets must share the same witness type `w`; use `rehash` first if their
+/// witnesses differ.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let a = HashSet.from_list EqHash.canonical [1, 2]
+/// let b = HashSet.from_list EqHash.canonical [2, 3]
+/// List.sort (HashSet.to_list (HashSet.union a b)) // => [1, 2, 3]
+/// ```
 union : HashSet w a -> HashSet w a -> HashSet w a
 let union left right =
   match left with
@@ -127,7 +289,21 @@ let union left right =
         SetTrie witness next n
   @native "flick:rt" "hashSetUnion" when js || go || vm
 
-/// The same elements under another witness.
+/// Rebuilds `set` under a different [EqHash](EqHash.md) witness `v` in `O(n)`,
+/// deduplicating elements that become equivalent under `v`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let s = HashSet.from_list EqHash.canonical ["Ada", "ada", "Lin"]
+/// let merged =
+///   EqHash.with
+///     (fun a b -> String.to_lower a == String.to_lower b)
+///     (fun x -> hash (String.to_lower x))
+///     (fun w -> HashSet.size (HashSet.rehash w s))
+/// merged // => 2
+/// ```
 rehash : EqHash.EqHash v a -> HashSet w a -> HashSet v a
 let rehash witness set =
   match witness with
@@ -139,14 +315,32 @@ let rehash witness set =
       SetTrie witness next n
   @native "flick:rt" "hashSetRehash" when js || go || vm
 
-/// Whether the set has no elements.
+/// Returns `true` if `set` has zero elements, `false` otherwise, in `O(1)`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.is_empty (HashSet.empty : HashSet.HashSet EqHash.Canonical Int) // => true
+/// ```
 is_empty : HashSet w a -> Bool
 let is_empty set =
   match set with
   | SetTrie _ _ size -> size == 0
   @native "flick:HashSet" "flickIsEmpty" when js || go || vm
 
-/// `intersection that set`: the elements of `set` that `that` has too.
+/// Pipe-friendly intersection (`set |> HashSet.intersection that`): returns
+/// the elements present in both `set` and `that`. Both sets must share the
+/// same witness `w`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let a = HashSet.from_list EqHash.canonical [1, 2, 3]
+/// let b = HashSet.from_list EqHash.canonical [2, 3, 4]
+/// List.sort (HashSet.to_list (a |> HashSet.intersection b)) // => [2, 3]
+/// ```
 intersection : HashSet w a -> HashSet w a -> HashSet w a
 let intersection that set =
   match set with
@@ -165,7 +359,18 @@ let intersection that set =
           SetTrie witness next n
   @native "flick:HashSet" "flickIntersection" when js || go || vm
 
-/// `difference that set`: the elements of `set` that `that` lacks.
+/// Pipe-friendly difference (`set |> HashSet.difference that`): returns the
+/// elements of `set` that do not belong to `that`. Both sets must share the
+/// same witness `w`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let a = HashSet.from_list EqHash.canonical [1, 2, 3]
+/// let b = HashSet.from_list EqHash.canonical [2, 4]
+/// List.sort (HashSet.to_list (a |> HashSet.difference b)) // => [1, 3]
+/// ```
 difference : HashSet w a -> HashSet w a -> HashSet w a
 let difference that set =
   match set with
@@ -184,7 +389,18 @@ let difference that set =
           SetTrie witness next n
   @native "flick:HashSet" "flickDifference" when js || go || vm
 
-/// `is_subset that set`: whether `that` has every element of `set`.
+/// Pipe-friendly subset test (`set |> HashSet.is_subset that`): returns `true`
+/// if every element of `set` is also in `that`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let small = HashSet.from_list EqHash.canonical [1, 2]
+/// let big = HashSet.from_list EqHash.canonical [1, 2, 3]
+/// small |> HashSet.is_subset big // => true
+/// big |> HashSet.is_subset small // => false
+/// ```
 is_subset : HashSet w a -> HashSet w a -> Bool
 let is_subset that set =
   match set with
@@ -202,7 +418,17 @@ let is_subset that set =
         | None -> true
   @native "flick:HashSet" "flickIsSubset" when js || go || vm
 
-/// Each element mapped by `f`, into a set of the witness given.
+/// Maps each element through `f` into a new set backed by the target witness
+/// `v`. Distinct inputs that map to equivalent outputs collapse into one
+/// element.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let words = HashSet.from_list EqHash.canonical ["hi", "ok", "hey"]
+/// List.sort (HashSet.to_list (HashSet.map EqHash.canonical String.length words)) // => [2, 3]
+/// ```
 map : EqHash.EqHash v b -> (a -> b)^c -> (HashSet w a -> HashSet v b)^c
 let map witness f set =
   match witness with
@@ -218,7 +444,15 @@ let map witness f set =
     arity 3
     retention call
 
-/// The elements for which `f` holds.
+/// Keeps only elements for which `f` returns `true`, preserving the witness `w`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// let s = HashSet.from_list EqHash.canonical [1, 2, 3, 4]
+/// List.sort (HashSet.to_list (HashSet.filter (> 2) s)) // => [3, 4]
+/// ```
 filter : (a -> Bool)^c -> HashSet w a -> HashSet w a
 let filter f set =
   match set with
@@ -235,7 +469,15 @@ let filter f set =
     arity 2
     retention call
 
-/// Whether `f` holds for some element.
+/// Returns `true` if `f` holds for at least one element, short-circuiting on
+/// the first match.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.some (> 5) (HashSet.from_list EqHash.canonical [1, 8, 2]) // => true
+/// ```
 some : (a -> Bool)^c -> HashSet w a -> Bool
 let some f set =
   match set with
@@ -247,7 +489,16 @@ let some f set =
     arity 2
     retention call
 
-/// Whether `f` holds for every element.
+/// Returns `true` if `f` holds for every element, short-circuiting on the
+/// first mismatch. Vacuously returns `true` for an empty set.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.every (> 0) (HashSet.from_list EqHash.canonical [1, 2, 3]) // => true
+/// HashSet.every (> 1) (HashSet.from_list EqHash.canonical [1, 2, 3]) // => false
+/// ```
 every : (a -> Bool)^c -> HashSet w a -> Bool
 let every f set =
   match set with
@@ -259,7 +510,14 @@ let every f set =
     arity 2
     retention call
 
-/// Folds the elements in no particular order.
+/// Folds all elements in HAMT traversal order starting from `zero`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.reduce 0 (+) (HashSet.from_list EqHash.canonical [1, 2, 3, 4]) // => 10
+/// ```
 reduce : z -> (z -> a -> z)^c -> (HashSet w a -> z)^c
 let reduce zero f set =
   match set with
@@ -268,8 +526,19 @@ let reduce zero f set =
     arity 3
     retention call
 
-/// A set as a JSON array of its elements, rebuilt with the canonical
-/// instances; a repeated element is kept once.
+/// Codec encoding and decoding a canonical `HashSet` as a JSON array of its
+/// elements; duplicate entries in decoded input are kept once.
+///
+/// ```flick
+/// import Codec
+/// import EqHash
+/// import HashSet
+/// import Json
+///
+/// let codec = HashSet.json Int.json
+/// let s = HashSet.from_list EqHash.canonical [1, 2]
+/// Json.parse "[1,2,1]" |> Result.bind (Codec.decode_result codec) // => Ok s
+/// ```
 json : Hash a => PureCodec Json a -> PureCodec Json (HashSet EqHash.Canonical a)
 foreign pure json from "flick:Schema" "flickHashSetJson"
 

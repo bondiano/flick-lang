@@ -1,22 +1,49 @@
-/// A persistent map from keys in the order of `Ord k`, with ranges of keys.
+/// Persistent sorted maps ordered by `Ord k`, with `O(log n)` updates and
+/// inclusive key-range queries.
 ///
-/// Two keys are equivalent when `compare` gives `EQ`. A map holds one binding
-/// for equivalent keys: a later binding replaces an earlier one, key and
-/// value. Every operation leaves the map it is given as it was, so an old
-/// version can be used again at the same cost.
+/// ## Semantics and persistence
 ///
-/// The map is a weight-balanced tree (delta 3, ratio 2) that stores the size
-/// of each subtree: `size` takes `O(1)`, and `get`, `insert`, `remove`, `min`
-/// and `max` take `O(log n)`. `to_seq` gives the bindings in ascending key
-/// order: `O(log n)` to start, then `O(1)` amortized and `O(log n)` at worst
-/// for each binding taken. `range` reaches its lower bound in `O(log n)`
-/// without reading the keys before it and reads on in the same way.
+/// Two keys are equivalent when `compare` returns `EQ`. A map holds at most one
+/// binding per equivalence class: inserting an equivalent key replaces both the
+/// stored key and its value. Every operation is purely persistent and leaves
+/// earlier versions intact at identical asymptotic cost.
 ///
-/// Maps are `Eq`, `Ord`, `Hash` and `Show` in ascending key order,
-/// `Collections.Sized`, `Collections.ToSeq` in ascending key order, and with
-/// `Ord k` `Collections.Keyed` and `Schema.Serializable`. `Functor`, `Foldable`
-/// and `Traversable` reach the values in ascending key order and keep the keys
-/// and the shape of the tree, so they need no `Ord k`.
+/// ## Complexity and choosing `OrderedMap` vs sibling maps
+///
+/// Backed by a size-annotated weight-balanced binary search tree (delta 3,
+/// ratio 2):
+///
+/// - `size`: `O(1)`.
+/// - `get`, `insert`, `remove`, `min`, `max`: `O(log n)` worst case.
+/// - `to_seq`: ascending key order; `O(log n)` to start, `O(1)` amortized per
+///   step (`O(log n)` worst case).
+/// - `range`: seeks directly to `minimum` in `O(log n)` without visiting
+///   smaller keys, yielding `m` entries in `O(log n + m)`.
+/// - Choose [HashMap](HashMap.md) when you do not need sorted order or ranges
+///   and want `O(1)` average lookup or custom [EqHash](EqHash.md) witnesses.
+/// - Choose [Trie](Trie.md) for string keys with prefix queries.
+///
+/// ## Type classes
+///
+/// Implements `Eq`, `Ord`, `Hash`, `Show` (all in ascending key order),
+/// `Functor`, `Foldable`, `Traversable` (over values in ascending key order,
+/// preserving keys and tree shape without needing `Ord k`),
+/// [Collections](Collections.md) (`Sized`, `ToSeq`, and with `Ord k` `Keyed`),
+/// `Index`, and `Schema.Serializable`.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m =
+///   OrderedMap.empty
+///   |> OrderedMap.insert 30 "c"
+///   |> OrderedMap.insert 10 "a"
+///   |> OrderedMap.insert 20 "b"
+///
+/// OrderedMap.min m // => Some (10, "a")
+/// OrderedMap.max m // => Some (30, "c")
+/// Seq.to_list (OrderedMap.range { minimum = 15; maximum = 30 } m) // => [(20, "b"), (30, "c")]
+/// ```
 module OrderedMap exposing (
   OrderedMap,
   empty,
@@ -46,11 +73,23 @@ opaque type OrderedMap k v =
   | Leaf
   | Node { size : Int; key : k; value : v; left : OrderedMap k v; right : OrderedMap k v }
 
-/// The map without bindings.
+/// The empty ordered map with `0` bindings.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// OrderedMap.size (OrderedMap.empty : OrderedMap.OrderedMap String Int) // => 0
+/// ```
 empty : OrderedMap k v
 let empty = Leaf
 
-/// The number of bindings, in `O(1)`.
+/// Returns the number of bindings in `O(1)`.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// OrderedMap.size (OrderedMap.from_seq (Seq.of_list [("b", 2), ("a", 1)])) // => 2
+/// ```
 size : OrderedMap k v -> Int
 let size tree =
   match tree with
@@ -109,7 +148,16 @@ let balanced key value left right =
   else
     node key value left right
 
-/// The value bound to a key equivalent to `key`, if any, in `O(log n)`.
+/// Looks up the value bound to a key equivalent to `key` (`compare == EQ`) in
+/// `O(log n)`, returning `None` if absent.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m = OrderedMap.from_seq (Seq.of_list [("a", 1), ("b", 2)])
+/// OrderedMap.get "a" m // => Some 1
+/// OrderedMap.get "z" m // => None
+/// ```
 get : Ord k => k -> OrderedMap k v -> Option v
 let get key tree =
   match tree with
@@ -120,8 +168,17 @@ let get key tree =
     | GT -> get key n.right
     | EQ -> Some n.value
 
-/// The map with `key` bound to `value`, in `O(log n)`. The binding of an
-/// equivalent key is replaced, key and value.
+/// Returns a new map with `key` bound to `value` in `O(log n)`.
+///
+/// If a key equivalent by `Ord` is already present, both its key and value are
+/// replaced.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m = OrderedMap.empty |> OrderedMap.insert "a" 1 |> OrderedMap.insert "a" 9
+/// (OrderedMap.size m, OrderedMap.get "a" m) // => (1, Some 9)
+/// ```
 insert : Ord k => k -> v -> OrderedMap k v -> OrderedMap k v
 let insert key value tree =
   match tree with
@@ -167,8 +224,15 @@ let glued left right =
       let (key, value, rest) = least_of r.key r.value r.left r.right
       balanced key value left rest
 
-/// The map without the binding of a key equivalent to `key`, in `O(log n)`;
-/// the same bindings when there is none.
+/// Returns a new map without the binding of any key equivalent to `key` in
+/// `O(log n)`, leaving the map unchanged if absent.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m = OrderedMap.from_seq (Seq.of_list [("a", 1), ("b", 2)]) |> OrderedMap.remove "a"
+/// (OrderedMap.get "a" m, OrderedMap.get "b" m) // => (None, Some 2)
+/// ```
 remove : Ord k => k -> OrderedMap k v -> OrderedMap k v
 let remove key tree =
   match tree with
@@ -179,8 +243,14 @@ let remove key tree =
     | GT -> balanced n.key n.value n.left (remove key n.right)
     | EQ -> glued n.left n.right
 
-/// The binding of the least key, or `None` when the map is empty, in
-/// `O(log n)`.
+/// Returns the binding with the least key in `O(log n)`, or `None` when empty.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// OrderedMap.min (OrderedMap.from_seq (Seq.of_list [(3, "c"), (1, "a"), (2, "b")])) // => Some (1, "a")
+/// OrderedMap.min (OrderedMap.empty : OrderedMap.OrderedMap Int String) // => None
+/// ```
 min : OrderedMap k v -> Option (k, v)
 let min tree =
   match tree with
@@ -190,8 +260,15 @@ let min tree =
     | Leaf -> Some (n.key, n.value)
     | Node _ -> min n.left
 
-/// The binding of the greatest key, or `None` when the map is empty, in
-/// `O(log n)`.
+/// Returns the binding with the greatest key in `O(log n)`, or `None` when
+/// empty.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// OrderedMap.max (OrderedMap.from_seq (Seq.of_list [(3, "c"), (1, "a"), (2, "b")])) // => Some (3, "c")
+/// OrderedMap.max (OrderedMap.empty : OrderedMap.OrderedMap Int String) // => None
+/// ```
 max : OrderedMap k v -> Option (k, v)
 let max tree =
   match tree with
@@ -219,14 +296,27 @@ let step path =
   | Done -> None
   | Next key value right rest -> Some ((key, value), descended right rest)
 
-/// The bindings in ascending key order, as a lazy, restartable sequence:
-/// `O(log n)` to start, then `O(1)` amortized for each binding taken.
+/// Returns a lazy, restartable [Seq](Seq.md) of `(key, value)` bindings in
+/// ascending key order: `O(log n)` to start, then `O(1)` amortized per step.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m = OrderedMap.from_seq (Seq.of_list [(3, "c"), (1, "a"), (2, "b")])
+/// Seq.to_list (OrderedMap.to_seq m) // => [(1, "a"), (2, "b"), (3, "c")]
+/// ```
 to_seq : (OrderedMap k v)^d -> (Seq (k, v))^d
 let to_seq tree = Seq.unfold step (descended tree Done)
 
-/// The map of the pairs of a sequence, such as a `for` that yields them,
-/// consumed once in order without a temporary list; a later pair replaces an
-/// earlier one of an equivalent key. Takes `O(n log n)`.
+/// Builds a map by consuming a finite [Seq](Seq.md) of `(key, value)` pairs in
+/// one pass in `O(n log n)`; a later pair replaces an earlier equivalent key.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m = OrderedMap.from_seq (Seq.of_list [("b", 2), ("a", 1), ("b", 9)])
+/// Seq.to_list (OrderedMap.to_seq m) // => [("a", 1), ("b", 9)]
+/// ```
 from_seq : Ord k => (Seq (k, v))^d -> OrderedMap k v
 let from_seq pairs = Seq.fold (fun tree (key, value) -> insert key value tree) Leaf pairs
 
@@ -242,11 +332,20 @@ let from_bound minimum tree path =
     else
       from_bound minimum n.left (Next n.key n.value n.right path)
 
-/// The bindings whose keys lie from `minimum` to `maximum`, both included, in
-/// ascending order, as a lazy, restartable sequence. It reaches `minimum` in
-/// `O(log n)` without reading the keys before it and stops at the first key
-/// after `maximum`: `O(log n + m)` for `m` bindings. A range whose `minimum`
-/// comes after its `maximum` is empty.
+/// Returns a lazy, restartable [Seq](Seq.md) of bindings whose keys lie in
+/// `[minimum, maximum]` (both bounds inclusive) in ascending key order.
+///
+/// Seeks directly to `minimum` in `O(log n)` without visiting smaller keys and
+/// stops at the first key after `maximum`, taking `O(log n + m)` for `m`
+/// yielded entries. Yields an empty sequence when `minimum > maximum`.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m = OrderedMap.from_seq (Seq.of_list [(1, "a"), (2, "b"), (3, "c"), (4, "d")])
+/// Seq.to_list (OrderedMap.range { minimum = 2; maximum = 3 } m) // => [(2, "b"), (3, "c")]
+/// Seq.to_list (OrderedMap.range { minimum = 4; maximum = 2 } m) // => []
+/// ```
 range : Ord k => { minimum : k; maximum : k } -> (OrderedMap k v)^d -> (Seq (k, v))^d
 let range bounds tree =
   Seq.unfold
@@ -267,10 +366,16 @@ let shaped tree =
       && shaped n.left
       && shaped n.right
 
-/// Whether the map keeps its representation: keys strictly ascending by
-/// `Ord k`, the stored sizes right and the weight balance kept. Every map
-/// the operations of this module give is valid; this is for tests and
-/// debugging, in `O(n)`.
+/// Checks all structural invariants (strictly ascending keys, exact subtree
+/// sizes, and weight balance) in `O(n)`. Intended for tests and debugging;
+/// every map returned by this module satisfies `valid`.
+///
+/// ```flick
+/// import OrderedMap
+///
+/// let m = OrderedMap.from_seq (Seq.of_list [(3, "c"), (1, "a"), (2, "b")])
+/// OrderedMap.valid m // => true
+/// ```
 valid : Ord k => OrderedMap k v -> Bool
 let valid tree =
   shaped tree

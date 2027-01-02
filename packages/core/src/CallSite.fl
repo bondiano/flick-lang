@@ -1,12 +1,35 @@
-/// Where a use is: a value constrained by `CallSite` reads the place of the
-/// code that uses it. The checker gives the constraint: the caller's own
-/// `CallSite` passes on, else the place of this use. A program declares no
-/// instance of it.
+/// Compiler-synthesized source locations for callers of diagnostic and test helpers.
+///
+/// Constrain a function with `CallSite =>` to inspect the caller's source
+/// position via `CallSite.place` and `CallSite.definition`. When a constrained
+/// function calls another constrained function, the caller's `CallSite` passes
+/// through unchanged so errors report the original user call site rather than
+/// an internal helper.
+///
+/// `CallSite` is sealed: the compiler solves every constraint automatically,
+/// and user code cannot declare instances of it. [Test](Test.md) uses it to
+/// report failing test locations, and [Flick.Debug](Flick.Debug.md) uses it
+/// for `todo`, `echo`, and `let assert`.
+///
+/// ```flick
+/// import CallSite exposing (CallSite)
+///
+/// format_note : CallSite => String -> String
+/// let format_note message = CallSite.place ++ " (" ++ CallSite.definition ++ "): " ++ message
+///
+/// let sample = format_note "reached checkpoint"
+/// ```
 module CallSite exposing (CallSite(..))
 
 @lang call_site
+/// Source location of the call site, solved automatically by the type checker.
+///
+/// If the enclosing function itself carries a `CallSite` constraint, that
+/// caller's `CallSite` is forwarded; otherwise the checker synthesizes the
+/// location of the current use. Programs cannot declare instances of `CallSite`.
 class CallSite =
-  /// `Module:line` of the use.
+  /// Source location of the use formatted as `Module:line`.
   place : String
-  /// `Module.name` of the top-level definition around the use, else `Module`.
+  /// Enclosing top-level definition formatted as `Module.name`, or `Module`
+  /// when used at module top level.
   definition : String

@@ -1,5 +1,28 @@
-/// Operations on `BigInt`. The operators `/` and `%` divide by zero to zero;
-/// the checked forms return the error instead.
+/// Operations on `BigInt`, arbitrary-precision signed integers (literal suffix
+/// `n`, e.g. `42n`).
+///
+/// Choose `BigInt` when values can exceed the fixed-width ranges of
+/// [Int](Int.md) (`Int32`) or [Int64](Int64.md) and exact integer arithmetic
+/// without overflow is required. For exact base-10 fractions, use
+/// [BigDecimal](BigDecimal.md).
+///
+/// Arithmetic operators `+`, `-`, `*`, and `**` never overflow. The operators
+/// `/` and `%` truncate toward zero and return `0n` for a zero divisor; use
+/// `divide` and `remainder` to report division by zero as
+/// `Err Int.ArithmeticError`.
+///
+/// Note parameter order: `divide` and `remainder` take `(dividend, divisor)`,
+/// whereas the pipe-friendly helpers (`sum`, `subtract`, `multiply`, `gcd`,
+/// `lcm`, `min`, `max`, `is_less_than`, …) take `that` first and `self` last
+/// (`10n |> BigInt.subtract 3n == 7n`).
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.parse "123456789012345678901234567890" // => Some 123456789012345678901234567890n
+/// BigInt.divide 7n 2n // => Ok 3n
+/// 18n |> BigInt.gcd 12n // => 6n
+/// ```
 module BigInt exposing (..)
 
 import Std.Base exposing (into)
@@ -8,19 +31,59 @@ import Int
 import List
 import String
 
-/// The integer a number holds exactly, if it is one.
+/// Converts a finite whole [Float](Float.md) to its exact `BigInt` value;
+/// returns `None` for fractions, `NaN`, or infinities.
+///
+/// To accept only values within the exact binary64 safe-integer range
+/// `±(2^53 - 1)`, use `from_safe_number`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.from_number 42.0 // => Some 42n
+/// BigInt.from_number 42.5 // => None
+/// BigInt.from_number Float.infinity // => None
+/// ```
 from_number : Float -> Option BigInt
 foreign pure from_number from "flick:rt" "bigintFromNumber"
 
-/// The nearest number: a lossy conversion.
+/// Converts a `BigInt` to the nearest binary64 [Float](Float.md).
+///
+/// This conversion is lossy for integers outside `±(2^53 - 1)` and overflows
+/// to `±Float.infinity` past `Float` range; use `to_safe_number` to guard
+/// against precision loss.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.to_number 42n // => 42.0
+/// ```
 to_number : BigInt -> Float
 foreign pure to_number from global "Number"
 
-/// The decimal digits, without `n`.
+/// Formats a `BigInt` in base 10 without the `n` literal suffix.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.to_string (-12345n) // => "-12345"
+/// ```
 to_string : BigInt -> String
 foreign pure to_string from global "String"
 
-/// The integer of optional sign and decimal digits, blanks around allowed.
+/// Parses a signed decimal `BigInt`, ignoring surrounding whitespace.
+///
+/// Accepts an optional ASCII `+` or `-` sign followed by one or more ASCII
+/// decimal digits. For prefixed hexadecimal (`0x`), octal (`0o`), and binary
+/// (`0b`) strings as well, see `from_string`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.parse " -9007199254740993 " // => Some (-9007199254740993n)
+/// BigInt.parse "0x1f" // => None
+/// BigInt.parse "" // => None
+/// ```
 parse : String -> Option BigInt
 let parse s =
   let text = String.trim s
@@ -35,47 +98,112 @@ let parse s =
   if String.length text > start then digits start 0n else None
   @native "flick:rt" "bigintParse" when js || go
 
-/// The absolute value.
+/// Returns the non-negative absolute value of `n` (never overflows).
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.abs (-99n) // => 99n
+/// BigInt.abs 0n // => 0n
+/// ```
 abs : BigInt -> BigInt
 let abs n = if n < 0n then -n else n
   @native "flick:BigInt" "abs" when js || go
 
-/// Division rounding toward zero.
+/// Checked integer division `a / b` rounding toward zero.
+///
+/// Returns `Err Int.ArithmeticError` when `b == 0n`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.divide (-7n) 2n // => Ok (-3n)
+/// Result.is_err (BigInt.divide 7n 0n) // => true
+/// ```
 divide : BigInt -> BigInt -> Result Int.ArithmeticError BigInt
 let divide a b = if b == 0n then Err (Int.ArithmeticError "division by zero") else Ok (a / b)
   @native "flick:rt" "bigintDivide" when js || go
 
-/// The remainder of division rounding toward zero, with the sign of the dividend.
+/// Checked integer remainder `a % b` with the sign of the dividend `a`.
+///
+/// Returns `Err Int.ArithmeticError` when `b == 0n`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.remainder (-7n) 2n // => Ok (-1n)
+/// Result.is_err (BigInt.remainder 7n 0n) // => true
+/// ```
 remainder : BigInt -> BigInt -> Result Int.ArithmeticError BigInt
 let remainder a b = if b == 0n then Err (Int.ArithmeticError "division by zero") else Ok (a % b)
   @native "flick:rt" "bigintRemainder" when js || go
 
-/// `self + that`: `x |> BigInt.sum 1n`.
+/// Pipe-friendly addition: `self |> BigInt.sum that` computes `self + that`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 10n |> BigInt.sum 32n // => 42n
+/// ```
 sum : BigInt -> BigInt -> BigInt
 let sum that self = self + that
   @native "flick:BigInt" "flickSum" when js || go
 
+/// Pipe-friendly subtraction: `self |> BigInt.subtract that` computes
 /// `self - that`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 10n |> BigInt.subtract 3n // => 7n
+/// ```
 subtract : BigInt -> BigInt -> BigInt
 let subtract that self = self - that
   @native "flick:BigInt" "flickSubtract" when js || go
 
+/// Pipe-friendly multiplication: `self |> BigInt.multiply that` computes
 /// `self * that`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 6n |> BigInt.multiply 7n // => 42n
+/// ```
 multiply : BigInt -> BigInt -> BigInt
 let multiply that self = self * that
   @native "flick:BigInt" "flickMultiply" when js || go
 
-/// `n + 1n`.
+/// Returns `n + 1n`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.increment 41n // => 42n
+/// ```
 increment : BigInt -> BigInt
 let increment n = n + 1n
   @native "flick:BigInt" "increment" when js || go
 
-/// `n - 1n`.
+/// Returns `n - 1n`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.decrement 43n // => 42n
+/// ```
 decrement : BigInt -> BigInt
 let decrement n = n - 1n
   @native "flick:BigInt" "decrement" when js || go
 
-/// The greatest common divisor, not negative.
+/// Returns the non-negative greatest common divisor of `self` and `that`
+/// (`gcd 0n 0n == 0n`).
+///
+/// ```flick
+/// import BigInt
+///
+/// 48n |> BigInt.gcd 18n // => 6n
+/// (-12n) |> BigInt.gcd 8n // => 4n
+/// ```
 gcd : BigInt -> BigInt -> BigInt
 let gcd that self =
   euclid : BigInt -> BigInt -> BigInt
@@ -83,12 +211,29 @@ let gcd that self =
   euclid (abs self) (abs that)
   @native "flick:BigInt" "flickGcd" when js || go
 
-/// The least common multiple, not negative; 0 when either is 0.
+/// Returns the non-negative least common multiple of `self` and `that`, or
+/// `0n` when either operand is `0n`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 6n |> BigInt.lcm 8n // => 24n
+/// 6n |> BigInt.lcm 0n // => 0n
+/// ```
 lcm : BigInt -> BigInt -> BigInt
 let lcm that self = if self == 0n || that == 0n then 0n else abs (self / gcd that self * that)
   @native "flick:BigInt" "flickLcm" when js || go
 
-/// The integer square root; `None` for a negative number.
+/// Returns the floored integer square root (`Some r` with `r^2 <= n < (r+1)^2`),
+/// or `None` when `n` is negative.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.sqrt 16n // => Some 4n
+/// BigInt.sqrt 20n // => Some 4n
+/// BigInt.sqrt (-1n) // => None
+/// ```
 sqrt : BigInt -> Option BigInt
 let sqrt n =
   // Newton's steps down from n / 2, to the floor of the root
@@ -97,7 +242,14 @@ let sqrt n =
   if n < 0n then None else if n < 2n then Some n else Some (down (n / 2n))
   @native "flick:BigInt" "sqrt" when js || go
 
-/// The sum of the list, 0 when it is empty.
+/// Sums every element in `xs`, returning `0n` for the empty list.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.sum_all [10n, 20n, 12n] // => 42n
+/// BigInt.sum_all [] // => 0n
+/// ```
 sum_all : List BigInt -> BigInt
 let sum_all xs =
   total : BigInt -> Int -> BigInt
@@ -108,7 +260,14 @@ let sum_all xs =
   total 0n 0
   @native "flick:BigInt" "sumAll" when js || go
 
-/// The product of the list, 1 when it is empty.
+/// Multiplies every element in `xs`, returning `1n` for the empty list.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.multiply_all [2n, 3n, 7n] // => 42n
+/// BigInt.multiply_all [] // => 1n
+/// ```
 multiply_all : List BigInt -> BigInt
 let multiply_all xs =
   product : BigInt -> Int -> BigInt
@@ -119,42 +278,98 @@ let multiply_all xs =
   product 1n 0
   @native "flick:BigInt" "multiplyAll" when js || go
 
-/// The lesser of the two.
+/// Returns the lesser of `self` and `that` (`self |> BigInt.min that`).
+///
+/// ```flick
+/// import BigInt
+///
+/// 10n |> BigInt.min 3n // => 3n
+/// ```
 min : BigInt -> BigInt -> BigInt
 let min that self = if self < that then self else that
   @native "flick:BigInt" "flickMin" when js || go
 
-/// The greater of the two.
+/// Returns the greater of `self` and `that` (`self |> BigInt.max that`).
+///
+/// ```flick
+/// import BigInt
+///
+/// 10n |> BigInt.max 3n // => 10n
+/// ```
 max : BigInt -> BigInt -> BigInt
 let max that self = if self > that then self else that
   @native "flick:BigInt" "flickMax" when js || go
 
-/// `self < that`: `x |> BigInt.is_less_than 3n`.
+/// Pipe-friendly strict less-than: `self |> BigInt.is_less_than that`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 2n |> BigInt.is_less_than 3n // => true
+/// 3n |> BigInt.is_less_than 3n // => false
+/// ```
 is_less_than : BigInt -> BigInt -> Bool
 let is_less_than that self = self < that
   @native "flick:BigInt" "flickIsLessThan" when js || go
 
-/// `self <= that`.
+/// Pipe-friendly less-than-or-equal: `self |> BigInt.is_less_than_or_equal_to that`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 3n |> BigInt.is_less_than_or_equal_to 3n // => true
+/// 4n |> BigInt.is_less_than_or_equal_to 3n // => false
+/// ```
 is_less_than_or_equal_to : BigInt -> BigInt -> Bool
 let is_less_than_or_equal_to that self = self <= that
   @native "flick:BigInt" "flickIsLessThanOrEqualTo" when js || go
 
-/// `self > that`.
+/// Pipe-friendly strict greater-than: `self |> BigInt.is_greater_than that`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 5n |> BigInt.is_greater_than 3n // => true
+/// 3n |> BigInt.is_greater_than 3n // => false
+/// ```
 is_greater_than : BigInt -> BigInt -> Bool
 let is_greater_than that self = self > that
   @native "flick:BigInt" "flickIsGreaterThan" when js || go
 
-/// `self >= that`.
+/// Pipe-friendly greater-than-or-equal:
+/// `self |> BigInt.is_greater_than_or_equal_to that`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 3n |> BigInt.is_greater_than_or_equal_to 3n // => true
+/// 2n |> BigInt.is_greater_than_or_equal_to 3n // => false
+/// ```
 is_greater_than_or_equal_to : BigInt -> BigInt -> Bool
 let is_greater_than_or_equal_to that self = self >= that
   @native "flick:BigInt" "flickIsGreaterThanOrEqualTo" when js || go
 
-/// Whether `self` lies within `minimum` and `maximum`, both included.
+/// Returns `true` when `self` lies within `[minimum, maximum]` (both bounds
+/// inclusive).
+///
+/// ```flick
+/// import BigInt
+///
+/// 5n |> BigInt.between { minimum = 1n; maximum = 5n } // => true
+/// 6n |> BigInt.between { minimum = 1n; maximum = 5n } // => false
+/// ```
 between : { minimum : BigInt; maximum : BigInt } -> BigInt -> Bool
 let between bounds self = self >= bounds.minimum && self <= bounds.maximum
   @native "flick:BigInt" "flickBetween" when js || go
 
-/// `self` kept within `minimum` and `maximum`.
+/// Clamps `self` into the inclusive range `[minimum, maximum]`.
+///
+/// ```flick
+/// import BigInt
+///
+/// 20n |> BigInt.clamp { minimum = 0n; maximum = 10n } // => 10n
+/// (-5n) |> BigInt.clamp { minimum = 0n; maximum = 10n } // => 0n
+/// ```
 clamp : { minimum : BigInt; maximum : BigInt } -> BigInt -> BigInt
 let clamp bounds self =
   if self < bounds.minimum then
@@ -165,19 +380,50 @@ let clamp bounds self =
     self
   @native "flick:BigInt" "flickClamp" when js || go
 
-/// The number, when the integer is a safe one.
+/// Converts `n` to `Some Float` when it lies within the exact binary64
+/// safe-integer range `-9007199254740991n..=9007199254740991n`, or returns
+/// `None` otherwise.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.to_safe_number 42n // => Some 42.0
+/// BigInt.to_safe_number 9007199254740992n // => None
+/// ```
 to_safe_number : BigInt -> Option Float
 let to_safe_number n =
   if n > 9007199254740991n || n < -9007199254740991n then None else Some (to_number n)
   @native "flick:BigInt" "toNumber" when js || go
 
-/// The integer of a safe integer number.
+/// Converts a [Float](Float.md) to `Some BigInt` when it is a safe integer
+/// (`Float.is_safe_integer`), returning `None` for fractions, non-finite
+/// values, or integers outside `±(2^53 - 1)`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.from_safe_number 42.0 // => Some 42n
+/// BigInt.from_safe_number 9007199254740992.0 // => None
+/// ```
 from_safe_number : Float -> Option BigInt
 let from_safe_number x = if Float.is_safe_integer x then from_number x else None
   @native "flick:BigInt" "fromNumber" when js || go
 
-/// The integer JS `BigInt` reads from the string (`"12"`, `"0x1f"`); blank or
-/// malformed text is `None`.
+/// Parses an integer in signed decimal (`"-12"`) or unsigned prefixed
+/// hexadecimal (`"0x1f"`), octal (`"0o77"`), or binary (`"0b1010"`), trimming
+/// surrounding whitespace.
+///
+/// Blank text, signed prefixed literals, and malformed strings return `None`.
+/// For signed decimal only, see `parse`.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.from_string "0x1f" // => Some 31n
+/// BigInt.from_string "0b1010" // => Some 10n
+/// BigInt.from_string "-42" // => Some (-42n)
+/// BigInt.from_string "" // => None
+/// ```
 from_string : String -> Option BigInt
 let from_string text =
   let trimmed = String.trim text
@@ -215,11 +461,32 @@ let from_string text =
     None
   @native "flick:BigInt" "fromString" when js || go
 
-/// How `n` compares with 0.
+/// Compares `n` against `0n`: `LT` for negative, `EQ` for zero, and `GT` for
+/// positive values.
+///
+/// ```flick
+/// import BigInt
+///
+/// BigInt.sign (-5n) // => LT
+/// BigInt.sign 0n // => EQ
+/// BigInt.sign 5n // => GT
+/// ```
 sign : BigInt -> Ordering
 let sign n = if n < 0n then LT else if n > 0n then GT else EQ
   @native "flick:BigInt" "flickSign" when js || go
 
-/// A BigInt as a JSON string of digits.
+/// JSON codec encoding and decoding `BigInt` as a JSON string of decimal
+/// digits (preserving full precision past JSON's binary64 number limit).
+///
+/// ```flick
+/// import BigInt
+/// import Codec
+/// import Json
+///
+/// Json.parse "\"9007199254740993\""
+/// |> Result.bind (Codec.decode_result BigInt.json)
+/// |> Result.to_option
+/// // => Some 9007199254740993n
+/// ```
 json : PureCodec Json BigInt
 foreign pure json from "flick:rt" "codecBigint"

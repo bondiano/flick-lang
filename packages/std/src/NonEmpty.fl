@@ -1,4 +1,36 @@
-/// Lists with at least one element.
+/// Dense immutable lists guaranteed at the type level to contain at least one element.
+///
+/// Choose `NonEmpty` over [List](List.md) when an empty collection is
+/// meaningless — such as runs returned by [List.group_on](List.md#group_on),
+/// non-empty argument lists, or inputs to total reductions like `head`, `last`,
+/// `min`, and `max` that return `a` directly instead of `Option a`.
+///
+/// ## Complexity and representation
+///
+/// A `NonEmpty a` shares the same dense immutable array representation as
+/// [List](List.md):
+///
+/// - `head`, `last`, `length`, `to_list`, and indexed lookup `xs[i]` take `O(1)`.
+/// - `cons`, `append`, `tail`, `init`, `map`, and updates copy in `O(n)`.
+/// - For repeated concatenation with a non-empty guarantee, prefer
+///   `Chunk.NonEmptyChunk` in [Chunk](Chunk.md).
+///
+/// ## Type classes
+///
+/// Implements `Eq`, `Ord`, `Hash`, `Show`, `Functor`, `Foldable`,
+/// `Traversable`, `Applicative`, `Monad`, `Semigroup`, `Index`, and
+/// [Collections](Collections.md) (`ToSeq`, `Sized`, `Indexed`, `Member`).
+/// Intentionally omits `Monoid` because a non-empty list has no empty value.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// let xs = NonEmpty.cons 1 [2, 3]
+/// NonEmpty.head xs // => 1
+/// NonEmpty.last xs // => 3
+/// NonEmpty.max xs // => 3
+/// NonEmpty.to_list (NonEmpty.map (* 10) xs) // => [10, 20, 30]
+/// ```
 module NonEmpty exposing (
   NonEmpty,
   from_list,
@@ -35,34 +67,81 @@ import Std.Base exposing (Foldable, Semigroup, Traversable)
 @capability Send when Send a
 @capability Share when Share a
 @capability DeepImmutable when DeepImmutable a
-/// A list with at least one element, represented as the list.
+/// A dense immutable list guaranteed to hold at least one element.
 type NonEmpty a
 
-/// The list as a non-empty one, `None` when it is empty.
+/// Wraps a [List](List.md) as a `NonEmpty`, returning `None` if it is empty.
+///
+/// Takes `O(1)` without copying.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.from_list [1, 2] // => Some (NonEmpty.cons 1 [2])
+/// NonEmpty.from_list ([] : List Int) // => None
+/// ```
 from_list : List a -> Option (NonEmpty a)
 foreign pure from_list from "flick:rt" "nonEmptyFromList"
 
-/// The non-empty list of one element.
+/// Constructs a single-element `NonEmpty` list.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.singleton "only") // => ["only"]
+/// ```
 singleton : a -> NonEmpty a
 foreign pure singleton from "flick:rt" "listSingleton"
 
-/// `x` in front of `rest`.
+/// Prepends `x` in front of `rest` to build a `NonEmpty` list in `O(n)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.cons 1 [2, 3]) // => [1, 2, 3]
+/// NonEmpty.to_list (NonEmpty.cons 1 []) // => [1]
+/// ```
 cons : a -> List a -> NonEmpty a
 foreign pure cons from "flick:rt" "nonEmptyCons"
 
-/// The first element.
+/// Returns the first element in `O(1)` without wrapping in `Option`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.head (NonEmpty.cons "a" ["b", "c"]) // => "a"
+/// ```
 head : NonEmpty a -> a
 foreign pure head from "flick:rt" "nonEmptyHead"
 
-/// The non-empty list as a list.
+/// Views a `NonEmpty` list as a plain [List](List.md) in `O(1)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.cons 10 [20]) // => [10, 20]
+/// ```
 to_list : NonEmpty a -> List a
 foreign pure to_list from "flick:rt" "identity"
 
-/// How many elements the list has.
+/// Returns the number of elements (always `>= 1`) in `O(1)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.length (NonEmpty.cons 1 [2, 3]) // => 3
+/// ```
 length : NonEmpty a -> Int
 foreign pure length from "flick:rt" "listLength"
 
-/// Applies a pure function to each element.
+/// Applies a pure function `f` to every element in order, preserving
+/// non-emptiness.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.map (+ 1) (NonEmpty.cons 1 [2, 3])) // => [2, 3, 4]
+/// ```
 map : (a -> b)^c -> NonEmpty a -> NonEmpty b
 let map f xs =
   let first = head xs
@@ -122,7 +201,15 @@ instance Monad NonEmpty =
 instance Semigroup (NonEmpty a) =
   let combine xs ys = cons (head xs) (tail xs ++ to_list ys)
 
-/// The list with `x` added at the end.
+/// Appends `x` to the end of `xs` (`xs |> NonEmpty.append x`), producing a
+/// `NonEmpty` list in `O(n)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// [1, 2] |> NonEmpty.append 3 |> NonEmpty.to_list // => [1, 2, 3]
+/// ([] : List Int) |> NonEmpty.append 9 |> NonEmpty.to_list // => [9]
+/// ```
 append : a -> List a -> NonEmpty a
 let append x xs =
   match from_list (xs ++ [x]) with
@@ -130,7 +217,15 @@ let append x xs =
   | None -> singleton x
   @native "flick:Array" "flickAppend" when js || go || vm
 
-/// `f 0`, …, `f (n - 1)`, with at least `f 0`: `n` is taken as at least 1.
+/// Builds `[f 0, ..., f (n - 1)]`, clamping `n` to at least `1` so `f 0` is
+/// always evaluated.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.make_by 4 (fun i -> i * i)) // => [0, 1, 4, 9]
+/// NonEmpty.to_list (NonEmpty.make_by 0 (+ 10)) // => [10]
+/// ```
 make_by : Int -> (Int -> a)^c -> NonEmpty a
 let make_by n f =
   let first = f 0
@@ -140,7 +235,17 @@ let make_by n f =
   @native "flick:Array" "makeBy" when js || go || vm
     retention call
 
-/// `[start, start + 1, …, end]`, end included; `[start]` when `end < start`.
+/// Builds the inclusive integer range `[start, start + 1, ..., end]`.
+///
+/// Unlike [List.range](List.md#range) (which is half-open), both endpoints are
+/// included. When `end <= start`, returns `singleton start`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.range 2 5) // => [2, 3, 4, 5]
+/// NonEmpty.to_list (NonEmpty.range 5 2) // => [5]
+/// ```
 range : Int -> Int -> NonEmpty Int
 let range start end =
   if end <= start then
@@ -149,49 +254,116 @@ let range start end =
     cons start (Support.init_list (end - start) (fun i -> start + 1 + i))
   @native "flick:Array" "range" when js || go || vm
 
-/// `n` copies of `x`, at least one.
+/// Builds a list containing `n` copies of `x`, clamping `n` to at least `1`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.replicate 3 "ok") // => ["ok", "ok", "ok"]
+/// NonEmpty.to_list (NonEmpty.replicate (-2) "ok") // => ["ok"]
+/// ```
 replicate : Int -> a -> NonEmpty a
 let replicate n x = if n <= 1 then singleton x else cons x (Support.init_list (n - 1) (fun _ -> x))
   @native "flick:Array" "flickReplicate" when js || go || vm
 
-/// The last element.
+/// Returns the last element in `O(1)` without wrapping in `Option`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.last (NonEmpty.cons 1 [2, 3]) // => 3
+/// NonEmpty.last (NonEmpty.singleton 42) // => 42
+/// ```
 last : NonEmpty a -> a
 let last xs = Support.at_or (head xs) (length xs - 1) (to_list xs)
   @native "flick:Array" "lastNonEmpty" when js || go || vm
 
-/// Every element after the first.
+/// Returns all elements after the first as a plain [List](List.md) (empty for
+/// a single-element list). Copies in `O(n)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.tail (NonEmpty.cons 1 [2, 3]) // => [2, 3]
+/// NonEmpty.tail (NonEmpty.singleton 1) // => []
+/// ```
 tail : NonEmpty a -> List a
 let tail xs = Support.picked (head xs) (length xs - 1) (fun i -> i + 1) (to_list xs)
   @native "flick:Array" "tailNonEmpty" when js || go || vm
 
-/// Every element before the last.
+/// Returns all elements before the last as a plain [List](List.md) (empty for
+/// a single-element list). Copies in `O(n)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.init (NonEmpty.cons 1 [2, 3]) // => [1, 2]
+/// NonEmpty.init (NonEmpty.singleton 1) // => []
+/// ```
 init : NonEmpty a -> List a
 let init xs = Support.picked (head xs) (length xs - 1) (fun i -> i) (to_list xs)
   @native "flick:Array" "initNonEmpty" when js || go || vm
 
-/// The first element replaced by `f` of it.
+/// Returns a copy with the first element replaced by `f (head xs)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.modify_head (* 10) (NonEmpty.cons 1 [2, 3])) // => [10, 2, 3]
+/// ```
 modify_head : (a -> a)^c -> NonEmpty a -> NonEmpty a
 let modify_head f xs = cons (f (head xs)) (tail xs)
   @native "flick:Array" "flickModifyHeadNonEmpty" when js || go || vm
     retention call
 
-/// The first element replaced by `x`.
+/// Returns a copy with the first element replaced by `x`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.set_head 9 (NonEmpty.cons 1 [2, 3])) // => [9, 2, 3]
+/// ```
 set_head : a -> NonEmpty a -> NonEmpty a
 let set_head x xs = cons x (tail xs)
   @native "flick:Array" "flickSetHeadNonEmpty" when js || go || vm
 
-/// The last element replaced by `f` of it.
+/// Returns a copy with the last element replaced by `f (last xs)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.modify_last (* 10) (NonEmpty.cons 1 [2, 3])) // => [1, 2, 30]
+/// ```
 modify_last : (a -> a)^c -> NonEmpty a -> NonEmpty a
 let modify_last f xs = set_last (f (last xs)) xs
   @native "flick:Array" "flickModifyLastNonEmpty" when js || go || vm
     retention call
 
-/// The last element replaced by `x`.
+/// Returns a copy with the last element replaced by `x`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.to_list (NonEmpty.set_last 9 (NonEmpty.cons 1 [2, 3])) // => [1, 2, 9]
+/// ```
 set_last : a -> NonEmpty a -> NonEmpty a
 let set_last x xs = append x (init xs)
   @native "flick:Array" "flickSetLastNonEmpty" when js || go || vm
 
-/// The first `n` elements, at least one, and the rest.
+/// Splits `xs` into a non-empty prefix of `n` elements and the remaining tail.
+///
+/// Clamps `n` to `1 .. length xs`: `n <= 1` yields a 1-element prefix, and
+/// `n >= length xs` yields all elements on the left with `[]` on the right.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// let (left, right) = NonEmpty.split_at 2 (NonEmpty.cons 1 [2, 3, 4])
+/// (NonEmpty.to_list left, right) // => ([1, 2], [3, 4])
+///
+/// let (min_left, min_right) = NonEmpty.split_at 0 (NonEmpty.cons 1 [2, 3])
+/// (NonEmpty.to_list min_left, min_right) // => ([1], [2, 3])
+/// ```
 split_at : Int -> NonEmpty a -> (NonEmpty a, List a)
 let split_at n xs =
   let first = head xs
@@ -203,17 +375,39 @@ let split_at n xs =
   (cons first left_tail, right)
   @native "flick:Array" "flickSplitAtNonEmpty" when js || go || vm
 
-/// The elements before the last, and the last.
+/// Splits `xs` into `(init xs, last xs)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.unappend (NonEmpty.cons 1 [2, 3]) // => ([1, 2], 3)
+/// NonEmpty.unappend (NonEmpty.singleton 1) // => ([], 1)
+/// ```
 unappend : NonEmpty a -> (List a, a)
 let unappend xs = (init xs, last xs)
   @native "flick:Array" "unappend" when js || go || vm
 
-/// The first element, and the rest.
+/// Splits `xs` into `(head xs, tail xs)`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.unprepend (NonEmpty.cons 1 [2, 3]) // => (1, [2, 3])
+/// NonEmpty.unprepend (NonEmpty.singleton 1) // => (1, [])
+/// ```
 unprepend : NonEmpty a -> (a, List a)
 let unprepend xs = (head xs, tail xs)
   @native "flick:Array" "unprepend" when js || go || vm
 
-/// Runs of adjacent elements that `same` relates to the first of their run.
+/// Splits `xs` into runs of adjacent elements that `same` relates to the
+/// first element of their run, preserving order.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// let runs = NonEmpty.group_with (fun a b -> a % 2 == b % 2) (NonEmpty.cons 2 [4, 1, 3, 6])
+/// List.map NonEmpty.to_list (NonEmpty.to_list runs) // => [[2, 4], [1, 3], [6]]
+/// ```
 group_with : (a -> a -> Bool)^c -> NonEmpty a -> NonEmpty (NonEmpty a)
 let group_with same xs =
   let first = head xs
@@ -246,7 +440,14 @@ let group_with same xs =
   @native "flick:Array" "flickGroupWith" when js || go || vm
     retention call
 
-/// Runs of adjacent equal elements.
+/// Splits `xs` into runs of adjacent equal elements by `Eq`, preserving order.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// let runs = NonEmpty.group (NonEmpty.cons 1 [1, 2, 2, 1])
+/// List.map NonEmpty.to_list (NonEmpty.to_list runs) // => [[1, 1], [2, 2], [1]]
+/// ```
 group : Eq a => NonEmpty a -> NonEmpty (NonEmpty a)
 let group xs = group_with eq xs
 
@@ -282,11 +483,27 @@ let min_by ord xs =
   @native "flick:Array" "flickArrayMin" when js || go || vm
     retention call
 
-/// The greatest element by `Ord`.
+/// Returns the greatest element by `Ord` in `O(n)`.
+///
+/// When multiple elements compare equal, returns the first maximal element.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.max (NonEmpty.cons 3 [9, 2, 9, 4]) // => 9
+/// ```
 max : Ord a => NonEmpty a -> a
 let max xs = max_by compare xs
 
-/// The least element by `Ord`.
+/// Returns the least element by `Ord` in `O(n)`.
+///
+/// When multiple elements compare equal, returns the first minimal element.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// NonEmpty.min (NonEmpty.cons 3 [1, 9, 1, 4]) // => 1
+/// ```
 min : Ord a => NonEmpty a -> a
 let min xs = min_by compare xs
 

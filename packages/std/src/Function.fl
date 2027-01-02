@@ -1,51 +1,158 @@
-/// Functions as values: the helpers that Flick does not write with `|>`,
-/// `fun` or a tuple pattern.
+/// Higher-order function combinators and constant thunks.
+///
+/// Use `Function` when passing or transforming functions as first-class values
+/// where inline syntax (`|>`, `>>`, `fun`, or tuple patterns) would be noisy.
+/// `identity` lives in [Std.Base](Std.Base.md) (auto-imported by
+/// [Std.Prelude](Std.Prelude.md)); for boolean tests see
+/// [Predicate](Predicate.md), and for total orders see [Order](Order.md).
+///
+/// ```flick
+/// import Function
+///
+/// let inc_then_double = Function.compose (* 2) (+ 1)
+/// inc_then_double 4 // => 10
+///
+/// Function.flip (-) 3 10 // => 7
+/// Function.constant "ready" () // => "ready"
+/// ```
 module Function exposing (..)
 
-/// A value computed when asked for.
+/// A thunk that computes a value of type `a` on demand when called with `()`.
+///
+/// ```flick
+/// import Function
+///
+/// answer : Function.LazyArg Int
+/// let answer = Function.constant 42
+/// answer () // => 42
+/// ```
 type alias LazyArg a = Unit -> a
 
-/// The function that always gives `value`.
+/// Returns a `LazyArg` thunk that ignores `()` and always returns `value`.
+///
+/// ```flick
+/// import Function
+///
+/// let always_five = Function.constant 5
+/// always_five () // => 5
+/// ```
 constant : a -> LazyArg a
 foreign pure constant from "flick:Function" "constant"
   arity 1
 
-/// Always `true`.
+/// A `LazyArg` thunk that always returns `true`.
+///
+/// ```flick
+/// import Function
+///
+/// Function.const_true () // => true
+/// ```
 const_true : LazyArg Bool
 foreign pure const_true from "flick:Function" "constTrue"
 
-/// Always `false`.
+/// A `LazyArg` thunk that always returns `false`.
+///
+/// ```flick
+/// import Function
+///
+/// Function.const_false () // => false
+/// ```
 const_false : LazyArg Bool
 foreign pure const_false from "flick:Function" "constFalse"
 
-/// Always `()`.
+/// A `LazyArg` thunk that always returns `()`.
+///
+/// ```flick
+/// import Function
+///
+/// Function.const_void () // => ()
+/// ```
 const_void : LazyArg Unit
 foreign pure const_void from "flick:Function" "constVoid"
 
-/// `f` with its two arguments swapped.
+/// Swaps the first two arguments of a binary function:
+/// `flip f b a == f a b`.
+///
+/// ```flick
+/// import Function
+///
+/// Function.flip (-) 3 10 // => 7
+/// ```
 flip : (a -> b -> c) -> b -> a -> c
 foreign pure flip from "flick:Function" "flickFlip"
   arity 1
 
-/// `compose g f` applies `f`, then `g`.
+/// Composes two functions right to left: `compose g f x == g (f x)`.
+///
+/// Applies `f` first and feeds its result into `g`. For left-to-right
+/// composition, use the `>>` operator.
+///
+/// ```flick
+/// import Function
+///
+/// let f = Function.compose (* 2) (+ 3)
+/// f 4 // => 14
+/// ```
 compose : (b -> c) -> (a -> b) -> a -> c
 foreign pure compose from "flick:Function" "compose"
   arity 1
 
-/// A value of any type from one that cannot exist.
+/// Produces a value of any type from the uninhabited `Never` type.
+///
+/// Useful for discharging impossible branches (such as `Result Never a`)
+/// without introducing a dummy fallback value.
+///
+/// ```flick
+/// import Function
+///
+/// unwrap_never : Result Never Int -> Int
+/// let unwrap_never r =
+///   match r with
+///   | Ok n -> n
+///   | Err impossible -> Function.absurd impossible
+///
+/// unwrap_never (Ok 99) // => 99
+/// ```
 absurd : Never -> a
 foreign pure absurd from "flick:Function" "absurd"
 
-/// `f` taking its two arguments as a pair.
+/// Adapts a two-argument curried function to accept a single `(a, b)` pair.
+///
+/// Inverse of `untupled`; convenient when mapping over zipped lists.
+///
+/// ```flick
+/// import Function
+///
+/// List.map (Function.tupled (+)) [(1, 10), (2, 20)] // => [11, 22]
+/// ```
 tupled : (a -> b -> c) -> (a, b) -> c
 foreign pure tupled from "flick:Function" "tupled"
   arity 1
 
-/// `f` of a pair taking the two parts as arguments.
+/// Adapts a function taking a `(a, b)` pair into a curried two-argument
+/// function.
+///
+/// Inverse of `tupled`.
+///
+/// ```flick
+/// import Function
+///
+/// let sum_pair = fun (a, b) -> a + b
+/// Function.untupled sum_pair 10 32 // => 42
+/// ```
 untupled : ((a, b) -> c) -> a -> b -> c
 foreign pure untupled from "flick:Function" "flickUntupled"
   arity 1
 
-/// Its second argument.
+/// Ignores its first argument and returns its second argument (`sk a b == b`).
+///
+/// Named after the SKI combinator expression `S K`, which behaves identically to
+/// `const id`.
+///
+/// ```flick
+/// import Function
+///
+/// Function.sk "ignored" 42 // => 42
+/// ```
 sk : a -> b -> b
 foreign pure sk from "flick:Function" "SK"

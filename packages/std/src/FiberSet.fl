@@ -1,25 +1,76 @@
-/// A set of children owned by a `scope`, interrupted when it closes. `join`
-/// waits for the first failure of any of them, so the set is the supervisor
-/// of the children it runs.
+/// A scoped set of supervised child fibers that are automatically interrupted
+/// when their owning scope closes.
+///
+/// A `FiberSet s e a` belongs to the [Scope](Scope.md) owning region `s`.
+/// Spawn concurrent children into the set with `run` or attach existing fibers
+/// with `add`; finished children are pruned automatically, and closing `s`
+/// interrupts every still-running child.
+///
+/// ## When to use `FiberSet`
+///
+/// - Use `FiberSet` to supervise a dynamic fan-out of background tasks (such
+///   as accepted server connections or dynamically spawned workers) tied to a
+///   scope's lifetime.
+/// - Use [FiberHandle](FiberHandle.md) when at most one child should run at a
+///   time and a new child replaces the previous one.
+/// - Use [FiberMap](FiberMap.md) when at most one child should run per key.
+/// - Use [Fiber](Fiber.md) (`Fiber.spawn`) for a fixed number of individual
+///   child fibers.
+///
+/// ## Supervision (`join` vs `await_empty`)
+///
+/// - `join` waits until `s` closes or any child fails, reproducing the first
+///   failure (and treating child interruption as failure when
+///   `propagateInterruption = true`).
+/// - `await_empty` waits until all active children finish without failing on
+///   child errors.
+///
+/// ## Example
+///
+/// ```flick
+/// import FiberSet
+///
+/// main : Unit ->{State, Async} Unit
+/// let main () = scope s {
+///   let set : FiberSet.FiberSet s none Int = FiberSet.make ()
+///   let opts = { propagateInterruption = false; startImmediately = false }
+///   let a = FiberSet.run opts (task { 10 }) set
+///   let b = FiberSet.run opts (task { 20 }) set
+///   FiberSet.await_empty set
+///   let _ = (Fiber.join a, Fiber.join b, FiberSet.size set)
+///   ()
+/// }
+/// ```
 module FiberSet exposing (..)
 
 import Fiber
 
 @capability Share when Share a, Share e
-/// Children of region `s` that fail with an error of `e` or succeed with `a`.
+/// A scoped supervisor set of region `s` managing child fibers that fail with
+/// typed error `e` or succeed with `a`.
+///
+/// Carries `Share` when both `a` and `e` are `Share`.
 type FiberSet (s : Region) (e : ErrorRow) a
 
-/// How `run` starts a child: `propagateInterruption` makes an interruption
-/// of the child fail `join`; `startImmediately` runs it before `run` returns.
+/// Policy controlling how `run` spawns a child fiber:
+/// - `propagateInterruption`: when `true`, interruption of the child causes
+///   `join` to fail as an interruption.
+/// - `startImmediately`: when `true`, begins running the child eagerly before
+///   `run` returns.
 type alias RunOptions = { propagateInterruption : Bool; startImmediately : Bool }
 
-/// An empty set owned by the innermost `scope` (or the one of region `s`).
+/// Allocates an empty `FiberSet` owned by the enclosing `scope` of region `s`.
+///
+/// Every child still running when `s` closes is automatically interrupted.
 make : Unit ->{Scope s} FiberSet s e a
 foreign effect make from "flick:FiberSet" "flickMake"
   arity 0
 
-/// Runs `task` as a child of the set; it may hold only what outlives the
-/// set's region and carries no owner-local storage.
+/// Spawns `task` as a supervised child of the set and returns its
+/// [Fiber](Fiber.md).
+///
+/// Requires `(Send c, Send a, Send e, Fiber.Outlives c s)` so `task` holds no
+/// owner-local storage and only references values outliving `s`.
 run :
   (Send c, Send a, Send e, Fiber.Outlives c s) =>
   RunOptions -> (Eff {Scope s | r} e a)^c -> FiberSet s e a ->{State | r} Fiber.Fiber e a
@@ -27,29 +78,38 @@ foreign effect run from "flick:FiberSet" "flickRun"
   arity 1
   retention owner
 
-/// Adds a child spawned elsewhere; with `propagate_interruption` its
-/// interruption fails `join`.
+/// Registers an already-spawned [Fiber](Fiber.md) with the set; when
+/// `propagate_interruption` is `true`, interrupting that fiber fails `join`.
 add : Bool -> Fiber.Fiber e a -> FiberSet s e a ->{State} Unit
 foreign effect add from "flick:FiberSet" "flickAdd"
   arity 1
   retention call
 
-/// Interrupts every child and empties the set.
+/// Interrupts every currently running child in the set and empties it.
 clear : FiberSet s e a ->{Async} Unit
 foreign effect clear from "flick:FiberSet" "clear"
   retention call
 
-/// How many children are running.
+/// Returns the number of child fibers currently running in the set.
 size : FiberSet s e a ->{State} Int
 foreign effect size from "flick:FiberSet" "size"
   retention call
 
-/// Waits until the scope closes or a child fails, and fails as it did.
+/// Supervises the set: suspends until the owning `scope` closes or any child
+/// fails, reproducing the first failure.
+///
+/// ```flick
+/// import FiberSet
+///
+/// supervise_all : FiberSet.FiberSet s e a ->{Async; e} Unit
+/// let supervise_all set = FiberSet.join set
+/// ```
 join : FiberSet s e a ->{Async; e} Unit
 foreign effect join from "flick:FiberSet" "join"
   retention call
 
-/// Waits until no child is running.
+/// Suspends until all children currently in the set have finished, returning
+/// `()` even if a child ended with an error.
 await_empty : FiberSet s e a ->{Async} Unit
 foreign effect await_empty from "flick:FiberSet" "awaitEmpty"
   retention call

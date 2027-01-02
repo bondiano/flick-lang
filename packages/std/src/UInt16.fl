@@ -1,5 +1,29 @@
-/// Operations and explicit conversions on `UInt16`, the 16-bit unsigned
-/// integers (`0..=65535`).
+/// Operations and explicit conversions on `UInt16`, 16-bit unsigned integers
+/// (`0..=65535`, literal suffix `u16`).
+///
+/// Choose `UInt16` for TCP/UDP port numbers, UTF-16 code units, 16-bit binary
+/// headers, and unsigned 16-bit counters; prefer [Int](Int.md) for general
+/// integer math and [BigInt](BigInt.md) for arbitrary precision.
+///
+/// ## Overflow, division, and conversions
+///
+/// - Operators `+`, `-`, and `*` wrap modulo `2^16` (`65535u16 + 1u16 == 0u16`,
+///   `0u16 - 1u16 == 65535u16`).
+/// - `/` truncates toward zero; `/` and `%` by zero yield `0u16`.
+/// - Use `checked_*` (or `divide` / `remainder`) for `Result Int.ArithmeticError`,
+///   or `unsafe_div` / `unsafe_rem` to defect on zero.
+/// - `UInt16` widens losslessly via `into` to `UInt32`, `UInt64`, `Int`,
+///   `Int64`, `BigInt`, `Float32`, and `Float`, and accepts lossless widening
+///   from [UInt8](UInt8.md).
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.parse "8080" // => Some 8080u16
+/// UInt16.from_int 70000 // => None
+/// UInt16.saturating_from_int 70000 // => 65535u16
+/// Result.is_err (UInt16.checked_sub 0u16 1u16) // => true
+/// ```
 module UInt16 exposing (..)
 
 import BigInt
@@ -24,8 +48,17 @@ let max_bigint = 65535n
 to_string : UInt16 -> String
 let to_string n = display n
 
-/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
-/// outside the `UInt16` range return `None`.
+/// Parses an unsigned decimal integer in `0..=65535` as
+/// [BigInt.parse](BigInt.md) does.
+///
+/// Returns `None` on invalid text, negative numbers, or values above `65535`.
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.parse "65535" // => Some 65535u16
+/// UInt16.parse "65536" // => None
+/// ```
 parse : String -> Option UInt16
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
@@ -54,8 +87,14 @@ let from_uint8 n = into n
 wrapping_from_int8 : Int8 -> UInt16
 foreign pure wrapping_from_int8 from "flick:rt" "toUInt16"
 
-/// Keeps the low 16 bits of an `Int16` and interprets them as an unsigned
-/// integer.
+/// Keeps the low 16 bits of an [Int16](Int16.md) and interprets them as an
+/// unsigned `UInt16` (`-1i16` becomes `65535u16`).
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.wrapping_from_int16 (-1i16) // => 65535u16
+/// ```
 wrapping_from_int16 : Int16 -> UInt16
 foreign pure wrapping_from_int16 from "flick:rt" "toUInt16"
 
@@ -104,8 +143,15 @@ let from_int8 n = if n < 0i8 then None else Some (wrapping_from_int8 n)
 from_int16 : Int16 -> Option UInt16
 let from_int16 n = if n < 0i16 then None else Some (wrapping_from_int16 n)
 
-/// Converts an `Int` when it fits in `UInt16`, returning `None` on overflow or
-/// underflow.
+/// Converts an `Int` when it fits in `0..=65535`, returning `None` on overflow
+/// or underflow.
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.from_int 443 // => Some 443u16
+/// UInt16.from_int (-1) // => None
+/// ```
 from_int : Int -> Option UInt16
 let from_int n = if n < 0 || n > 65535 then None else Some (wrapping_from_int n)
 
@@ -155,8 +201,15 @@ let saturating_from_int8 n = if n < 0i8 then min_value else wrapping_from_int8 n
 saturating_from_int16 : Int16 -> UInt16
 let saturating_from_int16 n = if n < 0i16 then min_value else wrapping_from_int16 n
 
-/// Converts an `Int`, clamping to `min_value` or `max_value` outside the
-/// `UInt16` range.
+/// Converts an `Int`, clamping to `0u16` or `65535u16` outside the `UInt16`
+/// range.
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.saturating_from_int (-1) // => 0u16
+/// UInt16.saturating_from_int 90000 // => 65535u16
+/// ```
 saturating_from_int : Int -> UInt16
 let saturating_from_int n =
   if n < 0 then min_value else if n > 65535 then max_value else wrapping_from_int n
@@ -219,13 +272,29 @@ let min a b = if a <= b then a else b
 max : UInt16 -> UInt16 -> UInt16
 let max a b = if a >= b then a else b
 
-/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
+/// Returns `Ok (a + b)` if the sum fits in `0..=65535`, or
+/// `Err Int.ArithmeticError` on overflow.
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.checked_add 60000u16 5535u16 // => Ok 65535u16
+/// Result.is_err (UInt16.checked_add 65535u16 1u16) // => true
+/// ```
 checked_add : UInt16 -> UInt16 -> Result Int.ArithmeticError UInt16
 let checked_add a b =
   let r = a + b
   if r < a then Err (Int.ArithmeticError "UInt16.checked_add: overflow") else Ok r
 
-/// Returns `Ok (a - b)` when `a >= b`, or `Err` on underflow.
+/// Returns `Ok (a - b)` when `a >= b`, or `Err Int.ArithmeticError` on
+/// underflow.
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.checked_sub 100u16 40u16 // => Ok 60u16
+/// Result.is_err (UInt16.checked_sub 10u16 20u16) // => true
+/// ```
 checked_sub : UInt16 -> UInt16 -> Result Int.ArithmeticError UInt16
 let checked_sub a b =
   if a < b then Err (Int.ArithmeticError "UInt16.checked_sub: underflow") else Ok (a - b)
@@ -290,11 +359,23 @@ let bit_xor a b = wrapping_from_int (Int.bit_xor (to_int a) (to_int b))
 bit_not : UInt16 -> UInt16
 let bit_not a = wrapping_from_int (Int.bit_not (to_int a))
 
-/// Shifts left by the count modulo 16, discarding high bits that leave the
+/// Shifts left by `n` modulo 16, discarding high bits that leave the 16-bit
 /// word.
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.shift_left 1u16 8 // => 256u16
+/// ```
 shift_left : UInt16 -> Int -> UInt16
 let shift_left a n = wrapping_from_int (Int.shift_left (to_int a) (Int.bit_and n 15))
 
-/// Shifts right by the count modulo 16, filling high bits with zeros.
+/// Logical right shift by `n` modulo 16, filling high bits with zeros.
+///
+/// ```flick
+/// import UInt16
+///
+/// UInt16.shift_right 0xff00u16 8 // => 255u16
+/// ```
 shift_right : UInt16 -> Int -> UInt16
 let shift_right a n = wrapping_from_int (Int.shift_right_unsigned (to_int a) (Int.bit_and n 15))

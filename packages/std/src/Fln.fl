@@ -1,5 +1,22 @@
-/// Flick Literal Notation (`.fln`): pure parsing, formatting, and value helpers
-/// for Flick's human-readable data format.
+/// Pure parser, canonical formatter, and value helpers for `.fln` (Flick Literal Notation).
+///
+/// Supports records, lists, tuples, constructors, suffixes (`i8`..`u64`, `f32`, `n`), strings, bools, `()`, and comments.
+///
+/// - **[Fln.Codec](Fln.Codec.md)**: [Schema](Schema.md) codecs with spans, defaults, migrations.
+/// - **[Fln.Entity](Fln.Entity.md)**: extensible entity, bag, and scene serialization.
+/// - **[Fln.Lex](Fln.Lex.md)**: cursor, escaping, and token primitives.
+///
+/// [`parse`](#parse) uses [`default_limits`](#default_limits) (depth 200, 100k nodes, 10k items, 16 MiB); customize via [`parse_with`](#parse_with). Non-finite floats fail in [`try_stringify`](#try_stringify)/[`try_pretty`](#try_pretty).
+///
+/// ```flick
+/// import Fln
+/// import Result
+///
+/// let v = Fln.parse "{ b = 2; a = 1 }"
+/// v |> Result.map_err Fln.Parse |> Result.bind (fun x -> Result.map_err Fln.Decode (Fln.field "a" Fln.as_int x))
+/// // => Ok 1
+/// v |> Result.map Fln.canonicalize |> Result.map Fln.stringify // => Ok "{ a = 1; b = 2 }"
+/// ```
 module Fln exposing (..)
 
 import BigInt
@@ -22,14 +39,14 @@ import Std.Base exposing (into)
 import List
 import Result
 
-/// A source span in UTF-16 code-unit offsets and 1-based line/column positions.
+/// UTF-16 source span with line/column positions.
 type alias Span = Lex.Span
 
-/// An explicit fixed-width numeric suffix on an FLN numeric literal.
+/// Fixed-width numeric suffix (`i8`..`u64`, `f32`).
 type NumSuffix = I8 | I16 | I32 | I64 | U8 | U16 | U32 | U64 | F32
   deriving Eq, Show
 
-/// An FLN value.
+/// Unspanned FLN AST value.
 type Value =
   | Unit
   | Bool Bool
@@ -43,7 +60,7 @@ type Value =
   | Constructor (List String) String (List Value)
   deriving Show
 
-/// Compares structure, including numeric suffixes, constructor paths, and field order.
+/// Structural equality (suffixes, paths, field order).
 eq_value : Value -> Value -> Bool
 let eq_value a b =
   match (a, b) with
@@ -64,7 +81,7 @@ let eq_value a b =
 instance Eq Value =
   let eq a b = eq_value a b
 
-/// An FLN value retaining source spans on every node.
+/// FLN AST with a `Span` on every node and record key.
 type SpannedValue =
   | SpannedUnit Span
   | SpannedBool Span Bool
@@ -78,7 +95,7 @@ type SpannedValue =
   | SpannedConstructor Span (List String) String (List SpannedValue)
   deriving Eq, Show
 
-/// A syntax error from parsing `.fln` text, with 1-based line and column.
+/// Syntax or resource-limit error with source location.
 type error ParseError =
   ParseError {
     message : String
@@ -89,7 +106,7 @@ type error ParseError =
   }
   deriving Eq, Show
 
-/// A typed decoding error from reading an FLN value.
+/// Typed decode error with path, message, and optional span.
 type error DecodeError =
   DecodeError {
     path : String
@@ -98,37 +115,37 @@ type error DecodeError =
   }
   deriving Eq, Show
 
-/// Either a syntax error or a typed decoding error.
+/// Combined parse or decode error.
 type Error = Parse ParseError | Decode DecodeError
   deriving Eq, Show
 
-/// Configurable resource bounds for parsing `.fln` text.
+/// Parser resource limits.
 type alias Limits = Parse.Limits
 
-/// Default parser resource bounds.
+/// Default limits: depth 200, 100k nodes, 10k items, 16 MiB.
 default_limits : Limits
 let default_limits = Parse.default_limits
 
-/// Formats a `Span` as `line:column`.
+/// Formats span start as `"line:column"`.
 format_span : Span -> String
 let format_span sp = Ops.format_span_text sp
 
-/// Formats a `ParseError` as `line:column: message`.
+/// Formats `ParseError` as `"line:column: message"`.
 format_parse_error : ParseError -> String
 let format_parse_error (ParseError err) = Ops.format_parse_text err.line err.column err.message
 
-/// Formats a `DecodeError` with its schema path and source span when present.
+/// Formats `DecodeError` with path and optional span.
 format_decode_error : DecodeError -> String
 let format_decode_error (DecodeError err) = Ops.format_decode_text err.path err.message err.span
 
-/// Formats either a `ParseError` or a `DecodeError`.
+/// Formats `Parse` or `Decode` error.
 format_error : Error -> String
 let format_error err =
   match err with
   | Parse e -> format_parse_error e
   | Decode e -> format_decode_error e
 
-/// The source span of a `SpannedValue`.
+/// Source `Span` of a `SpannedValue`.
 spanned_span : SpannedValue -> Span
 let spanned_span node =
   match node with
@@ -143,7 +160,7 @@ let spanned_span node =
   | SpannedRecord s _ -> s
   | SpannedConstructor s _ _ _ -> s
 
-/// Strips spans from a `SpannedValue`.
+/// Strips spans from `SpannedValue` to `Value`.
 spanned_value : SpannedValue -> Value
 let spanned_value node =
   match node with
@@ -158,7 +175,7 @@ let spanned_value node =
   | SpannedRecord _ fs -> Record (Lex.map_list (fun (k, _, v) -> (k, spanned_value v)) fs)
   | SpannedConstructor _ path name args -> Constructor path name (Lex.map_list spanned_value args)
 
-/// Reads a fixed-width suffix spelling. Unknown spellings yield `None`.
+/// Parses `"i8"`..`"u64"` or `"f32"` suffix.
 suffix_from_string : String -> Option NumSuffix
 let suffix_from_string s =
   match s with
@@ -173,14 +190,14 @@ let suffix_from_string s =
   | "f32" -> Some F32
   | _ -> None
 
-/// Converts an optional suffix spelling to the corresponding FLN suffix.
+/// Parses optional suffix string.
 opt_suffix_from_string : Option String -> Option NumSuffix
 let opt_suffix_from_string opt =
   match opt with
   | Some s -> suffix_from_string s
   | None -> None
 
-/// Builds spanned FLN values and interprets suffix spellings.
+/// Parser builders for `SpannedValue`.
 spanned_builders : Parse.Builders SpannedValue
 let spanned_builders = {
   unit = SpannedUnit
@@ -195,16 +212,16 @@ let spanned_builders = {
   con = SpannedConstructor
 }
 
-/// Parses FLN text into a `SpannedValue` retaining spans on every node, enforcing `limits`.
+/// Parses `SpannedValue` under `limits`.
 parse_spanned_with : Limits -> String -> Result ParseError SpannedValue
 let parse_spanned_with limits text =
   Result.map_err ParseError (Parse.parse_spanned_with limits spanned_builders text)
 
-/// Parses FLN text into a `SpannedValue` retaining spans on every node.
+/// Parses `SpannedValue` with `default_limits`.
 parse_spanned : String -> Result ParseError SpannedValue
 let parse_spanned text = parse_spanned_with default_limits text
 
-/// Builds unspanned FLN values directly and interprets suffix spellings.
+/// Parser builders for `Value`.
 value_builders : Parse.Builders Value
 let value_builders = {
   unit = fun _ -> Unit
@@ -219,7 +236,7 @@ let value_builders = {
   con = fun _ path name args -> Constructor path name args
 }
 
-/// Parses FLN text into a `Value`, enforcing `limits`.
+/// Parses `Value` under `limits`.
 parse_with : Limits -> String -> Result ParseError Value
 let parse_with limits text =
   let builders = {
@@ -237,21 +254,21 @@ let parse_with limits text =
   | Some value -> Ok value
   | None -> Result.map_err ParseError (Parse.parse_unspanned_with limits value_builders text)
 
-/// Parses FLN text into a `Value`.
+/// Parses `Value` with `default_limits`.
 parse : String -> Result ParseError Value
 let parse text = parse_with default_limits text
 
 // --- Canonicalization ---
 
-/// Orders strings by UTF-16 code units.
+/// Orders strings by UTF-16 units.
 str_cmp : String -> String -> Ordering
 let str_cmp a b = Path.str_cmp a b
 
-/// Sorts key-value pairs by UTF-16 key order.
+/// Sorts pairs by UTF-16 key.
 sort_pairs : List (String, a) -> List (String, a)
 let sort_pairs pairs = Path.sort_pairs pairs
 
-/// Returns a canonical `Value` with all record fields sorted in UTF-16 key order.
+/// Recursively sorts record fields by UTF-16 key.
 canonicalize : Value -> Value
 let canonicalize v =
   match v with
@@ -261,13 +278,14 @@ let canonicalize v =
   | Constructor path name args -> Constructor path name (Lex.map_list canonicalize args)
   | _ -> v
 
+/// Error-path navigation step (`FieldStep` or `IndexStep`).
 type alias PathStep = Path.PathStep
 
-/// Reads an error path as field and index steps.
+/// Splits `"a[0].b"` path into steps (`""`/`"(root)"` -> `[]`).
 parse_path_steps : String -> List PathStep
 let parse_path_steps path = Path.parse_path_steps path
 
-/// Exposes a node's span and children for resolving error paths.
+/// Node span/children view for path lookup.
 spanned_view : SpannedValue -> Path.SpannedView Span SpannedValue
 let spanned_view node =
   match node with
@@ -277,13 +295,13 @@ let spanned_view node =
   | SpannedTuple sp items -> Path.ViewSeq sp items
   | _ -> Path.ViewLeaf (spanned_span node)
 
-/// Resolves a schema error `path` against a `SpannedValue` tree to obtain its source `Span`.
+/// Locates error `path`/`message` `Span` in `root`.
 resolve_path_span : String -> String -> SpannedValue -> Span
 let resolve_path_span path message root = Path.resolve_path_span_with spanned_view path message root
 
 // --- Formatting ---
 
-/// Spells a fixed-width suffix. An absent suffix yields an empty string.
+/// Suffix spelling (`""` for `None`).
 suffix_to_string : Option NumSuffix -> String
 let suffix_to_string suf =
   match suf with
@@ -298,11 +316,11 @@ let suffix_to_string suf =
   | Some U64 -> "u64"
   | Some F32 -> "f32"
 
-/// Formats a finite float with its optional suffix. Infinities and NaN are errors.
+/// Formats finite float with suffix (`Err` on non-finite).
 format_float_body : Float -> Option NumSuffix -> Result String String
 let format_float_body x suf = Path.format_float_with x (suffix_to_string suf)
 
-/// Tests whether an argument needs parentheses.
+/// True if constructor arg needs parens.
 arg_needs_parens : Value -> Bool
 let arg_needs_parens v =
   match v with
@@ -312,7 +330,7 @@ let arg_needs_parens v =
   | Constructor _ _ args -> List.length args > 0
   | _ -> false
 
-/// Formats a `Value` in one pass; returns `""` if any float is non-finite.
+/// Single-pass format (`""` if non-finite).
 stringify_checked : Value -> String
 let stringify_checked v =
   match v with
@@ -335,17 +353,17 @@ let stringify_checked v =
   | Constructor path name args ->
     Ops.join_con stringify_checked arg_needs_parens (Lex.format_con_name path name) args
 
-/// Formats a `Value` as single-line FLN, failing on non-finite floats.
+/// Single-line FLN (`Err` if non-finite).
 try_stringify : Value -> Result String String
 let try_stringify v =
   let text = stringify_checked v
   if text == "" then Err "non-finite float has no FLN representation" else Ok text
 
-/// Formats a `Value` as single-line FLN text.
+/// Single-line FLN (`"()"` if non-finite).
 stringify : Value -> String
 let stringify v = Result.with_default "()" (try_stringify v)
 
-/// Formats at the given width and indentation. Non-finite floats are errors.
+/// Pretty-prints at `width`/`indent` (`Err` if non-finite).
 pretty_node : Int -> Int -> Value -> Result String String
 let pretty_node width indent v =
   view : Value -> Ops.RenderView Value
@@ -358,46 +376,46 @@ let pretty_node width indent v =
     | _ -> Ops.Leaf (try_stringify v)
   Ops.pretty view arg_needs_parens { width; indent } v
 
-/// Pretty-prints a `Value` using the given target line width, failing on non-finite floats.
+/// Pretty-prints at `width` (`Err` if non-finite).
 try_pretty_with : Int -> Value -> Result String String
 let try_pretty_with width v = pretty_node width 0 v
 
-/// Pretty-prints a `Value` using Flick's 100-column layout, failing on non-finite floats.
+/// Pretty-prints at 100 cols (`Err` if non-finite).
 try_pretty : Value -> Result String String
 let try_pretty v = pretty_node 100 0 v
 
-/// Pretty-prints a `Value` using the given target line width.
+/// Pretty-prints at `width` (`"()"` if non-finite).
 pretty_with : Int -> Value -> String
 let pretty_with width v = Result.with_default "()" (pretty_node width 0 v)
 
-/// Pretty-prints a `Value` using Flick's 100-column layout.
+/// Pretty-prints at 100 cols (`"()"` if non-finite).
 pretty : Value -> String
 let pretty v = pretty_with 100 v
 
-/// Canonicalizes record field order and formats `v` as single-line FLN.
+/// Canonicalizes and formats on one line (`Err` if non-finite).
 canonical_stringify : Value -> Result String String
 let canonical_stringify v = try_stringify (canonicalize v)
 
-/// Canonicalizes record field order and pretty-prints `v` at `width` columns.
+/// Canonicalizes and pretty-prints at `width`.
 canonical_pretty_with : Int -> Value -> Result String String
 let canonical_pretty_with width v = try_pretty_with width (canonicalize v)
 
-/// Canonicalizes record field order and pretty-prints `v` using Flick's 100-column layout.
+/// Canonicalizes and pretty-prints at 100 cols.
 canonical_pretty : Value -> Result String String
 let canonical_pretty v = canonical_pretty_with 100 v
 
 // --- Pure typed decoding & encoding helpers ---
 
-/// Returns a decode error with a path and message but no span.
+/// Unspanned `DecodeError`.
 decode_err : String -> String -> Result DecodeError a
 let decode_err path msg = Err (DecodeError { path; message = msg; span = None })
 
-/// Prefixes a decode error path, preserving its message and span.
+/// Prepends `seg` to a `DecodeError` path.
 prefix_err : String -> DecodeError -> DecodeError
 let prefix_err seg (DecodeError e) =
   DecodeError { path = Ops.prefix_path seg e.path; message = e.message; span = e.span }
 
-/// Decodes a bare integer or one with the expected suffix.
+/// Decodes bare or `expected`-suffixed integer.
 decode_int_with : String -> NumSuffix -> (BigInt -> Option a) -> Value -> Result DecodeError a
 let decode_int_with label expected convert v =
   match v with
@@ -405,60 +423,60 @@ let decode_int_with label expected convert v =
     Ops.decode_int_result decode_err label (convert n)
   | _ -> decode_err "(root)" ("expected " ++ label)
 
-/// Decodes FLN unit `()`.
+/// Decodes `()`.
 as_unit : Value -> Result DecodeError Unit
 let as_unit v =
   match v with
   | Unit -> Ok ()
   | _ -> decode_err "(root)" "expected ()"
 
-/// Reads an FLN boolean.
+/// Decodes `Bool`.
 as_bool : Value -> Result DecodeError Bool
 let as_bool v =
   match v with
   | Bool b -> Ok b
   | _ -> decode_err "(root)" "expected Bool"
 
-/// Decodes an arbitrary-precision `n`-suffixed integer.
+/// Decodes `n`-suffixed `BigInt`.
 as_bigint : Value -> Result DecodeError BigInt
 let as_bigint v =
   match v with
   | BigInt n -> Ok n
   | _ -> decode_err "(root)" "expected BigInt"
 
-/// Reads a bare or `i32` integer within the signed 32-bit range.
+/// Decodes bare/`i32` `Int`.
 as_int : Value -> Result DecodeError Int
 let as_int v = decode_int_with "Int" I32 Int32.from_bigint v
 
-/// Reads a bare or `i8` integer.
+/// Decodes bare/`i8` `Int8`.
 as_int8 : Value -> Result DecodeError Int8
 let as_int8 v = decode_int_with "Int8" I8 Int8.from_bigint v
 
-/// Reads a bare or `i16` integer.
+/// Decodes bare/`i16` `Int16`.
 as_int16 : Value -> Result DecodeError Int16
 let as_int16 v = decode_int_with "Int16" I16 Int16.from_bigint v
 
-/// Reads a bare or `i64` integer.
+/// Decodes bare/`i64` `Int64`.
 as_int64 : Value -> Result DecodeError Int64
 let as_int64 v = decode_int_with "Int64" I64 Int64.from_bigint v
 
-/// Reads a bare or `u8` integer.
+/// Decodes bare/`u8` `UInt8`.
 as_uint8 : Value -> Result DecodeError UInt8
 let as_uint8 v = decode_int_with "UInt8" U8 UInt8.from_bigint v
 
-/// Reads a bare or `u16` integer.
+/// Decodes bare/`u16` `UInt16`.
 as_uint16 : Value -> Result DecodeError UInt16
 let as_uint16 v = decode_int_with "UInt16" U16 UInt16.from_bigint v
 
-/// Reads a bare or `u32` integer.
+/// Decodes bare/`u32` `UInt32`.
 as_uint32 : Value -> Result DecodeError UInt32
 let as_uint32 v = decode_int_with "UInt32" U32 UInt32.from_bigint v
 
-/// Reads a bare or `u64` integer.
+/// Decodes bare/`u64` `UInt64`.
 as_uint64 : Value -> Result DecodeError UInt64
 let as_uint64 v = decode_int_with "UInt64" U64 UInt64.from_bigint v
 
-/// Reads a bare float or integer as binary64.
+/// Decodes bare float or int as `Float`.
 as_float : Value -> Result DecodeError Float
 let as_float v =
   match v with
@@ -466,7 +484,7 @@ let as_float v =
   | Int n None -> Ok (BigInt.to_number n)
   | _ -> decode_err "(root)" "expected Float"
 
-/// Reads a bare integer, bare float, or `f32` float as binary32.
+/// Decodes bare/`f32` float or int as `Float32`.
 as_float32 : Value -> Result DecodeError Float32
 let as_float32 v =
   match v with
@@ -474,108 +492,108 @@ let as_float32 v =
   | Int n None -> Ok (Float32.from_bigint n)
   | _ -> decode_err "(root)" "expected Float32"
 
-/// Reads an FLN string.
+/// Decodes `String`.
 as_string : Value -> Result DecodeError String
 let as_string v =
   match v with
   | String s -> Ok s
   | _ -> decode_err "(root)" "expected String"
 
-/// Decodes list items in order.
+/// Decodes list items (prefixed `[i]` on error).
 as_list : (Value -> Result DecodeError a) -> Value -> Result DecodeError (List a)
 let as_list decode_item v =
   match v with
   | List xs -> Ops.decode_list_items prefix_err decode_item xs
   | _ -> decode_err "(root)" "expected List"
 
-/// Reads tuple elements in order.
+/// Decodes tuple elements.
 as_tuple : Value -> Result DecodeError (List Value)
 let as_tuple v =
   match v with
   | Tuple xs -> Ok xs
   | _ -> decode_err "(root)" "expected Tuple"
 
-/// Reads record fields in stored order.
+/// Decodes record fields in order.
 as_record : Value -> Result DecodeError (List (String, Value))
 let as_record v =
   match v with
   | Record fields -> Ok fields
   | _ -> decode_err "(root)" "expected Record"
 
-/// Decodes a required field.
+/// Decodes required record field `key`.
 field : String -> (Value -> Result DecodeError a) -> Value -> Result DecodeError a
 let field key decode_val v = Ops.require_field decode_err key (field_opt key decode_val v)
 
-/// Decodes an optional field.
+/// Decodes optional record field `key` (`Ok None` when absent).
 field_opt : String -> (Value -> Result DecodeError a) -> Value -> Result DecodeError (Option a)
 let field_opt key decode_val v =
   match v with
   | Record fields -> Ops.decode_record_field_opt prefix_err key decode_val fields
   | _ -> decode_err "(root)" "expected Record"
 
-/// Reads a constructor's module path, name, and ordered arguments.
+/// Decodes constructor path, name, and args.
 as_constructor : Value -> Result DecodeError (List String, String, List Value)
 let as_constructor v =
   match v with
   | Constructor path name args -> Ok (path, name, args)
   | _ -> decode_err "(root)" "expected Constructor"
 
-/// Encodes unit as FLN `()`.
+/// Encodes `()`.
 encode_unit : Unit -> Value
 let encode_unit () = Unit
 
-/// Encodes an FLN boolean.
+/// Encodes `Bool`.
 encode_bool : Bool -> Value
 let encode_bool b = Bool b
 
-/// Encodes an Int without a suffix.
+/// Encodes bare `Int`.
 encode_int : Int -> Value
 let encode_int n = Int (into n) None
 
-/// Encodes an Int8 with suffix `i8`.
+/// Encodes `Int8` (`i8`).
 encode_int8 : Int8 -> Value
 let encode_int8 n = Int (Int8.to_bigint n) (Some I8)
 
-/// Encodes an Int16 with suffix `i16`.
+/// Encodes `Int16` (`i16`).
 encode_int16 : Int16 -> Value
 let encode_int16 n = Int (Int16.to_bigint n) (Some I16)
 
-/// Encodes an Int64 with suffix `i64`.
+/// Encodes `Int64` (`i64`).
 encode_int64 : Int64 -> Value
 let encode_int64 n = Int (Int64.to_bigint n) (Some I64)
 
-/// Encodes a UInt8 with suffix `u8`.
+/// Encodes `UInt8` (`u8`).
 encode_uint8 : UInt8 -> Value
 let encode_uint8 n = Int (UInt8.to_bigint n) (Some U8)
 
-/// Encodes a UInt16 with suffix `u16`.
+/// Encodes `UInt16` (`u16`).
 encode_uint16 : UInt16 -> Value
 let encode_uint16 n = Int (UInt16.to_bigint n) (Some U16)
 
-/// Encodes a UInt32 with suffix `u32`.
+/// Encodes `UInt32` (`u32`).
 encode_uint32 : UInt32 -> Value
 let encode_uint32 n = Int (UInt32.to_bigint n) (Some U32)
 
-/// Encodes a UInt64 with suffix `u64`.
+/// Encodes `UInt64` (`u64`).
 encode_uint64 : UInt64 -> Value
 let encode_uint64 n = Int (UInt64.to_bigint n) (Some U64)
 
-/// Encodes an arbitrary-precision integer with `n`.
+/// Encodes `BigInt` (`n`).
 encode_bigint : BigInt -> Value
 let encode_bigint n = BigInt n
 
-/// Encodes a bare float.
+/// Encodes bare `Float`.
 encode_float : Float -> Value
 let encode_float x = Float x None
 
-/// Encodes an `f32` float.
+/// Encodes `Float32` (`f32`).
 encode_float32 : Float32 -> Value
 let encode_float32 x = Float (Float32.to_float x) (Some F32)
 
-/// Stores a string.
+/// Encodes `String`.
 encode_string : String -> Value
 let encode_string s = String s
 
-/// Encodes list items in order.
+/// Encodes list items into `Fln.List`.
 encode_list : (a -> Value) -> List a -> Value
 let encode_list f xs = List (List.map f xs)

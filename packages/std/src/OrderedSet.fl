@@ -1,17 +1,41 @@
-/// A persistent set of elements in the order of `Ord a`, with ranges of
-/// elements.
+/// Persistent sorted sets ordered by `Ord a`, with `O(log n)` updates and
+/// inclusive element-range queries.
 ///
-/// Two elements are equivalent when `compare` gives `EQ`, and a set holds one
-/// of them: a later insertion replaces an earlier equivalent element. Every
-/// operation leaves the set it is given as it was. The set is an
-/// `OrderedMap a Unit`, with its costs: `size` in `O(1)`; `member`, `insert`,
-/// `remove`, `min` and `max` in `O(log n)`; `to_seq` and `range` in ascending
-/// order, `range` reaching its lower bound in `O(log n)` without reading the
-/// elements before it.
+/// ## Semantics and persistence
 ///
-/// Sets are `Eq`, `Ord`, `Hash`, `Show` and `Foldable` in ascending order,
-/// `Collections.Sized`, `Collections.ToSeq` in ascending order, and with
-/// `Ord a` `Collections.Member` and `Schema.Serializable`.
+/// Two elements are equivalent when `compare` returns `EQ`. A set keeps one
+/// element per equivalence class: inserting an equivalent element replaces the
+/// stored representative. Every operation is purely persistent and leaves
+/// earlier versions unchanged.
+///
+/// ## Complexity and choosing `OrderedSet` vs `HashSet`
+///
+/// Backed by an [OrderedMap](OrderedMap.md) (`OrderedMap a Unit`) weight-balanced
+/// tree:
+///
+/// - `size`: `O(1)`.
+/// - `member`, `insert`, `remove`, `min`, `max`: `O(log n)` worst case.
+/// - `to_seq`: ascending order; `O(log n)` to start, `O(1)` amortized per step.
+/// - `range`: `O(log n + m)` for `m` elements without scanning elements before
+///   `minimum`.
+/// - Choose [HashSet](HashSet.md) when you want `O(1)` average membership or
+///   custom [EqHash](EqHash.md) witnesses and do not need sorted order or ranges.
+///
+/// ## Type classes
+///
+/// Implements `Eq`, `Ord`, `Hash`, `Show`, `Foldable` (all in ascending order),
+/// [Collections](Collections.md) (`Sized`, `ToSeq`, and with `Ord a` `Member`),
+/// and `Schema.Serializable`. Intentionally omits `Functor` because mapping
+/// elements can break ordering or collapse duplicates.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// let s = OrderedSet.from_seq (Seq.of_list [30, 10, 20, 10])
+/// OrderedSet.size s // => 3
+/// OrderedSet.min s // => Some 10
+/// Seq.to_list (OrderedSet.range { minimum = 15; maximum = 30 } s) // => [20, 30]
+/// ```
 module OrderedSet exposing (
   OrderedSet,
   empty,
@@ -38,54 +62,130 @@ import Seq
 /// A set of elements `a`.
 opaque type OrderedSet a = OrderedSet (OrderedMap.OrderedMap a Unit)
 
-/// The set without elements.
+/// The empty ordered set with `0` elements.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// OrderedSet.size (OrderedSet.empty : OrderedSet.OrderedSet Int) // => 0
+/// ```
 empty : OrderedSet a
 let empty = OrderedSet OrderedMap.empty
 
-/// The number of elements, in `O(1)`.
+/// Returns the number of elements in `O(1)`.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// OrderedSet.size (OrderedSet.from_seq (Seq.of_list [3, 1, 3, 2])) // => 3
+/// ```
 size : OrderedSet a -> Int
 let size (OrderedSet map) = OrderedMap.size map
 
-/// Whether the set holds an element equivalent to `value`, in `O(log n)`.
+/// Returns `true` if the set holds an element equivalent to `value` by `Ord`
+/// in `O(log n)`.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// let s = OrderedSet.from_seq (Seq.of_list [1, 2, 3])
+/// OrderedSet.member 2 s // => true
+/// OrderedSet.member 9 s // => false
+/// ```
 member : Ord a => a -> OrderedSet a -> Bool
 let member value (OrderedSet map) = Option.is_some (OrderedMap.get value map)
 
-/// The set with `value`, in `O(log n)`; it replaces an equivalent element.
+/// Returns a new set containing `value` in `O(log n)`, replacing any existing
+/// equivalent element.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// let s = OrderedSet.empty |> OrderedSet.insert 2 |> OrderedSet.insert 1 |> OrderedSet.insert 2
+/// Seq.to_list (OrderedSet.to_seq s) // => [1, 2]
+/// ```
 insert : Ord a => a -> OrderedSet a -> OrderedSet a
 let insert value (OrderedSet map) = OrderedSet (OrderedMap.insert value () map)
 
-/// The set without an element equivalent to `value`, in `O(log n)`; the same
-/// elements when there is none.
+/// Returns a new set without any element equivalent to `value` in `O(log n)`,
+/// leaving the set unchanged if absent.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// let s = OrderedSet.from_seq (Seq.of_list [1, 2, 3]) |> OrderedSet.remove 2
+/// Seq.to_list (OrderedSet.to_seq s) // => [1, 3]
+/// ```
 remove : Ord a => a -> OrderedSet a -> OrderedSet a
 let remove value (OrderedSet map) = OrderedSet (OrderedMap.remove value map)
 
-/// The least element, or `None` when the set is empty, in `O(log n)`.
+/// Returns the least element by `Ord` in `O(log n)`, or `None` when empty.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// OrderedSet.min (OrderedSet.from_seq (Seq.of_list [5, 1, 9])) // => Some 1
+/// OrderedSet.min (OrderedSet.empty : OrderedSet.OrderedSet Int) // => None
+/// ```
 min : OrderedSet a -> Option a
 let min (OrderedSet map) = Option.map (fun (value, _) -> value) (OrderedMap.min map)
 
-/// The greatest element, or `None` when the set is empty, in `O(log n)`.
+/// Returns the greatest element by `Ord` in `O(log n)`, or `None` when empty.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// OrderedSet.max (OrderedSet.from_seq (Seq.of_list [5, 1, 9])) // => Some 9
+/// OrderedSet.max (OrderedSet.empty : OrderedSet.OrderedSet Int) // => None
+/// ```
 max : OrderedSet a -> Option a
 let max (OrderedSet map) = Option.map (fun (value, _) -> value) (OrderedMap.max map)
 
-/// The elements in ascending order, as a lazy, restartable sequence:
-/// `O(log n)` to start, then `O(1)` amortized for each element taken.
+/// Returns a lazy, restartable [Seq](Seq.md) of elements in ascending order:
+/// `O(log n)` to start, then `O(1)` amortized per step.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// Seq.to_list (OrderedSet.to_seq (OrderedSet.from_seq (Seq.of_list [3, 1, 2]))) // => [1, 2, 3]
+/// ```
 to_seq : (OrderedSet a)^d -> (Seq a)^d
 let to_seq (OrderedSet map) = Seq.map (fun (value, _) -> value) (OrderedMap.to_seq map)
 
-/// The set of the elements of a sequence, such as a `for`, consumed once in
-/// order without a temporary list. Takes `O(n log n)`.
+/// Builds a set by consuming a finite [Seq](Seq.md) in one pass in
+/// `O(n log n)`.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// OrderedSet.size (OrderedSet.from_seq (Seq.of_list ["b", "a", "b"])) // => 2
+/// ```
 from_seq : Ord a => (Seq a)^d -> OrderedSet a
 let from_seq values = Seq.fold (fun set value -> insert value set) empty values
 
-/// The elements from `minimum` to `maximum`, both included, in ascending
-/// order, as a lazy, restartable sequence: `O(log n + m)` for `m` elements,
-/// without reading the elements before `minimum`. A range whose `minimum`
-/// comes after its `maximum` is empty.
+/// Returns a lazy, restartable [Seq](Seq.md) of elements in `[minimum, maximum]`
+/// (both bounds inclusive) in ascending order in `O(log n + m)`.
+///
+/// Yields an empty sequence when `minimum > maximum`.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// let s = OrderedSet.from_seq (Seq.of_list [1, 2, 3, 4, 5])
+/// Seq.to_list (OrderedSet.range { minimum = 2; maximum = 4 } s) // => [2, 3, 4]
+/// Seq.to_list (OrderedSet.range { minimum = 4; maximum = 2 } s) // => []
+/// ```
 range : Ord a => { minimum : a; maximum : a } -> (OrderedSet a)^d -> (Seq a)^d
 let range bounds (OrderedSet map) = Seq.map (fun (value, _) -> value) (OrderedMap.range bounds map)
 
-/// Whether the set keeps the representation `OrderedMap.valid` checks; for
-/// tests and debugging, in `O(n)`.
+/// Checks all structural invariants via [OrderedMap.valid](OrderedMap.md#valid)
+/// in `O(n)`. Intended for tests and debugging.
+///
+/// ```flick
+/// import OrderedSet
+///
+/// OrderedSet.valid (OrderedSet.from_seq (Seq.of_list [3, 1, 2])) // => true
+/// ```
 valid : Ord a => OrderedSet a -> Bool
 let valid (OrderedSet map) = OrderedMap.valid map
 

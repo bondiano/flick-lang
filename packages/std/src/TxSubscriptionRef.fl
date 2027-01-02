@@ -1,4 +1,46 @@
-/// A transactional cell that hands each new value to its subscribers.
+/// A transactional state cell that broadcasts every committed change to scoped
+/// [TxPubSub](TxPubSub.md) subscribers.
+///
+/// `TxSubscriptionRef` combines [TxRef](TxRef.md)'s composable STM reads and
+/// writes with live change observation: calling `changes` inside a
+/// [Scope](Scope.md) returns a `TxPubSub.Subscription s a` that delivers the
+/// cell's current value first followed by every committed update in order, and
+/// automatically unsubscribes when region `s` closes. Writes inside a
+/// transaction that rolls back (on error, conflict, or `Tx.retry`) are never
+/// delivered to subscribers.
+///
+/// ## When to use `TxSubscriptionRef`
+///
+/// - Use `TxSubscriptionRef` for reactive shared state that must update
+///   atomically alongside other STM cells inside [Tx.atomically](Tx.md) while
+///   notifying subscribers.
+/// - Use [TxRef](TxRef.md) when no subscribers need to watch changes.
+/// - Use [SubscriptionRef](SubscriptionRef.md) for non-transactional state
+///   whose updates may perform asynchronous or effectful work.
+/// - Use [TxPubSub](TxPubSub.md) to broadcast events without storing a current
+///   value.
+///
+/// ## Example
+///
+/// ```flick
+/// import NonEmpty
+/// import Tx
+/// import TxPubSub
+/// import TxSubscriptionRef
+///
+/// watch_changes : Unit ->{Alloc} List Int
+/// let watch_changes () =
+///   let cell = TxSubscriptionRef.make 1
+///   scope {
+///     let sub = TxSubscriptionRef.changes cell
+///     Tx.atomically
+///       (task {
+///         TxSubscriptionRef.set 2 cell
+///         TxSubscriptionRef.update (+ 3) cell
+///       })
+///     NonEmpty.to_list (Tx.atomically (task { TxPubSub.take_all sub }))
+///   }
+/// ```
 module TxSubscriptionRef exposing (..)
 
 import Tx
@@ -7,52 +49,75 @@ import TxPubSub
 // Shared by its tasks: its storage changes only in STM transactions, which Go
 // commits under the transaction lock, and JS and the VM run on one thread.
 @capability Share when Share a
-/// A transactional cell of `a` with subscribers.
+/// A transactional state cell of `a` that publishes committed updates to
+/// subscribers.
+///
+/// Carries `Share` when `a` is `Share`.
 type TxSubscriptionRef a
 
-/// A new cell holding `value`.
+/// Allocates a new `TxSubscriptionRef` initialized with `value`.
 make : a ->{Alloc} TxSubscriptionRef a
 foreign effect make from "flick:TxSubscriptionRef" "make"
 
-/// The value the transaction sees.
+/// Reads the current value as seen by the enclosing transaction and records
+/// the cell in the transaction's read set.
 get : TxSubscriptionRef a ->{Tx.Transaction} a
 foreign effect get from "flick:TxSubscriptionRef" "get"
 
-/// Replaces the value with the second of `f` of it; returns the first.
+/// Applies pure function `f` to the transactional value to compute
+/// `(result, next)`, stages and publishes `next` on commit, and returns
+/// `result`.
+///
+/// ```flick
+/// import Tx
+/// import TxSubscriptionRef
+///
+/// next_revision : TxSubscriptionRef.TxSubscriptionRef Int -> Int
+/// let next_revision cell =
+///   Tx.atomically (task { TxSubscriptionRef.modify (fun n -> (n + 1, n + 1)) cell })
+/// ```
 modify : (a -> (b, a))^c -> TxSubscriptionRef a ->{Tx.Transaction} b
 foreign effect modify from "flick:TxSubscriptionRef" "modify"
   arity 1
   retention call
 
-/// Replaces the value.
+/// Replaces the cell's transactional value and publishes it to subscribers
+/// when the enclosing transaction commits.
 set : a -> TxSubscriptionRef a ->{Tx.Transaction} Unit
 foreign effect set from "flick:TxSubscriptionRef" "set"
   arity 1
 
-/// Replaces the value with `f` of it.
+/// Applies pure function `f` to the cell's transactional value, staging the
+/// result and publishing it to subscribers on commit.
 update : (a -> a)^c -> TxSubscriptionRef a ->{Tx.Transaction} Unit
 foreign effect update from "flick:TxSubscriptionRef" "update"
   arity 1
   retention call
 
-/// Replaces the value; returns the old one.
+/// Replaces the cell's transactional value (publishing it on commit) and
+/// returns the previous value.
 get_and_set : a -> TxSubscriptionRef a ->{Tx.Transaction} a
 foreign effect get_and_set from "flick:TxSubscriptionRef" "getAndSet"
   arity 1
 
-/// Replaces the value with `f` of it; returns the old one.
+/// Applies `f` to the cell's transactional value (publishing the new value on
+/// commit) and returns the previous value.
 get_and_update : (a -> a)^c -> TxSubscriptionRef a ->{Tx.Transaction} a
 foreign effect get_and_update from "flick:TxSubscriptionRef" "getAndUpdate"
   arity 1
   retention call
 
-/// Replaces the value with `f` of it; returns the new one.
+/// Applies `f` to the cell's transactional value (publishing the new value on
+/// commit) and returns the new value.
 update_and_get : (a -> a)^c -> TxSubscriptionRef a ->{Tx.Transaction} a
 foreign effect update_and_get from "flick:TxSubscriptionRef" "updateAndGet"
   arity 1
   retention call
 
-/// Subscribes until the scope of region `s` closes: the subscription
-/// holds the current value, then each new one.
+/// Creates a scoped [TxPubSub.Subscription](TxPubSub.md) owned by the
+/// enclosing `scope` of region `s` that begins with the cell's current value
+/// followed by every committed update in order.
+///
+/// Automatically unsubscribes when region `s` closes.
 changes : TxSubscriptionRef a ->{Scope s} TxPubSub.Subscription s a
 foreign effect changes from "flick:TxSubscriptionRef" "changes"

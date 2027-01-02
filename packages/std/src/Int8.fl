@@ -1,5 +1,33 @@
-/// Operations and explicit conversions on `Int8`, the 8-bit signed integers
-/// (`-128..=127`). Operators wrap around; `/` and `%` by zero yield `0`.
+/// Operations and explicit conversions on `Int8`, 8-bit signed two's-complement
+/// integers (`-128..=127`, literal suffix `i8`).
+///
+/// Choose `Int8` for compact signed offsets, binary wire fields, or FFI
+/// structs; prefer [Int](Int.md) for general counting and [BigInt](BigInt.md)
+/// when arbitrary precision is required.
+///
+/// ## Overflow, division, and conversions
+///
+/// - Arithmetic operators `+`, `-`, and `*` wrap modulo `2^8`
+///   (`127i8 + 1i8 == -128i8`); `abs min_value` wraps to `min_value`.
+/// - `/` truncates toward zero; `/` and `%` by zero yield `0i8`, and
+///   `min_value / -1i8` wraps to `min_value`.
+/// - Use `checked_*` (or `divide` / `remainder`) for `Result Int.ArithmeticError`,
+///   or `unsafe_div` / `unsafe_rem` to defect on zero.
+/// - `Int8` widens losslessly via `into` to [Int16](Int16.md), [Int](Int.md),
+///   [Int64](Int64.md), [BigInt](BigInt.md), [Float32](Float32.md), and
+///   [Float](Float.md). Narrowing conversions come in three explicit families:
+///   checked `from_*` (`Option`), clamping `saturating_from_*`, and modular
+///   `wrapping_from_*`.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.parse "-128" // => Some (-128i8)
+/// Int8.from_int 200 // => None
+/// Int8.saturating_from_int 200 // => 127i8
+/// Int8.wrapping_from_int 128 // => -128i8
+/// Result.is_err (Int8.checked_add Int8.max_value 1i8) // => true
+/// ```
 module Int8 exposing (..)
 
 import BigInt
@@ -28,8 +56,17 @@ let max_bigint = 127n
 to_string : Int8 -> String
 let to_string n = display n
 
-/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
-/// outside the `Int8` range return `None`.
+/// Parses a signed decimal integer (accepting surrounding whitespace and
+/// optional `+`/`-` sign, as [BigInt.parse](BigInt.md) does).
+///
+/// Returns `None` on invalid text or values outside `-128..=127`.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.parse "127" // => Some 127i8
+/// Int8.parse "128" // => None
+/// ```
 parse : String -> Option Int8
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
@@ -55,7 +92,14 @@ wrapping_from_int16 : Int16 -> Int8
 foreign pure wrapping_from_int16 from "flick:rt" "toInt8"
 
 /// Keeps the low 8 bits of an `Int` and interprets them as a signed
-/// two's-complement integer.
+/// two's-complement `Int8` (`n mod 256` signed).
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.wrapping_from_int 128 // => -128i8
+/// Int8.wrapping_from_int 255 // => -1i8
+/// ```
 wrapping_from_int : Int -> Int8
 foreign pure wrapping_from_int from "flick:rt" "toInt8"
 
@@ -104,8 +148,15 @@ let from_bigint n = if n < min_bigint || n > max_bigint then None else Some (wra
 from_int16 : Int16 -> Option Int8
 let from_int16 n = if n < -128i16 || n > 127i16 then None else Some (wrapping_from_int16 n)
 
-/// Converts an `Int` when it fits in `Int8`, returning `None` on overflow or
-/// underflow.
+/// Converts an `Int` when it fits in `-128..=127`, returning `None` on
+/// overflow or underflow.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.from_int (-128) // => Some (-128i8)
+/// Int8.from_int 128 // => None
+/// ```
 from_int : Int -> Option Int8
 let from_int n = if n < -128 || n > 127 then None else Some (wrapping_from_int n)
 
@@ -161,8 +212,15 @@ saturating_from_int16 : Int16 -> Int8
 let saturating_from_int16 n =
   if n < -128i16 then min_value else if n > 127i16 then max_value else wrapping_from_int16 n
 
-/// Converts an `Int`, clamping to `min_value` or `max_value` outside the `Int8`
-/// range.
+/// Converts an `Int`, clamping to `min_value` (`-128i8`) or `max_value`
+/// (`127i8`) outside the `Int8` range.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.saturating_from_int (-500) // => -128i8
+/// Int8.saturating_from_int 500 // => 127i8
+/// ```
 saturating_from_int : Int -> Int8
 let saturating_from_int n =
   if n < -128 then min_value else if n > 127 then max_value else wrapping_from_int n
@@ -198,8 +256,15 @@ let saturating_from_uint32 n = if n > 127u32 then max_value else wrapping_from_u
 saturating_from_uint64 : UInt64 -> Int8
 let saturating_from_uint64 n = if n > 127u64 then max_value else wrapping_from_uint64 n
 
-/// Drops the fractional part toward zero and clamps to the `Int8` range. NaN
-/// gives zero.
+/// Drops the fractional part toward zero and clamps to `-128..=127`. `NaN`
+/// returns `0i8`.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.saturating_from_float (-200.9) // => -128i8
+/// Int8.saturating_from_float Float.nan // => 0i8
+/// ```
 saturating_from_float : Float -> Int8
 let saturating_from_float x =
   if Float.is_nan x then
@@ -241,7 +306,15 @@ let min a b = if a <= b then a else b
 max : Int8 -> Int8 -> Int8
 let max a b = if a >= b then a else b
 
-/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
+/// Returns `Ok (a + b)` if the sum fits in `-128..=127`, or
+/// `Err Int.ArithmeticError` on overflow.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.checked_add 100i8 27i8 // => Ok 127i8
+/// Result.is_err (Int8.checked_add 100i8 28i8) // => true
+/// ```
 checked_add : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let checked_add a b =
   let r = a + b
@@ -268,8 +341,16 @@ let checked_mul a b =
   else
     Ok (wrapping_from_int p)
 
-/// Divides and rounds toward zero. Returns `Err` for division by zero and for
-/// `min_value / -1`.
+/// Divides `a` by `b`, rounding toward zero. Returns `Err Int.ArithmeticError`
+/// when `b == 0i8` or on signed overflow (`min_value / -1i8`).
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.checked_div (-7i8) 2i8 // => Ok (-3i8)
+/// Result.is_err (Int8.checked_div Int8.min_value (-1i8)) // => true
+/// Result.is_err (Int8.checked_div 5i8 0i8) // => true
+/// ```
 checked_div : Int8 -> Int8 -> Result Int.ArithmeticError Int8
 let checked_div a b =
   if b == 0i8 then
@@ -335,12 +416,25 @@ let bit_not a = wrapping_from_int (Int.bit_not (to_int a))
 shift_left : Int8 -> Int -> Int8
 let shift_left a n = wrapping_from_int (Int.shift_left (to_int a) (Int.bit_and n 7))
 
-/// Shifts right by the count modulo 8, filling high bits with the sign bit.
+/// Arithmetic right shift by `n` modulo 8, filling high bits with the sign
+/// bit.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.shift_right (-8i8) 1 // => -4i8
+/// ```
 shift_right : Int8 -> Int -> Int8
 let shift_right a n = wrapping_from_int (Int.shift_right (to_int a) (Int.bit_and n 7))
 
-/// Shifts right by the count modulo 8 and fills high bits with zeros. The
-/// resulting bits are read as `Int8`.
+/// Logical right shift by `n` modulo 8, filling high bits with zeros and
+/// reading the resulting 8 bits as a signed `Int8`.
+///
+/// ```flick
+/// import Int8
+///
+/// Int8.shift_right_unsigned (-1i8) 4 // => 15i8
+/// ```
 shift_right_unsigned : Int8 -> Int -> Int8
 let shift_right_unsigned a n =
   wrapping_from_int (Int.shift_right_unsigned (Int.bit_and (to_int a) 255) (Int.bit_and n 7))

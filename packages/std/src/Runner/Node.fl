@@ -1,14 +1,39 @@
-/// The runner of a program on Node.js: `[project] runner = "Runner.Node"`.
-/// It runs `main` with `()` under the root owner; SIGINT and SIGTERM
-/// interrupt it, and the exit code tells how it ended.
+/// Entry-point runner for Node.js applications.
+///
+/// Select this runner in `flick.toml` with `[project] runner = "Runner.Node"`.
+/// It invokes `main ()` under the root scope with `IO`, `Async`, and all six
+/// services of [Host.Live](Host.md#type-live). `SIGINT` and `SIGTERM` interrupt
+/// the root fiber so open scopes run their finalizers cleanly, and the process
+/// exit code reflects whether `main` succeeded or failed with `AppError` or a
+/// defect.
+///
+/// For browser and web worker targets, see [Runner.Browser](Runner.Browser.md).
+///
+/// ```flick
+/// import App
+/// import Platform
+/// import Runner.Node
+///
+/// entry : Runner.Node.Main
+/// let entry () =
+///   match Platform.args () with
+///   | [name, ..._] -> Platform.stdout_line ("Hello, " ++ name)
+///   | [] -> App.fail "pass a name on the command line"
+/// ```
 @when "js"
 module Runner.Node exposing (Main, run)
 
 import Host
 
-/// What `main` of an entry is.
+/// Signature required for the `main` function of a Node.js entry point.
+///
+/// Provides `IO`, `Async`, and all six [Host.Live](Host.md#type-live) services, and
+/// accepts unhandled `AppError` failures (raised via [App.fail](App.md#fail)).
 type alias Main = Unit ->{IO, Async, ...Host.Live; AppError} Unit
 
-/// Starts `main`; the runner of the entry exports what it returns.
+/// Starts a Node.js `Main` entry function under the root runtime owner.
+///
+/// Generated entry launchers call `run main` automatically when
+/// `runner = "Runner.Node"` is configured in `flick.toml`.
 run : Main -> Unknown
 foreign pure run from "flick:runner/node" "run"

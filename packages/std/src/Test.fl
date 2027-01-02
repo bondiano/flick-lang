@@ -1,7 +1,48 @@
-/// Tests. A module of the test root exports `tests : List Test`, which its
-/// `suite` and `test` blocks declare, or which it builds by hand with this
-/// module; `flick test` runs each test in a scope of its own and reports
-/// assertions, typed failures, defects and failed cleanup apart.
+/// Unit, effectful, virtual-clock, property, and shared-layer suite tests
+/// executed by `flick test`.
+///
+/// A test module exports `tests : List Test.Test`, declared via `suite`/`test`
+/// blocks or constructed with this module's combinators.
+///
+/// ## Test kinds
+///
+/// - **`test`** — pure assertion returning `Assertion` (`Pass` or `Failed String`).
+/// - **`effect_test`** — runs a task in a dedicated `Scope s` with
+///   [Host.Live](Host.md#type-live) services outliving `s`; passes when body and
+///   scope cleanup succeed.
+/// - **`clock_test`** — like `effect_test` on an isolated virtual clock starting
+///   at `0`, advanced only by `adjust` / `set_time` (`VirtualTime`).
+/// - **`property`** — checks a predicate on 100 [Gen](Gen.md) samples driven by
+///   `--seed` (use [Gen.function](Gen.md#function) for laws over functions).
+/// - **`suite` + `it`** — builds a shared `Layer` once before the first selected
+///   spec and releases it after the last.
+///
+/// ## Assertions, hooks, and fixtures
+///
+/// In effectful tests, pair `expect` with matchers on `to` (`equal`, `be_true`,
+/// `be_greater_than`, `contain`, `fail_with`), or lift pure assertions (`equal`,
+/// `is_true`, `all`) via `check`; failures raise `AssertionFailed` with a line
+/// diff from `differ`. Organize cases with `group`, `only`, `skip`, `serial`,
+/// `timeout`, hooks (`before_all`, `before_each`, `after_each`, `after_all`),
+/// and lazy scoped fixtures (`fixture`, `shared`, `share`, `use`,
+/// [Fixture.cleanup](Fixture.md#cleanup)). Test constructors capture `CallSite`.
+///
+/// ```flick
+/// import Gen
+/// import Test exposing (expect, to)
+///
+/// example_tests : List Test.Test
+/// let example_tests = [
+///   Test.test "trims spaces" (fun () -> Test.equal "ada" (String.trim "  ada  ")),
+///   Test.effect_test "uses matchers" (task {
+///     expect (1 + 2) |> to.equal 3
+///     expect [1, 2, 3] |> to.contain 2
+///   }),
+///   Test.property "reverse twice is identity" (Gen.list 10 (Gen.int 0 9)) (fun xs ->
+///     Test.equal xs (List.reverse (List.reverse xs))),
+///   Test.group "arithmetic" [Test.test "adds" (fun () -> Test.equal 4 (2 + 2))],
+/// ]
+/// ```
 module Test exposing (
   Test,
   Assertion(..),
@@ -59,25 +100,34 @@ import Host
 import List
 import String
 
+/// A runnable test case, group, hook, fixture registration, or suite exported
+/// in a test module's `tests : List Test.Test`.
 type Test
 
-/// The outcome of a check.
+/// Verdict of a pure assertion: `Pass` when satisfied, or `Failed message`
+/// describing the mismatch.
 type Assertion = Pass | Failed String
 
-/// An assertion that failed inside an effectful test.
+/// Typed error raised inside an effectful test when `check` or a matcher on
+/// `to` fails. Reported as an `assertion` failure by `flick test`.
 type error AssertionFailed = AssertionFailed String
   deriving Eq, Show
 
-/// Compares values and returns a test verdict with an expected-versus-actual
-/// diff on failure.
+/// Asserts `actual == expected`, returning `Pass` or `Failed (differ ...)`.
 equal : (Eq a, Show a) => a -> a -> Assertion
 let equal expected actual =
   if eq expected actual then Pass else Failed (differ (show expected) (show actual))
 
-/// Why `expected` and `actual`, as `show` writes them, differ: `expected X,
-/// got Y` when both are short lines, otherwise a diff of their lines, where
-/// the lines both start and end with are as they are, and those between
-/// them are each of `expected` after `- ` and each of `actual` after `+ `.
+/// Formats the mismatch between `expected` and `actual`: single-line pairs of
+/// total length `<= 80` format as `expected X, got Y`; longer or multiline
+/// values format as a `- `/`+ ` line diff with shared leading/trailing context.
+///
+/// ```flick
+/// import Test
+///
+/// Test.differ "3" "4" // => "expected 3, got 4"
+/// Test.differ "a\nb\nc" "a\nx\nc" // => "expected (-) and got (+) differ:\n  a\n- b\n+ x\n  c"
+/// ```
 differ : String -> String -> String
 let differ expected actual =
   let before = String.lines expected
@@ -101,18 +151,18 @@ let differ expected actual =
         ++ kept (List.take_right last rest_before)
     "expected (-) and got (+) differ:\n" ++ String.join "\n" lines
 
-/// How many lines `a` and `b` start with alike.
+/// Counts how many leading lines `a` and `b` share.
 alike : List String -> List String -> Int
 let alike a b =
   match (a, b) with
   | ([x, ...xs], [y, ...ys]) -> if x == y then 1 + alike xs ys else 0
   | _ -> 0
 
-/// `Pass` when `condition` holds, otherwise `Failed message`.
+/// Returns `Pass` when `condition` is `true`, otherwise `Failed message`.
 is_true : String -> Bool -> Assertion
 let is_true message condition = if condition then Pass else Failed message
 
-/// The first failed assertion, or `Pass`.
+/// Combines assertions, returning the first `Failed` or `Pass` if all pass.
 all : List Assertion -> Assertion
 let all assertions =
   List.fold_left
@@ -124,21 +174,24 @@ let all assertions =
     Pass
     assertions
 
-/// The value a matcher of `to` checks: `expect actual |> to.equal
-/// expected`.
+/// Wrapper holding the subject value passed to a matcher on `to` via
+/// `expect actual |> to.equal expected`.
 type Subject a = Subject a
 
-/// `actual`, for a matcher of `to`.
+/// Wraps `actual` in a `Subject` for piping into a matcher on `to`
+/// (for example `expect (2 + 2) |> to.equal 4`).
 expect : a -> Subject a
 let expect actual = Subject actual
 
-/// What a matcher fails the effectful test with when its subject does not
-/// match: `message`.
+/// Fails the current effectful test with `AssertionFailed message`.
+///
+/// Useful when authoring custom matchers over `Subject a`.
 mismatch : String ->{; AssertionFailed} Unit
 let mismatch message = Fail.fail (AssertionFailed message)
 
-/// The matchers of a subject, each of which fails the test with
-/// `AssertionFailed` when the subject does not match.
+/// Record of built-in matchers exposed as `Test.to`.
+///
+/// Each matcher checks a `Subject` and raises `AssertionFailed` on mismatch.
 type alias Matchers = {
   equal : forall a. (Eq a, Show a) => a -> Subject a ->{; AssertionFailed} Unit
   be_true : Subject Bool ->{; AssertionFailed} Unit
@@ -149,9 +202,8 @@ type alias Matchers = {
     Unit
 }
 
-/// The matchers: `to.equal expected`, `to.be_true`, `to.be_greater_than
-/// bound`, `to.contain item` of a list, and `to.fail_with error` of a task,
-/// which runs it and expects it to fail with `error`.
+/// Built-in matchers (`equal`, `be_true`, `be_greater_than`, `contain`, `fail_with`)
+/// paired with `expect`.
 to : Matchers
 let to = {
   equal = to_equal
@@ -161,18 +213,18 @@ let to = {
   fail_with = to_fail_with
 }
 
-/// Fails the subject assertion with a diff if its value differs from the
-/// expected one.
+/// Matcher verifying that the subject equals `expected`, failing with a
+/// `differ` message or line diff otherwise. Exposed as `to.equal`.
 to_equal : (Eq a, Show a) => a -> Subject a ->{; AssertionFailed} Unit
 let to_equal expected (Subject actual) =
   if eq expected actual then () else mismatch (differ (show expected) (show actual))
 
-/// Fails the subject assertion if its Boolean value is false.
+/// Matcher verifying that a `Bool` subject is `true`. Exposed as `to.be_true`.
 to_be_true : Subject Bool ->{; AssertionFailed} Unit
 let to_be_true (Subject actual) = if actual then () else mismatch "expected true, got false"
 
-/// Fails the subject assertion unless its value is strictly greater than the
-/// bound.
+/// Matcher verifying that the subject is strictly greater than `bound` under
+/// `Ord`. Exposed as `to.be_greater_than`.
 to_be_greater_than : (Ord a, Show a) => a -> Subject a ->{; AssertionFailed} Unit
 let to_be_greater_than bound (Subject actual) =
   if actual > bound then
@@ -180,8 +232,8 @@ let to_be_greater_than bound (Subject actual) =
   else
     mismatch ("expected a value greater than " ++ show bound ++ ", got " ++ show actual)
 
-/// Fails the subject assertion if the list has no element equal to the
-/// expected item.
+/// Matcher verifying that a `List` subject contains an element equal to `item`.
+/// Exposed as `to.contain`.
 to_contain : (Eq a, Show a) => a -> Subject (List a) ->{; AssertionFailed} Unit
 let to_contain item (Subject items) =
   if List.contains item items then
@@ -189,8 +241,22 @@ let to_contain item (Subject items) =
   else
     mismatch ("expected a list that contains " ++ show item ++ ", got " ++ show items)
 
-/// Runs the subject task and asserts that it fails with the given typed
-/// error.
+/// Executes a task subject and asserts it fails with the exact typed error
+/// `expected` (fails on success, other errors, defects, or interruption).
+/// Exposed as `to.fail_with`.
+///
+/// ```flick
+/// import Test exposing (expect, to)
+///
+/// type error Missing = Missing String
+///   deriving Eq, Show
+///
+/// check_missing : Test.Test
+/// let check_missing =
+///   Test.effect_test "fails with Missing" (task {
+///     expect (task { Fail.fail (Missing "ada") }) |> to.fail_with (Missing "ada")
+///   })
+/// ```
 to_fail_with :
   (Eq (Errors e), Show (Errors e)) => Errors e -> Subject (Eff r e a) ->{r; AssertionFailed} Unit
 let to_fail_with expected (Subject run) =
@@ -204,22 +270,27 @@ let to_fail_with expected (Subject run) =
       (wanted
         ++ (if Exit.is_success ended then ", it succeeded" else ", it died or was interrupted"))
 
-/// `Effect.exit`, which comes after this module among the built-in ones:
-/// how `task` ends.
+/// Runs a task and captures its full `Exit e a` outcome (equivalent to
+/// `Effect.exit`, defined here so `Test` does not depend on [Effect](Effect.md)).
 exit_of : ~(Eff r e a)^c ->{r} Exit e a
 foreign effect exit_of from "flick:Effect" "flickExit"
   retention call
 
-/// Fails the effectful test when the assertion failed.
+/// Lifts a pure `Assertion` into an effectful test, raising `AssertionFailed` on `Failed`.
 check : Assertion ->{; AssertionFailed} Unit
 let check assertion =
   match assertion with
   | Pass -> ()
   | Failed message -> Fail.fail (AssertionFailed message)
 
-/// The name of the case `index` of a `test.each "name"`: `name [index]`,
-/// or, when `parts`, the parts of its row as `show` writes them, are given
-/// for the name's `{0}` to `{n}`, the name with each replaced by its part.
+/// Formats the case name for `test.each`: appends `[index]` when `parts` is
+/// empty, otherwise replaces `{0}`, `{1}`, ... with `parts`.
+///
+/// ```flick
+/// import Test
+///
+/// Test.case_name "{0} + 1 == {1}" 0 ["2", "3"] // => "2 + 1 == 3"
+/// ```
 case_name : String -> Int -> List String -> String
 let case_name name index parts =
   if List.is_empty parts then
@@ -239,7 +310,7 @@ foreign pure test_spec_at from "flick:rt" "testAt"
 test_pure : String -> (Unit -> Assertion) -> Test
 foreign pure test_pure from "flick:rt" "testPure"
 
-/// A pure test.
+/// Declares a pure unit test returning an `Assertion` (captures `CallSite`).
 test : CallSite => String -> (Unit -> Assertion) -> Test
 let test name body = test_at CallSite.place (test_pure name body)
 
@@ -250,10 +321,8 @@ test_effect :
   Test
 foreign pure test_effect from "flick:rt" "testEffect"
 
-/// An effectful test: it passes when the task succeeds and its scope, which
-/// owns what the task acquires, closes cleanly. It runs with the live host
-/// services, as a `main` of `Runner.Node` does; they outlive its scope, so
-/// what it acquires may use them when it is released.
+/// Declares an effectful test in its own `Scope s` with [Host.Live](Host.md#type-live)
+/// services outliving `s`. Passes when body and scope cleanup succeed; captures `CallSite`.
 effect_test :
   forall e.
   CallSite =>
@@ -262,19 +331,21 @@ effect_test :
   Test
 let effect_test name body = test_at CallSite.place (test_effect name body)
 
-/// A test reported as skipped and never run; of a group or a suite, each
-/// test in it.
+/// Marks `test` (and every test inside a group or suite) as skipped; skipped
+/// tests are reported without running any body or hooks.
 skip : Test -> Test
 foreign pure skip from "flick:rt" "testSkip"
 
-/// A test marked for a run of only the marked tests, as is each test in a
-/// marked group or suite: while a test of the run is marked, the others are
-/// reported as skipped. `flick test --forbid-only` fails a run with one.
+/// Restricts the test run to tests marked with `only` (reporting unmarked
+/// tests as skipped).
+///
+/// Pass `--forbid-only` to `flick test` in CI to fail any run containing an
+/// `only` test.
 only : Test -> Test
 foreign pure only from "flick:rt" "testOnly"
 
-/// Virtual time: the clock a `clock_test` runs on, which moves only when
-/// the test moves it.
+/// Capability representing the isolated virtual clock provided inside
+/// `clock_test`, advanced exclusively by `adjust` and `set_time`.
 service VirtualTime
 
 test_clock :
@@ -287,9 +358,22 @@ test_clock :
   Test
 foreign pure test_clock from "flick:rt" "testClock"
 
-/// An effectful test on a clock of its own that starts at 0 and moves only
-/// by `adjust` and `set_time`: a sleep, a timeout or a retry schedule waits
-/// for virtual time, not real time. Each test has its own clock.
+/// Declares an effectful test backed by an isolated virtual clock starting at
+/// `0` that advances only via `adjust` or `set_time` (governing sleeps,
+/// timeouts, schedules, and `Clock.current_time_millis`). Captures `CallSite`.
+///
+/// ```flick
+/// import Clock
+/// import Duration
+/// import Test exposing (expect, to)
+///
+/// virtual_clock_case : Test.Test
+/// let virtual_clock_case =
+///   Test.clock_test "advances virtual time" (task {
+///     Test.adjust (Result.with_default Duration.zero (Duration.seconds 60.0))
+///     expect (Clock.current_time_millis ()) |> to.equal 60000.0
+///   })
+/// ```
 clock_test :
   forall e.
   CallSite =>
@@ -301,132 +385,126 @@ clock_test :
   Test
 let clock_test name body = test_at CallSite.place (test_clock name body)
 
-/// Moves the clock forward by `duration`, running what was waiting for it.
+/// Advances the current `clock_test`'s virtual clock forward by `duration`,
+/// waking any fibers sleeping or scheduled within that interval.
 adjust : Duration.Duration ->{Async, VirtualTime} Unit
 foreign effect adjust from "flick:rt" "testAdjust"
 
-/// Sets the clock to `millis` since the epoch, running what was waiting
-/// until then.
+/// Sets the current `clock_test`'s virtual clock to `millis` milliseconds
+/// since the epoch, running timers scheduled up to that instant.
 set_time : Float ->{Async, VirtualTime} Unit
 foreign effect set_time from "flick:rt" "testSetTime"
 
 test_property : String -> Gen.Gen a -> (a -> Assertion) -> Test
 foreign pure test_property from "flick:rt" "testProperty"
 
-/// Checks `check` on 100 values of `gen`, from the run's seed.
+/// Declares a property test checking 100 samples from `gen` under `--seed`
+/// (pair with [Gen.function](Gen.md#function) for function laws; captures `CallSite`).
 property : CallSite => String -> Gen.Gen a -> (a -> Assertion) -> Test
 let property name gen check_fn = test_at CallSite.place (test_property name gen check_fn)
 
-/// Tests under a common name prefix. The hooks among them run around those
-/// that a run selects: see `before_all`.
+/// Groups tests, hooks, and shared fixture registrations under the prefix
+/// `name >`.
+///
+/// Hooks (`before_all`, `before_each`, `after_each`, `after_all`) placed in
+/// the list wrap every selected test inside the group, including nested groups.
 group : String -> List Test -> Test
 foreign pure group from "flick:rt" "testGroup"
 
-/// A hook of the group, or the module, whose list it is in: it runs once
-/// before the first of the group's tests that the run selects, after the
-/// `before_all` hooks of the groups around it. A group none of whose tests
-/// the run selects runs no hooks, and a skipped or filtered test runs none.
-/// When it fails, each selected test of the group is reported as a `setup`
-/// failure and not run, and the group's `after_all` hooks, and those of the
-/// groups around it, still run. It runs in the group's scope, which closes
-/// after the group's last selected test, within the group's `timeout`, if it
-/// has one: out of time, it fails the setup of the group's tests.
+/// Group setup hook run once before the first selected test (after enclosing
+/// `before_all` hooks), within the group's scope and `timeout`. Skipped if no
+/// test is selected; failure marks selected tests as `setup` failures while
+/// `after_all` still runs.
 before_all :
   forall e.
   (forall s. Fiber.Provided {...Host.Live} s => Eff {IO, Async, Scope s, ...Host.Live} e Unit) ->
   Test
 foreign pure before_all from "flick:rt" "testBeforeAll"
 
-/// A hook that runs before each selected test of its group, in the test's
-/// scope, after the `before_all` hooks and the `before_each` hooks of the
-/// groups around it, and under the test's `timeout`. When it fails, the
-/// test is reported as a `setup` failure and its body does not run.
+/// Per-test setup hook run before each selected test in its scope and `timeout`.
+/// Failure marks the test as a `setup` failure and skips the body while
+/// `after_each` still runs.
 before_each :
   forall e.
   (forall s. Fiber.Provided {...Host.Live} s => Eff {IO, Async, Scope s, ...Host.Live} e Unit) ->
   Test
 foreign pure before_each from "flick:rt" "testBeforeEach"
 
-/// A hook that runs after each selected test of its group, as a finalizer
-/// of the test's scope: also when the test or a `before_each` hook failed,
-/// timed out or was interrupted, before the `after_each` hooks of the groups
-/// around it, within its group's `timeout`, if it has one. When it fails or
-/// runs out of time, the test reports its cleanup failed.
+/// Per-test teardown hook run as a scope finalizer (innermost group first) even
+/// on failure, timeout, or interruption; failures report `cleanup`.
 after_each :
   forall e.
   (forall s. Fiber.Provided {...Host.Live} s => Eff {IO, Async, Scope s, ...Host.Live} e Unit) ->
   Test
 foreign pure after_each from "flick:rt" "testAfterEach"
 
-/// A hook that runs once after the last selected test of its group, as a
-/// finalizer of the group's scope, before the `after_all` hooks of the
-/// groups around it: also when a `before_all` hook failed or the run was
-/// interrupted, within the group's `timeout`, if it has one. When it fails or
-/// runs out of time, the test that ended the group reports its cleanup
-/// failed.
+/// Group teardown hook run once after the last selected test as a group-scope
+/// finalizer (innermost first), even if `before_all` failed or was interrupted;
+/// failures report `cleanup`.
 after_all :
   forall e.
   (forall s. Fiber.Provided {...Host.Live} s => Eff {IO, Async, Scope s, ...Host.Live} e Unit) ->
   Test
 foreign pure after_all from "flick:rt" "testAfterAll"
 
-/// A fixture of the tests of a suite, which their code awaits: made by its
-/// initializer the first time code of one of them asks for it, for each
-/// test or, shared, once for each run of its suite.
+/// Handle to a lazy scoped fixture constructed by `fixture` (per test) or
+/// `shared` (per suite run) and read via `use`.
 type Fixture (e : ErrorRow) a
 
-/// What a `fixture name = expression` of a suite stands for: a fixture
-/// that `init` makes for each test that uses it, in a scope of the test's
-/// own. That scope owns what `init` acquires, the value `Resource.own`s
-/// included, which holds its region `t`, and closes after the test's
-/// `after_each` hooks, releasing it in the reverse order it was acquired.
+/// Per-test lazy fixture (`fixture name = expr`), initialized on first `await`
+/// in the test's scope; resources ([Fixture.cleanup](Fixture.md#cleanup),
+/// [Resource.own](Resource.md#own)) release in LIFO order after `after_each`.
 fixture :
   String ->
   (forall t. Fiber.Provided {...Host.Live} t => Eff {IO, Async, Scope t, ...Host.Live} e a^{t}) ->
   Fixture e a
 foreign pure fixture from "flick:rt" "testFixture"
 
-/// What a `fixture shared name = expression` stands for: a fixture that
-/// `init` makes once for each run of the suite whose list `share`s it, in
-/// a scope of that run's own, which closes after the suite's `after_all`
-/// hooks, once its last selected test has ended.
+/// Suite-shared lazy fixture (`fixture shared name = expr`); register via `share`.
+/// Initialized once on first `await` and released after the group's `after_all`.
 shared :
   String ->
   (forall t. Fiber.Provided {...Host.Live} t => Eff {IO, Async, Scope t, ...Host.Live} e a^{t}) ->
   Fixture e a
 foreign pure shared from "flick:rt" "testShared"
 
-/// The item of a group's list that makes the group the owner of the shared
-/// fixture `fixture`.
+/// Registers a `shared` fixture as owned by the enclosing `group` list.
 share : Fixture e a -> Test
 foreign pure share from "flick:rt" "testShare"
 
-/// The `Lazy` of `fixture` for the test, or the run of the suite, this code
-/// runs for. Its value holds no region: code that keeps it past the test,
-/// or the suite's last test for a shared one, keeps what may be released.
+/// Retrieves `fixture`'s `Lazy` cell for the active test or suite run (do not
+/// stash it in a longer-lived fixture or detached fiber past its owning scope).
 use : Fixture e a ->{IO} Lazy {IO, ...Host.Live} e a
 foreign effect use from "flick:rt" "testUse"
 
-/// The test, and each test in it, run one at a time, also under
-/// `flick test --jobs`, while the tests of other groups run beside them: a
-/// group whose tests share a fixture is so.
+/// Runs `test` (or every test in a group) serially even under `flick test --jobs <n>`.
 serial : Test -> Test
 foreign pure serial from "flick:rt" "testSerial"
 
-/// The test, and each test in it that has no timeout of its own, given
-/// `millis` milliseconds for its `before_each` hooks and its body; when they
-/// run out, the test is interrupted, its scope closes and it is reported as
-/// `timeout`. The hooks of a group have its time too. `flick test --timeout`
-/// gives the other tests and groups theirs.
+/// Sets a `millis`-millisecond timeout on `test` (or nested tests lacking one),
+/// covering hooks and body; timeout interrupts, runs `after_*` cleanup, and
+/// reports `timeout` (defaults to `flick test --timeout`).
 timeout : Float -> Test -> Test
 foreign pure timeout from "flick:rt" "testTimeout"
 
-/// A test of a suite, which gets the services `o` of its layer.
+/// One test case inside a `suite`, receiving services `o` from the shared layer.
 type Spec (o : ServiceRow)
 
-/// Tests that share what `layer` makes: it is built once, before the first
-/// of them that runs, and released after the last, the `beforeAll` and
-/// `afterAll` of the suite. A failed build fails each of its tests.
+/// Builds a suite sharing `layer` across its specs: built once before the first
+/// selected spec and released after the last (build failure fails all specs).
+///
+/// ```flick
+/// import Test exposing (expect, to)
+///
+/// service Greeting =
+///   hello : Unit -> String
+///
+/// greeting_suite : Test.Test
+/// let greeting_suite =
+///   Test.suite "Greeting" (Layer.succeed Greeting { hello = fun () -> "hi" }) [
+///     Test.it "returns greeting" (task { expect (Greeting.hello ()) |> to.equal "hi" }),
+///   ]
+/// ```
 suite : String -> Layer {IO, Async, ...Host.Live} e o -> List (Spec o) -> Test
 foreign pure suite from "flick:rt" "testSuite"
 
@@ -440,8 +518,9 @@ test_it :
   Spec o
 foreign pure test_it from "flick:rt" "testEffect"
 
-/// An effectful test of a suite: `effect_test` with the suite's services,
-/// which outlive its scope too.
+/// Declares an effectful test spec inside a `suite`, receiving both
+/// [Host.Live](Host.md#type-live) and the suite layer's services `o` (all of which
+/// outlive the spec's scope `s`). Captures `CallSite` for failure reporting.
 it :
   forall o e.
   CallSite =>

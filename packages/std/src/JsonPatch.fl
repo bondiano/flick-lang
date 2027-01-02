@@ -1,22 +1,56 @@
-/// The differences between two JSON values as a list of operations (RFC
-/// 6902's `add`, `remove` and `replace`), and applying them. Paths are JSON
-/// Pointers, see `JsonPointer`.
+/// Computes and applies RFC 6902 JSON Patch diffs over [Json](Json.md) values.
+///
+/// [`get`](#get) diffs two `Json` values into a sequence of `Add`, `Remove`, and
+/// `Replace` operations addressed by RFC 6901 paths (see
+/// [JsonPointer](JsonPointer.md)). [`apply`](#apply) executes a patch in order,
+/// returning a new `Json` value or a `PatchError` if an operation cannot be
+/// applied.
+///
+/// ## Quick start
+///
+/// ```flick
+/// import JsonPatch
+///
+/// sync_document : Json -> Json -> Result JsonPatch.PatchError Json
+/// let sync_document old next =
+///   let patch = JsonPatch.get old next
+///   JsonPatch.apply patch old
+/// ```
 module JsonPatch exposing (..)
 
-/// One change at a path: add a value, remove one, or replace one.
+/// One RFC 6902 patch operation targeting an RFC 6901 JSON Pointer path:
+/// - `Add path value` inserts or sets `value` at `path`.
+/// - `Remove path` deletes the target at `path`.
+/// - `Replace path value` overwrites an existing target at `path`.
 type Operation = Add String Json | Remove String | Replace String Json
 
-/// The operations, applied in order.
+/// An ordered sequence of patch operations applied from first to last.
 type alias JsonPatch = List Operation
 
-/// A path the value does not have, or an operation that cannot apply there.
+/// Failure reported by [`apply`](#apply) when a target path does not exist or
+/// an operation cannot be applied at that location.
 type error PatchError = PatchError String
   deriving Eq, Show
 
-/// The operations that turn `old` into `new`: `JsonPatch.get old new`.
+/// Computes the `JsonPatch` whose operations transform `old` into `new`.
+///
+/// ```flick
+/// import JsonPatch
+///
+/// diff_json : Json -> Json -> JsonPatch.JsonPatch
+/// let diff_json old next = JsonPatch.get old next
+/// ```
 get : Json -> Json -> JsonPatch
 foreign pure get from "flick:JsonPatch" "flickGet"
 
-/// The value after the operations: `old |> JsonPatch.apply patch`.
+/// Applies `patch` sequentially to `old`, returning the updated `Json` value
+/// without mutating `old`, or `Err (PatchError …)` if any step fails.
+///
+/// ```flick
+/// import JsonPatch
+///
+/// remove_field : String -> Json -> Result JsonPatch.PatchError Json
+/// let remove_field pointer doc = JsonPatch.apply [JsonPatch.Remove pointer] doc
+/// ```
 apply : JsonPatch -> Json -> Result PatchError Json
 foreign pure apply from "flick:JsonPatch" "flickApply"

@@ -1,97 +1,283 @@
-/// A combiner with a start value, which folds a whole list:
-/// `Reducer.combine_all Reducer.number_sum [1, 2, 3]` is 6.
+/// First-class monoids: values that pair a combining operation with an
+/// `initial_value` so whole lists can be folded with `combine_all`.
+///
+/// Choose `Reducer` when you want to pass or compose folding strategies as
+/// values (such as per-field record summaries with `struct` or merging
+/// dictionaries with `record_union`). For a combining operation without an
+/// identity value, use [Combiner](Combiner.md); for type-class-driven folds,
+/// use `Monoid` / `fold_map` from [Std.Base](Std.Base.md) and
+/// [Monoids](Monoids.md).
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.number_sum [1.0, 2.0, 3.0] // => 6.0
+/// Reducer.combine_all Reducer.string_concat ["a", "b", "c"] // => "abc"
+///
+/// let stats = Reducer.struct { total = Reducer.number_sum; peak = Reducer.number_max }
+/// Reducer.combine_all stats [{ total = 2.0; peak = 5.0 }, { total = 3.0; peak = 4.0 }]
+/// // => { total = 5.0; peak = 5.0 }
+/// ```
 module Reducer exposing (..)
 
 import Combiner
 
-/// A reducer of values of `a`.
+/// A first-class monoid over values of type `a`, pairing an associative
+/// combination with an `initial_value`.
 type Reducer a
 
-/// The reducer of `combine` starting from `initial`.
+/// Builds a `Reducer` from a binary `combine` function and its `initial`
+/// identity value.
+///
+/// ```flick
+/// import Reducer
+///
+/// let int_sum = Reducer.make (+) 0
+/// Reducer.combine_all int_sum [10, 20, 12] // => 42
+/// ```
 make : (a -> a -> a) -> a -> Reducer a
 foreign pure make from "flick:Reducer" "make"
   arity 2
 
-/// Combines `self` with `that`.
+/// Combines two values `self` and `that` using the reducer's binary operation.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine Reducer.number_sum 1.5 2.5 // => 4.0
+/// ```
 combine : Reducer a -> a -> a -> a
 foreign pure combine from "flick:Reducer" "flickCombine"
 
-/// The start value: what an empty list reduces to.
+/// Returns the reducer's identity / start value (the result of `combine_all`
+/// on an empty list).
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.initial_value Reducer.number_sum // => 0.0
+/// Reducer.initial_value Reducer.number_multiply // => 1.0
+/// ```
 initial_value : Reducer a -> a
 foreign pure initial_value from "flick:Reducer" "flickInitialValue"
 
-/// Folds the list from the start value, first to last.
+/// Folds a list left to right starting from `initial_value`.
+///
+/// Returns `initial_value` when the list is empty.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.number_sum [1.0, 2.0, 3.0] // => 6.0
+/// Reducer.combine_all Reducer.number_sum [] // => 0.0
+/// ```
 combine_all : Reducer a -> List a -> a
 foreign pure combine_all from "flick:Reducer" "flickCombineAll"
 
-/// The reducer's combination without its start value.
+/// Drops the start value and views the reducer as a [Combiner](Combiner.md).
+///
+/// ```flick
+/// import Combiner
+/// import Reducer
+///
+/// let c = Reducer.to_combiner Reducer.string_concat
+/// Combiner.combine c "foo" "bar" // => "foobar"
+/// ```
 to_combiner : Reducer a -> Combiner.Combiner a
 foreign pure to_combiner from "flick:Reducer" "flickToCombiner"
 
-/// The reducer with the arguments of its combination swapped.
+/// Returns a reducer with the same `initial_value` and its binary operation's
+/// arguments swapped.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all (Reducer.flip Reducer.string_concat) ["a", "b", "c"] // => "cba"
+/// ```
 flip : Reducer a -> Reducer a
 foreign pure flip from "flick:Reducer" "flip"
 
-/// Sums numbers from 0.
+/// Sums `Float` values starting from `0.0`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.number_sum [1.5, 2.5, 4.0] // => 8.0
+/// Reducer.combine_all Reducer.number_sum [] // => 0.0
+/// ```
 number_sum : Reducer Float
 foreign pure number_sum from "flick:Number" "ReducerSum"
 
-/// Multiplies numbers from 1.
+/// Multiplies `Float` values starting from `1.0`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.number_multiply [2.0, 3.0, 4.0] // => 24.0
+/// Reducer.combine_all Reducer.number_multiply [] // => 1.0
+/// ```
 number_multiply : Reducer Float
 foreign pure number_multiply from "flick:Number" "ReducerMultiply"
 
-/// The greatest number, from `-Infinity`.
+/// Keeps the greatest `Float`, starting from `-Float.infinity`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.number_max [2.0, 9.0, 4.0] // => 9.0
+/// Reducer.initial_value Reducer.number_max // => -Float.infinity
+/// ```
 number_max : Reducer Float
 foreign pure number_max from "flick:Number" "ReducerMax"
 
-/// The least number, from `Infinity`.
+/// Keeps the least `Float`, starting from `Float.infinity`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.number_min [2.0, 9.0, 4.0] // => 2.0
+/// Reducer.initial_value Reducer.number_min // => Float.infinity
+/// ```
 number_min : Reducer Float
 foreign pure number_min from "flick:Number" "ReducerMin"
 
-/// Sums BigInts from 0.
+/// Sums `BigInt` values starting from `0n`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.bigint_sum [10n, 20n, 12n] // => 42n
+/// ```
 bigint_sum : Reducer BigInt
 foreign pure bigint_sum from "flick:BigInt" "ReducerSum"
 
-/// Multiplies BigInts from 1.
+/// Multiplies `BigInt` values starting from `1n`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.bigint_multiply [2n, 3n, 7n] // => 42n
+/// ```
 bigint_multiply : Reducer BigInt
 foreign pure bigint_multiply from "flick:BigInt" "ReducerMultiply"
 
-/// Joins strings from `""`.
+/// Concatenates strings starting from `""`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all Reducer.string_concat ["fl", "ic", "k"] // => "flick"
+/// ```
 string_concat : Reducer String
 foreign pure string_concat from "flick:String" "ReducerConcat"
 
-/// Joins lists from `[]`.
+/// Concatenates lists in order starting from `[]`.
+///
+/// ```flick
+/// import Reducer
+///
+/// Reducer.combine_all (Reducer.list_concat ()) [[1, 2], [], [3]] // => [1, 2, 3]
+/// ```
 list_concat : Unit -> Reducer (List a)
 foreign pure list_concat from "flick:Array" "getReadonlyReducerConcat"
   arity 0
 
-/// Combines the `Some`s with the combiner, skipping `None`s, from `None`.
+/// Lifts a [Combiner](Combiner.md) into a `Reducer (Option a)` starting from
+/// `None`.
+///
+/// `None` elements are skipped; present `Some` values are combined with the
+/// given combiner.
+///
+/// ```flick
+/// import Combiner
+/// import Reducer
+///
+/// let max_opt = Reducer.option (Combiner.max compare)
+/// Reducer.combine_all max_opt [None, Some 3, Some 7, None] // => Some 7
+/// Reducer.combine_all max_opt [None, None] // => (None : Option Int)
+/// ```
 option : Combiner.Combiner a -> Reducer (Option a)
 foreign pure option from "flick:Option" "makeReducer"
 
-/// Combines `Some`s with the reducer from `Some` of its start value; a
-/// `None` anywhere makes the result `None`.
+/// Lifts a `Reducer a` into `Reducer (Option a)` starting from
+/// `Some (initial_value r)`, short-circuiting to `None` if any element is
+/// `None`.
+///
+/// ```flick
+/// import Reducer
+///
+/// let all_sum = Reducer.option_fail_fast Reducer.number_sum
+/// Reducer.combine_all all_sum [Some 1.0, Some 2.0] // => Some 3.0
+/// Reducer.combine_all all_sum [Some 1.0, None] // => None
+/// ```
 option_fail_fast : Reducer a -> Reducer (Option a)
 foreign pure option_fail_fast from "flick:Option" "makeReducerFailFast"
 
-/// Merges dictionaries from the empty one, keeping every key; the values of
-/// a key in both are combined.
+/// Merges `Record.ReadonlyRecord` dictionaries starting from the empty record,
+/// keeping every key and combining values for duplicate keys with the given
+/// [Combiner](Combiner.md).
+///
+/// ```flick
+/// import Reducer
+///
+/// let merge = Reducer.record_union (Reducer.to_combiner Reducer.number_sum)
+/// let a = Record.from_entries [("x", 1.0), ("y", 2.0)]
+/// let b = Record.from_entries [("y", 3.0), ("z", 4.0)]
+/// Record.to_entries (Reducer.combine_all merge [a, b])
+/// // => [("x", 1.0), ("y", 5.0), ("z", 4.0)]
+/// ```
 record_union : Combiner.Combiner a -> Reducer (Record.ReadonlyRecord a)
 foreign pure record_union from "flick:Record" "makeReducerUnion"
 
-/// Merges dictionaries keeping only the keys in both, their values combined.
+/// Combines two `Record.ReadonlyRecord` dictionaries by keeping only keys
+/// present in both and combining their values with the given
+/// [Combiner](Combiner.md).
+///
+/// ```flick
+/// import Reducer
+///
+/// let common = Reducer.record_intersection (Reducer.to_combiner Reducer.number_sum)
+/// let a = Record.from_entries [("x", 1.0), ("y", 2.0)]
+/// let b = Record.from_entries [("y", 3.0), ("z", 4.0)]
+/// Record.to_entries (Reducer.combine common a b) // => [("y", 5.0)]
+/// ```
 record_intersection : Combiner.Combiner a -> Reducer (Record.ReadonlyRecord a)
 foreign pure record_intersection from "flick:Record" "makeReducerIntersection"
 
-/// Reduces records field by field, each field with its own reducer; the
-/// start value is the record of their start values.
+/// Reduces records field by field using a matching record of per-field
+/// reducers.
+///
+/// The resulting `initial_value` is the record of each field reducer's
+/// `initial_value`.
+///
+/// ```flick
+/// import Reducer
+///
+/// let r = Reducer.struct { count = Reducer.number_sum; label = Reducer.string_concat }
+/// Reducer.combine_all r [{ count = 1.0; label = "a" }, { count = 2.0; label = "b" }]
+/// // => { count = 3.0; label = "ab" }
+/// ```
 struct : Record.Map Reducer r rs => rs -> Reducer r
 foreign pure struct from "flick:Struct" "flickMakeReducer"
 
-/// Reduces pairs element by element.
+/// Reduces two-element tuples component by component.
+///
+/// ```flick
+/// import Reducer
+///
+/// let r = Reducer.tuple2 (Reducer.number_sum, Reducer.string_concat)
+/// Reducer.combine_all r [(1.0, "a"), (2.0, "b")] // => (3.0, "ab")
+/// ```
 tuple2 : (Reducer a, Reducer b) -> Reducer (a, b)
 foreign pure tuple2 from "flick:Tuple" "makeReducer"
 
-/// Reduces triples element by element.
+/// Reduces three-element tuples component by component.
+///
+/// ```flick
+/// import Reducer
+///
+/// let r = Reducer.tuple3 (Reducer.number_sum, Reducer.number_multiply, Reducer.string_concat)
+/// Reducer.combine_all r [(1.0, 2.0, "x"), (3.0, 4.0, "y")] // => (4.0, 8.0, "xy")
+/// ```
 tuple3 : (Reducer a, Reducer b, Reducer c) -> Reducer (a, b, c)
 foreign pure tuple3 from "flick:Tuple" "makeReducer"

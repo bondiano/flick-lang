@@ -1,6 +1,48 @@
-/// A cache of values looked up by key on demand, at most once at a time per
-/// key, kept up to a capacity and for a time to live. Keys are compared by
-/// `==`.
+/// A concurrent bounded key-value cache with single-flight lookup
+/// deduplication and optional time-to-live.
+///
+/// Concurrent `get` calls for the same missing or expired key run `lookup` at
+/// most once at a time; every caller shares the resulting value—or typed error
+/// `e`—without stamping redundant work. Keys are compared structurally by `==`.
+///
+/// ## Single-flight lookups, TTL, and failure caching
+///
+/// - **Failure caching**: by default (`make`), typed failures from `lookup`
+///   are cached for the same `timeToLive` as successes. Use `make_with` to
+///   inspect the [Exit](Exit.md) and return `Duration.zero` for failures you
+///   do not want cached.
+/// - **Non-triggering reads**: `get_option` waits for an already-running
+///   lookup without starting a new one (reproducing cached failures);
+///   `get_success` returns `Some value` only for unexpired successful entries.
+/// - **Sharing across fibers**: `lookup` must capture no owner-local storage
+///   (`^{}`), and keys `k`, values `a`, and errors `e` must be `Share` when
+///   the cache is shared across fibers.
+///
+/// ## When to use `Cache`
+///
+/// - Use `Cache` for plain, immutable, or copyable values computed on demand
+///   by key with capacity bounds and TTL expiration.
+/// - Use [ScopedCache](ScopedCache.md) when cached entries own scoped
+///   resources (such as connections or file handles) that must be finalized on
+///   eviction, invalidation, or scope closure.
+/// - Use [RcMap](RcMap.md) when keyed resources should stay alive specifically
+///   while callers hold active scopes rather than on a fixed TTL.
+/// - Use [Pool](Pool.md) for a pool of interchangeable resource instances
+///   without keys.
+///
+/// ## Example
+///
+/// ```flick
+/// import Cache
+/// import Duration
+///
+/// cached_lengths : Unit ->{Alloc, Async} (Int, Int)
+/// let cached_lengths () =
+///   let ttl = Result.to_option (Duration.seconds 60)
+///   let cache : Cache.Cache String none Int =
+///     Cache.make { lookup = String.length; capacity = 128; timeToLive = ttl }
+///   (Cache.get "flick" cache, Cache.get "flick" cache)
+/// ```
 module Cache exposing (..)
 
 import Duration
@@ -9,84 +51,129 @@ import Duration
 // storage (`^{}`), and cached keys, values and failed errors may be read from
 // any fiber, so all three must be `Share`.
 @capability Share when Share k, Share a, Share e
-/// A cache from keys of `k` to values of `a`, whose lookup fails with `e`.
+/// A concurrent cache from keys of `k` to values of `a`, whose lookup may fail
+/// with typed error `e`.
+///
+/// Carries `Share` when `k`, `a`, and `e` are all `Share`.
 type Cache k (e : ErrorRow) a
 
-/// A cache whose `lookup` runs with the services of the call that made
-/// it; entries live for `timeToLive` (`None`: until evicted). `lookup` may
-/// not capture storage only its owner may use, since the cache keeps it.
+/// Allocates a cache with fixed `capacity`, optional `timeToLive` (`None`
+/// keeps entries until evicted or invalidated), and a reusable `lookup`
+/// function.
+///
+/// `lookup` executes with the services `r` active when `make` is called and
+/// may not capture owner-local storage (`^{}`).
 make :
   { lookup : (k ->{r; e} a)^{}; capacity : Int; timeToLive : Option Duration.Duration } ->{Alloc | r}
   Cache k e a
 foreign effect make from "flick:Cache" "flickMake"
 
-/// `make`, the time to live of each entry computed from how its lookup
-/// ended and its key.
+/// Like `make`, computing each entry's time-to-live dynamically from its
+/// [Exit](Exit.md) outcome and key.
+///
+/// Useful for assigning a shorter TTL (or `Duration.zero`) to failed lookups
+/// while caching successful values longer.
+///
+/// ```flick
+/// import Cache
+/// import Duration
+///
+/// cache_successes_only : (String ->{Async} Int)^{} ->{Alloc, Async} Cache.Cache String none Int
+/// let cache_successes_only fetch =
+///   let long_ttl = Result.with_default Duration.zero (Duration.seconds 300)
+///   Cache.make_with fetch {
+///     capacity = 64
+///     timeToLive =
+///       Some (fun exit _ -> if Option.is_some (Exit.value exit) then long_ttl else Duration.zero)
+///   }
+/// ```
 make_with :
   (k ->{r; e} a)^{} ->
   { capacity : Int; timeToLive : (Option (Exit e a -> k -> Duration.Duration))^{} } ->{Alloc | r}
   Cache k e a
 foreign effect make_with from "flick:Cache" "flickMakeWith"
 
-/// The value of `key`, looking it up once if it is missing or expired;
-/// a failed lookup is cached too.
+/// Returns the value for `key`, running `lookup` once if the key is missing or
+/// expired and deduplicating concurrent callers for the same key.
+///
+/// Reproduces cached typed failures in `e` until they expire or are
+/// invalidated.
 get : k -> Cache k e a ->{Async; e} a
 foreign effect get from "flick:Cache" "get"
   arity 1
 
-/// The value of `key` if it is cached, waiting for a lookup under way,
-/// without a new one; fails as the cached lookup did.
+/// Returns `Some value` if `key` is cached (waiting for an in-flight lookup
+/// without starting a new one), or `None` if `key` is absent or expired.
+///
+/// Fails with `e` if the cached or in-flight lookup for `key` failed.
 get_option : k -> Cache k e a ->{Async; e} Option a
 foreign effect get_option from "flick:Cache" "getOption"
   arity 1
 
-/// The value of `key` if a lookup of it has succeeded and not expired.
+/// Returns `Some value` if `key` has an unexpired successful entry, or `None`
+/// if `key` is missing, expired, or cached as a failure.
+///
+/// Never starts a new lookup and never fails with `e`.
 get_success : k -> Cache k e a ->{Async} Option a
 foreign effect get_success from "flick:Cache" "getSuccess"
   arity 1
 
-/// Caches `value` for `key`.
+/// Manually inserts or overwrites `key` with `value`, resetting its TTL as a
+/// successful entry.
 set : k -> a -> Cache k e a ->{State} Unit
 foreign effect set from "flick:Cache" "set"
   arity 2
 
-/// Whether `key` is cached.
+/// Non-blocking check returning `true` if `key` currently has an unexpired
+/// entry (success or failure) in the cache.
 has : k -> Cache k e a ->{State} Bool
 foreign effect has from "flick:Cache" "has"
   arity 1
 
-/// Drops `key`.
+/// Removes `key` from the cache if present so the next `get` runs `lookup`
+/// again.
 invalidate : k -> Cache k e a ->{State} Unit
 foreign effect invalidate from "flick:Cache" "invalidate"
   arity 1
 
-/// Drops `key` if its value satisfies `f`; whether it did.
+/// Removes `key` if it is cached with a successful value satisfying predicate
+/// `f`, returning `true` if an entry was removed and `false` otherwise.
+///
+/// ```flick
+/// import Cache
+///
+/// drop_stale : Cache.Cache String none Int -> String -> Int ->{State} Bool
+/// let drop_stale cache key min_version = Cache.invalidate_when key (< min_version) cache
+/// ```
 invalidate_when : k -> (a -> Bool)^c -> (Cache k e a ->{State} Bool)^c
 foreign effect invalidate_when from "flick:Cache" "invalidateWhen"
   arity 2
   retention call
 
-/// Looks `key` up again, cached or not, starting its time to live anew.
+/// Unconditionally runs `lookup key` (even if `key` is already cached), stores
+/// the fresh outcome with a new TTL, and returns the result.
 refresh : k -> Cache k e a ->{Async; e} a
 foreign effect refresh from "flick:Cache" "refresh"
   arity 1
 
-/// Drops every key.
+/// Removes every entry from the cache.
 invalidate_all : Cache k e a ->{State} Unit
 foreign effect invalidate_all from "flick:Cache" "invalidateAll"
 
-/// The number of cached keys.
+/// Returns the number of entries currently stored in the cache.
 size : Cache k e a ->{State} Int
 foreign effect size from "flick:Cache" "size"
 
-/// The cached keys.
+/// Returns a snapshot list of all keys currently present in the cache.
 keys : Cache k e a ->{State} List k
 foreign effect keys from "flick:Cache" "flickKeys"
 
-/// The values of successful lookups.
+/// Returns a snapshot list of the values of all currently cached successful
+/// lookups (omitting cached failures).
 values : Cache k e a ->{State} List a
 foreign effect values from "flick:Cache" "flickValues"
 
-/// The keys and values of successful lookups.
+/// Returns a snapshot list of `(key, value)` pairs for all currently cached
+/// successful lookups (omitting cached failures).
 entries : Cache k e a ->{State} List (k, a)
 foreign effect entries from "flick:Cache" "flickEntries"

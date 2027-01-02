@@ -1,6 +1,26 @@
 /// Operations and explicit conversions on `Float32`, IEEE 754 binary32
-/// single-precision floating-point numbers. `==` uses SameValueZero (`NaN == NaN`
-/// and `0.0f32 == -0.0f32`), and `Ord` is total with `NaN` greatest.
+/// single-precision floating-point numbers (literal suffix `f32`, e.g.
+/// `1.5f32`).
+///
+/// Prefer [Float](Float.md) (binary64) for general numerical work and
+/// [BigDecimal](BigDecimal.md) for exact base-10 arithmetic. Choose `Float32`
+/// when interfacing with compact binary protocols, audio/graphics buffers, or
+/// memory-dense numeric structures.
+///
+/// `==` (`Eq Float32`) uses SameValueZero (`NaN == NaN` and `0.0f32 == -0.0f32`),
+/// while `strict_equal` uses IEEE 754 numeric equality and `same_value` uses
+/// IEEE 754 SameValue. `Ord Float32` is a total order with `NaN` **greatest**
+/// (`-infinity < finite < infinity < nan`), and `min`, `max`, `between`, and
+/// `clamp` in this module follow `Ord`. Widening to `Float` via `to_float` or
+/// `into` is always exact.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.from_float 1.5 // => 1.5f32
+/// Float32.to_float 1.5f32 // => 1.5
+/// Float32.min 2.0f32 Float32.nan // => 2.0f32
+/// ```
 module Float32 exposing (..)
 
 import Std.Base exposing (into)
@@ -40,11 +60,27 @@ let neg_infinity = -1.0f32 / 0.0f32
 nan : Float32
 let nan = 0.0f32 / 0.0f32
 
-/// Exact widening to `Float` (binary64).
+/// Exact lossless widening from `Float32` (binary32) to [Float](Float.md)
+/// (binary64). Equivalent to `into x : Float`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.to_float 2.25f32 // => 2.25
+/// ```
 to_float : Float32 -> Float
 let to_float x = into x
 
-/// Rounds a `Float` (binary64) to the nearest IEEE 754 binary32 value (ties to even).
+/// Rounds a [Float](Float.md) (binary64) to the nearest IEEE 754 binary32
+/// value with ties to even. Values outside `min_value..=max_value` overflow to
+/// `infinity` or `neg_infinity`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.from_float 3.5 // => 3.5f32
+/// Float32.is_infinite (Float32.from_float 1e100) // => true
+/// ```
 from_float : Float -> Float32
 foreign pure from_float from "flick:rt" "toFloat32"
 
@@ -56,7 +92,14 @@ let from_int8 n = into n
 from_int16 : Int16 -> Float32
 let from_int16 n = into n
 
-/// Rounds an `Int` to the nearest binary32 value, with ties to even.
+/// Rounds an `Int` to the nearest binary32 value (ties to even); integers with
+/// magnitude above `2^24` (`16777216`) may lose low bits.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.from_int 42 // => 42.0f32
+/// ```
 from_int : Int -> Float32
 foreign pure from_int from "flick:rt" "toFloat32"
 
@@ -84,95 +127,245 @@ foreign pure from_uint32 from "flick:rt" "toFloat32"
 from_uint64 : UInt64 -> Float32
 foreign pure from_uint64 from "flick:rt" "toFloat32"
 
-/// Rounds a `BigInt` directly to binary32, with ties to even and no
-/// intermediate binary64 rounding.
+/// Rounds a [BigInt](BigInt.md) directly to binary32 (ties to even) without
+/// double-rounding through binary64.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.from_bigint 100n // => 100.0f32
+/// ```
 from_bigint : BigInt -> Float32
 foreign pure from_bigint from "flick:rt" "toFloat32"
 
-/// Formats the exactly widened value as `Float.to_string` does, including
-/// `"-0"` for negative zero.
+/// Formats the exactly widened value as [Float.to_string](Float.md) does,
+/// preserving `"-0"` for negative zero.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.to_string 1.5f32 // => "1.5"
+/// Float32.to_string (-0.0f32) // => "-0"
+/// ```
 to_string : Float32 -> String
 let to_string x = display x
 
-/// Parses with `Float.parse`, then rounds to binary32 with `from_float`.
-/// Malformed or blank text returns `None`.
+/// Parses with [Float.parse](Float.md) and rounds to binary32 via `from_float`.
+///
+/// Blank or malformed text returns `None`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.parse "2.5" // => Some 2.5f32
+/// Float32.parse "bad" // => None
+/// ```
 parse : String -> Option Float32
 let parse s = Option.map from_float (Float.parse s)
 
-/// IEEE strict equality: `NaN` differs from itself, `0.0f32` equals `-0.0f32`.
+/// IEEE 754 numeric equality: `NaN` differs from itself, while `0.0f32` equals
+/// `-0.0f32`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.strict_equal 0.0f32 (-0.0f32) // => true
+/// Float32.strict_equal Float32.nan Float32.nan // => false
+/// ```
 strict_equal : Float32 -> Float32 -> Bool
 let strict_equal a b = Float.strict_equal (to_float a) (to_float b)
 
-/// SameValue (`Object.is`): `NaN` equals itself, `0.0f32` differs from `-0.0f32`.
+/// IEEE 754 SameValue equality: `NaN` equals itself, and `0.0f32` is distinct
+/// from `-0.0f32`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.same_value Float32.nan Float32.nan // => true
+/// Float32.same_value 0.0f32 (-0.0f32) // => false
+/// ```
 same_value : Float32 -> Float32 -> Bool
 let same_value a b = Float.same_value (to_float a) (to_float b)
 
-/// Whether the value is NaN.
+/// Returns `true` when `x` is `NaN`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.is_nan Float32.nan // => true
+/// Float32.is_nan 1.0f32 // => false
+/// ```
 is_nan : Float32 -> Bool
 let is_nan x = Float.is_nan (to_float x)
 
-/// Whether the value is finite. NaN and both infinities are excluded.
+/// Returns `true` when `x` is finite (neither `NaN` nor an infinity).
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.is_finite Float32.max_value // => true
+/// Float32.is_finite Float32.infinity // => false
+/// ```
 is_finite : Float32 -> Bool
 let is_finite x = Float.is_finite (to_float x)
 
-/// Whether the value is positive or negative infinity.
+/// Returns `true` when `x` is `infinity` or `neg_infinity`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.is_infinite Float32.neg_infinity // => true
+/// Float32.is_infinite Float32.nan // => false
+/// ```
 is_infinite : Float32 -> Bool
 let is_infinite x = not (is_finite x) && not (is_nan x)
 
-/// Whether the value is finite with no fractional part.
+/// Returns `true` when `x` is finite and has no fractional part.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.is_integer 4.0f32 // => true
+/// Float32.is_integer 4.5f32 // => false
+/// ```
 is_integer : Float32 -> Bool
 let is_integer x = Float.is_integer (to_float x)
 
-/// Returns the magnitude, converting negative zero to positive zero.
+/// Returns the non-negative magnitude of `x`, converting `-0.0f32` to `+0.0f32`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.abs (-2.5f32) // => 2.5f32
+/// ```
 abs : Float32 -> Float32
 let abs x = from_float (Float.abs (to_float x))
 
-/// Rounds down to a whole number, toward negative infinity.
+/// Rounds down to the greatest whole number less than or equal to `x` (toward
+/// `-∞`).
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.floor (-1.2f32) // => -2.0f32
+/// ```
 floor : Float32 -> Float32
 let floor x = from_float (Float.floor (to_float x))
 
-/// Rounds up to a whole number, toward positive infinity.
+/// Rounds up to the least whole number greater than or equal to `x` (toward
+/// `+∞`).
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.ceil 1.2f32 // => 2.0f32
+/// ```
 ceil : Float32 -> Float32
 let ceil x = from_float (Float.ceil (to_float x))
 
-/// Rounds to the nearest whole number, with ties toward positive infinity.
+/// Rounds to the nearest whole number, breaking `.5` ties toward `+∞`.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.round 2.5f32 // => 3.0f32
+/// Float32.round (-2.5f32) // => -2.0f32
+/// ```
 round : Float32 -> Float32
 let round x = from_float (Float.round (to_float x))
 
-/// Drops the fractional part, rounding toward zero.
+/// Drops the fractional part of `x`, rounding toward zero.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.trunc (-2.9f32) // => -2.0f32
+/// ```
 trunc : Float32 -> Float32
 let trunc x = from_float (Float.trunc (to_float x))
 
-/// Returns the square root, yielding NaN for values strictly below zero.
+/// Returns the principal square root of `x`, yielding `NaN` for values
+/// strictly below zero.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.sqrt 16.0f32 // => 4.0f32
+/// Float32.is_nan (Float32.sqrt (-1.0f32)) // => true
+/// ```
 sqrt : Float32 -> Float32
 let sqrt x = from_float (Float.sqrt (to_float x))
 
-/// The lesser of two values under `Ord` (`NaN` is greatest).
+/// Returns the lesser of two values under `Ord` (`NaN` is greatest, so any
+/// finite value beats `NaN`).
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.min 3.0f32 1.0f32 // => 1.0f32
+/// Float32.min 3.0f32 Float32.nan // => 3.0f32
+/// ```
 min : Float32 -> Float32 -> Float32
 let min a b =
   match compare a b with
   | GT -> b
   | _ -> a
 
-/// The greater of two values under `Ord` (`NaN` is greatest).
+/// Returns the greater of two values under `Ord` (`NaN` is greatest).
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.max 3.0f32 1.0f32 // => 3.0f32
+/// Float32.is_nan (Float32.max 3.0f32 Float32.nan) // => true
+/// ```
 max : Float32 -> Float32 -> Float32
 let max a b =
   match compare a b with
   | LT -> b
   | _ -> a
 
-/// Whether `x` lies within `minimum` and `maximum` (inclusive) under `Ord`.
+/// Returns `true` when `x` lies within `[minimum, maximum]` (inclusive) under
+/// `Ord`.
+///
+/// ```flick
+/// import Float32
+///
+/// 2.5f32 |> Float32.between { minimum = 1.0f32; maximum = 3.0f32 } // => true
+/// 4.0f32 |> Float32.between { minimum = 1.0f32; maximum = 3.0f32 } // => false
+/// ```
 between : { minimum : Float32; maximum : Float32 } -> Float32 -> Bool
 let between bounds x = compare x bounds.minimum != LT && compare x bounds.maximum != GT
 
-/// `x` clamped to `minimum`..=`maximum` under `Ord`.
+/// Clamps `x` into the inclusive range `[minimum, maximum]` under `Ord`.
+///
+/// ```flick
+/// import Float32
+///
+/// 5.0f32 |> Float32.clamp { minimum = 0.0f32; maximum = 3.0f32 } // => 3.0f32
+/// ```
 clamp : { minimum : Float32; maximum : Float32 } -> Float32 -> Float32
 let clamp bounds x = min bounds.maximum (max bounds.minimum x)
 
-/// `a / b`, or `None` when `b` is zero (`0.0f32` or `-0.0f32`).
+/// Checked division: returns `Some (a / b)`, or `None` when `b` is zero
+/// (`0.0f32` or `-0.0f32`).
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.divide 7.0f32 2.0f32 // => Some 3.5f32
+/// Float32.divide 7.0f32 0.0f32 // => None
+/// ```
 divide : Float32 -> Float32 -> Option Float32
 let divide a b = if b == 0.0f32 then None else Some (a / b)
 
-/// Binary32 floating-point remainder (`a % b`).
+/// IEEE 754 binary32 remainder (`a % b`), preserving the sign of `a` and
+/// yielding `NaN` when `b` is zero or non-finite.
+///
+/// ```flick
+/// import Float32
+///
+/// Float32.remainder 7.5f32 2.0f32 // => 1.5f32
+/// ```
 remainder : Float32 -> Float32 -> Float32
 let remainder a b = a % b

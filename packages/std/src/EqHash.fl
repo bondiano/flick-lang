@@ -1,12 +1,42 @@
-/// Equality and hashing as a value: the witness a `HashSet` or `HashMap`
-/// keeps. The witness's identity is a type, `w`: two collections can be
-/// joined only when they share it.
+/// Equality and hashing witnesses carried as values by [HashSet](HashSet.md)
+/// and [HashMap](HashMap.md).
+///
+/// Every `HashSet w a` or `HashMap w k v` tags its type with the witness
+/// identity `w` it was constructed with. Standard collections created via
+/// `HashSet.empty` or `EqHash.canonical` have identity `Canonical`, using the
+/// type's `Eq` and `Hash` instances. Custom witnesses created with
+/// `EqHash.with` receive a fresh, existential identity `w` so collections built
+/// under incompatible equality/hash functions cannot be mixed at compile time;
+/// use `HashSet.rehash` or `HashMap.rehash` to move elements to another
+/// witness.
+///
+/// For equality without hashing, see [Equivalence](Equivalence.md); for hash
+/// mixing helpers, see [Hash](Hash.md).
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// // Case-insensitive set scoped to a fresh witness identity:
+/// EqHash.with
+///   (fun a b -> String.to_lower a == String.to_lower b)
+///   (fun s -> hash (String.to_lower s))
+///   (fun w -> HashSet.size (HashSet.insert "ADA" (HashSet.insert "ada" (HashSet.with w))))
+/// // => 1
+/// ```
 module EqHash exposing (..)
 
 // The witness keeps two functions that capture nothing, which every target
 // can call from any fiber. The covering body, which the other targets run,
 // derives the same; a function is never `DeepImmutable`.
 @capability Share
+/// A runtime witness pairing an equality function and a hash function for
+/// values of type `a`, branded with phantom witness identity `w`.
+///
+/// Both functions must be capture-free (`^{}`) so the witness and any
+/// [HashSet](HashSet.md) or [HashMap](HashMap.md) carrying it remain `Share`
+/// across fibers, and they must agree: `eq x y` must imply `hash x == hash y`.
+/// Construct a witness with `canonical` or `with`.
 type EqHash w a = Witness (a -> a -> Bool)^{} (a -> Int)^{}
   @native when js || go || vm
 
@@ -14,23 +44,55 @@ type EqHash w a = Witness (a -> a -> Bool)^{} (a -> Int)^{}
 // through it.
 @capability DeepImmutable
 @lang eq_hash_canonical
-/// The witness of the canonical `Eq` and `Hash` instances.
+/// Phantom witness identity for Flick's canonical `Eq` and `Hash` type-class
+/// instances.
+///
+/// Collections built with `canonical` (or `HashSet.empty` / `HashMap.empty`)
+/// carry `EqHash.Canonical` as their witness type parameter.
 type Canonical
 
-/// A bounded construction requires a positive limit and refuses the first
-/// distinct key that would exceed it for one full hash.
+/// Error returned by bounded hash-collection constructors when the collision
+/// limit is invalid or exceeded.
+///
+/// - `InvalidLimit`: the requested per-hash collision limit was not positive.
+/// - `CollisionLimit`: inserting another distinct key with the same full hash
+///   would exceed the configured limit (useful for defending against hash
+///   flooding on untrusted input).
 type LimitError = InvalidLimit | CollisionLimit
   deriving Show
 
-/// Calls `body` with a witness of a fresh identity made of `eq` and `hash`,
-/// which must agree: equal values have equal hashes. Neither may capture
-/// anything, so the witness and its collections can cross fibers.
+/// Creates a witness with a fresh existential identity `w` from `eq` and
+/// `hash` and passes it to `body`.
+///
+/// The fresh type parameter `w` cannot escape `body`'s return type, preventing
+/// collections built with incompatible witnesses from ever being unioned or
+/// intersected directly. Both `eq` and `hash` must be capture-free (`^{}`) and
+/// consistent: whenever `eq a b` is `true`, `hash a == hash b` must hold.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// EqHash.with
+///   (fun a b -> a % 3 == b % 3)
+///   (% 3)
+///   (fun w -> HashSet.size (HashSet.from_list w [1, 4, 7, 2]))
+/// // => 2
+/// ```
 with : (a -> a -> Bool)^{} -> (a -> Int)^{} -> (forall w. EqHash w a -> b)^c -> b
 let with eq hash body = body (Witness eq hash)
   @native "flick:rt" "eqHashWith" when js || go || vm
     retention call
 
-/// Uses Flick's `Eq` and `Hash` instances as a collection witness.
+/// Returns the witness backed by Flick's canonical `Eq` and `Hash` instances,
+/// branded with identity `Canonical`.
+///
+/// ```flick
+/// import EqHash
+/// import HashSet
+///
+/// HashSet.size (HashSet.from_list EqHash.canonical ["a", "b", "a"]) // => 2
+/// ```
 canonical : Hash a => EqHash Canonical a
 let canonical = Witness (fun a b -> a == b) (fun a -> hash a)
   @native "flick:rt" "eqHashCanonical" when js || go || vm

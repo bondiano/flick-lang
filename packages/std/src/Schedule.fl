@@ -1,17 +1,69 @@
-/// When an effect is repeated or retried, with what delay, and what each
-/// step outputs. `Schedule r e i o` takes inputs `i` (the values of a
-/// repeat, the errors of a retry), outputs `o`, and its callbacks need `r`
-/// and fail with `e`. `Effect.repeat` and `Effect.retry` run a task by a
-/// schedule.
+/// Composable repetition and retry policies consumed by `Effect.repeat`, `Effect.retry`, and `Effect.schedule`.
+///
+/// A `Schedule r e i o` decides when an effect runs again, how long to wait
+/// before the next attempt, and what output `o` each step produces given an
+/// input `i` (the succeeded value for `Effect.repeat` or the typed failure for
+/// `Effect.retry`). Its callbacks may require services `r` and fail with errors `e`.
+///
+/// ## Building schedules
+///
+/// Combine primitive timing/count schedules with combinators:
+/// - **Counts**: `once`, `recurs`, `forever`, `identity`.
+/// - **Intervals & backoff**: `spaced`, `fixed`, `windowed`, `duration`,
+///   `during`, `exponential`, `fibonacci`, `cron` (from [Cron](Cron.md)).
+/// - **Shaping & composition**: `jittered`, `up_to`, `while`, `concat`,
+///   `concat_result`, `min`, `max`, `passthrough`, `map`, `tap`, `add_delay`,
+///   `modify_delay`.
+///
+/// Under `Test.clock_test` in [Test](Test.md), delays from [Duration](Duration.md)
+/// run against virtual time so hour-long retry backoffs finish instantaneously.
+/// For raw timestamps see [Clock](Clock.md) and [DateTime](DateTime.md).
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Ref
+/// import Schedule
+///
+/// main : Unit ->{State, Async} Unit
+/// let main () =
+///   let policy =
+///     Schedule.exponential (Result.with_default Duration.zero (Duration.millis 1)) 2
+///       |> Schedule.up_to { duration = None; times = Some 2 }
+///   let runs = Ref.make 0
+///   let _ =
+///     Effect.repeat
+///       policy
+///       (task {
+///         Ref.set runs (Ref.get runs + 1)
+///         Ref.get runs
+///       })
+/// #   if Ref.get runs == 3 then () else Flick.Defect.defect "expected 3 runs"
+///   ()
+/// ```
 module Schedule exposing (..)
 
 import Cron
 import Duration
 import NonEmpty
 
+/// A composable repetition or retry schedule.
+///
+/// - `r`: service requirements of any effectful callbacks attached via `map`,
+///   `tap`, `while`, `add_delay`, or `modify_delay`.
+/// - `e`: typed errors those callbacks may raise.
+/// - `i`: input observed at each step (task result in `Effect.repeat`, error in
+///   `Effect.retry`).
+/// - `o`: output produced by each recurrence and returned by `Effect.repeat`.
 type Schedule (r : ServiceRow) (e : ErrorRow) i o
 
-/// What a callback of a schedule sees of the step it decides.
+/// Timing and input context observed before a schedule step computes its output and delay:
+/// - `input`: the value or error fed into this step.
+/// - `attempt`: 1-based attempt counter.
+/// - `start`: epoch milliseconds when the schedule started.
+/// - `now`: epoch milliseconds at the current step.
+/// - `elapsed`: total milliseconds elapsed since `start`.
+/// - `elapsedSincePrevious`: milliseconds elapsed since the preceding step.
 type alias InputMetadata i = {
   input : i
   attempt : Int
@@ -21,7 +73,8 @@ type alias InputMetadata i = {
   elapsedSincePrevious : Float
 }
 
-/// A step's metadata with its output and the delay chosen.
+/// Complete step context passed to `map`, `tap`, `while`, `add_delay`, and `modify_delay`,
+/// extending `InputMetadata` with the step's computed `output` and chosen `duration` delay.
 type alias Metadata o i = {
   input : i
   output : o
@@ -33,82 +86,266 @@ type alias Metadata o i = {
   elapsedSincePrevious : Float
 }
 
-/// Recurs forever, `n` counting the recurrences from 0, without a delay.
+/// Recurs forever with zero delay, outputting the zero-based recurrence count (`0, 1, 2, ...`).
+///
+/// Pair with `up_to` or `while` to bound execution.
+///
+/// ```flick
+/// import Schedule
+///
+/// three_times : Schedule.Schedule none none i Int
+/// let three_times = Schedule.up_to { duration = None; times = Some 3 } Schedule.forever
+/// ```
 forever : Schedule none none i Int
 foreign pure forever from "flick:Schedule" "forever"
 
-/// Recurs once, without a delay.
+/// Recurs exactly once with zero delay, outputting `()`.
+///
+/// With `Effect.retry`, this tries the task once and retries once on failure.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// retry_once : ~(Eff r e a)^c ->{Async | r; e} a
+/// let retry_once work = Effect.retry Schedule.once work
+/// ```
 once : Schedule none none i Unit
 foreign pure once from "flick:Schedule" "once"
 
-/// Recurs forever, outputting its input.
+/// Recurs forever with zero delay, outputting each step's input unchanged.
+///
+/// ```flick
+/// import Schedule
+///
+/// echo_twice : Schedule.Schedule none none a a
+/// let echo_twice = Schedule.up_to { duration = None; times = Some 2 } (Schedule.identity ())
+/// ```
 identity : Unit -> Schedule none none a a
 foreign pure identity from "flick:Schedule" "identity"
   arity 0
 
-/// Recurs `times` times, outputting the count.
+/// Recurs up to `times` times with zero delay, outputting the recurrence count.
+///
+/// With `Effect.repeat (Schedule.recurs 2) work`, `work` runs 3 times in total
+/// (the initial run plus 2 recurrences).
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// run_three_times : ~(Eff r e a)^c ->{Async | r; e} Int
+/// let run_three_times work = Effect.repeat (Schedule.recurs 2) work
+/// ```
 recurs : Int -> Schedule none none i Int
 foreign pure recurs from "flick:Schedule" "recurs"
 
-/// Recurs forever, each step the duration after the previous one ended.
+/// Recurs forever, waiting `delay` after each execution finishes before starting the next.
+///
+/// Contrast with `fixed`, which measures intervals from the start of the previous execution.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// poll_with_gap : Schedule.Schedule none none i Int
+/// let poll_with_gap =
+///   Schedule.spaced (Result.with_default Duration.zero (Duration.seconds 5))
+/// ```
 spaced : Duration.Duration -> Schedule none none i Int
 foreign pure spaced from "flick:Schedule" "spaced"
 
-/// Recurs on a fixed interval from the start, whatever each step took.
+/// Recurs on a fixed cadence from the initial start time, regardless of how long
+/// each execution took (skipping wait time if an execution overran the interval).
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// every_minute : Schedule.Schedule none none i Int
+/// let every_minute =
+///   Schedule.fixed (Result.with_default Duration.zero (Duration.minutes 1))
+/// ```
 fixed : Duration.Duration -> Schedule none none i Int
 foreign pure fixed from "flick:Schedule" "fixed"
 
-/// Recurs at the ends of consecutive windows of the interval.
+/// Recurs aligned to the boundaries of consecutive windows of the given interval.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// window_ticks : Schedule.Schedule none none i Int
+/// let window_ticks =
+///   Schedule.windowed (Result.with_default Duration.zero (Duration.seconds 10))
+/// ```
 windowed : Duration.Duration -> Schedule none none i Int
 foreign pure windowed from "flick:Schedule" "windowed"
 
-/// Recurs once after the duration, outputting it.
+/// Recurs a single time after waiting `delay`, outputting `delay`.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// delayed_retry : Schedule.Schedule none none i Duration.Duration
+/// let delayed_retry =
+///   Schedule.duration (Result.with_default Duration.zero (Duration.millis 250))
+/// ```
 duration : Duration.Duration -> Schedule none none i Duration.Duration
 foreign pure duration from "flick:Schedule" "duration"
 
-/// Recurs without a delay while less than the duration has passed,
-/// outputting the time elapsed.
+/// Recurs without delay as long as total elapsed time is less than `limit`,
+/// outputting the elapsed duration at each step.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// burst_for_one_second : Schedule.Schedule none none i Duration.Duration
+/// let burst_for_one_second =
+///   Schedule.during (Result.with_default Duration.zero (Duration.seconds 1))
+/// ```
 during : Duration.Duration -> Schedule none none i Duration.Duration
 foreign pure during from "flick:Schedule" "during"
 
-/// Delays `base * factor ^ n`, outputting the delay.
+/// Recurs forever with exponential backoff delays `base * factor ^ n`, outputting each delay.
+///
+/// Pair with `jittered` and `up_to` for production retry policies.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// backoff : Schedule.Schedule none none i Duration.Duration
+/// let backoff =
+///   Schedule.exponential (Result.with_default Duration.zero (Duration.millis 100)) 2
+///     |> Schedule.jittered
+///     |> Schedule.up_to { duration = None; times = Some 5 }
+/// ```
 exponential : Duration.Duration -> Float -> Schedule none none i Duration.Duration
 foreign pure exponential from "flick:Schedule" "exponential"
   arity 2
 
-/// Delays that sum the two before them, starting from `one`.
+/// Recurs forever with Fibonacci backoff delays (`one, one, 2 * one, 3 * one, 5 * one, ...`),
+/// outputting each delay.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// fib_backoff : Schedule.Schedule none none i Duration.Duration
+/// let fib_backoff =
+///   Schedule.fibonacci (Result.with_default Duration.zero (Duration.millis 100))
+///     |> Schedule.up_to { duration = None; times = Some 5 }
+/// ```
 fibonacci : Duration.Duration -> Schedule none none i Duration.Duration
 foreign pure fibonacci from "flick:Schedule" "fibonacci"
 
-/// Each delay of the schedule scaled by a random factor in [0.8, 1.2].
+/// Multiplies each delay of a schedule by a random factor uniformly drawn from `[0.8, 1.2]`.
+///
+/// Jitter spreads out retries across clients to prevent thundering-herd spikes.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// jittered_backoff : Schedule.Schedule none none i Duration.Duration
+/// let jittered_backoff =
+///   Schedule.jittered (Schedule.exponential (Result.with_default Duration.zero (Duration.millis 50)) 2)
+/// ```
 jittered : Schedule r e i o -> Schedule r e i o
 foreign pure jittered from "flick:Schedule" "jittered"
 
-/// The schedule's steps, outputting the inputs.
+/// Keeps the schedule's recurrence timing and stopping rules, but outputs each
+/// step's input `i` instead of the original output `o`.
+///
+/// ```flick
+/// import Schedule
+///
+/// keep_last_value : Schedule.Schedule none none a a
+/// let keep_last_value = Schedule.passthrough (Schedule.recurs 3)
+/// ```
 passthrough : Schedule r e i o -> Schedule r e i i
 foreign pure passthrough from "flick:Schedule" "passthrough"
 
-/// `concat second first` runs `first` to completion, then `second`.
+/// Runs `first` to completion and then continues with `second` (`first |> concat second`).
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// fast_then_slow : Schedule.Schedule none none i Int
+/// let fast_then_slow =
+///   Schedule.recurs 2
+///     |> Schedule.concat (Schedule.spaced (Result.with_default Duration.zero (Duration.seconds 5)))
+/// ```
 concat : Schedule r2 e2 i o -> Schedule r1 e1 i o -> Schedule (r1 + r2) (e1 + e2) i o
 foreign pure concat from "flick:Schedule" "concat"
   arity 1
 
-/// `concat`, telling the outputs apart: `Err` of the first, `Ok` of the second.
+/// Like `concat`, tagging outputs from `first` as `Err o1` and outputs from
+/// `second` as `Ok o2`.
+///
+/// ```flick
+/// import Schedule
+///
+/// two_phase : Schedule.Schedule none none i (Result Int Int)
+/// let two_phase = Schedule.recurs 1 |> Schedule.concat_result (Schedule.recurs 2)
+/// ```
 concat_result :
   Schedule r2 e2 i o2 -> Schedule r1 e1 i o1 -> Schedule (r1 + r2) (e1 + e2) i (Result o1 o2)
 foreign pure concat_result from "flick:Schedule" "concatResult"
   arity 1
 
-/// Recurs while all of them do, with the longest of their delays.
+/// Intersects a non-empty list of schedules: recurs only while every schedule
+/// wants to continue, waiting for the longest delay among them.
+///
+/// ```flick
+/// import Duration
+/// import NonEmpty
+/// import Schedule
+///
+/// capped_retries : Schedule.Schedule none none i Duration.Duration
+/// let capped_retries =
+///   Schedule.max
+///     (NonEmpty.cons
+///       (Schedule.exponential (Result.with_default Duration.zero (Duration.millis 100)) 2)
+///       [Schedule.map (fun _ -> Duration.zero) (Schedule.recurs 4)])
+/// ```
 max : NonEmpty.NonEmpty (Schedule r e i o) -> Schedule r e i Duration.Duration
 foreign pure max from "flick:Schedule" "max"
 
-/// Recurs while any of them does, with the shortest of their delays.
+/// Unions a non-empty list of schedules: recurs as long as any schedule wants
+/// to continue, waiting for the shortest delay among active schedules.
+///
+/// ```flick
+/// import Duration
+/// import NonEmpty
+/// import Schedule
+///
+/// either_schedule : Schedule.Schedule none none i Duration.Duration
+/// let either_schedule =
+///   Schedule.min (NonEmpty.cons (Schedule.recurs 1) [Schedule.recurs 3])
+/// ```
 min : NonEmpty.NonEmpty (Schedule r e i o) -> Schedule r e i Duration.Duration
 foreign pure min from "flick:Schedule" "min"
 
-/// Stops after the duration has elapsed or the number of outputs, whichever
-/// comes first; `None` leaves that bound out.
+/// Caps a schedule to stop once either `duration` has elapsed or `times` outputs
+/// have been produced, whichever comes first. Pass `None` to omit either bound.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// bounded : Schedule.Schedule none none i Int
+/// let bounded =
+///   Schedule.spaced (Result.with_default Duration.zero (Duration.millis 100))
+///     |> Schedule.up_to {
+///       duration = Result.to_option (Duration.seconds 5)
+///       times = Some 10
+///     }
+/// ```
 up_to :
   { duration : Option Duration.Duration; times : Option Int } ->
   Schedule r e i o ->
@@ -116,38 +353,116 @@ up_to :
 foreign pure up_to from "flick:Schedule" "flickUpTo"
   arity 1
 
-/// Each output mapped by `f`, which sees the step's metadata.
+/// Transforms each step's output with `f`, which receives the step's `Metadata`.
+///
+/// ```flick
+/// import Schedule
+///
+/// attempt_numbers : Schedule.Schedule none none i Int
+/// let attempt_numbers = Schedule.map .attempt (Schedule.recurs 3)
+/// ```
 map : (Metadata o i ->{r2; e2} o2) -> Schedule r e i o -> Schedule (r + r2) (e + e2) i o2
 foreign pure map from "flick:Schedule" "map"
   arity 1
 
-/// Runs `f` on each step, keeping inputs and outputs.
+/// Runs an effectful observer `f` on each step's `Metadata` without altering
+/// the schedule's timing, inputs, or outputs.
+///
+/// ```flick
+/// import Ref
+/// import Schedule
+///
+/// record_attempts : Ref Int -> Schedule.Schedule none none i o -> Schedule.Schedule {State} none i o
+/// let record_attempts last schedule =
+///   Schedule.tap (Ref.set last _.attempt) schedule
+/// ```
 tap : (Metadata o i ->{r2; e2} x) -> Schedule r e i o -> Schedule (r + r2) (e + e2) i o
 foreign pure tap from "flick:Schedule" "tap"
   arity 1
 
-/// Recurs only while `f` holds for the step.
+/// Continues recurring only while `f` returns `true` for the current step's `Metadata`.
+///
+/// ```flick
+/// import Schedule
+///
+/// retry_while_transient : Schedule.Schedule none none Bool Int
+/// let retry_while_transient = Schedule.while .input Schedule.forever
+/// ```
 while : (Metadata o i ->{r2; e2} Bool) -> Schedule r e i o -> Schedule (r + r2) (e + e2) i o
 foreign pure while from "flick:Schedule" "while"
   arity 1
 
-/// Adds the duration `f` computes to each delay.
+/// Adds the duration returned by `f` to every delay chosen by the schedule.
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// pad_delay : Schedule.Schedule none none i Int
+/// let pad_delay =
+///   Schedule.add_delay
+///     (fun _ -> Result.with_default Duration.zero (Duration.millis 50))
+///     (Schedule.recurs 3)
+/// ```
 add_delay :
   (Metadata o i ->{r2; e2} Duration.Duration) -> Schedule r e i o -> Schedule (r + r2) (e + e2) i o
 foreign pure add_delay from "flick:Schedule" "addDelay"
   arity 1
 
-/// Replaces each delay by the duration `f` computes.
+/// Replaces each step's delay with the duration returned by `f` (for example,
+/// capping exponential backoff at a maximum wait).
+///
+/// ```flick
+/// import Duration
+/// import Schedule
+///
+/// capped_backoff : Schedule.Schedule none none i Duration.Duration
+/// let capped_backoff =
+///   let cap = Result.with_default Duration.zero (Duration.seconds 30)
+///   Schedule.exponential (Result.with_default Duration.zero (Duration.millis 100)) 2
+///     |> Schedule.modify_delay (Duration.min cap _.duration)
+/// ```
 modify_delay :
   (Metadata o i ->{r2; e2} Duration.Duration) -> Schedule r e i o -> Schedule (r + r2) (e + e2) i o
 foreign pure modify_delay from "flick:Schedule" "modifyDelay"
   arity 1
 
-/// Inside an effect a schedule repeats: the metadata of the current step.
+/// Reads the `Metadata` of the currently executing scheduled step from inside
+/// the task passed to `Effect.repeat` or `Effect.retry`.
+///
+/// ```flick
+/// import Effect
+/// import Schedule
+///
+/// main : Unit ->{IO, Async} Unit
+/// let main () =
+///   let last =
+///     Effect.repeat
+///       (Schedule.recurs 2)
+///       (task {
+///         let m = Schedule.current_metadata ()
+///         m.attempt
+///       })
+/// #   if last == 2 then () else Flick.Defect.defect "unexpected recurrence count"
+///   let _ = last
+///   ()
+/// ```
 current_metadata : Unit ->{IO} Metadata JsValue JsValue
 foreign effect current_metadata from "flick:Schedule" "flickCurrentMetadata"
   arity 0
 
-/// Recurs at each date-time the cron matches, outputting the delay until it.
+/// Recurs at each instant matching `cron` (from [Cron](Cron.md)), outputting
+/// the wait `Duration` until each firing.
+///
+/// ```flick
+/// import Cron
+/// import DateTime
+/// import Duration
+/// import Schedule
+///
+/// weekday_schedule : Result Cron.CronParseError (Schedule.Schedule none none i Duration.Duration)
+/// let weekday_schedule =
+///   Result.map Schedule.cron (Cron.parse (DateTime.zone_make_offset 0) "0 9 * * 1-5")
+/// ```
 cron : Cron.Cron -> Schedule none none i Duration.Duration
 foreign pure cron from "flick:Schedule" "cron"

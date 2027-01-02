@@ -1,27 +1,101 @@
-/// Values kept out of logs and output: `show` prints `<redacted>`, and so
-/// does the report of a cause.
+/// Opaque secret wrapper whose `show` and failure reports render `<redacted>`.
+///
+/// Use `Redacted a` for values that must not leak into logs, debug output,
+/// exception/cause reports, or accidental serialization — such as API tokens,
+/// passwords, database credentials, and signing keys.
+///
+/// - `Show (Redacted a)` always produces `"<redacted>"`, and runtime cause
+///   reports mask `Redacted` values the same way.
+/// - Extracting the secret requires an explicit call to `reveal`, making every
+///   disclosure site visible in code review.
+/// - Compare two wrapped secrets without revealing them via `equivalent` (for
+///   example, paired with `Bytes.equal_constant_time` from [Bytes](Bytes.md)).
+/// - For JSON codecs, choose `json_masked` for one-way safe logging/export or
+///   `json_reveal` when intentionally serializing a secret over a trusted channel.
+///
+/// ```flick
+/// import Redacted
+///
+/// let token = Redacted.make "sk-live-secret"
+/// show token // => "<redacted>"
+/// Redacted.equivalent (==) token (Redacted.make "sk-live-secret") // => true
+/// Redacted.reveal token // => "sk-live-secret"
+/// ```
 module Redacted exposing (make, reveal, equivalent, json_reveal, json_masked)
 
-/// The value, kept out of logs and output.
+/// Wraps a value in `Redacted`, hiding it from `show`, logs, and failure reports.
+///
+/// ```flick
+/// import Redacted
+///
+/// show (Redacted.make "top-secret") // => "<redacted>"
+/// ```
 make : a -> Redacted a
 foreign pure make from "flick:rt" "redactedMake"
 
-/// The value inside: an explicit decision to let it out.
+/// Unwraps the inner value.
+///
+/// Call this only at the boundary that genuinely requires the secret (such as
+/// signing a request or passing a credential to a driver).
+///
+/// ```flick
+/// import Redacted
+///
+/// Redacted.reveal (Redacted.make 42) // => 42
+/// ```
 reveal : Redacted a -> a
 foreign pure reveal from "flick:rt" "redactedReveal"
 
-/// Whether the contents of both are equivalent by `is_equivalent`, without
-/// letting them out.
+/// Compares the wrapped values using `is_equivalent` without returning either secret.
+///
+/// For byte secrets such as signatures or API keys, pass
+/// `Bytes.equal_constant_time` from [Bytes](Bytes.md) to avoid timing leaks.
+///
+/// ```flick
+/// import Bytes
+/// import Redacted
+///
+/// let a = Redacted.make (Bytes.encode_utf8 "k1")
+/// let b = Redacted.make (Bytes.encode_utf8 "k1")
+/// let c = Redacted.make (Bytes.encode_utf8 "k2")
+/// Redacted.equivalent Bytes.equal_constant_time a b // => true
+/// Redacted.equivalent Bytes.equal_constant_time a c // => false
+/// ```
 equivalent : (a -> a -> Bool) -> Redacted a -> Redacted a -> Bool
 let equivalent is_equivalent left right = is_equivalent (reveal left) (reveal right)
 
 instance Show (Redacted a) =
   let show _x = "<redacted>"
 
-/// The content's own wire form: an explicit decision to let the secret out.
+/// A JSON codec that encodes and decodes the wrapped value using the inner codec.
+///
+/// Use this only when a secret must cross a trusted JSON boundary (for example,
+/// decoding incoming configuration or credentials into a `Redacted` field).
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Redacted
+///
+/// let wire = Redacted.json_reveal String.json
+/// let encoded = Codec.encode_result wire (Redacted.make "secret")
+/// Result.map Json.stringify encoded // => Ok "\"secret\""
+/// ```
 json_reveal : PureCodec Json a -> PureCodec Json (Redacted a)
 foreign pure json_reveal from "flick:rt" "codecRedactedReveal"
 
-/// Written as `"<redacted>"`, and never decoded: a one-way projection.
+/// A one-way JSON codec that always encodes as `"<redacted>"` and refuses decoding.
+///
+/// Use this on response DTOs or audit logs to guarantee that a `Redacted` field
+/// can never accidentally serialize its underlying secret.
+///
+/// ```flick
+/// import Codec
+/// import Json
+/// import Redacted
+///
+/// let encoded = Codec.encode_result Redacted.json_masked (Redacted.make "secret")
+/// Result.map Json.stringify encoded // => Ok "\"<redacted>\""
+/// ```
 json_masked : PureCodec Json (Redacted a)
 foreign pure json_masked from "flick:rt" "codecRedactedMasked"

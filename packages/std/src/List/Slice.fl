@@ -5,18 +5,36 @@ private module List.Slice exposing (..)
 import List.Core
 import NonEmpty
 
-/// The empty list.
+/// The empty list `[]`.
+///
+/// ```flick
+/// List.length (List.empty : List Int) // => 0
+/// ```
 empty : List a
 let empty = []
 
-/// The last `n` elements.
+/// Returns the last `n` elements in order.
+///
+/// Clamps negative `n` to `0` (`[]`) and `n > length xs` to `length xs`.
+///
+/// ```flick
+/// List.take_right 2 [1, 2, 3, 4] // => [3, 4]
+/// List.take_right 0 [1, 2, 3] // => []
+/// ```
 take_right : Int -> List a -> List a
 let take_right n xs =
   let k = List.Core.within n xs
   List.Core.picked k (fun i -> List.Core.length xs - k + i) xs
   @native "flick:Array" "flickTakeRight" when js || go || vm
 
-/// Every element but the last `n`.
+/// Drops the last `n` elements and returns the remaining prefix.
+///
+/// Clamps negative `n` to `0` and `n >= length xs` to `length xs` (`[]`).
+///
+/// ```flick
+/// List.drop_right 2 [1, 2, 3, 4] // => [1, 2]
+/// List.drop_right 5 [1, 2] // => []
+/// ```
 drop_right : Int -> List a -> List a
 let drop_right n xs = List.Core.picked (List.Core.length xs - List.Core.within n xs) (fun i -> i) xs
   @native "flick:Array" "flickDropRight" when js || go || vm
@@ -28,19 +46,34 @@ let span_at p xs =
   | Some i -> i
   | None -> List.Core.length xs
 
-/// The longest prefix whose elements satisfy `p`.
+/// Returns the longest leading prefix whose elements satisfy `p`.
+///
+/// ```flick
+/// List.take_while (< 3) [1, 2, 3, 1] // => [1, 2]
+/// ```
 take_while : (a -> Bool)^c -> List a -> List a
 let take_while p xs = List.Core.take (span_at p xs) xs
   @native "flick:Array" "flickTakeWhile" when js || go || vm
     retention call
 
-/// The list without its longest prefix whose elements satisfy `p`.
+/// Drops the longest leading prefix whose elements satisfy `p`, returning the
+/// first failing element and everything after it.
+///
+/// ```flick
+/// List.drop_while (< 3) [1, 2, 3, 1] // => [3, 1]
+/// ```
 drop_while : (a -> Bool)^c -> List a -> List a
 let drop_while p xs = List.Core.drop (span_at p xs) xs
   @native "flick:Array" "flickDropWhile" when js || go || vm
     retention call
 
-/// The `Ok` values of `f` over the elements, up to the first `Err`.
+/// Applies `f` from the start, collecting `Ok` values until the first `Err`
+/// stops the scan.
+///
+/// ```flick
+/// let parse_pos = fun n -> if n > 0 then Ok (n * 10) else Err ()
+/// List.take_while_filter parse_pos [1, 2, 0, 3] // => [10, 20]
+/// ```
 take_while_filter : (a -> Result e b)^c -> List a -> List b
 let take_while_filter f xs =
   let n = List.Core.length xs
@@ -59,7 +92,13 @@ let take_while_filter f xs =
   @native "flick:Array" "flickTakeWhileFilter" when js || go || vm
     retention call
 
-/// The list from the first element for which `f` gives an `Err`.
+/// Drops leading elements for which `f` returns `Ok`, returning the suffix
+/// starting at the first element for which `f` returns `Err`.
+///
+/// ```flick
+/// let is_pos = fun n -> if n > 0 then Ok n else Err ()
+/// List.drop_while_filter is_pos [1, 2, 0, 3] // => [0, 3]
+/// ```
 drop_while_filter : (a -> Result e b)^c -> List a -> List a
 let drop_while_filter f xs =
   let n = List.Core.length xs
@@ -78,7 +117,11 @@ let drop_while_filter f xs =
   @native "flick:Array" "flickDropWhileFilter" when js || go || vm
     retention call
 
-/// The longest prefix whose elements satisfy `p`, and the rest.
+/// Splits `xs` into `(take_while p xs, drop_while p xs)` in a single pass.
+///
+/// ```flick
+/// List.span (< 3) [1, 2, 3, 1] // => ([1, 2], [3, 1])
+/// ```
 span : (a -> Bool)^c -> List a -> (List a, List a)
 let span p xs =
   let k = span_at p xs
@@ -86,14 +129,28 @@ let span p xs =
   @native "flick:Array" "flickSpan" when js || go || vm
     retention call
 
-/// The first `n` elements, and the rest.
+/// Splits `xs` at index `n` into `(take n xs, drop n xs)`.
+///
+/// Clamps `n` to `0 .. length xs`.
+///
+/// ```flick
+/// List.split_at 2 [1, 2, 3, 4] // => ([1, 2], [3, 4])
+/// List.split_at 0 [1, 2] // => ([], [1, 2])
+/// ```
 split_at : Int -> List a -> (List a, List a)
 let split_at n xs =
   let k = List.Core.within n xs
   (List.Core.take k xs, List.Core.drop k xs)
   @native "flick:Array" "flickSplitAt" when js || go || vm
 
-/// The list cut into `n` runs of about the same length.
+/// Splits `xs` into at most `n` contiguous chunks of nearly equal size
+/// (`ceil(length xs / max(1, n))` elements each). Returns `[]` when `xs` is
+/// empty.
+///
+/// ```flick
+/// List.split 2 [1, 2, 3, 4, 5] // => [[1, 2, 3], [4, 5]]
+/// List.split 3 ([] : List Int) // => []
+/// ```
 split : Int -> List a -> List (List a)
 let split n xs =
   let total = List.Core.length xs
@@ -110,13 +167,26 @@ let split n xs =
     )
   @native "flick:Array" "flickSplit" when js || go || vm
 
-/// The elements before the first one that satisfies `p`, and the rest.
+/// Splits `xs` at the first element satisfying `p`: the elements before it,
+/// and the suffix starting with it.
+///
+/// ```flick
+/// List.split_where (== 0) [1, 2, 0, 3, 0] // => ([1, 2], [0, 3, 0])
+/// ```
 split_where : (a -> Bool)^c -> List a -> (List a, List a)
 let split_where p xs = span (fun x -> not (p x)) xs
   @native "flick:Array" "flickSplitWhere" when js || go || vm
     retention call
 
-/// Runs of `n` elements; the last one may be shorter.
+/// Groups consecutive elements into non-empty chunks of size `n` (clamped to
+/// at least `1`). The last chunk may be shorter than `n`; returns `[]` for an
+/// empty list.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// List.map NonEmpty.to_list (List.chunks_of 2 [1, 2, 3, 4, 5]) // => [[1, 2], [3, 4], [5]]
+/// ```
 chunks_of : Int -> List a -> List (NonEmpty.NonEmpty a)
 let chunks_of n xs =
   match xs with
@@ -134,7 +204,14 @@ let chunks_of n xs =
     )
   @native "flick:Array" "flickChunksOf" when js || go || vm
 
-/// Every run of `n` adjacent elements, in order: a sliding window.
+/// Returns every contiguous sliding window of length `n` in order.
+///
+/// Returns `[]` when `n <= 0` or `n > length xs`.
+///
+/// ```flick
+/// List.window 3 [1, 2, 3, 4, 5] // => [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
+/// List.window 4 [1, 2] // => []
+/// ```
 window : Int -> List a -> List (List a)
 let window n xs =
   let total = List.Core.length xs
@@ -144,7 +221,16 @@ let window n xs =
     List.Core.initialize (total - n + 1) (fun i -> List.Core.picked n (fun j -> i + j) xs)
   @native "flick:Array" "flickWindow" when js || go || vm
 
-/// Repeatedly takes a value and the rest from what is left, until nothing is.
+/// Repeatedly consumes a non-empty suffix with `f`, collecting each produced
+/// value until the remaining list is empty.
+///
+/// Ensure each step shortens the remaining list so `chop` terminates.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// List.chop (fun ne -> (NonEmpty.head ne, List.drop 2 (NonEmpty.to_list ne))) [1, 2, 3, 4, 5] // => [1, 3, 5]
+/// ```
 chop : (NonEmpty.NonEmpty a -> (b, List a))^c -> List a -> List b
 let chop f xs =
   step : List a -> List.Core.Builder b -> List b
@@ -158,19 +244,39 @@ let chop f xs =
   @native "flick:Array" "flickChop" when js || go || vm
     retention call
 
-/// Every element after the first; `None` for the empty list.
+/// Returns all elements after the first, or `None` when the list is empty.
+/// Copies in `O(n)`.
+///
+/// ```flick
+/// List.tail [1, 2, 3] // => Some [2, 3]
+/// List.tail [1] // => Some []
+/// List.tail ([] : List Int) // => None
+/// ```
 tail : List a -> Option (List a)
 let tail xs = if List.Core.is_empty xs then None else Some (List.Core.drop 1 xs)
   @native "flick:Array" "tail" when js || go || vm
 
-/// Every element before the last; `None` for the empty list.
+/// Returns all elements before the last, or `None` when the list is empty.
+/// Copies in `O(n)`.
+///
+/// ```flick
+/// List.init [1, 2, 3] // => Some [1, 2]
+/// List.init [1] // => Some []
+/// List.init ([] : List Int) // => None
+/// ```
 init : List a -> Option (List a)
 let init xs =
   let n = List.Core.length xs
   if n == 0 then None else Some (List.Core.take (n - 1) xs)
   @native "flick:Array" "init" when js || go || vm
 
-/// Exactly `n` elements: cut, or filled up with `fill`.
+/// Returns a list of exact length `max(0, n)`, truncating from the right if
+/// `xs` is longer or appending copies of `fill` if `xs` is shorter.
+///
+/// ```flick
+/// List.pad 4 0 [1, 2] // => [1, 2, 0, 0]
+/// List.pad 2 0 [1, 2, 3, 4] // => [1, 2]
+/// ```
 pad : Int -> a -> List a -> List a
 let pad n fill xs =
   let size = if n > 0 then n else 0
@@ -178,7 +284,14 @@ let pad n fill xs =
   if len >= size then List.Core.take size xs else xs ++ List.Core.repeat (size - len) fill
   @native "flick:Array" "flickPad" when js || go || vm
 
-/// The elements rotated `n` places to the right; a negative `n` rotates left.
+/// Rotates elements `n` positions to the right; negative `n` rotates left.
+///
+/// Shifts wrap modulo `length xs`; an empty list stays `[]`.
+///
+/// ```flick
+/// List.rotate 1 [1, 2, 3, 4] // => [4, 1, 2, 3]
+/// List.rotate (-1) [1, 2, 3, 4] // => [2, 3, 4, 1]
+/// ```
 rotate : Int -> List a -> List a
 let rotate n xs =
   let len = List.Core.length xs
@@ -193,8 +306,17 @@ let rotate n xs =
       List.Core.picked len (fun i -> (at + i) % len) xs
   @native "flick:Array" "flickRotate" when js || go || vm
 
-/// `x` inserted before the element at index `i` (`i` may be the length);
-/// `None` out of range.
+/// Inserts `x` before zero-based index `i` (allowing `i == length xs` to
+/// append at the end), returning `Some` of the resulting [NonEmpty](NonEmpty.md)
+/// list or `None` when `i < 0` or `i > length xs`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// Option.map NonEmpty.to_list (List.insert_at 1 99 [10, 20]) // => Some [10, 99, 20]
+/// Option.map NonEmpty.to_list (List.insert_at 2 99 [10, 20]) // => Some [10, 20, 99]
+/// List.insert_at 5 99 [10, 20] // => None
+/// ```
 insert_at : Int -> a -> List a -> Option (NonEmpty.NonEmpty a)
 let insert_at i x xs =
   let len = List.Core.length xs
@@ -218,7 +340,13 @@ let insert_at i x xs =
       Some (NonEmpty.cons first rest)
   @native "flick:Array" "flickInsertAt" when js || go || vm
 
-/// The list without the element at index `i`; out of range, unchanged.
+/// Returns a copy without the element at index `i`; if `i < 0` or
+/// `i >= length xs`, returns a list with unchanged elements.
+///
+/// ```flick
+/// List.remove 1 [10, 20, 30] // => [10, 30]
+/// List.remove 5 [10, 20, 30] // => [10, 20, 30]
+/// ```
 remove : Int -> List a -> List a
 let remove i xs =
   let len = List.Core.length xs
@@ -228,7 +356,13 @@ let remove i xs =
     List.Core.picked (len - 1) (fun j -> if j < i then j else j + 1) xs
   @native "flick:Array" "flickRemove" when js || go || vm
 
-/// The element at index `i` replaced by `f` of it; `None` out of range.
+/// Replaces the element at zero-based index `i` with `f old`, returning `None`
+/// if `i` is out of range.
+///
+/// ```flick
+/// List.modify 1 (* 10) [1, 2, 3] // => Some [1, 20, 3]
+/// List.modify 9 (* 10) [1, 2, 3] // => None
+/// ```
 modify : Int -> (a -> a)^c -> List a -> Option (List a)
 let modify i f xs =
   match List.Core.at i xs with
@@ -237,12 +371,24 @@ let modify i f xs =
   @native "flick:Array" "flickModify" when js || go || vm
     retention call
 
-/// The element at index `i` replaced by `x`; `None` out of range.
+/// Replaces the element at zero-based index `i` with `x`, returning `None` if
+/// `i` is out of range.
+///
+/// ```flick
+/// List.replace 1 99 [10, 20, 30] // => Some [10, 99, 30]
+/// List.replace (-1) 99 [10, 20, 30] // => None
+/// ```
 replace : Int -> a -> List a -> Option (List a)
 let replace i x xs = modify i (fun _ -> x) xs
   @native "flick:Array" "flickReplace" when js || go || vm
 
-/// `middle` between each two adjacent elements.
+/// Inserts `middle` between every pair of adjacent elements. Lists of length
+/// `0` or `1` are returned unchanged.
+///
+/// ```flick
+/// List.intersperse 0 [1, 2, 3] // => [1, 0, 2, 0, 3]
+/// List.intersperse 0 [1] // => [1]
+/// ```
 intersperse : a -> List a -> List a
 let intersperse middle xs =
   let len = List.Core.length xs
@@ -254,7 +400,11 @@ let intersperse middle xs =
     )
   @native "flick:Array" "flickIntersperse" when js || go || vm
 
-/// `xs |> append_all ys` is `xs ++ ys`.
+/// Pipe-friendly concatenation: `xs |> List.append_all ys` evaluates `xs ++ ys`.
+///
+/// ```flick
+/// [1, 2] |> List.append_all [3, 4] // => [1, 2, 3, 4]
+/// ```
 append_all : List a -> List a -> List a
 let append_all ys xs = xs ++ ys
   @native "flick:Array" "flickAppendAll" when js || go || vm

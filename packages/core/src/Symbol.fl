@@ -1,10 +1,55 @@
-/// Type-level operations on field names and other symbols. A symbol is a
-/// sequence of Unicode scalars, kept as written, without normalization.
-/// Each function named like one of `String` means what that one means at
-/// runtime: cases by the same Unicode tables, and lengths and positions in
-/// UTF-16 code units. A position inside the surrogate pair of a scalar
-/// above U+FFFF is outside the domain, since a symbol holds no lone
-/// surrogate.
+/// Type-level string operations on field labels and other `Symbol` literals.
+///
+/// A `Symbol` is a sequence of Unicode scalar values preserved verbatim without
+/// Unicode normalization. Every operation named after a function in
+/// [String](String.md) has the exact same semantics at the type level:
+///
+/// - **Case conversion** (`Upper`, `Lower`, `Capitalize`, `Uncapitalize`):
+///   uses the same default Unicode case tables as `String.to_upper` and
+///   `String.to_lower`—for example `Upper "straße"` reduces to `"STRASSE"`,
+///   and `Lower` maps a word-final Greek capital sigma `Σ` to final sigma `ς`.
+/// - **Measuring and indexing** (`Length`, `Units`, `IndexOf`, `Slice`,
+///   `StartsWith`, `EndsWith`, `Contains`, `CodePoint`): lengths and indices
+///   count UTF-16 code units just like [String](String.md), so `Length "🙂"`
+///   is `2` and `IndexOf "b" "🙂b"` is `Some 2`.
+/// - **Splitting, joining, trimming, padding, and reversing** (`Append`,
+///   `Uncons`, `Cons`, `Split`, `Join`, `ReplaceAll`, `Trim`, `TrimStart`,
+///   `TrimEnd`, `Repeat`, `PadStart`, `PadEnd`, `Reverse`, `FromChars`):
+///   `Trim*` matches the whitespace rules of `String.trim`, `Reverse` reverses
+///   by Unicode scalar (which `String` does not provide), and `FromChars` is
+///   the inverse of `List.Chars`.
+///
+/// ## Surrogate boundaries (`FLICK-T096`)
+///
+/// A `Symbol` can never contain a lone UTF-16 surrogate. Any operation that
+/// would cut inside the surrogate pair of a scalar above U+FFFF fails to
+/// reduce with `FLICK-T096`. This applies to `Slice`, to an empty separator
+/// `""` passed to `Split` or `ReplaceAll` on text containing supplementary
+/// characters, and to a fill string that `PadStart` or `PadEnd` truncates
+/// mid-pair.
+///
+/// Combine `Symbol` with [Row](Row.md) (`Row.RenameKeys`, `Row.FilterKeys`)
+/// to compute structural record field names at compile time.
+///
+/// ```flick
+/// import Row
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+/// type Count (n : Nat) = Count
+///
+/// upper_eszett : Text (Symbol.Upper "straße") -> Text "STRASSE"
+/// let upper_eszett t = t
+///
+/// final_sigma : Text (Symbol.Lower "ΟΔΟΣ") -> Text "οδος"
+/// let final_sigma t = t
+///
+/// emoji_units : Count (Symbol.Length "a🙂") -> Count 3
+/// let emoji_units n = n
+///
+/// renamed : Row.RenameKeys (Symbol.Append "api_") { id : Int }
+/// let renamed = { api_id = 1 }
+/// ```
 module Symbol exposing (
   Append,
   Uncons,
@@ -38,75 +83,223 @@ import Row exposing (Truth(..), Some, None)
 
 type Append : Symbol -> Symbol -> Symbol
 @lang symbol_append
-/// Concatenate the two symbols in order, preserving their Unicode scalars.
+/// Concatenates two symbols in order, preserving their Unicode scalars.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// joined : Text (Symbol.Append "user_" "id") -> Text "user_id"
+/// let joined t = t
+/// ```
 type Append
 
 type Uncons : Symbol -> Option (Char, Symbol)
 @lang symbol_uncons
-/// The first Unicode scalar of a symbol and the rest of it; `None` for `""`.
+/// Splits a symbol into its first Unicode scalar and the remaining suffix, or
+/// returns `None` for `""`.
+///
+/// ```flick
+/// import Row exposing (Some, None)
+/// import Symbol
+///
+/// type Head (r : Option (Char, Symbol)) = Head
+///
+/// non_empty : Head (Symbol.Uncons "abc") -> Head (Some ('a', "bc"))
+/// let non_empty h = h
+///
+/// empty : Head (Symbol.Uncons "") -> Head None
+/// let empty h = h
+/// ```
 type Uncons
 
 type Cons : Char -> Symbol -> Symbol
 @lang symbol_cons
-/// The symbol of one Unicode scalar followed by the symbol given.
+/// Prepends a single Unicode scalar `c` to a symbol.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// built : Text (Symbol.Cons 'a' "bc") -> Text "abc"
+/// let built t = t
+/// ```
 type Cons
 
 type Upper : Symbol -> Symbol
 @lang symbol_upper
-/// Upper case by the default Unicode rules, as `String.to_upper`:
-/// `Upper "straße"` is `"STRASSE"`.
+/// Converts a symbol to upper case using the default Unicode case tables,
+/// matching `String.to_upper`.
+///
+/// Multi-character mappings expand as defined by Unicode: `Upper "straße"`
+/// reduces to `"STRASSE"`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// sharp_s : Text (Symbol.Upper "straße") -> Text "STRASSE"
+/// let sharp_s t = t
+/// ```
 type Upper
 
 type Lower : Symbol -> Symbol
 @lang symbol_lower
-/// Lower case by the default Unicode rules, as `String.to_lower`: a capital
-/// sigma after a cased letter and before none is the final `ς`.
+/// Converts a symbol to lower case using the default Unicode case tables,
+/// matching `String.to_lower`.
+///
+/// Context-sensitive mappings follow Unicode rules: a Greek capital sigma `Σ`
+/// preceded by a cased letter and not followed by one maps to the final sigma
+/// `ς`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// greek : Text (Symbol.Lower "ΟΔΟΣ") -> Text "οδος"
+/// let greek t = t
+/// ```
 type Lower
 
 type CodePoint : Char -> Nat
 @lang symbol_code_point
-/// The code point of a Unicode scalar: `CodePoint 'A'` is `65`.
+/// Returns the Unicode scalar value (code point) of a `Char` as a `Nat`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Code (n : Nat) = Code
+///
+/// ascii_a : Code (Symbol.CodePoint 'A') -> Code 65
+/// let ascii_a n = n
+/// ```
 type CodePoint
 
 type Slice : Nat -> Nat -> Symbol -> Symbol
 @lang symbol_slice
-/// The UTF-16 code units from `start` up to `end`, as `String.slice` with
-/// positions that are not negative: a position past the end is the end.
+/// Extracts the substring from UTF-16 code unit offset `start` up to `end`,
+/// matching `String.slice` for non-negative indices.
+///
+/// Positions past the end clamp to the length, and `start >= end` yields `""`.
+/// Cutting inside the surrogate pair of a scalar above U+FFFF fails with
+/// `FLICK-T096`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// middle : Text (Symbol.Slice 1 3 "abcd") -> Text "bc"
+/// let middle t = t
+/// ```
 type Slice
 
 type Split : Symbol -> Symbol -> List Symbol
 @lang symbol_split
-/// The parts between the separators, as `String.split`: `Split "," "a,"`
-/// is `["a", ""]`, and the empty separator gives each code unit.
+/// Splits a symbol on every occurrence of `separator`, matching `String.split`.
+///
+/// Keeps empty leading, consecutive, and trailing segments (`Split "," "a,"`
+/// is `["a", ""]`). An empty separator `""` splits into single UTF-16 code
+/// units and fails with `FLICK-T096` if the symbol contains a scalar above
+/// U+FFFF.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Parts (ps : List Symbol) = Parts
+///
+/// csv : Parts (Symbol.Split "," "a,b,") -> Parts ["a", "b", ""]
+/// let csv p = p
+/// ```
 type Split
 
-/// The first scalar in upper case, as `String.capitalize`.
+/// Upper-cases the first Unicode scalar of `s`, matching `String.capitalize`.
+///
+/// Leaves `""` unchanged.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// titled : Text (Symbol.Capitalize "flick") -> Text "Flick"
+/// let titled t = t
+/// ```
 type Capitalize : Symbol -> Symbol
 type let Capitalize s =
   match Uncons s with
   | None -> ""
   | Some (c, rest) -> Append (Upper (Cons c "")) rest
 
-/// The first scalar in lower case, as `String.uncapitalize`.
+/// Lower-cases the first Unicode scalar of `s`, matching `String.uncapitalize`.
+///
+/// Leaves `""` unchanged.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// camel : Text (Symbol.Uncapitalize "UserId") -> Text "userId"
+/// let camel t = t
+/// ```
 type Uncapitalize : Symbol -> Symbol
 type let Uncapitalize s =
   match Uncons s with
   | None -> ""
   | Some (c, rest) -> Append (Lower (Cons c "")) rest
 
-/// The symbol of a list of scalars; `List.Chars` takes a symbol apart.
+/// Builds a `Symbol` from a type-level list of Unicode scalars (`List Char`),
+/// inverting `List.Chars`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// word : Text (Symbol.FromChars ['h', 'i']) -> Text "hi"
+/// let word t = t
+/// ```
 type FromChars : List Char -> Symbol
 type let rec FromChars cs =
   match cs with
   | [] -> ""
   | [c, ...rest] -> Cons c (FromChars rest)
 
-/// The UTF-16 code units of a scalar: two above U+FFFF, one below.
+/// Returns how many UTF-16 code units encode scalar `c`: `2` above U+FFFF,
+/// `1` otherwise.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Count (n : Nat) = Count
+///
+/// bmp : Count (Symbol.Units 'A') -> Count 1
+/// let bmp n = n
+///
+/// astral : Count (Symbol.Units '🙂') -> Count 2
+/// let astral n = n
+/// ```
 type Units : Char -> Nat
 type let Units c = if CodePoint c > 65535 then 2 else 1
 
-/// The number of UTF-16 code units, as `String.length`: `Length "🙂"` is
-/// `2`.
+/// Returns the length of a symbol in UTF-16 code units, matching
+/// `String.length`.
+///
+/// Supplementary scalars above U+FFFF count as `2`: `Length "🙂"` is `2`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Count (n : Nat) = Count
+///
+/// emoji_len : Count (Symbol.Length "a🙂") -> Count 3
+/// let emoji_len n = n
+/// ```
 type Length : Symbol -> Nat
 type let rec Length s =
   match Uncons s with
@@ -120,11 +313,33 @@ type let rec ReverseOnto reversed s =
   | None -> reversed
   | Some (c, rest) -> ReverseOnto (Cons c reversed) rest
 
-/// The scalars of a symbol backwards; `String` has no such function.
+/// Reverses a symbol by Unicode scalar values.
+///
+/// Supplementary scalars stay intact (unlike reversing raw UTF-16 units).
+/// `String` has no runtime counterpart.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// backwards : Text (Symbol.Reverse "abc") -> Text "cba"
+/// let backwards t = t
+/// ```
 type Reverse : Symbol -> Symbol
 type let Reverse s = ReverseOnto "" s
 
-/// Whether `prefix` starts `s`, as `String.starts_with`.
+/// Tests whether `s` begins with `prefix`, matching `String.starts_with`.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+/// import Symbol
+///
+/// type Answer (t : Truth) = Answer
+///
+/// has_prefix : Answer (Symbol.StartsWith "api_" "api_id") -> Answer Yes
+/// let has_prefix a = a
+/// ```
 type StartsWith : Symbol -> Symbol -> Truth
 type let rec StartsWith prefix s =
   match Uncons prefix with
@@ -134,11 +349,32 @@ type let rec StartsWith prefix s =
     | None -> No
     | Some (c, rest) -> if p == c then StartsWith more rest else No
 
-/// Whether `suffix` ends `s`, as `String.ends_with`.
+/// Tests whether `s` ends with `suffix`, matching `String.ends_with`.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+/// import Symbol
+///
+/// type Answer (t : Truth) = Answer
+///
+/// has_suffix : Answer (Symbol.EndsWith "_id" "user_id") -> Answer Yes
+/// let has_suffix a = a
+/// ```
 type EndsWith : Symbol -> Symbol -> Truth
 type let EndsWith suffix s = StartsWith (Reverse suffix) (Reverse s)
 
-/// Whether `part` occurs in `s`, as `String.contains`.
+/// Tests whether `part` appears anywhere inside `s`, matching
+/// `String.contains`.
+///
+/// ```flick
+/// import Row exposing (Truth(..))
+/// import Symbol
+///
+/// type Answer (t : Truth) = Answer
+///
+/// found : Answer (Symbol.Contains "er_" "user_id") -> Answer Yes
+/// let found a = a
+/// ```
 type Contains : Symbol -> Symbol -> Truth
 type let rec Contains part s =
   if StartsWith part s then
@@ -162,11 +398,35 @@ type let rec IndexFrom at part s =
     | None -> None
     | Some (c, rest) -> IndexFrom (Past at c) part rest
 
-/// The UTF-16 position of the first `part` in `s`, as `String.index_of`.
+/// Returns the first UTF-16 code unit offset of `part` in `s`, or `None` if
+/// absent, matching `String.index_of`.
+///
+/// ```flick
+/// import Row exposing (Some, None)
+/// import Symbol
+///
+/// type Pos (o : Option Nat) = Pos
+///
+/// after_emoji : Pos (Symbol.IndexOf "b" "🙂b") -> Pos (Some 2)
+/// let after_emoji p = p
+///
+/// missing : Pos (Symbol.IndexOf "z" "abc") -> Pos None
+/// let missing p = p
+/// ```
 type IndexOf : Symbol -> Symbol -> Option Nat
 type let IndexOf part s = IndexFrom 0 part s
 
-/// The parts with `separator` between them, as `String.join`.
+/// Joins a type-level list of symbols with `separator` between adjacent
+/// elements, matching `String.join`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// path : Text (Symbol.Join "/" ["a", "b", "c"]) -> Text "a/b/c"
+/// let path t = t
+/// ```
 type Join : Symbol -> List Symbol -> Symbol
 type let rec Join separator parts =
   match parts with
@@ -184,8 +444,21 @@ type let rec Between replacement s =
   | None -> replacement
   | Some (c, rest) -> Append replacement (Append (Slice 0 1 (Cons c "")) (Between replacement rest))
 
-/// Each `pattern` in `s` replaced, as `String.replace_all`: the empty
-/// pattern is found before each code unit and after the last.
+/// Replaces every non-overlapping occurrence of `pattern` in `s` with
+/// `replacement`, matching `String.replace_all`.
+///
+/// An empty `pattern` (`""`) inserts `replacement` before each UTF-16 code
+/// unit and after the last, and fails with `FLICK-T096` if `s` contains a
+/// scalar above U+FFFF.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// replaced : Text (Symbol.ReplaceAll "a" "o" "banana") -> Text "bonono"
+/// let replaced t = t
+/// ```
 type ReplaceAll : Symbol -> Symbol -> Symbol -> Symbol
 type let ReplaceAll pattern replacement s =
   match Uncons pattern with
@@ -211,22 +484,58 @@ type let BlankCode n =
     || n == 12288
     || n == 65279
 
-/// Without the white space at the start, as `String.trim_start`.
+/// Strips leading whitespace matching `String.trim_start`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// trimmed : Text (Symbol.TrimStart "  hi ") -> Text "hi "
+/// let trimmed t = t
+/// ```
 type TrimStart : Symbol -> Symbol
 type let rec TrimStart s =
   match Uncons s with
   | None -> ""
   | Some (c, rest) -> if Blank c then TrimStart rest else s
 
-/// Without the white space at the end, as `String.trim_end`.
+/// Strips trailing whitespace matching `String.trim_end`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// trimmed : Text (Symbol.TrimEnd " hi  ") -> Text " hi"
+/// let trimmed t = t
+/// ```
 type TrimEnd : Symbol -> Symbol
 type let TrimEnd s = Reverse (TrimStart (Reverse s))
 
-/// Without the white space at both ends, as `String.trim`.
+/// Strips leading and trailing whitespace matching `String.trim`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// trimmed : Text (Symbol.Trim "  hi \t") -> Text "hi"
+/// let trimmed t = t
+/// ```
 type Trim : Symbol -> Symbol
 type let Trim s = TrimEnd (TrimStart s)
 
-/// `n` copies of `s`, as `String.repeat`.
+/// Concatenates `n` copies of `s`, matching `String.repeat`.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// repeated : Text (Symbol.Repeat 3 "ab") -> Text "ababab"
+/// let repeated t = t
+/// ```
 type Repeat : Nat -> Symbol -> Symbol
 type let rec Repeat n s =
   match n with
@@ -250,11 +559,36 @@ type let Padding target fill s =
   else
     ""
 
-/// `s` brought to `target` units with `fill` before it, as
-/// `String.pad_start`.
+/// Pads `s` on the left to at least `target` UTF-16 code units using repeated
+/// copies of `fill`, matching `String.pad_start`.
+///
+/// Returns `s` unchanged if `Length s >= target` or `fill` is `""`. Fails with
+/// `FLICK-T096` if truncating the final copy of `fill` splits a surrogate pair.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// padded : Text (Symbol.PadStart 5 "ab" "x") -> Text "ababx"
+/// let padded t = t
+/// ```
 type PadStart : Nat -> Symbol -> Symbol -> Symbol
 type let PadStart target fill s = Append (Padding target fill s) s
 
-/// `s` brought to `target` units with `fill` after it, as `String.pad_end`.
+/// Pads `s` on the right to at least `target` UTF-16 code units using repeated
+/// copies of `fill`, matching `String.pad_end`.
+///
+/// Returns `s` unchanged if `Length s >= target` or `fill` is `""`. Fails with
+/// `FLICK-T096` if truncating the final copy of `fill` splits a surrogate pair.
+///
+/// ```flick
+/// import Symbol
+///
+/// type Text (s : Symbol) = Text
+///
+/// padded : Text (Symbol.PadEnd 4 "0" "7") -> Text "7000"
+/// let padded t = t
+/// ```
 type PadEnd : Nat -> Symbol -> Symbol -> Symbol
 type let PadEnd target fill s = Append s (Padding target fill s)

@@ -1,5 +1,24 @@
-/// Decimal numbers: an integer coefficient and a scale. No global
-/// precision: division names its scale and rounding.
+/// Arbitrary-precision base-10 decimals (`coefficient × 10^-scale`).
+///
+/// Prefer `BigDecimal` over [Float](Float.md) for currency, taxes, or exact
+/// decimal rates (`0.1 + 0.2 == 0.3`). Addition, subtraction, and
+/// multiplication are exact with no hidden global precision; `divide_to_scale`
+/// takes an explicit scale and `RoundingMode`. `Eq`, `Ord`, and `Hash` compare
+/// numeric values regardless of trailing zeros (`1.50 == 1.5`).
+///
+/// Parameter order: `add`, `subtract`, `multiply`, and `divide_to_scale` take
+/// left operand first (`subtract a b == a - b`); pipe-friendly helpers
+/// (`divide`, `remainder`, `min`, `max`, `is_less_than`, …) take `that` first
+/// (`a |> BigDecimal.divide b`).
+///
+/// ```flick
+/// import BigDecimal exposing (RoundingMode(..))
+///
+/// match (BigDecimal.from_bigint 1n 1.0, BigDecimal.from_bigint 2n 1.0) with
+/// | (Ok x, Ok y) -> BigDecimal.to_string (BigDecimal.add x y)
+/// | _ -> ""
+/// // => "0.3"
+/// ```
 module BigDecimal exposing (
   BigDecimal,
   RoundingMode(..),
@@ -54,13 +73,15 @@ import List
 // JS keeps Effect's BigDecimal, the VM a heap value. The covering body, a
 // BigInt and a scale, derives the same.
 @capability DeepImmutable
-/// An exact decimal.
+/// Exact immutable base-10 decimal (`BigInt` coefficient × `10^-scale`).
+/// Implements `Eq`, `Ord`, `Hash` (ignoring trailing zeros), and `Show`.
 type BigDecimal = Decimal BigInt Float
   @native when js || go || vm
 
-/// How `divide_to_scale` and `round` round a result that needs more
-/// digits: toward or away from zero, down or up, or to the nearest digit
-/// with ties broken one of those ways; `Exact` refuses to round.
+/// Rounding policy for `divide_to_scale` and `round`:
+/// `TowardZero` (truncate), `AwayFromZero`, `Floor` (`-∞`), `Ceiling` (`+∞`),
+/// `HalfEven` (banker's), `HalfOdd`, `HalfAwayFromZero`, `HalfTowardZero`,
+/// `HalfFloor`, `HalfCeiling`, or `Exact` (fails if any non-zero digit is lost).
 type RoundingMode =
   | TowardZero
   | AwayFromZero
@@ -74,11 +95,13 @@ type RoundingMode =
   | HalfCeiling
   | Exact
 
-/// A decimal operation's refusal, with the reason.
+/// Error returned on malformed text, non-finite floats, unsafe scales,
+/// division by zero, or inexact `RoundingMode.Exact` results.
 type error DecimalError = DecimalError String
   deriving Eq, Show
 
-/// A decimal written as `-12.345` or `1e-3`.
+/// Parses plain (`"-12.345"`) or scientific (`"1e-3"`) base-10 text, or
+/// returns `Err DecimalError` on malformed text or extreme scales.
 from_string : String -> Result DecimalError BigDecimal
 let from_string text =
   match Dec.parse text with
@@ -86,7 +109,8 @@ let from_string text =
   | None -> Err (DecimalError ("not a decimal: " ++ show text))
   @native "flick:rt" "decimalFromString" when js || go || vm
 
-/// `coefficient × 10^-scale`; the scale must be a safe integer.
+/// Constructs `coefficient × 10^-scale` directly without text parsing; returns
+/// `Err DecimalError` if `scale` is not a safe integer (`Float.is_safe_integer`).
 from_bigint : BigInt -> Float -> Result DecimalError BigDecimal
 let from_bigint value s =
   if Float.is_safe_integer s then
@@ -95,12 +119,14 @@ let from_bigint value s =
     Err (DecimalError ("scale " ++ Float.to_string s ++ " is not a safe integer"))
   @native "flick:rt" "decimalFromBigInt" when js || go || vm
 
-/// The integer as a decimal of scale 0.
+/// Converts a [BigInt](BigInt.md) into an exact `BigDecimal` of scale `0.0`.
 from_integer : BigInt -> BigDecimal
 let from_integer value = Decimal value 0.0
   @native "flick:rt" "decimalFromInteger" when js || go || vm
 
-/// The decimal a finite number holds after binary rounding.
+/// Converts a finite [Float](Float.md) using its shortest decimal string, or
+/// returns `Err DecimalError` for `NaN`/infinities. Prefer `from_string` or
+/// `from_bigint` for exact decimal literals.
 from_number : Float -> Result DecimalError BigDecimal
 let from_number value =
   if not (Float.is_finite value) then
@@ -111,21 +137,23 @@ let from_number value =
     from_string (Float.to_string value)
   @native "flick:rt" "decimalFromNumber" when js || go || vm
 
-/// The decimal in plain notation, as `"-12.345"`.
+/// Formats a decimal in plain notation (`"-12.345"`), switching to scientific
+/// notation only when `abs normalized_scale >= 16`.
 to_string : BigDecimal -> String
 let to_string number =
   match number with
   | Decimal value sc -> Dec.format_plain value sc
   @native "flick:rt" "decimalToString" when js || go || vm
 
-/// The number of digits after the point the decimal keeps.
+/// Returns the stored scale (digits after the decimal point; may be negative
+/// for powers of 10).
 scale : BigDecimal -> Float
 let scale number =
   match number with
   | Decimal _ s -> s
   @native "flick:rt" "decimalScale" when js || go || vm
 
-/// The exact sum.
+/// Exact decimal addition (`a + b`).
 add : BigDecimal -> BigDecimal -> BigDecimal
 let add a b =
   match (a, b) with
@@ -142,12 +170,13 @@ let add a b =
       Decimal (av + bv) as_
   @native "flick:rt" "decimalAdd" when js || go || vm
 
-/// The exact difference, `a - b`.
+/// Exact decimal subtraction (`a - b`).
 subtract : BigDecimal -> BigDecimal -> BigDecimal
 let subtract a b = add a (negate b)
   @native "flick:rt" "decimalSubtract" when js || go || vm
 
-/// The exact product; a scale beyond the safe integers is an error.
+/// Exact decimal multiplication (`a * b`); fails with `Err DecimalError` only
+/// if `scale a + scale b` exceeds the safe-integer range.
 multiply : BigDecimal -> BigDecimal -> Result DecimalError BigDecimal
 let multiply a b =
   match (a, b) with
@@ -161,9 +190,26 @@ let multiply a b =
       Ok (Decimal (av * bv) (as_ + bs))
   @native "flick:rt" "decimalMultiply" when js || go || vm
 
-/// `dividend / divisor` with `scale` digits after the point, rounded by
-/// `mode`; `Exact` fails when rounding is needed, and so does a zero
-/// divisor.
+/// Computes `dividend / divisor` at `scale` decimal digits using `mode`.
+/// Fails with `Err DecimalError` on zero divisor, unsafe scale, or inexact `Exact`.
+///
+/// | `mode` | `5 / 2` | `-5 / 2` | `11 / 4` | `-11 / 4` |
+/// | - | - | - | - | - |
+/// | `TowardZero` | `2` | `-2` | `2` | `-2` |
+/// | `Floor` | `2` | `-3` | `2` | `-3` |
+/// | `Ceiling` | `3` | `-2` | `3` | `-2` |
+/// | `HalfEven` | `2` | `-2` | `3` | `-3` |
+/// | `HalfAwayFromZero` | `3` | `-3` | `3` | `-3` |
+/// | `Exact` | `Err` | `Err` | `Err` | `Err` |
+///
+/// ```flick
+/// import BigDecimal exposing (RoundingMode(..))
+///
+/// let d = BigDecimal.from_integer
+/// BigDecimal.divide_to_scale 0.0 Floor (d (-5n)) (d 2n) // => Ok (d (-3n))
+/// BigDecimal.divide_to_scale 0.0 HalfEven (d 5n) (d 2n) // => Ok (d 2n)
+/// Result.is_err (BigDecimal.divide_to_scale 0.0 Exact (d 5n) (d 2n)) // => true
+/// ```
 divide_to_scale :
   Float -> RoundingMode -> BigDecimal -> BigDecimal -> Result DecimalError BigDecimal
 let divide_to_scale target mode a b =
@@ -196,7 +242,8 @@ let divide_to_scale target mode a b =
         | None -> Err (DecimalError "the quotient needs rounding, and the mode is Exact")
   @native "flick:rt" "decimalDivideToScale" when js || go || vm
 
-/// The same value without trailing zeros in its coefficient.
+/// Strips trailing zeros from the coefficient without changing the numeric
+/// value; zero normalizes to scale `0.0`.
 normalize : BigDecimal -> BigDecimal
 let normalize number =
   match number with
@@ -205,8 +252,9 @@ let normalize number =
     Decimal nv ns
   @native "flick:BigDecimal" "normalize" when js || go || vm
 
-/// The value at `scale` digits after the point, cutting digits toward zero;
-/// the scale must be a safe integer.
+/// Rescales `number` to `target` digits after the point, truncating dropped
+/// digits toward zero (`Err DecimalError` if `target` is not a safe integer).
+/// For controlled rounding modes, use `round`.
 set_scale : Float -> BigDecimal -> Result DecimalError BigDecimal
 let set_scale target number =
   if not (Float.is_safe_integer target) then
@@ -216,12 +264,14 @@ let set_scale target number =
     | Decimal value sc -> Ok (Decimal (Dec.rescale target value sc) target)
   @native "flick:BigDecimal" "flickScale" when js || go || vm
 
-/// The sum of the list, 0 when it is empty.
+/// Returns the exact sum of every decimal in the list, or `0` when empty.
 sum_all : List BigDecimal -> BigDecimal
 let sum_all values = List.fold_left add (Decimal 0n 0.0) values
   @native "flick:BigDecimal" "sumAll" when js || go || vm
 
-/// The product of the list, 1 when it is empty.
+/// Returns the exact product of every decimal in the list (`1` when empty),
+/// short-circuiting on `0`. Defects only if the combined scale exceeds safe
+/// integer bounds.
 multiply_all : List BigDecimal -> BigDecimal
 let multiply_all values =
   step : List BigDecimal -> BigDecimal -> BigDecimal
@@ -238,8 +288,8 @@ let multiply_all values =
   step values (Decimal 1n 0.0)
   @native "flick:BigDecimal" "multiplyAll" when js || go || vm
 
-/// `self / that` to the default precision; `None` for a zero divisor:
-/// `a |> BigDecimal.divide b`.
+/// Pipe-friendly division (`self |> divide that`) at 100-digit precision, or
+/// `None` on zero divisor; prefer `divide_to_scale` for explicit rounding.
 divide : BigDecimal -> BigDecimal -> Option BigDecimal
 let divide that self =
   match (self, that) with
@@ -252,7 +302,8 @@ let divide that self =
   @native "flick:BigDecimal" "divide" when js || go || vm
     arity 1
 
-/// The remainder of `self / divisor`; `None` for a zero divisor.
+/// Pipe-friendly decimal remainder (`self |> BigDecimal.remainder divisor`),
+/// returning `None` when `divisor` is zero.
 remainder : BigDecimal -> BigDecimal -> Option BigDecimal
 let remainder divisor self =
   match (self, divisor) with
@@ -265,50 +316,50 @@ let remainder divisor self =
   @native "flick:BigDecimal" "remainder" when js || go || vm
     arity 1
 
-/// The lesser of the two.
+/// Returns the lesser of `self` and `that` (`self |> BigDecimal.min that`).
 min : BigDecimal -> BigDecimal -> BigDecimal
 let min that self = if compare_decimal self that == GT then that else self
   @native "flick:BigDecimal" "min" when js || go || vm
     arity 1
 
-/// The greater of the two.
+/// Returns the greater of `self` and `that` (`self |> BigDecimal.max that`).
 max : BigDecimal -> BigDecimal -> BigDecimal
 let max that self = if compare_decimal self that == LT then that else self
   @native "flick:BigDecimal" "max" when js || go || vm
     arity 1
 
-/// `self < that`: `a |> BigDecimal.is_less_than b`.
+/// Pipe-friendly strict less-than: `self |> BigDecimal.is_less_than that`.
 is_less_than : BigDecimal -> BigDecimal -> Bool
 let is_less_than that self = compare_decimal self that == LT
   @native "flick:BigDecimal" "isLessThan" when js || go || vm
     arity 1
 
-/// `self <= that`.
+/// Pipe-friendly less-than-or-equal: `self |> BigDecimal.is_less_than_or_equal_to that`.
 is_less_than_or_equal_to : BigDecimal -> BigDecimal -> Bool
 let is_less_than_or_equal_to that self = compare_decimal self that != GT
   @native "flick:BigDecimal" "isLessThanOrEqualTo" when js || go || vm
     arity 1
 
-/// `self > that`.
+/// Pipe-friendly strict greater-than: `self |> BigDecimal.is_greater_than that`.
 is_greater_than : BigDecimal -> BigDecimal -> Bool
 let is_greater_than that self = compare_decimal self that == GT
   @native "flick:BigDecimal" "isGreaterThan" when js || go || vm
     arity 1
 
-/// `self >= that`.
+/// Pipe-friendly greater-than-or-equal: `self |> BigDecimal.is_greater_than_or_equal_to that`.
 is_greater_than_or_equal_to : BigDecimal -> BigDecimal -> Bool
 let is_greater_than_or_equal_to that self = compare_decimal self that != LT
   @native "flick:BigDecimal" "isGreaterThanOrEqualTo" when js || go || vm
     arity 1
 
-/// Whether `self` lies within `minimum` and `maximum`, both included.
+/// Returns `true` when `self` lies within `[minimum, maximum]` inclusive.
 between : { minimum : BigDecimal; maximum : BigDecimal } -> BigDecimal -> Bool
 let between bounds self =
   compare_decimal self bounds.minimum != LT && compare_decimal self bounds.maximum != GT
   @native "flick:BigDecimal" "between" when js || go || vm
     arity 1
 
-/// `self` kept within `minimum` and `maximum`.
+/// Clamps `self` into the inclusive range `[minimum, maximum]`.
 clamp : { minimum : BigDecimal; maximum : BigDecimal } -> BigDecimal -> BigDecimal
 let clamp bounds self =
   if compare_decimal self bounds.minimum == LT then
@@ -320,64 +371,71 @@ let clamp bounds self =
   @native "flick:BigDecimal" "clamp" when js || go || vm
     arity 1
 
-/// How the value compares with 0.
+/// Compares `value` against zero: `LT` negative, `EQ` zero, `GT` positive.
 sign : BigDecimal -> Ordering
 let sign value =
   match value with
   | Decimal v _ -> if v < 0n then LT else if v > 0n then GT else EQ
   @native "flick:BigDecimal" "flickSign" when js || go || vm
 
-/// The absolute value.
+/// Returns the non-negative absolute value, preserving scale.
 abs : BigDecimal -> BigDecimal
 let abs value =
   match value with
   | Decimal v s -> if v < 0n then Decimal (-v) s else value
   @native "flick:BigDecimal" "abs" when js || go || vm
 
-/// The value with its sign flipped.
+/// Negates `value`, preserving scale.
 negate : BigDecimal -> BigDecimal
 let negate value =
   match value with
   | Decimal v s -> Decimal (-v) s
   @native "flick:BigDecimal" "negate" when js || go || vm
 
-/// Scientific notation: `"1.5e+3"`.
+/// Formats the normalized decimal in scientific notation (such as `"1.5e+3"` or `"0e+0"`).
 to_exponential : BigDecimal -> String
 let to_exponential number =
   match number with
   | Decimal value sc -> Dec.format_exponential value sc
   @native "flick:BigDecimal" "toExponential" when js || go || vm
 
-/// Whether the value has no fractional digits.
+/// Returns `true` when `value` has no non-zero fractional digits.
 is_integer : BigDecimal -> Bool
 let is_integer value =
   match normalize value with
   | Decimal _ s -> s <= 0.0
   @native "flick:BigDecimal" "isInteger" when js || go || vm
 
-/// Whether the value is 0.
+/// Returns `true` when `value` equals zero (regardless of scale).
 is_zero : BigDecimal -> Bool
 let is_zero value =
   match value with
   | Decimal v _ -> v == 0n
   @native "flick:BigDecimal" "isZero" when js || go || vm
 
-/// Whether the value is below 0.
+/// Returns `true` when `value` is strictly less than zero.
 is_negative : BigDecimal -> Bool
 let is_negative value =
   match value with
   | Decimal v _ -> v < 0n
   @native "flick:BigDecimal" "isNegative" when js || go || vm
 
-/// Whether the value is above 0.
+/// Returns `true` when `value` is strictly greater than zero.
 is_positive : BigDecimal -> Bool
 let is_positive value =
   match value with
   | Decimal v _ -> v > 0n
   @native "flick:BigDecimal" "isPositive" when js || go || vm
 
-/// Rounded to `scale` digits after the point by `mode`; `Exact` fails when a
-/// digit would be lost, and the scale must be a safe integer.
+/// Rounds `value` to `target` decimal digits using `mode` (unchanged if
+/// `scale <= target`; fails on unsafe scale or inexact `Exact`).
+///
+/// ```flick
+/// import BigDecimal exposing (RoundingMode(..))
+///
+/// Result.bind (BigDecimal.round 1.0 HalfEven) (BigDecimal.from_string "2.25")
+/// |> Result.map BigDecimal.to_string // => Ok "2.2"
+/// ```
 round : Float -> RoundingMode -> BigDecimal -> Result DecimalError BigDecimal
 let round target mode value =
   if not (Float.is_safe_integer target) then
@@ -394,22 +452,24 @@ let round target mode value =
         | Err _ -> Err (DecimalError "rounding is needed, and the mode is Exact")
   @native "flick:BigDecimal" "flickRound" when js || go || vm
 
-/// Cut toward zero to `scale` digits after the point.
+/// Shorthand for `round target TowardZero`: truncates excess fractional digits
+/// toward zero to `target` decimal places.
 truncate : Float -> BigDecimal -> Result DecimalError BigDecimal
 let truncate target value = round target TowardZero value
   @native "flick:BigDecimal" "flickTruncate" when js || go || vm
 
-/// Rounded up to `scale` digits after the point.
+/// Shorthand for `round target Ceiling`: rounds toward `+∞` to `target` decimal places.
 ceil : Float -> BigDecimal -> Result DecimalError BigDecimal
 let ceil target value = round target Ceiling value
   @native "flick:BigDecimal" "flickCeil" when js || go || vm
 
-/// Rounded down to `scale` digits after the point.
+/// Shorthand for `round target Floor`: rounds toward `-∞` to `target` decimal places.
 floor : Float -> BigDecimal -> Result DecimalError BigDecimal
 let floor target value = round target Floor value
   @native "flick:BigDecimal" "flickFloor" when js || go || vm
 
-/// Compares numerical values, ignoring different scales for equal decimals.
+/// Compares two decimals by exact numerical value, ignoring differing scales
+/// (`1.50` compares `EQ` to `1.5`); backs `Eq` and `Ord`.
 compare_decimal : BigDecimal -> BigDecimal -> Ordering
 let compare_decimal a b =
   match (a, b) with
@@ -428,12 +488,11 @@ instance Hash BigDecimal =
 instance Show BigDecimal =
   let show x = to_string x
 
-/// Formats the normalized decimal without redundant trailing fractional
-/// zeros.
+/// Formats `x` after normalizing away redundant trailing fractional zeros.
 to_string_normal : BigDecimal -> String
 let to_string_normal x = to_string (normalize x)
   @native "flick:rt" "decimalNormalString" when js || go || vm
 
-/// A decimal as its JSON string, `"1.25"`; other text is an error.
+/// JSON string codec (`"1.25"`), rejecting non-strings or malformed decimals.
 json : PureCodec Json BigDecimal
 foreign pure json from "flick:Schema" "flickBigDecimalFromString"

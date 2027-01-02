@@ -1,16 +1,48 @@
-/// File paths as a service, so a program states that it works with the
-/// paths of a platform. `layer` gives POSIX paths, `node` those of Node.js
-/// (`node:path`).
+/// Portable and host-native file path manipulation as a service.
+///
+/// Declaring `Path` in your effect row makes platform path conventions
+/// explicit:
+///
+/// - Provide `Path.layer` for deterministic POSIX path semantics on every
+///   platform (ideal for pure helpers, URLs, archives, and cross-platform
+///   tests).
+/// - Provide `Path.node` to follow the host operating system's path rules
+///   (such as Windows drive letters and backslashes).
+///
+/// Pair `Path` with [FileSystem](FileSystem.md) for safe path construction,
+/// normalization, and sandboxing with `resolve_within`. URL conversions report
+/// invalid schemes through [PlatformError](PlatformError.md).
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer {
+///   Path.join ["src", "App", "..", "Main.fl"]
+/// } // => "src/Main.fl"
+///
+/// provide Path.layer {
+///   Path.resolve_within "/srv/public" "assets/logo.svg"
+/// } // => Some "/srv/public/assets/logo.svg"
+///
+/// provide Path.layer {
+///   Path.resolve_within "/srv/public" "../secrets.env"
+/// } // => None
+/// ```
 module Path exposing (..)
 
 import PlatformError
 
-/// A path taken apart: `format` puts it back together.
+/// Decomposed components of a path returned by `parse` and accepted by
+/// `format`.
+///
+/// For `"/home/ada/notes.fl"`: `root` is `"/"`, `dir` is `"/home/ada"`,
+/// `base` is `"notes.fl"`, `ext` is `".fl"`, and `name` is `"notes"`.
 type alias Parsed = { root : String; dir : String; base : String; ext : String; name : String }
 
-/// The operations of `Path`; the functions below call them.
+/// Path manipulation operations; the top-level functions below delegate to
+/// this service.
 service Path =
-  /// The platform's path separator between segments.
+  /// The platform's path separator between segments (`"/"` on POSIX).
   sep : Unit -> String
   /// Returns the last segment of the path.
   basename : String -> String
@@ -46,85 +78,217 @@ service Path =
   /// Returns the Windows namespaced form on Windows and the input elsewhere.
   to_namespaced_path : String -> String
 
-/// The separator of the segments.
+/// Returns the active platform's path segment separator (`"/"` under
+/// `Path.layer`).
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.sep () } // => "/"
+/// ```
 sep : Unit ->{Path} String
 let sep () = Path.sep ()
 
-/// The last segment.
+/// Returns the final segment of `path`.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.basename "/usr/local/bin/flick" } // => "flick"
+/// ```
 basename : String ->{Path} String
 let basename path = Path.basename path
 
-/// The last segment without `suffix`: `basename_without ".fl" "a/b.fl"` is `"b"`.
+/// Returns the final segment of `path` with a trailing `suffix` stripped when
+/// it matches.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.basename_without ".fl" "src/Main.fl" } // => "Main"
+/// provide Path.layer { Path.basename_without ".rs" "src/Main.fl" } // => "Main.fl"
+/// ```
 basename_without : String -> String ->{Path} String
 let basename_without suffix path = Path.basename_without suffix path
 
-/// All but the last segment.
+/// Returns the directory portion of `path` (everything before the final
+/// segment).
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.dirname "/usr/local/bin/flick" } // => "/usr/local/bin"
+/// ```
 dirname : String ->{Path} String
 let dirname path = Path.dirname path
 
-/// The extension of the last segment, with its dot.
+/// Returns the extension of the final segment of `path`, including the
+/// leading `"."`, or `""` when there is no extension.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.extname "archive.tar.gz" } // => ".gz"
+/// provide Path.layer { Path.extname "Makefile" } // => ""
+/// ```
 extname : String ->{Path} String
 let extname path = Path.extname path
 
-/// A path from its parts: a non-empty `dir` wins over `root`, `base` over
-/// `name` and `ext`.
+/// Reassembles a path from its `Parsed` components.
+///
+/// A non-empty `dir` takes precedence over `root`, and a non-empty `base`
+/// takes precedence over `name` and `ext`.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer {
+///   Path.format { root = "/"; dir = "/home/ada"; base = ""; ext = ".fl"; name = "Main" }
+/// } // => "/home/ada/Main.fl"
+/// ```
 format : Parsed ->{Path} String
 let format parts = Path.format parts
 
-/// The path of a `file:` URL; another URL is a `BadArgument`.
+/// Converts a `file:` URL string into a filesystem path.
+///
+/// Fails with `PlatformError.Bad` (`BadArgument`) when `url` is not a valid
+/// `file:` URL.
+///
+/// ```flick
+/// import Path
+/// import PlatformError
+///
+/// provide Path.layer {
+///   try Path.from_file_url "file:///tmp/notes.txt" with
+///   | PlatformError.PlatformError _ -> ""
+/// } // => "/tmp/notes.txt"
+/// ```
 from_file_url : String ->{Path; PlatformError.PlatformError} String
 let from_file_url url = Path.from_file_url url
 
-/// Whether the path starts at a root.
+/// Returns `true` when `path` starts at a filesystem root under the active
+/// `Path` rules.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.is_absolute "/etc/hosts" } // => true
+/// provide Path.layer { Path.is_absolute "relative/file.fl" } // => false
+/// ```
 is_absolute : String ->{Path} Bool
 let is_absolute path = Path.is_absolute path
 
-/// The segments joined and normalized.
+/// Joins `paths` with the platform separator and normalizes `.`, `..`, and
+/// repeated separators.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.join ["packages", "std", "src", "Path.fl"] } // => "packages/std/src/Path.fl"
+/// ```
 join : List String ->{Path} String
 let join paths = Path.join paths
 
-/// The path with `.`, `..` and repeated separators resolved.
+/// Collapses repeated separators and resolves `.` and `..` segments in `path`.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.normalize "a//b/../c/./d.fl" } // => "a/c/d.fl"
+/// ```
 normalize : String ->{Path} String
 let normalize path = Path.normalize path
 
-/// The parts of the path.
+/// Splits `path` into its `Parsed` components (`root`, `dir`, `base`, `ext`,
+/// and `name`).
+///
+/// ```flick
+/// import Path
+///
+/// let parts = provide Path.layer { Path.parse "/home/ada/Main.fl" }
+///
+/// parts.dir // => "/home/ada"
+/// parts.name // => "Main"
+/// parts.ext // => ".fl"
+/// ```
 parse : String ->{Path} Parsed
 let parse path = Path.parse path
 
-/// The path that leads from `from` to `to`.
+/// Computes the relative path leading from `from_path` to `to_path`.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.relative "/a/b/c" "/a/d/e.fl" } // => "../../d/e.fl"
+/// ```
 relative : String -> String ->{Path} String
 let relative from_path to_path = Path.relative from_path to_path
 
-/// The absolute path of the segments, resolved from the right and then
-/// against the working directory.
+/// Resolves `paths` from right to left into an absolute path, prepending the
+/// working directory when no segment establishes a root.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.resolve ["/var", "log", "../lib/app.fl"] } // => "/var/lib/app.fl"
+/// ```
 resolve : List String ->{Path} String
 let resolve paths = Path.resolve paths
 
-/// `input` resolved under `root`, or `None` when it leads out of `root`.
+/// Resolves `input` beneath `root`, returning `None` if the resolved path
+/// escapes `root` (for example via `..` traversal or an unrelated absolute
+/// path).
+///
+/// Use this to guard user-supplied relative paths against directory traversal.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.resolve_within "/srv/files" "docs/index.html" } // => Some "/srv/files/docs/index.html"
+/// provide Path.layer { Path.resolve_within "/srv/files" "../../etc/passwd" } // => None
+/// ```
 resolve_within : String -> String ->{Path} Option String
 let resolve_within root input = Path.resolve_within root input
 
-/// The `file:` URL of a path.
+/// Converts an absolute filesystem path into a `file:` URL string.
+///
+/// ```flick
+/// import Path
+/// import PlatformError
+///
+/// provide Path.layer {
+///   try Path.to_file_url "/tmp/notes.txt" with
+///   | PlatformError.PlatformError _ -> ""
+/// } // => "file:///tmp/notes.txt"
+/// ```
 to_file_url : String ->{Path; PlatformError.PlatformError} String
 let to_file_url path = Path.to_file_url path
 
-/// The path in the namespace form of Windows; elsewhere unchanged.
+/// Converts `path` to its Windows extended-length namespace form on Windows;
+/// returns `path` unchanged on POSIX platforms.
+///
+/// ```flick
+/// import Path
+///
+/// provide Path.layer { Path.to_namespaced_path "/tmp/file.txt" } // => "/tmp/file.txt"
+/// ```
 to_namespaced_path : String ->{Path} String
 let to_namespaced_path path = Path.to_namespaced_path path
 
-/// Provides platform-independent POSIX path operations under the supplied
-/// tag.
+/// Low-level constructor providing platform-independent POSIX path operations
+/// under an explicit service tag; wrapped by `layer`.
 layer_of : ServiceTag {Path} -> Layer none none {Path}
 foreign pure layer_of from "flick:Path" "flickLayer"
 
-/// Provides Node.js path operations using the host platform's path rules.
+/// Low-level constructor providing host-native Node.js path operations under
+/// an explicit service tag; wrapped by `node`.
 node_of : ServiceTag {Path} -> Layer none none {Path}
 foreign pure node_of from "flick:Path" "flickNode"
 
-/// POSIX paths, the same on every platform.
+/// Pure layer providing POSIX path semantics identically on every platform.
 layer : Layer none none {Path}
 let layer = layer_of Path
 
-/// The paths of the platform Node.js runs on.
+/// Layer providing path semantics matching the host OS under Node.js.
 node : Layer none none {Path}
 let node = node_of Path

@@ -1,9 +1,42 @@
-/// A defect raised by pure code: the computation stops, and the nearest
-/// handler of defects receives `message`, as it receives what a foreign
-/// function throws. A function that promises a defect, such as
-/// `Int.unsafe_div` by zero, raises it here; `todo` raises one too.
+/// Unrecoverable defects raised from pure code.
+///
+/// Unlike typed errors raised with [Fail](Fail.md) (`Fail.fail`), a defect is
+/// not tracked in a function's error row and bypasses `try` handlers. It halts
+/// the current fiber immediately and reaches the nearest defect boundary—such
+/// as a fiber supervisor ([Fiber](Fiber.md)), `Effect.exit` ([Effect](Effect.md)),
+/// or [Exit](Exit.md) (`Exit.find_defect`)—as inert diagnostic text, matching
+/// how uncaught foreign exceptions behave.
+///
+/// Reserve `defect` for broken preconditions, unreachable branches, and
+/// explicitly documented partial operations such as `Int.unsafe_div` by zero
+/// or `todo` ([Flick.Debug](Flick.Debug.md)). For recoverable failures, return
+/// [Result](Result.md) or fail with [Fail](Fail.md).
+///
+/// ```flick
+/// import Flick.Defect
+///
+/// require_positive : Int -> Int
+/// let require_positive n = if n > 0 then n else Flick.Defect.defect "expected a positive integer"
+///
+/// require_positive 5 // => 5
+/// ```
 module Flick.Defect exposing (defect)
 
-/// Stops the computation with the defect `message`.
+/// Immediately terminates the current computation with an unrecoverable defect
+/// carrying `message`.
+///
+/// Has return type `a` because it never returns normally. The defect is
+/// invisible to `try` and is only observable at a boundary that catches
+/// defects as inert text (such as `Effect.exit` or a fiber supervisor).
+///
+/// ```flick
+/// import Effect
+/// import Flick.Defect
+///
+/// main : Unit -> Unit
+/// let main () =
+///   let outcome = Effect.exit (task { Flick.Defect.defect "invariant violated" })
+///   if Exit.has_dies outcome then () else Flick.Defect.defect "expected defect"
+/// ```
 defect : String -> a
 foreign pure defect from "flick:rt" "defect"

@@ -1,70 +1,199 @@
-/// A way to combine two values of a type into one, as a value.
-/// `Combiner.combine c x y` runs it; `Reducer` adds a start value.
+/// First-class semigroups: values representing an associative way to combine
+/// two values of type `a` into one.
+///
+/// Choose `Combiner` over the `Semigroup` class in [Std.Base](Std.Base.md)
+/// when a type has multiple combining strategies, or when you want to pass,
+/// transform (`flip`, `intercalate`), or compose combiners per field
+/// (`struct`, `tuple2`, `tuple3`) at runtime. When you also have an identity /
+/// start value for folding lists, use [Reducer](Reducer.md) instead.
+///
+/// ```flick
+/// import Combiner
+///
+/// let csv = Combiner.make (++) |> Combiner.intercalate ", "
+/// Combiner.combine csv "red" "blue" // => "red, blue"
+///
+/// let merge = Combiner.struct { high = Combiner.max compare; tag = Combiner.first () }
+/// Combiner.combine merge { high = 3; tag = "v1" } { high = 9; tag = "v2" }
+/// // => { high = 9; tag = "v1" }
+/// ```
 module Combiner exposing (..)
 
-/// A combiner of values of `a`.
+/// A first-class binary combining strategy over values of type `a`.
 type Combiner a
 
-/// The combiner of `combine`, called as `combine self that`.
+/// Builds a `Combiner` from a binary function `combine self that`.
+///
+/// The supplied function should be associative so that derived combinators
+/// such as `intercalate` and `Reducer.combine_all` remain predictable.
+///
+/// ```flick
+/// import Combiner
+///
+/// let add = Combiner.make (+)
+/// Combiner.combine add 10 32 // => 42
+/// ```
 make : (a -> a -> a) -> Combiner a
 foreign pure make from "flick:Combiner" "make"
 
-/// Combines `self` with `that`.
+/// Runs the combiner on `self` and `that` in order.
+///
+/// ```flick
+/// import Combiner
+///
+/// let join = Combiner.make (fun a b -> a ++ "-" ++ b)
+/// Combiner.combine join "a" "b" // => "a-b"
+/// ```
 combine : Combiner a -> a -> a -> a
 foreign pure combine from "flick:Combiner" "flickCombine"
 
-/// The combiner with its arguments swapped.
+/// Returns a combiner with its two operands swapped:
+/// `combine (flip c) a b == combine c b a`.
+///
+/// ```flick
+/// import Combiner
+///
+/// let concat = Combiner.make (++)
+/// Combiner.combine (Combiner.flip concat) "first" "second" // => "secondfirst"
+/// ```
 flip : Combiner a -> Combiner a
 foreign pure flip from "flick:Combiner" "flip"
 
-/// The lesser of the two by the order; `self` on a tie.
+/// Returns a combiner that keeps the lesser value according to the given
+/// [Order](Order.md), keeping `self` (the left operand) on a tie.
+///
+/// ```flick
+/// import Combiner
+///
+/// let lesser = Combiner.min compare
+/// Combiner.combine lesser 8 3 // => 3
+/// Combiner.combine lesser 3 8 // => 3
+/// ```
 min : (a -> a -> Ordering) -> Combiner a
 foreign pure min from "flick:Combiner" "flickMin"
 
-/// The greater of the two by the order; `self` on a tie.
+/// Returns a combiner that keeps the greater value according to the given
+/// [Order](Order.md), keeping `self` (the left operand) on a tie.
+///
+/// ```flick
+/// import Combiner
+///
+/// let greater = Combiner.max compare
+/// Combiner.combine greater 8 3 // => 8
+/// Combiner.combine greater 3 8 // => 8
+/// ```
 max : (a -> a -> Ordering) -> Combiner a
 foreign pure max from "flick:Combiner" "flickMax"
 
-/// Keeps the first value.
+/// Returns a left-biased combiner that always keeps its first argument.
+///
+/// ```flick
+/// import Combiner
+///
+/// Combiner.combine (Combiner.first ()) "keep" "drop" // => "keep"
+/// ```
 first : Unit -> Combiner a
 foreign pure first from "flick:Combiner" "first"
   arity 0
 
-/// Keeps the last value.
+/// Returns a right-biased combiner that always keeps its second argument.
+///
+/// ```flick
+/// import Combiner
+///
+/// Combiner.combine (Combiner.last ()) "drop" "keep" // => "keep"
+/// ```
 last : Unit -> Combiner a
 foreign pure last from "flick:Combiner" "last"
   arity 0
 
-/// Always `a`, whatever it combines.
+/// Returns a combiner that ignores both inputs and always returns `a`.
+///
+/// ```flick
+/// import Combiner
+///
+/// Combiner.combine (Combiner.constant 0) 10 20 // => 0
+/// ```
 constant : a -> Combiner a
 foreign pure constant from "flick:Combiner" "constant"
 
-/// Puts `middle` between the two values: `combine (combine self middle) that`.
+/// Inserts `middle` between every pair of combined values:
+/// `combine (combine self middle) that`.
+///
+/// ```flick
+/// import Combiner
+///
+/// let joined = Combiner.make (++) |> Combiner.intercalate "/"
+/// Combiner.combine joined "usr" "bin" // => "usr/bin"
+/// ```
 intercalate : a -> Combiner a -> Combiner a
 foreign pure intercalate from "flick:Combiner" "intercalate"
   arity 1
 
-/// The greater of two BigInts.
+/// Combines two `BigInt` values by keeping the greater one.
+///
+/// ```flick
+/// import Combiner
+///
+/// Combiner.combine Combiner.bigint_max 10n 42n // => 42n
+/// ```
 bigint_max : Combiner BigInt
 foreign pure bigint_max from "flick:BigInt" "CombinerMax"
 
-/// The lesser of two BigInts.
+/// Combines two `BigInt` values by keeping the lesser one.
+///
+/// ```flick
+/// import Combiner
+///
+/// Combiner.combine Combiner.bigint_min 10n 42n // => 10n
+/// ```
 bigint_min : Combiner BigInt
 foreign pure bigint_min from "flick:BigInt" "CombinerMin"
 
-/// Combines two `Some`s with the combiner; a `None` on either side wins.
+/// Lifts a combiner to `Option a` with fail-fast semantics: combines two
+/// `Some` values with the inner combiner, and returns `None` if either operand
+/// is `None`.
+///
+/// ```flick
+/// import Combiner
+///
+/// let sum_opt = Combiner.option_fail_fast (Combiner.make (+))
+/// Combiner.combine sum_opt (Some 2) (Some 3) // => Some 5
+/// Combiner.combine sum_opt (Some 2) None // => None
+/// ```
 option_fail_fast : Combiner a -> Combiner (Option a)
 foreign pure option_fail_fast from "flick:Option" "makeCombinerFailFast"
 
-/// Combines records field by field, each field with its own combiner:
-/// `Combiner.struct { n = Combiner.max compare; s = Combiner.first () }`.
+/// Combines records field by field using a matching record of per-field
+/// combiners.
+///
+/// ```flick
+/// import Combiner
+///
+/// let c = Combiner.struct { n = Combiner.max compare; s = Combiner.first () }
+/// Combiner.combine c { n = 4; s = "a" } { n = 9; s = "b" } // => { n = 9; s = "a" }
+/// ```
 struct : Record.Map Combiner r cs => cs -> Combiner r
 foreign pure struct from "flick:Struct" "flickMakeCombiner"
 
-/// Combines pairs element by element.
+/// Combines two-element tuples component by component.
+///
+/// ```flick
+/// import Combiner
+///
+/// let c = Combiner.tuple2 (Combiner.max compare, Combiner.last ())
+/// Combiner.combine c (2, "a") (5, "b") // => (5, "b")
+/// ```
 tuple2 : (Combiner a, Combiner b) -> Combiner (a, b)
 foreign pure tuple2 from "flick:Tuple" "makeCombiner"
 
-/// Combines triples element by element.
+/// Combines three-element tuples component by component.
+///
+/// ```flick
+/// import Combiner
+///
+/// let c = Combiner.tuple3 (Combiner.min compare, Combiner.max compare, Combiner.first ())
+/// Combiner.combine c (2, 10, "x") (5, 3, "y") // => (2, 10, "x")
+/// ```
 tuple3 : (Combiner a, Combiner b, Combiner c) -> Combiner (a, b, c)
 foreign pure tuple3 from "flick:Tuple" "makeCombiner"

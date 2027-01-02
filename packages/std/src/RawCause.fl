@@ -1,11 +1,54 @@
-/// The whole native cause of a failure, which only an inert report shows.
+/// Safe, inert inspection of an erased runtime failure cause (`RawCause`).
+///
+/// A `RawCause` carries the full failure structure of a scope or fiber—typed
+/// errors, defects, and interruptions—without exposing the typed error row `e`.
+/// Scope finalizers ([Scope.add_finalizer_exit](Scope.md),
+/// [Effect.add_finalizer](Effect.md)), [Layer.Trace](Layer.Trace.md) `onEnd`
+/// callbacks, and [Logger](Logger.md) backends receive a `RawCause` (and
+/// [Failure.raw_cause](Failure.md) converts a typed `Failure e` into one).
+///
+/// Because a defect payload may originate from arbitrary runtime code, `RawCause`
+/// can only be decoded into an inert `CauseReport` via `inspect` and rendered to
+/// diagnostic text via `describe`. For typed queries over `Failure e`, see
+/// [Failure](Failure.md) and [Cause](Cause.md).
+///
+/// ```flick
+/// import Cause
+/// import Failure
+/// import RawCause
+///
+/// let raw = Failure.raw_cause (Cause.die "unexpected null" : Failure none)
+/// let report = RawCause.inspect raw
+/// RawCause.describe report // => "die unexpected null"
+/// ```
 module RawCause exposing (inspect, describe)
 
-/// Decodes a runtime cause into a report that distinguishes failure, defect,
-/// and interruption.
+/// Decodes a `RawCause` into an inert `CauseReport` that keeps typed failures,
+/// defects, and interruptions distinct without running any payload code.
+///
+/// Pass the resulting report to `describe` to render a human-readable summary.
+///
+/// ```flick
+/// import Cause
+/// import Failure
+/// import RawCause
+///
+/// let raw = Failure.raw_cause (Cause.interrupt (Some 4) : Failure none)
+/// RawCause.describe (RawCause.inspect raw) // => "interrupt"
+/// ```
 inspect : RawCause -> CauseReport
 foreign pure inspect from "flick:rt" "rawCauseInspectPure"
 
-/// One line per reason of the report, `fail NotFound` or `die <object>`.
+/// Formats a `CauseReport` as one diagnostic line per reason (such as
+/// `fail NotFound` or `die <message>`), or an empty string for an empty cause.
+///
+/// ```flick
+/// import Cause
+/// import Failure
+/// import RawCause
+///
+/// RawCause.describe (Failure.inspect (Cause.empty : Failure none)) // => ""
+/// RawCause.describe (Failure.inspect (Cause.die "bad state" : Failure none)) // => "die bad state"
+/// ```
 describe : CauseReport -> String
 foreign pure describe from "flick:rt" "describeReport"

@@ -1,6 +1,44 @@
-/// A count of permits taken and given back inside `Tx.atomically`
-/// transactions; taking more than are available retries the transaction
-/// until they are.
+/// A transactional counting semaphore whose permit acquisitions compose
+/// atomically inside [Tx.atomically](Tx.md) transactions.
+///
+/// Attempting to `acquire` or `acquire_n` more permits than are currently
+/// available calls `Tx.retry ()` automatically. Because permit state lives in
+/// STM, a single `Tx.atomically` block can atomically acquire permits from
+/// multiple `TxSemaphore` instances at once—avoiding lock-ordering deadlocks
+/// and partial acquisitions.
+///
+/// ## Safe guards vs manual transactions
+///
+/// - Prefer `with_permit`, `with_permits`, or [Scope](Scope.md)-bound
+///   `with_permit_scoped` when protecting a task or scope: permits are always
+///   released on success, typed error, defect, or interruption.
+/// - Use `acquire` / `acquire_n` / `try_acquire` / `try_acquire_n` and
+///   `release` / `release_n` inside `Tx.atomically` when composing with other
+///   STM values.
+///
+/// ## When to use `TxSemaphore`
+///
+/// - Use `TxSemaphore` when permit acquisition must compose transactionally
+///   with other semaphores or STM collections.
+/// - Use [Semaphore](Semaphore.md) for non-transactional concurrency limits
+///   (including dynamic `resize`).
+/// - Use [PartitionedSemaphore](PartitionedSemaphore.md) for fair per-key
+///   permit sharing across partitions.
+///
+/// ## Example
+///
+/// ```flick
+/// import Tx
+/// import TxSemaphore
+///
+/// acquire_both : TxSemaphore.TxSemaphore -> TxSemaphore.TxSemaphore ->{Async} Unit
+/// let acquire_both a b =
+///   Tx.atomically
+///     (task {
+///       TxSemaphore.acquire a
+///       TxSemaphore.acquire b
+///     })
+/// ```
 module TxSemaphore exposing (..)
 
 import Tx
@@ -8,60 +46,81 @@ import Tx
 // Shared by its tasks: its storage changes only in STM transactions, which Go
 // commits under the transaction lock, and JS and the VM run on one thread.
 @capability Share
-/// A transactional semaphore.
+/// A shared STM-backed counting semaphore.
 type TxSemaphore
 
-/// A new semaphore with `permits` permits, all available.
+/// Allocates a new `TxSemaphore` initialized with `permits` available permits.
 make : Int ->{Alloc} TxSemaphore
 foreign effect make from "flick:TxSemaphore" "make"
 
-/// The permits not taken.
+/// Returns the number of permits currently available inside the transaction.
 available : TxSemaphore ->{Tx.Transaction} Int
 foreign effect available from "flick:TxSemaphore" "available"
 
-/// The permits it was made with.
+/// Returns the permit capacity the semaphore was created with.
 capacity : TxSemaphore ->{Tx.Transaction} Int
 foreign effect capacity from "flick:TxSemaphore" "capacity"
 
-/// Takes a permit, waiting for one.
+/// Acquires one permit inside `Tx.Transaction`, calling `Tx.retry ()` if no
+/// permit is currently available.
 acquire : TxSemaphore ->{Async, Tx.Transaction} Unit
 foreign effect acquire from "flick:TxSemaphore" "acquire"
 
-/// Takes `n` permits, waiting for them.
+/// Acquires `n` permits atomically inside `Tx.Transaction`, calling
+/// `Tx.retry ()` until all `n` permits are available at once.
 acquire_n : Int -> TxSemaphore ->{Async, Tx.Transaction} Unit
 foreign effect acquire_n from "flick:TxSemaphore" "acquireN"
   arity 1
 
-/// Takes a permit if one is available.
+/// Non-blocking single-permit acquisition inside `Tx.Transaction`: takes one
+/// permit and returns `true` if available, or returns `false` immediately
+/// without retrying.
 try_acquire : TxSemaphore ->{Tx.Transaction} Bool
 foreign effect try_acquire from "flick:TxSemaphore" "tryAcquire"
 
-/// Takes `n` permits if they are available.
+/// Non-blocking multi-permit acquisition inside `Tx.Transaction`: takes all
+/// `n` permits and returns `true` if available, or takes none and returns
+/// `false` without retrying.
 try_acquire_n : Int -> TxSemaphore ->{Tx.Transaction} Bool
 foreign effect try_acquire_n from "flick:TxSemaphore" "tryAcquireN"
   arity 1
 
-/// Gives back a permit.
+/// Returns one permit to the semaphore within the current transaction, waking
+/// any retrying waiters once the transaction commits.
 release : TxSemaphore ->{Tx.Transaction} Unit
 foreign effect release from "flick:TxSemaphore" "release"
 
-/// Gives back `n` permits.
+/// Returns `n` permits to the semaphore within the current transaction.
 release_n : Int -> TxSemaphore ->{Tx.Transaction} Unit
 foreign effect release_n from "flick:TxSemaphore" "releaseN"
   arity 1
 
-/// Runs `body` holding a permit.
+/// Runs `body` while holding a single permit, guaranteeing the permit is
+/// returned however `body` exits (success, error, defect, or interruption).
 with_permit : TxSemaphore -> ((Eff r e a)^c ->{r; e} a)^c
 foreign effect with_permit from "flick:TxSemaphore" "withPermit"
   arity 1
   retention call
 
-/// Runs `body` holding `n` permits.
+/// Runs `body` while holding `n` permits, guaranteeing they are returned
+/// however `body` exits (success, error, defect, or interruption).
 with_permits : TxSemaphore -> Int -> ((Eff r e a)^c ->{r; e} a)^c
 foreign effect with_permits from "flick:TxSemaphore" "withPermits"
   arity 2
   retention call
 
-/// Holds a permit until the scope of region `s` closes.
+/// Acquires one permit and releases it automatically when the enclosing
+/// `scope` of region `s` closes (normally, on error, or on interruption).
+///
+/// ```flick
+/// import Tx
+/// import TxSemaphore
+///
+/// scoped_permit : TxSemaphore.TxSemaphore -> Int
+/// let scoped_permit sem = scope {
+///   TxSemaphore.with_permit_scoped sem
+///   Tx.atomically (task { TxSemaphore.available sem })
+/// }
+/// ```
 with_permit_scoped : TxSemaphore ->{Scope s} Unit
 foreign effect with_permit_scoped from "flick:TxSemaphore" "withPermitScoped"

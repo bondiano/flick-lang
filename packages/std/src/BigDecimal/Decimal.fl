@@ -1,5 +1,10 @@
-/// Coefficient-and-scale algorithms for `BigDecimal` where a backend has no
-/// decimal representation of its own.
+/// Internal coefficient-and-scale arithmetic algorithms backing
+/// [BigDecimal](BigDecimal.md) on targets without a native decimal type.
+///
+/// Represents every decimal as `(coefficient : BigInt, scale : Float)` where
+/// the numeric value is `coefficient × 10^-scale` and `scale` is a safe
+/// integer. All public entry points, error wrapping (`DecimalError`), and
+/// rounding-mode documentation live in [BigDecimal](BigDecimal.md).
 private module BigDecimal.Decimal exposing (..)
 
 import BigInt
@@ -9,6 +14,7 @@ import Int
 import Option
 import String
 
+/// Internal mirror of `BigDecimal.RoundingMode` used by `round_quotient`.
 type Mode =
   | ModeTowardZero
   | ModeAwayFromZero
@@ -22,9 +28,12 @@ type Mode =
   | ModeHalfCeiling
   | ModeExact
 
+/// Converts a validated safe-integer scale `Float` into a `BigInt`.
 scale_bigint : Float -> BigInt
 let scale_bigint sc = Option.with_default 0n (BigInt.from_number sc)
 
+/// Computes `10^n`, guarding against scale-alignment shifts above 20,000
+/// digits to avoid unbounded memory allocation.
 pow10_aligned : BigInt -> BigInt
 let pow10_aligned n =
   if n > 20000n then
@@ -32,18 +41,23 @@ let pow10_aligned n =
   else
     10n ** n
 
+/// Returns `true` when every byte from index `i` onward is an ASCII digit
+/// (`'0'..='9'`).
 all_digits : Int -> String -> Bool
 let all_digits i s =
   match String.char_code_at i s with
   | Some c -> c >= 48 && c <= 57 && all_digits (i + 1) s
   | None -> true
 
+/// Returns `true` when `s` is an optional ASCII `+`/`-` sign followed by at
+/// least one ASCII decimal digit.
 signed_digits : String -> Bool
 let signed_digits s =
   let first = String.char_code_at 0 s
   let start = if first == Some 43 || first == Some 45 then 1 else 0
   String.length s > start && all_digits start s
 
+/// Counts consecutive trailing `'0'` digits ending before index `end`.
 trailing_zeros : String -> Int -> Int
 let trailing_zeros s end =
   match String.char_code_at (end - 1) s with
@@ -170,7 +184,14 @@ let rescale target value sc =
   else
     value
 
-/// Integer quotient `num / den` rounded by `mode`; `None` when `ModeExact` needs rounding.
+/// Computes the exact integer quotient `num / den` rounded according to `mode`,
+/// or `None` when `ModeExact` encounters a non-zero remainder.
+///
+/// Uses `2 * |r| - |den|` to classify exact half-way remainders without
+/// floating-point intermediates, guaranteeing identical rounding for all 11
+/// modes (`TowardZero`, `AwayFromZero`, `Floor`, `Ceiling`, `HalfEven`,
+/// `HalfOdd`, `HalfAwayFromZero`, `HalfTowardZero`, `HalfFloor`,
+/// `HalfCeiling`, and `Exact`) across every target.
 round_quotient : BigInt -> BigInt -> Mode -> Option BigInt
 let round_quotient num den mode =
   let q = num / den
@@ -223,6 +244,8 @@ let divide_precision av as_ bv bs =
       let q_final = if r_end * 10n / den >= 5n then q_mid + 1n else q_mid
       (if negative then -q_final else q_final, BigInt.to_number sc_end)
 
+/// Compares two strictly positive `(coefficient, scale)` pairs without
+/// materializing huge powers of 10 when their scales differ by more than 100.
 compare_pos : BigInt -> Float -> BigInt -> Float -> Ordering
 let compare_pos av as_ bv bs =
   let sa = scale_bigint as_

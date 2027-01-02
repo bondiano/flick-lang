@@ -1,5 +1,5 @@
 /// Canonical key ordering, schema path parsing, and spanned-node navigation for `Fln`.
-module Fln.Path exposing (..)
+private module Fln.Path exposing (..)
 
 import Fln.Lex
 import Float
@@ -53,6 +53,8 @@ sort_pairs : List (String, a) -> List (String, a)
 let sort_pairs xs =
   if pairs_sorted xs then xs else List.sort_by (fun (lk, _) (rk, _) -> compare lk rk) xs
 
+/// One navigation step (`FieldStep` for record keys/constructor slots, or
+/// `IndexStep` for zero-based list/tuple indices) in a schema error path.
 type PathStep = FieldStep String | IndexStep Int
 
 /// Reads a nonempty string of ASCII decimal digits as an Int. Returns `None` for empty input or any
@@ -124,6 +126,7 @@ let parse_path_steps path =
           go end_i ([FieldStep seg] ++ rev_acc)
     go 0 []
 
+/// Projection of a spanned syntax node for generic path-to-span resolution.
 type SpannedView sp a =
   | ViewLeaf sp
   | ViewRecord sp (List (String, sp, a))

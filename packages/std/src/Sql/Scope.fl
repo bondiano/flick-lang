@@ -1,5 +1,55 @@
-/// Combinators for composing and proof-tagging reusable checked SQL query
+/// Combinators for composing and proof-tagging reusable, type-checked SQL query
 /// scopes (`Sql.Scope` and `Sql.JoinScope`).
+///
+/// A scope built with `sql scope` (see [Sql](Sql.md)) can be shared across
+/// `SELECT` rows, `COUNT(*)` totals, `UPDATE`, and `DELETE` queries via
+/// `use $(scope)`. The type system distinguishes two modes:
+///
+/// - **Predicate scopes (`Sql.Scope d tags tables`):** contain only `WHERE`
+///   conditions; usable in `from`, `update`, `delete_from`, [`combine`](#combine),
+///   [`all`](#all), and [`any`](#any) (`OR`).
+/// - **Join scopes (`Sql.JoinScope d tags tables`):** may add `JOIN` clauses;
+///   usable in `from`, [`combine`](#combine), and [`all`](#all) (`AND`), and
+///   statically rejected by [`any`](#any). Widen a predicate scope with
+///   [`with_joins`](#with_joins).
+///
+/// ## Proof tags for compile-time invariants
+///
+/// Use [`tag`](#tag) with an opaque witness type to certify that a scope
+/// enforces an invariant (such as tenant isolation or soft-delete filtering).
+/// [`combine`](#combine) preserves proof tags from both operands via
+/// `Row.Overlay`, allowing executors wrapping [Database](Database.md) to require
+/// `Record.HasField` statically. [`all`](#all) and [`any`](#any) clear proof
+/// tags to `{}` because empty lists or disjunctions weaken guarantees. See also
+/// [Sql.Order](Sql.Order.md) for dynamic `ORDER BY` clauses.
+///
+/// ## Quick start
+///
+/// ```flick
+/// import Sql exposing (Pg)
+/// import Sql.Scope
+///
+/// sql table Articles "articles" {
+///   id : bigint primary key generated always as BigInt
+///   title : text not null as String
+///   published : boolean not null as Bool
+/// }
+///
+/// matching_articles : Sql.Template Pg Sql.ReadOnly {} { id : BigInt }
+/// let matching_articles =
+///   let published = sql scope (a in Articles) { where a.published }
+///   let titles =
+///     Sql.Scope.any [
+///       sql scope (a in Articles) { where a.title == $("alpha") },
+///       sql scope (a in Articles) { where a.title == $("beta") },
+///     ]
+///   let filter = Sql.Scope.combine published titles
+///   sql {
+///     from a in Articles
+///     use $(filter)
+///     select a.id
+///   }
+/// ```
 module Sql.Scope exposing (empty, all, any, combine, with_joins, tag)
 
 import List
@@ -11,18 +61,36 @@ import Sql.Derive as Derive
 retag_scope : Sql.Scoped d m t1 tables -> Sql.Scoped d m2 t2 tables
 foreign pure retag_scope from "flick:rt" "identity"
 
-/// An empty untagged scope that adds no joins and no predicates.
+/// An empty untagged scope that adds no joins and no predicates; identity
+/// element for [`combine`](#combine) and [`all`](#all).
 empty : Sql.Scoped d m {} tables
 let empty = Derive.wrap_scope { joins = []; predicates = []; tables = [] }
 
 /// Widens a predicate-only `Sql.Scope` to a `Sql.JoinScope`, preserving its
-/// proof tags.
+/// proof tags so it can be combined with scopes that introduce `JOIN` clauses.
 with_joins : Sql.Scope d tags tables -> Sql.JoinScope d tags tables
 let with_joins s = retag_scope s
 
-/// Attaches a proof tag under label `l` to a scope. Constructing the call
-/// requires a runtime witness value of type `t`, so callers outside the module
-/// defining an opaque witness type cannot forge its proof tag.
+/// Attaches a compile-time proof tag under label `l` to a scope.
+///
+/// Passing a runtime witness value of type `t` prevents code outside the module
+/// that owns an opaque witness type from forging the proof tag.
+///
+/// ```flick
+/// import Record
+/// import Sql exposing (Pg)
+/// import Sql.Scope
+///
+/// type TenantProof = TenantProof
+///
+/// for_tenant :
+///   String -> Sql.Scope Pg { tenant : TenantProof } { tenant : Sql.Column String Sql.NonNull w }
+/// let for_tenant tid =
+///   Sql.Scope.tag
+///     (Record.label : Record.Label "tenant")
+///     TenantProof
+///     (sql scope on row { where row.tenant == $tid })
+/// ```
 tag :
   forall (m : Sql.ScopeMode) (l : Symbol) d t tags tables.
   Record.Label l ->

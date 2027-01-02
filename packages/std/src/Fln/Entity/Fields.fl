@@ -1,5 +1,5 @@
 /// Read spanned fields and preserve the source of a malformed entity or scene.
-module Fln.Entity.Fields exposing (..)
+private module Fln.Entity.Fields exposing (..)
 
 import Fln
 import Fln.Codec

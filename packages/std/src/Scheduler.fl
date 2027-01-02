@@ -1,40 +1,83 @@
-/// How fibers take turns. A task runs with the scheduler and the yield
-/// policy its caller sets; Flick code never hands raw JS tasks to a
-/// dispatcher.
+/// Controls how the Flick runtime schedules fibers and when cooperative tasks
+/// yield.
+///
+/// Every task runs under the `Scheduler` and yield policy inherited from its
+/// caller. Flick programs configure scheduling declaratively using
+/// `with_scheduler`, `with_max_ops_before_yield`, and
+/// `with_prevent_scheduler_yield` rather than dispatching raw runtime turns
+/// directly.
+///
+/// ## Cooperative yielding
+///
+/// Fibers yield cooperatively after executing a bounded number of runtime
+/// operations (`max_ops_before_yield`) so long-running computations do not
+/// starve concurrent fibers or timers. Lower the budget to improve
+/// responsiveness across many compute-bound fibers, or temporarily suppress
+/// yielding with `with_prevent_scheduler_yield true` for tightly scoped work
+/// where predictable latency matters more than fairness.
+///
+/// ## Example
+///
+/// ```flick
+/// import Scheduler
+///
+/// tuned_task : Unit ->{Alloc, IO} Int
+/// let tuned_task () =
+///   let sched = Scheduler.make_mixed ()
+///   Scheduler.with_scheduler
+///     sched
+///     (task { Scheduler.with_max_ops_before_yield 16 (task { Scheduler.max_ops_before_yield () }) })
+/// ```
 module Scheduler exposing (..)
 
-/// A scheduler of fibers.
+/// An opaque fiber scheduler controlling how ready fibers take turns.
 type Scheduler
 
-/// A fresh scheduler of the default kind: microtasks, then `setImmediate`,
-/// yielding by priority.
+/// Allocates a fresh mixed scheduler using the runtime's default
+/// priority-based cooperative policy, batching immediate turns before yielding
+/// to the host event loop.
 make_mixed : Unit ->{Alloc} Scheduler
 foreign make_mixed from "flick:Scheduler" "flickMakeMixed"
   arity 0
 
-/// The scheduler of the current fiber.
+/// Returns the `Scheduler` currently governing the calling fiber.
 current : Unit ->{IO} Scheduler
 foreign effect current from "flick:Scheduler" "flickCurrent"
   arity 0
 
-/// Runs `task` with the scheduler.
+/// Runs `task` (and any fibers it spawns) under `scheduler`, restoring the
+/// previous scheduler once `task` exits.
 with_scheduler : Scheduler -> (Eff r e a)^c ->{r; e} a
 foreign effect with_scheduler from "flick:Scheduler" "flickWithScheduler"
   arity 1
   retention call
 
-/// The number of steps a fiber of the current task runs before it yields.
+/// Returns the current cooperative yield budget: the maximum number of runtime
+/// operations a fiber executes before yielding to the scheduler.
 max_ops_before_yield : Unit ->{IO} Int
 foreign effect max_ops_before_yield from "flick:Scheduler" "flickMaxOpsBeforeYield"
   arity 0
 
-/// Runs `task` with fibers yielding after that many steps.
+/// Runs `task` with a scoped cooperative yield budget of `n` operations before
+/// yielding, restoring the caller's budget when `task` completes.
+///
+/// ```flick
+/// import Scheduler
+///
+/// frequent_yields : Unit ->{IO} Int
+/// let frequent_yields () =
+///   Scheduler.with_max_ops_before_yield 8 (task { Scheduler.max_ops_before_yield () })
+/// ```
 with_max_ops_before_yield : Int -> (Eff r e a)^c ->{r; e} a
 foreign effect with_max_ops_before_yield from "flick:Scheduler" "flickWithMaxOpsBeforeYield"
   arity 1
   retention call
 
-/// Runs `task` with fibers that, if `prevent`, never yield to the scheduler.
+/// Runs `task` with scheduler yielding disabled when `prevent` is `true` (or
+/// re-enabled when `false`), restoring the previous setting on exit.
+///
+/// Disabling yields prevents cooperative preemption during `task`; keep such
+/// sections short so other fibers and timers are not starved.
 with_prevent_scheduler_yield : Bool -> (Eff r e a)^c ->{r; e} a
 foreign effect with_prevent_scheduler_yield from "flick:Scheduler" "flickWithPreventSchedulerYield"
   arity 1

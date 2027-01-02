@@ -1,95 +1,201 @@
-/// A value that is set once, which tasks wait for. `Deferred e a` ends with
-/// an `a` or a typed error of `e`; each waiting task gets the same outcome,
-/// and completing it again does nothing.
+/// A single-assignment asynchronous variable (`Deferred e a`) that fibers
+/// complete once and await many times.
+///
+/// A `Deferred` starts empty and transitions at most once to a completed state:
+/// a value of `a`, a typed failure in `e`, a defect, or an interruption. The
+/// first completion wins and returns `true`; every later completion leaves the
+/// outcome unchanged and returns `false`. Every fiber calling `await_`—before
+/// or after completion—observes the exact same outcome.
+///
+/// ## When to use `Deferred`
+///
+/// - Use `Deferred` to hand off a one-time result or failure between fibers
+///   (such as signaling initialization, coordinating a handshake, or caching a
+///   single computation's outcome).
+/// - Use [Latch](Latch.md) for a reusable open/close barrier that carries no
+///   payload.
+/// - Use [Queue](Queue.md) for sending a sequence of messages between fibers.
+/// - Use [TxDeferred](TxDeferred.md) when completing or awaiting a one-time
+///   value must compose inside [Tx.atomically](Tx.md) transactions.
+///
+/// ## Blocking vs non-blocking operations and sharing
+///
+/// - `await_` suspends the calling fiber (`{State, Async; e}`) until the
+///   deferred completes.
+/// - `is_done` and `poll` inspect completion state immediately (`{State}`)
+///   without suspending.
+/// - Both the value `a` and error row `e` must be `Share` on completing calls
+///   because every awaiting fiber receives the same completed outcome.
+///
+/// ## Example
+///
+/// ```flick
+/// import Deferred
+///
+/// main : Unit ->{Alloc, State, Async} Unit
+/// let main () =
+///   let ready : Deferred.Deferred none String = Deferred.make ()
+///   let first = Deferred.succeed "initialized" ready
+///   let second = Deferred.succeed "ignored" ready
+///   let value = Deferred.await_ ready
+///   let _ = (first, second, value)
+///   ()
+/// ```
 module Deferred exposing (..)
 
 // Shared by its awaiters: Go guards its storage with a lock, and JS and the
 // VM run their fibers on one thread, so both its value and any failed error
 // it hands out must be `Share`.
 @capability Share when Share a, Share e
-/// A one-time result of `a`, or a failure with an error of `e`.
+/// A one-time asynchronous result holding a value of `a` or a typed error of
+/// `e`.
+///
+/// Carries `Share` when both `a` and `e` are `Share`.
 type Deferred (e : ErrorRow) a
 
-/// An empty deferred.
+/// Allocates a new, empty `Deferred`.
 make : Unit ->{Alloc} Deferred e a
 foreign effect make from "flick:Deferred" "make"
   arity 0
 
-/// Waits until the deferred is completed, then succeeds or fails as it did.
+/// Suspends the calling fiber until the deferred is completed, then returns
+/// its value or reproduces its failure or interruption.
+///
+/// Named `await_` because `await` is a language keyword. If the deferred is
+/// already completed, returns or fails immediately.
 await_ : Deferred e a ->{State, Async; e} a
 foreign effect await_ from "flick:Deferred" "await"
 
-/// Runs `task` once and completes the deferred with its outcome; whether
-/// this call completed it.
+/// Runs `task` once and completes the deferred with its exit (success, typed
+/// error, defect, or interruption), returning `true` if this call completed
+/// the deferred and `false` if it was already completed.
+///
+/// Unlike `complete_with`, `task` runs immediately in the caller and its
+/// outcome is cached for all awaiters.
+///
+/// ```flick
+/// import Deferred
+///
+/// main : Unit ->{Alloc, State, Async} Unit
+/// let main () =
+///   let slot : Deferred.Deferred none Int = Deferred.make ()
+///   let won = Deferred.complete (task { 21 * 2 }) slot
+///   let answer = Deferred.await_ slot
+///   let _ = (won, answer)
+///   ()
+/// ```
 complete : (Share a, Share e) => (Eff r e a)^c -> Deferred e a ->{State | r} Bool
 foreign effect complete from "flick:Deferred" "complete"
   arity 1
   retention call
 
-/// Completes the deferred with `task` itself: each waiting task runs it.
+/// Completes the deferred by storing `task` itself rather than running it
+/// first; returns `true` if this call won.
+///
+/// Every fiber that awaits the deferred runs `task` independently when it
+/// completes. Because `task` may execute multiple times, it must be reusable
+/// (`^{}`). Prefer `complete` when `task` should execute only once.
 complete_with : (Share a, Share e) => (Eff {State} e a)^{} -> Deferred e a ->{State} Bool
 foreign effect complete_with from "flick:Deferred" "completeWith"
   arity 1
 
-/// Completes the deferred with how a computation ended.
+/// Completes the deferred with an [Exit](Exit.md) outcome (success or
+/// failure), returning `true` if this call completed it.
 done : (Share a, Share e) => Exit e a -> Deferred e a ->{State} Bool
 foreign effect done from "flick:Deferred" "flickDone"
   arity 1
 
-/// Fails the deferred with `error`.
+/// Completes the deferred with the typed error `error`, returning `true` if
+/// this call completed it.
+///
+/// Every current and future `await_` call fails with `error`.
 fail : Share e => Errors e -> Deferred e a ->{State} Bool
 foreign effect fail from "flick:Deferred" "fail"
   arity 1
 
-/// Fails the deferred with the error `f ()` computes.
+/// Lazily computes `f ()` and completes the deferred with the resulting typed
+/// error, returning `true` if this call completed it.
 fail_sync : Share e => (Unit -> Errors e)^c -> Deferred e a ->{State} Bool
 foreign effect fail_sync from "flick:Deferred" "failSync"
   arity 1
   retention call
 
-/// Fails the deferred with the whole cause of `failure`.
+/// Completes the deferred with the full [Failure](Failure.md) cause (including
+/// typed errors, defects, or interruptions), returning `true` if this call
+/// completed it.
 fail_cause : Share e => Failure e -> Deferred e a ->{State} Bool
 foreign effect fail_cause from "flick:Deferred" "flickFailCause"
   arity 1
 
-/// Fails the deferred with the cause of the failure `f ()` gives.
+/// Lazily computes `f ()` and completes the deferred with the resulting
+/// [Failure](Failure.md) cause, returning `true` if this call completed it.
 fail_cause_sync : Share e => (Unit -> Failure e)^c -> Deferred e a ->{State} Bool
 foreign effect fail_cause_sync from "flick:Deferred" "flickFailCauseSync"
   arity 1
   retention call
 
-/// Completes the deferred with an interruption: waiting tasks are
-/// interrupted.
+/// Completes the deferred with an interruption from the current fiber,
+/// interrupting every current and future awaiter; returns `true` if this call
+/// completed it.
 interrupt : Deferred e a ->{State} Bool
 foreign effect interrupt from "flick:Deferred" "interrupt"
 
-/// `interrupt`, naming the fiber id of the interruption.
+/// Like `interrupt`, tagging the interruption with an explicit fiber id.
 interrupt_with : Float -> Deferred e a ->{State} Bool
 foreign effect interrupt_with from "flick:Deferred" "interruptWith"
   arity 1
 
-/// Whether the deferred is completed.
+/// Non-blocking check returning `true` if the deferred has been completed and
+/// `false` if it is still empty.
 is_done : Deferred e a ->{State} Bool
 foreign effect is_done from "flick:Deferred" "isDone"
 
-/// The outcome as a task, without waiting: `None` while it is not
-/// completed.
+/// Non-blocking inspection returning `None` while empty, or `Some task` whose
+/// execution produces the completed value or failure once done.
+///
+/// ```flick
+/// import Deferred
+///
+/// main : Unit ->{Alloc, State} Unit
+/// let main () =
+///   let d : Deferred.Deferred none Int = Deferred.make ()
+///   let before = Deferred.poll d
+///   let _ = Deferred.succeed 7 d
+///   let after = Deferred.poll d
+///   let _ = (before, after)
+///   ()
+/// ```
 poll : Deferred e a ->{State} Option (Eff {State} e a)
 foreign effect poll from "flick:Deferred" "poll"
 
-/// Completes the deferred with `value`.
+/// Completes the deferred with `value`, waking all current awaiters and
+/// returning `true` if this call completed it (or `false` if already done).
 succeed : Share a => a -> Deferred e a ->{State} Bool
 foreign effect succeed from "flick:Deferred" "succeed"
   arity 1
 
-/// Completes the deferred with the value `f ()` computes.
+/// Lazily evaluates `f ()` and completes the deferred with its result,
+/// returning `true` if this call completed it.
 sync : Share a => (Unit -> a)^c -> Deferred e a ->{State} Bool
 foreign effect sync from "flick:Deferred" "sync"
   arity 1
   retention call
 
-/// Runs `task` and completes `deferred` with its outcome:
-/// `task |> Deferred.into deferred`.
+/// Runs `task` and completes `deferred` with its outcome; designed for piping
+/// (`task |> Deferred.into deferred`).
+///
+/// Returns `true` if this call completed `deferred`.
+///
+/// ```flick
+/// import Deferred
+///
+/// main : Unit ->{Alloc, State, Async} Unit
+/// let main () =
+///   let out : Deferred.Deferred none String = Deferred.make ()
+///   let _ = task { "done" } |> Deferred.into out
+///   let _ = Deferred.await_ out
+///   ()
+/// ```
 into : (Share a, Share e) => Deferred e a -> (Eff r e a)^c ->{State | r} Bool
 foreign effect into from "flick:Deferred" "into"
   arity 1

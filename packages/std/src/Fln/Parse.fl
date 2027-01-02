@@ -1,5 +1,5 @@
 /// Recursive-descent parser for `Fln`.
-module Fln.Parse exposing (
+private module Fln.Parse exposing (
   Builders,
   Limits,
   default_limits,
@@ -29,6 +29,7 @@ import Fln.Number
 import Fln.Parse.State exposing (..)
 import String
 
+/// Re-exported AST builder record shared with `Fln.Number`.
 type alias Builders a = Fln.Number.Builders a
 
 /// Reads a numeric literal with its suffix and passes the span and value to the numeric builder.

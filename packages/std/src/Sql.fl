@@ -1,8 +1,49 @@
-/// Typed SQL for PostgreSQL and SQLite, as `[sql] dialect` of the project
-/// says. A `sql table` block describes a table; a `sql params { … }` block
-/// is a checked `Template` whose parameters and result row the compiler
-/// infers. Building and binding a query is pure: only `Database.query`, or
-/// `Vm.Sqlite.fetch` for SQLite, talks to the database.
+/// Compile-time checked SQL templates, queries, columns, scopes, and raw SQL
+/// builders for PostgreSQL and SQLite.
+///
+/// Declare schemas with `sql table` and write checked queries with `sql`; the
+/// compiler checks column types, nullability, write rules, and dialect (`Pg` or
+/// `Sqlite` via `[sql]` in `flick.toml`). Building and binding queries is pure:
+///
+/// 1. `sql table` defines a typed [`Table`](#table) of [`Column`](#column)s.
+/// 2. `sql` compiles to a [`Template`](#template) with a [`Contract`](#contract)
+///    (`ReadOnly`, `WriteRows`, `WriteOnly`, plus proof tags from scopes).
+/// 3. [`bind`](#bind) attaches parameters into a [`Query`](#query) (inspect via
+///    [`text`](#text) and [`parameter_count`](#parameter_count)).
+/// 4. Run PostgreSQL queries via [Database](Database.md) and DDL migrations via
+///    [Database.Migrate](Database.Migrate.md), or SQLite via `Vm.Sqlite`.
+///
+/// ## Composable fragments and raw SQL
+///
+/// - **[Sql.Scope](Sql.Scope.md)**: reusable `WHERE` ([`Scope`](#scope)) and
+///   `JOIN` ([`JoinScope`](#joinscope)) fragments with unforgeable proof `tag`s.
+/// - **[Sql.Order](Sql.Order.md)**: dynamic `ORDER BY` ([`Order`](#order)).
+/// - **Raw SQL**: validate identifiers with [`identifier`](#identifier) and
+///   build parameterized [`Raw`](#raw) pieces for [`unsafe_query`](#unsafe_query)
+///   or [`unsafe_execute`](#unsafe_execute), or declare SQL functions with
+///   [`unsafe_fn`](#unsafe_fn) and [`unsafe_infix`](#unsafe_infix).
+///
+/// ```flick
+/// import Sql exposing (Pg)
+///
+/// sql table Users "users" {
+///   id : bigint primary key generated always as BigInt
+///   name : text not null as String
+/// }
+///
+/// find_user : Sql.Template Pg Sql.ReadOnly { id : BigInt } { id : BigInt; name : String }
+/// let find_user = sql p {
+///   from u in Users
+///   where u.id == p.id
+///   select { id = u.id; name = u.name }
+/// }
+///
+/// find_ada : Sql.Query Pg Sql.ReadOnly { id : BigInt; name : String }
+/// let find_ada = Sql.bind find_user { id = 42n }
+///
+/// rendered_sql : String
+/// let rendered_sql = Sql.text find_ada
+/// ```
 module Sql exposing (..)
 
 import BigDecimal exposing (BigDecimal)
@@ -52,171 +93,187 @@ type Column t (n : Nullability) (w : ColumnWrite)
 /// The table `name` whose columns are the record `cols` of `Column`s.
 type Table (name : Symbol) cols
 
-/// Whether a SQL statement reads rows (`SELECT`) or mutates data (`INSERT`,
-/// `UPDATE`, `DELETE`).
+/// Whether a SQL statement reads (`SELECT`) or mutates (`INSERT`/`UPDATE`/`DELETE`).
 kind Statement = Read | Write
 
-/// Whether a SQL statement produces result rows (`SELECT`, or a write with
-/// `returning`) or only an affected row count.
+/// Whether a statement returns rows (`SELECT` / `returning`) or only a row count.
 kind Rows = HasRows | NoRows
 
-/// Compile-time statement contract for `Template` and `Query`: `op`
-/// distinguishes `Read` from `Write`, `rows` distinguishes `HasRows` from
-/// `NoRows`, and `tags` carries proof witnesses from spliced scopes (`{}` when
-/// untagged).
+/// Statement contract for `Template`/`Query`: `op` (`Read`/`Write`), `rows`
+/// (`HasRows`/`NoRows`), and proof `tags` from spliced scopes (`{}` if untagged).
 type Contract (op : Statement) (rows : Rows) (tags : Type)
 
-/// Shorthand contract for a `SELECT` query returning rows.
+/// Contract for a `SELECT` query returning rows.
 type alias ReadOnly = Contract Read HasRows {}
 
-/// Shorthand contract for a write (`INSERT`, `UPDATE`, `DELETE`) with `returning`.
+/// Contract for a write (`INSERT`, `UPDATE`, `DELETE`) with `returning`.
 type alias WriteRows = Contract Write HasRows {}
 
-/// Shorthand contract for a write (`INSERT`, `UPDATE`, `DELETE`) without `returning`.
+/// Contract for a write (`INSERT`, `UPDATE`, `DELETE`) without `returning`.
 type alias WriteOnly = Contract Write NoRows {}
 
-/// The shape of a query for dialect `d` and statement contract `c`, with named
-/// parameters `p` not yet bound, giving rows `r`.
+/// Unbound query template for dialect `d`, contract `c`, parameters `p`, rows `r`.
 type Template d c p r
 
-/// A query for dialect `d` and statement contract `c` with its parameters
-/// bound, giving rows `r`.
+/// Bound query for dialect `d`, contract `c`, returning rows `r`.
 type Query d c r
 
-/// Whether a reusable scope introduces `JOIN` clauses or only predicates.
-/// Predicate-only scopes may be combined with `Sql.Scope.any` (`OR`) and
-/// spliced into `update` and `delete_from`; scopes with joins may only be
-/// combined with `Sql.Scope.all` (`AND`) and spliced into `from` queries.
+/// Whether a scope adds `JOIN`s (`WithJoins`, `from`/`all` only) or only
+/// predicates (`PredOnly`, also usable in `update`, `delete_from`, and `any`).
 kind ScopeMode = PredOnly | WithJoins
 
-/// A reusable checked SQL predicate or join fragment over table aliases or
-/// target-table columns `tables`, for dialect `d`, join mode `m`, and proof
-/// tag record `tags` (`{}` when untagged).
+/// Reusable checked SQL predicate or join fragment over `tables` for dialect `d`,
+/// mode `m`, and proof tags `tags`.
 type Scoped d (m : ScopeMode) (tags : Type) (tables : Type)
 
-/// A reusable checked SQL predicate fragment over `tables` with proof tags
-/// `tags`: usable in `from`, `update`, `delete_from`, `Sql.Scope.combine`,
-/// `Sql.Scope.all`, and `Sql.Scope.any`.
+/// Predicate-only scope usable in `from`, `update`, `delete_from`, `all`, and `any`.
 type alias Scope d tags tables = Scoped d PredOnly tags tables
 
-/// A reusable checked SQL fragment that may add `JOIN` clauses over `tables`
-/// with proof tags `tags`: usable in `from` queries, `Sql.Scope.combine`, and
-/// `Sql.Scope.all`.
+/// Scope that may add `JOIN` clauses; usable in `from`, `combine`, and `all`.
 type alias JoinScope d tags tables = Scoped d WithJoins tags tables
 
-/// A reusable checked SQL `ORDER BY` specification over `tables`.
+/// Reusable checked `ORDER BY` specification over `tables`.
 type Order d tables
 
-/// A typed SQL function or binary infix operator for dialect `d`, with explicit
-/// result nullability `n`, argument shape `args` (`Unit` for 0-ary, `a` for
-/// 1-ary, `(a, b, ...)` tuple for N-ary), and base result type `ret`.
+/// Typed SQL function or infix operator for dialect `d`, result nullability `n`,
+/// argument shape `args` (`Unit`, `a`, or tuple), and base return type `ret`.
 type Fn d (n : Nullability) args ret
 
-/// A reusable checked SQL expression over table aliases or target-table
-/// columns `tables`, for dialect `d`, with explicit nullability `n` and base
-/// value type `t`.
+/// Reusable checked SQL expression over `tables` for dialect `d`, nullability `n`, and type `t`.
 type Expr d (tables : Type) (n : Nullability) t
 
-/// A three-state filter for a nullable column: skip the filter (`Any`),
-/// match SQL `NULL` (`IsNull`), or compare against a value (`Equal`).
+/// Three-state nullable column filter for `where_filter` (`Any`, `IsNull`, `Equal v`).
 type Filter a = Any | IsNull | Equal a
   deriving Eq, Show
 
-/// A three-state partial update for a nullable column: leave untouched
-/// (`Keep`), write a new value (`Set`), or write SQL `NULL` (`SetNull`).
+/// Three-state nullable column update for `set_patch` (`Keep`, `Set v`, `SetNull`).
 type Patch a = Keep | Set a | SetNull
   deriving Eq, Show
 
-/// A parameter its codec could not encode.
+/// Parameter codec encode failure naming `parameter` and `message`.
 type error EncodeError = EncodeError { parameter : String; message : String }
   deriving Eq, Show
 
-/// A response that does not match the query: a column of another SQL
-/// type, a value its codec refuses.
+/// Returned row column decode failure naming `column` and `message`.
 type error DecodeError = DecodeError { column : String; message : String }
   deriving Eq, Show
 
-/// What the database or the driver refused, as inert data: the SQLSTATE
-/// `code` (empty for a driver failure), the message and the violated
-/// constraint, if any.
+/// Database/driver error: SQLSTATE `code` (`""` on driver error, `"commit_unknown"`
+/// if commit response was lost), `message`, and optional violated `constraint`.
 type error DbError = DbError { code : String; message : String; constraint : Option String }
   deriving Eq, Show
 
-/// The codec of a column whose type is not its SQL type's: `decode` reads
-/// a value of the SQL type and may refuse it, `encode` gives one back.
+/// Bidirectional column `PureCodec` between SQL type `a` and domain type `b`
+/// (for `via` in `sql table`); `decode` may fail with `SchemaError`.
+///
+/// ```flick
+/// import Sql
+///
+/// type UserId = UserId BigInt
+///
+/// user_id_codec : PureCodec BigInt UserId
+/// let user_id_codec = Sql.codec (fun n -> Ok (UserId n)) (fun (UserId n) -> n)
+/// ```
 codec : (a -> Result SchemaError b)^c -> (b -> a)^c -> (PureCodec a b)^c
 foreign pure codec from "flick:sql" "sqlCodec"
   arity 2
   retention call
 
-/// Binds the parameters: no I/O.
+/// Purely binds parameters `p` to a `Template`, producing a `Query` with no I/O.
 bind : Template d c p r -> p -> Query d c r
 foreign pure bind from "flick:sql" "sqlBind"
 
-/// The SQL text of a query, with placeholders for its parameters: `$n` for
-/// PostgreSQL, `?n` for SQLite.
+/// Rendered SQL text of a bound `Query` (`$1`, `$2` on Pg; `?1`, `?2` on SQLite).
 text : Query d c r -> String
 foreign pure text from "flick:sql" "sqlText"
 
-/// The SQL text of a template: the same as of any query bound from it.
+/// Rendered SQL text of a `Template` before binding.
 template_text : Template d c p r -> String
 foreign pure template_text from "flick:sql" "sqlTemplateText"
 
-/// How many parameters a query passes beside its text.
+/// Number of bound parameter placeholders attached to a `Query`.
 parameter_count : Query d c r -> Int
 foreign pure parameter_count from "flick:sql" "sqlParameterCount"
 
-/// A checked SQL identifier: letters, digits and `_`, not starting with a
-/// digit, at most 63 bytes. Only an `Identifier` names a table or column in
-/// raw SQL; a `String` never does.
+/// Validated SQL identifier (ASCII letters/digits/`_`, not starting with a digit,
+/// `<= 63` bytes), required by [`ident`](#ident) for dynamic names in raw SQL.
 type Identifier
 
-/// Validates text as a SQL identifier, yielding `None` for invalid input.
+/// Validates a SQL [`Identifier`](#identifier) (ASCII letters/digits/`_`, not
+/// starting with a digit, `<= 63` bytes); returns `None` if invalid.
 identifier : String -> Option Identifier
 foreign pure identifier from "flick:sql" "sqlIdentifier"
   nullable
 
-/// A piece of raw SQL.
+/// One fragment of raw SQL built with [`unsafe_text`](#unsafe_text),
+/// [`ident`](#ident), or [`param`](#param).
 type Raw
 
-/// SQL text as written: nothing checks it.
+/// Embeds literal SQL text verbatim; never pass untrusted input (use
+/// [`param`](#param) or [`identifier`](#identifier) + [`ident`](#ident)).
 unsafe_text : String -> Raw
 foreign pure unsafe_text from "flick:sql" "sqlRawText"
 
-/// A quoted identifier.
+/// Embeds a validated [`Identifier`](#identifier) as a safely quoted SQL name.
 ident : Identifier -> Raw
 foreign pure ident from "flick:sql" "sqlRawIdent"
 
-/// A value passed as a placeholder, encoded to JSON by its codec.
+/// Embeds a typed value as a bound SQL placeholder (`$n`) via its JSON codec.
 param : PureCodec Json a -> a -> Raw
 foreign pure param from "flick:sql" "sqlRawParam"
 
-/// Raw SQL outside the checked subset, its rows decoded by `decoder`:
-/// `int2`, `int4` and floats as numbers, `bool` as booleans, `json` parsed,
-/// anything else as its text.
+/// Raw PostgreSQL `ReadOnly` query decoding rows via `decoder` (`int2`/`int4`/floats
+/// as numbers, `bool` as booleans, `json`/`jsonb` parsed, others as text).
+///
+/// ```flick
+/// import Codec
+/// import Schema
+/// import Sql
+///
+/// select_literal : Int -> Sql.Query Sql.Pg Sql.ReadOnly Int
+/// let select_literal n =
+///   Sql.unsafe_query
+///     [Sql.unsafe_text "select ", Sql.param (Codec.json Schema.int) n]
+///     (Codec.json Schema.int)
+/// ```
 unsafe_query : List Raw -> PureCodec Json a -> Query Pg ReadOnly a
 foreign pure unsafe_query from "flick:sql" "sqlRawQuery"
 
-/// Internal raw command builder sharing the `sqlRawQuery` runtime representation.
+/// Internal raw command builder; prefer [`unsafe_execute`](#unsafe_execute).
 raw_command : List Raw -> Unit -> Query Pg WriteOnly {}
 foreign pure raw_command from "flick:sql" "sqlRawQuery"
 
-/// Raw SQL command outside the checked subset (DDL, maintenance, or writes
-/// returning no rows): run through `Database.execute`.
+/// Builds a raw PostgreSQL `WriteOnly` command (DDL or writes returning no rows)
+/// for `Database.execute`.
 unsafe_execute : List Raw -> Query Pg WriteOnly {}
 let unsafe_execute pieces = raw_command pieces ()
 
+/// Internal constructor wrapping `{ name; infix }` into [`Fn`](#fn); prefer
+/// [`unsafe_fn`](#unsafe_fn) or [`unsafe_infix`](#unsafe_infix).
 wrap_fn : { name : String; infix : Bool } -> Fn d n args ret
 foreign pure wrap_fn from "flick:rt" "identity"
 
-/// Declares a trusted SQL function `name(args...)` for dialect `d` with
-/// explicit result nullability `n`. Argument nullability is matched strictly
-/// (a nullable expression requires an `Option` slot or `coalesce`).
+/// Declares a trusted SQL function `name(args...)` for dialect `d` with result
+/// nullability `n` (nullable args require `Option` or `coalesce`).
+///
+/// ```flick
+/// import Sql exposing (Pg)
+///
+/// pg_lower : Sql.Fn Pg Sql.NonNull String String
+/// let pg_lower = Sql.unsafe_fn "lower"
+/// ```
 unsafe_fn : forall (n : Nullability) d args ret. String -> Fn d n args ret
 let unsafe_fn name = wrap_fn { name; infix = false }
 
 /// Declares a trusted binary SQL infix operator `(a op b)` for dialect `d`
 /// with explicit result nullability `n`.
+///
+/// ```flick
+/// import Sql exposing (Pg)
+///
+/// pg_ilike : Sql.Fn Pg Sql.NonNull (String, String) Bool
+/// let pg_ilike = Sql.unsafe_infix "ilike"
+/// ```
 unsafe_infix : forall (n : Nullability) d a b ret. String -> Fn d n (a, b) ret
 let unsafe_infix name = wrap_fn { name; infix = true }
 
@@ -228,24 +285,19 @@ foreign pure make_table from "flick:sql" "sqlTable"
 make_template : a -> b
 foreign pure make_template from "flick:sql" "sqlTemplate"
 
-/// A type named without a value: what the methods of `Param` and `Numeric`
-/// take, so the code of a query asks them of a type alone.
+/// Type-level witness passed to `Param`, `SqliteParam`, and `Numeric` methods.
 type Proxy a = Proxy Unit
 
-/// A type a placeholder of a query carries: `a` as the program holds it,
-/// `t` as the query compares it. An `Option t` is a `t` that may be
-/// `NULL`, cast to its SQL type, as PostgreSQL cannot type `$1 IS NULL`
-/// alone. A type of a column with a codec has no instance: a capture of it
-/// stands beside its column.
+/// PostgreSQL query placeholder encoding: `a` is the Flick type (`Option t` for
+/// nullable placeholders, wrapped in `CAST(... AS ...)`), `t` the SQL column type.
 class Param a t | a -> t =
-  /// How the runtime passes a value: `int`, `number`, `bigint`, `text`, ….
+  /// Runtime wire kind (`int`, `number`, `bigint`, `text`, ...).
   kind_of : Proxy a -> String
-  /// Whether a value may be `NULL`.
+  /// Whether the placeholder may be `NULL`.
   nullable_of : Proxy a -> Bool
-  /// What comes before the placeholder: `CAST(` for a value that may be
-  /// `NULL`.
+  /// Prefix before the placeholder (`"CAST("` when nullable).
   cast_open : Proxy a -> String
-  /// What comes after it: ` AS text)`.
+  /// Suffix after the placeholder (e.g. `" AS text)"`).
   cast_close : Proxy a -> String
 
 instance Param Int Int =
@@ -444,14 +496,11 @@ instance Param (Option Json) Json =
     match p with
     | Proxy _ -> " AS json)"
 
-/// A type a placeholder of a SQLite query carries: `a` as the program holds
-/// it, `t` as the query compares it. An `Option t` is a `t` that may be
-/// `NULL`; SQLite needs no cast to type it.
+/// SQLite query placeholder encoding (`Option t` may be `NULL`, no cast needed).
 class SqliteParam a t | a -> t =
-  /// How the runtime passes a value: `integer` (`Int64`), `int` (`Int`),
-  /// `real`, `text`, `blob` or `bool` (the integers 0 and 1).
+  /// Runtime wire kind (`integer`, `int`, `real`, `text`, `blob`, or `bool`).
   sqlite_kind_of : Proxy a -> String
-  /// Whether a value may be `NULL`.
+  /// Whether the placeholder may be `NULL`.
   sqlite_nullable_of : Proxy a -> Bool
 
 instance SqliteParam Int Int =

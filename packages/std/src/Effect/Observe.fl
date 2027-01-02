@@ -1,6 +1,6 @@
 /// The part of `Effect` that observes tasks: log messages and their
 /// annotations, spans of the current tracer, and metrics of how tasks end.
-module Effect.Observe exposing (..)
+private module Effect.Observe exposing (..)
 
 import Cause
 import Duration
@@ -9,150 +9,460 @@ import Logger
 import Metric
 import Tracer
 
-/// Logs the message at the current log level (`References`).
+/// Emits a log message at the fiber's current log level (configured via
+/// [References.with_current_log_level](References.md)).
+///
+/// Messages below the fiber's minimum log level are dropped. See
+/// [Logger](Logger.md) and [LogLevel](LogLevel.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log "service started"
+/// ```
 log : String ->{IO} Unit
 foreign effect log from "flick:Effect" "log"
 
-/// Logs the message at the level `Fatal`.
+/// Emits a log message at [LogLevel.Fatal](LogLevel.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log_fatal "unrecoverable state"
+/// ```
 log_fatal : String ->{IO} Unit
 foreign effect log_fatal from "flick:Effect" "logFatal"
 
-/// Logs the message at the level `Error`.
+/// Emits a log message at [LogLevel.Error](LogLevel.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log_error "request failed"
+/// ```
 log_error : String ->{IO} Unit
 foreign effect log_error from "flick:Effect" "logError"
 
-/// Logs the message at the level `Warn`.
+/// Emits a log message at [LogLevel.Warn](LogLevel.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log_warning "retrying upstream"
+/// ```
 log_warning : String ->{IO} Unit
 foreign effect log_warning from "flick:Effect" "logWarning"
 
-/// Logs the message at the level `Info`.
+/// Emits a log message at [LogLevel.Info](LogLevel.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log_info "listening on :8080"
+/// ```
 log_info : String ->{IO} Unit
 foreign effect log_info from "flick:Effect" "logInfo"
 
-/// Logs the message at the level `Debug`.
+/// Emits a log message at [LogLevel.Debug](LogLevel.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log_debug "cache hit"
+/// ```
 log_debug : String ->{IO} Unit
 foreign effect log_debug from "flick:Effect" "logDebug"
 
-/// Logs the message at the level `Trace`.
+/// Emits a log message at [LogLevel.Trace](LogLevel.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log_trace "entering loop"
+/// ```
 log_trace : String ->{IO} Unit
 foreign effect log_trace from "flick:Effect" "logTrace"
 
-/// Logs the message at the level.
+/// Emits a log message at the explicit [LogLevel](LogLevel.md) `level`.
+///
+/// ```flick
+/// import Effect
+/// import LogLevel
+///
+/// run : Unit ->{IO} Unit
+/// let run () = Effect.log_with_level LogLevel.Warn "slow query"
+/// ```
 log_with_level : LogLevel.LogLevel -> String ->{IO} Unit
 foreign effect log_with_level from "flick:Effect" "flickLogWithLevel"
 
-/// Runs `task` with the logger added to the current ones.
+/// Runs `task` with `logger` added alongside the currently installed loggers.
+///
+/// To replace the installed loggers instead of adding to them, use
+/// [Logger.with_loggers](Logger.md) or [Logger.layer](Logger.md).
+///
+/// ```flick
+/// import Effect
+/// import Logger
+///
+/// run : Unit ->{IO} Unit
+/// let run () =
+///   Effect.with_logger Logger.console_json (task { Effect.log_info "hello" })
+/// ```
 with_logger : Logger.Logger o -> (Eff r e a)^c ->{r; e} a
 foreign effect with_logger from "flick:Effect" "withLogger"
   arity 1
   retention call
 
-/// Runs `task` with the annotation on its log messages.
+/// Runs `task` with the key-value annotation `(key, value)` attached to every
+/// log message emitted inside it (and any child fibers it spawns).
+///
+/// Inspect active annotations with
+/// [References.current_log_annotations](References.md).
+///
+/// ```flick
+/// import Effect
+///
+/// handle_request : String ->{IO} Unit
+/// let handle_request id =
+///   Effect.annotate_logs "request_id" id (task { Effect.log_info "handling" })
+/// ```
 annotate_logs : String -> String -> (Eff r e a)^c ->{r; e} a
 foreign effect annotate_logs from "flick:Effect" "annotateLogs"
   arity 2
   retention call
 
-/// Annotates the log messages of the rest of the innermost `scope` (or the
-/// one of region `s`).
+/// Attaches the log annotation `(key, value)` for the remainder of the
+/// enclosing `scope` (region `s`), restoring the prior annotations when that
+/// scope closes.
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () =
+///   scope {
+///     Effect.annotate_logs_scoped "tenant" "acme"
+///     Effect.log_info "started"
+///   }
+/// ```
 annotate_logs_scoped : String -> String ->{Scope s} Unit
 foreign effect annotate_logs_scoped from "flick:Effect" "annotateLogsScoped"
 
-/// Runs `task` inside a log span with the label.
+/// Runs `task` inside a named log span, recording the label and elapsed time on
+/// every log message emitted inside `task`.
+///
+/// Active log span labels can be read via
+/// [References.current_log_spans](References.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () =
+///   Effect.with_log_span "db.query" (task { Effect.log_info "select users" })
+/// ```
 with_log_span : String -> (Eff r e a)^c ->{r; e} a
 foreign effect with_log_span from "flick:Effect" "withLogSpan"
   arity 1
   retention call
 
-/// The current tracer.
+/// Returns the [Tracer](Tracer.md) currently active on this fiber.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// active_tracer : Unit ->{IO} Tracer.Tracer
+/// let active_tracer () = Effect.tracer ()
+/// ```
 tracer : Unit ->{IO} Tracer.Tracer
 foreign effect tracer from "flick:Effect" "flickTracer"
   arity 0
 
-/// Runs `task` with the attribute on every span it makes.
+/// Runs `task` with the attribute `(key, value)` automatically attached to
+/// every tracing span created inside `task`.
+///
+/// Inspect active span annotations via
+/// [References.span_annotations](References.md).
+///
+/// ```flick
+/// import Effect
+///
+/// run : Unit ->{IO} Unit
+/// let run () =
+///   Effect.annotate_spans "service" "billing" (task { Effect.log_info "charged" })
+/// ```
 annotate_spans : String -> String -> (Eff r e a)^c ->{r; e} a
 foreign effect annotate_spans from "flick:Effect" "annotateSpans"
   arity 2
   retention call
 
-/// Sets the attribute on the current span, if there is one.
+/// Sets the attribute `(key, value)` on the currently active span, or does
+/// nothing if no span is active.
+///
+/// ```flick
+/// import Effect
+///
+/// tag_user : String ->{IO} Unit
+/// let tag_user id = Effect.annotate_current_span "user.id" id
+/// ```
 annotate_current_span : String -> String ->{IO} Unit
 foreign effect annotate_current_span from "flick:Effect" "annotateCurrentSpan"
 
-/// The span the current task runs in.
+/// Returns the active [Tracer.Span](Tracer.md) the current task is running in,
+/// or fails with [Cause.NoSuchElementError](Cause.md) when outside any span.
+///
+/// For an `Option`-returning lookup without a typed error, see
+/// [Tracer.parent_span](Tracer.md).
+///
+/// ```flick
+/// import Cause
+/// import Effect
+/// import Tracer
+///
+/// span_label : Unit -> Option String
+/// let span_label () =
+///   try Tracer.span_name (Effect.current_span ()) with
+///   | Cause.NoSuchElementError _ -> None
+/// ```
 current_span : Unit ->{; Cause.NoSuchElementError} Tracer.Span
 foreign effect current_span from "flick:Effect" "flickCurrentSpan"
   arity 0
 
-/// The parent of the spans the current task makes, an external one too.
+/// Returns the parent [Tracer.Span](Tracer.md) for new spans created by the
+/// current task (including an external parent span), or fails with
+/// [Cause.NoSuchElementError](Cause.md) when none is set.
+///
+/// ```flick
+/// import Cause
+/// import Effect
+/// import Tracer
+///
+/// parent_trace_id : Unit -> Option String
+/// let parent_trace_id () =
+///   try Some (Tracer.trace_id (Effect.current_parent_span ())) with
+///   | Cause.NoSuchElementError _ -> None
+/// ```
 current_parent_span : Unit ->{; Cause.NoSuchElementError} Tracer.Span
 foreign effect current_parent_span from "flick:Effect" "flickCurrentParentSpan"
   arity 0
 
-/// The links the spans of the current task get.
+/// Returns the list of [Tracer.SpanLink](Tracer.md) values currently queued to
+/// be attached to spans created in this fiber.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// active_links : Unit ->{IO} List Tracer.SpanLink
+/// let active_links () = Effect.span_links ()
+/// ```
 span_links : Unit ->{IO} List Tracer.SpanLink
 foreign effect span_links from "flick:Effect" "flickSpanLinksNow"
   arity 0
 
-/// Runs `task` with its spans linked to these, with the attributes.
+/// Runs `task` with every span created inside it linked to `spans` using the
+/// given link `attributes`.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// run_linked : Tracer.Span -> Unit
+/// let run_linked upstream =
+///   Effect.link_spans [upstream] [("relation", "follows")] (task { () })
+/// ```
 link_spans : List Tracer.Span -> List (String, String) -> (Eff r e a)^c ->{r; e} a
 foreign effect link_spans from "flick:Effect" "flickLinkSpans"
   arity 2
   retention call
 
-/// A new running span; the caller ends it (`Tracer`).
+/// Starts a new running [Tracer.Span](Tracer.md) with `name` and `options`
+/// without ending it automatically; the caller is responsible for ending it.
+///
+/// Prefer `make_span_scoped`, `with_span_scoped`, `use_span`, or
+/// [Tracer.with_span](Tracer.md) so the span is always closed on exit.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// start_span : Tracer.SpanOptions ->{IO} Tracer.Span
+/// let start_span opts =
+///   Effect.make_span "background.job" opts
+/// ```
 make_span : String -> Tracer.SpanOptions ->{IO} Tracer.Span
 foreign effect make_span from "flick:Effect" "flickMakeSpan"
 
-/// A new span that ends when the innermost `scope` (or the one of region
-/// `s`) closes.
+/// Starts a new [Tracer.Span](Tracer.md) owned by the enclosing `scope`
+/// (region `s`), automatically ending the span when that scope closes.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// scoped_span : Tracer.SpanOptions -> Option String
+/// let scoped_span opts =
+///   scope {
+///     let span = Effect.make_span_scoped "checkout" opts
+///     Tracer.span_name span
+///   }
+/// ```
 make_span_scoped : String -> Tracer.SpanOptions ->{Scope s} Tracer.Span
 foreign effect make_span_scoped from "flick:Effect" "flickMakeSpanScoped"
 
-/// Runs `f` of a new span, which ends with it; the spans inside are not
-/// its children unless `f` makes them so.
+/// Creates a new [Tracer.Span](Tracer.md), passes it to `f`, and ends the span
+/// when `f` finishes (whether it succeeds, fails, or is interrupted).
+///
+/// Unlike [Tracer.with_span](Tracer.md) and `with_span_scoped`, `use_span` does
+/// not automatically make the new span the ambient parent of spans created
+/// inside `f`; pass it to `with_parent_span` if you want nested children.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// inspect_span : Tracer.SpanOptions -> Option String
+/// let inspect_span opts =
+///   Effect.use_span "parse" opts Tracer.span_name
+/// ```
 use_span : String -> Tracer.SpanOptions -> (Tracer.Span ->{r; e} a)^c ->{r; e} a
 foreign effect use_span from "flick:Effect" "flickUseSpan"
   retention call
 
-/// Runs `task` in a new span that ends when the innermost `scope` (or the
-/// one of region `s`) closes.
+/// Runs `task` with a new [Tracer.Span](Tracer.md) as the active parent span,
+/// ending the span when the enclosing `scope` (region `s`) closes rather than
+/// immediately when `task` returns.
+///
+/// Useful when `task` acquires scoped resources whose teardown should stay
+/// recorded inside the same span.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// run_in_scoped_span : Tracer.SpanOptions -> Int
+/// let run_in_scoped_span opts =
+///   scope {
+///     Effect.with_span_scoped "init" opts (task { 1 })
+///   }
+/// ```
 with_span_scoped : String -> Tracer.SpanOptions -> (Eff r e a)^c ->{Scope s | r; e} a
 foreign effect with_span_scoped from "flick:Effect" "flickWithSpanScoped"
   arity 2
   retention call
 
-/// Runs `task` with its spans children of the span.
+/// Runs `task` with `parent` installed as the ambient parent span for any
+/// spans created inside `task`.
+///
+/// Useful for stitching a remote [Tracer.external_span](Tracer.md) or an
+/// explicitly created `make_span` into the current trace hierarchy.
+///
+/// ```flick
+/// import Effect
+/// import Tracer
+///
+/// under_remote : Unit ->{IO} Unit
+/// let under_remote () =
+///   let remote = Tracer.external_span { spanId = "s1"; traceId = "t1"; sampled = true }
+///   Effect.with_parent_span remote (task { Effect.log_info "child work" })
+/// ```
 with_parent_span : Tracer.Span -> (Eff r e a)^c ->{r; e} a
 foreign effect with_parent_span from "flick:Effect" "withParentSpan"
   arity 1
   retention call
 
-/// Updates the metric with `f` of the exit after `task`.
+/// Runs `task` and updates `metric` with `f exit` regardless of whether `task`
+/// succeeded, failed, died, or was interrupted, then returns `task`'s outcome.
+///
+/// See [Metric](Metric.md) for constructing counters, gauges, histograms, and
+/// summaries.
+///
+/// ```flick
+/// import Effect
+/// import Metric
+///
+/// count_runs : Metric.Counter -> Eff none none Int -> Int
+/// let count_runs c work =
+///   Effect.track c (fun _ -> 1) work
+/// ```
 track : Metric.Metric i s -> (Exit e a -> i)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect track from "flick:Effect" "flickTrack"
   arity 2
   retention call
 
-/// Updates the metric with `f` of the value when `task` succeeds.
+/// Runs `task` and updates `metric` with `f value` only when `task` succeeds,
+/// preserving `task`'s outcome.
+///
+/// ```flick
+/// import Effect
+/// import Metric
+///
+/// count_bytes : Metric.Counter -> Eff none none Float -> Float
+/// let count_bytes c read =
+///   Effect.track_successes c identity read
+/// ```
 track_successes : Metric.Metric i s -> (a -> i)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect track_successes from "flick:Effect" "trackSuccesses"
   arity 2
   retention call
 
-/// Updates the metric with `f` of the typed error when `task` fails with one.
+/// Runs `task` and updates `metric` with `f error` only when `task` fails with
+/// a typed error in row `e`, leaving defects, interruptions, and successes
+/// untracked.
+///
+/// ```flick
+/// import Effect
+/// import Metric
+///
+/// type error Rejected = Rejected
+///
+/// count_rejections : Metric.Counter -> Eff none {Rejected} Int ->{; Rejected} Int
+/// let count_rejections c work =
+///   Effect.track_errors c (fun _ -> 1) work
+/// ```
 track_errors : Metric.Metric i s -> (Errors e -> i)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect track_errors from "flick:Effect" "trackErrors"
   arity 2
   retention call
 
-/// Updates the metric with `f` of a defect's inert text when `task` dies.
+/// Runs `task` and updates `metric` with `f defect_text` only when `task` dies
+/// with an untyped defect, leaving typed failures, interruptions, and successes
+/// untracked.
+///
+/// ```flick
+/// import Effect
+/// import Metric
+///
+/// count_defects : Metric.Counter -> Eff none none Int -> Int
+/// let count_defects c work =
+///   Effect.track_defects c (fun _ -> 1) work
+/// ```
 track_defects : Metric.Metric i s -> (String -> i)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect track_defects from "flick:Effect" "flickTrackDefects"
   arity 2
   retention call
 
-/// Updates the metric with `f` of how long `task` ran.
+/// Runs `task` and updates `metric` with `f elapsed` using the
+/// [Duration](Duration.md) of the run, returning `task`'s outcome unchanged.
+///
+/// ```flick
+/// import Duration
+/// import Effect
+/// import Metric
+/// import Option
+///
+/// record_ms : Metric.Counter -> Eff {Async} none Int ->{Async} Int
+/// let record_ms c work =
+///   Effect.track_duration c (fun d -> Option.with_default 0 (Duration.to_millis d)) work
+/// ```
 track_duration : Metric.Metric i s -> (Duration.Duration -> i)^c -> (Eff r e a)^c ->{r; e} a
 foreign effect track_duration from "flick:Effect" "trackDuration"
   arity 2

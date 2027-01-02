@@ -1,46 +1,139 @@
-/// Optics: values that focus on a part of a structure, to read it and to
-/// rebuild the structure with a new part. A `Lens` always has its part, a
-/// `Prism` and an `Optional` may not; an `Iso` converts both ways; a
-/// `Traversal` focuses on a list of parts. An optic of a stronger kind
-/// becomes a weaker one with `Optic.iso_lens`, `Optic.lens_optional`, ….
+/// Composable optics (`Iso`, `Lens`, `Prism`, `Optional`, `Traversal`) for
+/// reading and immutably updating parts of nested data structures.
+///
+/// Choose the narrowest optic kind that matches your focus:
+///
+/// | Kind | Focus | Read | Rebuild / Update |
+/// | - | - | - | - |
+/// | `Iso s a` | lossless bijection (`s <-> a`) | always succeeds | total both ways |
+/// | `Lens s a` | required field of a product (`s` always has `a`) | `get` | `replace` / `modify` via `lens_optional` |
+/// | `Prism s a` | branch of a sum (`s` may be `a`; `a` builds `s`) | `get_result` via `prism_optional` | `set`, or `replace` / `modify` |
+/// | `Optional s a` | at most one focus (`0` or `1` part) | `get_result` | `replace`, `replace_result`, `modify` |
+/// | `Traversal s a` | zero or more focuses as a list | `get_all` | `modify_all` |
+///
+/// Stronger optics weaken into more general kinds via `iso_lens`, `iso_prism`,
+/// `lens_optional`, `prism_optional`, and `traversal`, allowing mixed
+/// composition with `compose` (`outer |> Optic.compose inner`).
+///
+/// ```flick
+/// import Optic
+///
+/// let x_lens = Optic.make_lens .x (fun x p -> { x; y = p.y })
+/// let pt_opt = Optic.lens_optional x_lens
+///
+/// Optic.get x_lens { x = 3; y = 4 } // => 3
+/// Optic.modify pt_opt (+ 10) { x = 3; y = 4 } // => { x = 13; y = 4 }
+/// ```
 module Optic exposing (..)
 
 import List
 import Result
 
-/// Converts `s` to `a` and back without loss.
+/// A lossless, bidirectional isomorphism between `s` and `a`.
+///
+/// Weaken to a `Lens` with `iso_lens` or to a `Prism` with `iso_prism`.
 opaque type Iso s a = Iso { there : s -> a; back : a -> s }
 
-/// The part `a` that every `s` has.
+/// A focus on a single required part `a` inside every structure `s`.
+///
+/// Read with `get`, compose two lenses with `compose_lens`, or weaken to an
+/// `Optional` with `lens_optional` to update with `replace` and `modify`.
 opaque type Lens s a = Lens { read : s -> a; write : a -> s -> s }
 
-/// The part `a` that some `s` are, and from which an `s` is built.
+/// A focus on one variant or refined subset `a` of `s` that can also
+/// reconstruct an `s` from any `a`.
+///
+/// Construct an `s` with `set`, compose two prisms with `compose_prism`, or
+/// weaken to an `Optional` with `prism_optional` to read or modify.
 opaque type Prism s a = Prism { find : s -> Result String a; build : a -> s }
 
-/// The part `a` that some `s` have.
+/// A focus on zero or one part `a` inside `s`.
+///
+/// The common target for composing lenses with prisms (`lens_optional`,
+/// `prism_optional`, `compose`). Supports `get_result`, `replace`,
+/// `replace_result`, and `modify`.
 opaque type Optional s a =
   | Optional { find : s -> Result String a; write : a -> s -> Result String s }
 
-/// The parts `a` of an `s`, as a list.
+/// A focus on zero or more parts `a` inside `s`, exposed as a list.
+///
+/// Build with `traversal`, read with `get_all`, and update every focused part
+/// with `modify_all`.
 opaque type Traversal s a = Traversal (Optional s (List a))
 
-/// The iso of `get` and its inverse `set`.
+/// Constructs an `Iso` from a forward conversion `get` and its inverse `set`.
+///
+/// ```flick
+/// import Optic
+///
+/// let negate_iso = Optic.make_iso (0 -) (0 -)
+/// Optic.get (Optic.iso_lens negate_iso) 5 // => -5
+/// Optic.set (Optic.iso_prism negate_iso) (-5) // => 5
+/// ```
 make_iso : (s -> a) -> (a -> s) -> Iso s a
 let make_iso get set = Iso { there = get; back = set }
 
-/// The lens of `get` and `replace part whole`.
+/// Constructs a `Lens` from a getter `s -> a` and a functional updater
+/// `replace part whole`.
+///
+/// ```flick
+/// import Optic
+///
+/// let name_lens = Optic.make_lens .name (fun name u -> { name; age = u.age })
+/// Optic.get name_lens { name = "Ada"; age = 36 } // => "Ada"
+/// ```
 make_lens : (s -> a) -> (a -> s -> s) -> Lens s a
 let make_lens get replace = Lens { read = get; write = replace }
 
-/// The prism of `get`, which fails with a message, and `set`.
+/// Constructs a `Prism` from a fallible extractor `get` (returning an error
+/// message on mismatch) and a total builder `set`.
+///
+/// ```flick
+/// import Optic
+///
+/// let even_half =
+///   Optic.make_prism (fun n -> if n % 2 == 0 then Ok (n / 2) else Err "odd") (* 2)
+///
+/// Optic.set even_half 7 // => 14
+/// Result.to_option (Optic.get_result (Optic.prism_optional even_half) 14) // => Some 7
+/// Result.is_err (Optic.get_result (Optic.prism_optional even_half) 9) // => true
+/// ```
 make_prism : (s -> Result String a) -> (a -> s) -> Prism s a
 let make_prism get set = Prism { find = get; build = set }
 
-/// The optional of `get` and `set part whole`, which fail with a message.
+/// Constructs an `Optional` from a fallible getter and a fallible updater
+/// `set part whole`.
+///
+/// ```flick
+/// import Optic
+///
+/// let head_opt =
+///   Optic.make_optional
+///     (fun xs ->
+///       match xs with
+///       | [x, ..._] -> Ok x
+///       | [] -> Err "empty list")
+///     (fun x xs ->
+///       match xs with
+///       | [_, ...rest] -> Ok ([x] ++ rest)
+///       | [] -> Err "empty list")
+///
+/// Optic.replace head_opt 99 [1, 2, 3] // => [99, 2, 3]
+/// Optic.replace head_opt 99 [] // => []
+/// ```
 make_optional : (s -> Result String a) -> (a -> s -> Result String s) -> Optional s a
 let make_optional get set = Optional { find = get; write = set }
 
-/// The prism of the values `ok` accepts; the others fail with `message`.
+/// Builds a refining `Prism a a` that accepts values satisfying `ok` and
+/// rejects others with `message`.
+///
+/// ```flick
+/// import Optic
+///
+/// let positive = Optic.from_check (> 0) "must be positive"
+/// Result.to_option (Optic.get_result (Optic.prism_optional positive) 5) // => Some 5
+/// Result.is_err (Optic.get_result (Optic.prism_optional positive) (-1)) // => true
+/// ```
 from_check : (a -> Bool) -> String -> Prism a a
 let from_check ok message =
   Prism {
@@ -48,11 +141,25 @@ let from_check ok message =
     build = fun value -> value
   }
 
-/// The iso of a value to itself.
+/// The identity `Iso` focusing on a value itself.
+///
+/// ```flick
+/// import Optic
+///
+/// Optic.get (Optic.iso_lens (Optic.id ())) 42 // => 42
+/// ```
 id : Unit -> Iso s s
 let id () = Iso { there = fun value -> value; back = fun value -> value }
 
-/// The value of a `Some`.
+/// A `Prism` focusing on the payload of `Some`.
+///
+/// ```flick
+/// import Optic
+///
+/// Optic.set (Optic.some ()) 42 // => Some 42
+/// Optic.modify (Optic.prism_optional (Optic.some ())) (+ 1) (Some 5) // => Some 6
+/// Optic.modify (Optic.prism_optional (Optic.some ())) (+ 1) None // => None
+/// ```
 some : Unit -> Prism (Option a) a
 let some () =
   Prism {
@@ -63,7 +170,15 @@ let some () =
     build = fun part -> Some part
   }
 
-/// A `None`.
+/// A `Prism` matching `None` and building `None` from `()`.
+///
+/// ```flick
+/// import Optic
+///
+/// (Optic.set (Optic.none ()) () : Option Int) // => None
+/// Result.is_ok (Optic.get_result (Optic.prism_optional (Optic.none ())) (None : Option Int))
+/// // => true
+/// ```
 none : Unit -> Prism (Option a) Unit
 let none () =
   Prism {
@@ -74,7 +189,15 @@ let none () =
     build = fun _ -> None
   }
 
-/// The value of an `Ok`.
+/// A `Prism` focusing on the value inside `Ok`.
+///
+/// ```flick
+/// import Optic
+///
+/// (Optic.set (Optic.success ()) 10 : Result String Int) // => Ok 10
+/// Optic.modify (Optic.prism_optional (Optic.success ())) (* 2) (Ok 5 : Result String Int)
+/// // => Ok 10
+/// ```
 success : Unit -> Prism (Result e a) a
 let success () =
   Prism {
@@ -85,7 +208,15 @@ let success () =
     build = fun part -> Ok part
   }
 
-/// The error of an `Err`.
+/// A `Prism` focusing on the error inside `Err`.
+///
+/// ```flick
+/// import Optic
+///
+/// (Optic.set (Optic.failure ()) "oops" : Result String Int) // => Err "oops"
+/// Optic.modify (Optic.prism_optional (Optic.failure ())) String.to_upper (Err "bad" : Result String Int)
+/// // => Err "BAD"
+/// ```
 failure : Unit -> Prism (Result e a) e
 let failure () =
   Prism {
@@ -96,20 +227,54 @@ let failure () =
     build = fun part -> Err part
   }
 
-/// The part a lens focuses on: `whole |> Optic.get lens`.
+/// Reads the focused part of `whole` through a `Lens`:
+/// `whole |> Optic.get lens`.
+///
+/// ```flick
+/// import Optic
+///
+/// let y_lens = Optic.make_lens .y (fun y p -> { x = p.x; y })
+/// { x = 1; y = 9 } |> Optic.get y_lens // => 9
+/// ```
 get : Lens s a -> s -> a
 let get (Lens lens) whole = lens.read whole
 
-/// The part, or why the structure does not have it.
+/// Attempts to read the focused part of `whole` through an `Optional`,
+/// returning `Err SchemaError` when the focus is absent.
+///
+/// ```flick
+/// import Optic
+///
+/// let opt = Optic.prism_optional (Optic.some ())
+/// Result.to_option (Optic.get_result opt (Some 7)) // => Some 7
+/// Result.is_err (Optic.get_result opt (None : Option Int)) // => true
+/// ```
 get_result : Optional s a -> s -> Result SchemaError a
 let get_result (Optional optional) whole =
   Result.map_err (fun message -> SchemaError [{ message; path = "(root)" }]) (optional.find whole)
 
-/// The structure a prism builds from a part.
+/// Constructs a whole structure `s` from a part `a` using a `Prism`.
+///
+/// ```flick
+/// import Optic
+///
+/// Optic.set (Optic.some ()) "hello" // => Some "hello"
+/// ```
 set : Prism s a -> a -> s
 let set (Prism prism) part = prism.build part
 
-/// The structure with its part replaced; unchanged when it has none.
+/// Replaces the focused part with `part` when present, returning `whole`
+/// unchanged if the focus is absent or the write is rejected.
+///
+/// For error details on failure, use `replace_result`.
+///
+/// ```flick
+/// import Optic
+///
+/// let opt = Optic.prism_optional (Optic.some ())
+/// Optic.replace opt 99 (Some 1) // => Some 99
+/// Optic.replace opt 99 None // => None
+/// ```
 replace : Optional s a -> a -> s -> s
 let replace (Optional optional) part whole =
   match optional.find whole with
@@ -119,14 +284,32 @@ let replace (Optional optional) part whole =
     | Err _ -> whole
   | Err _ -> whole
 
-/// The structure with its part replaced, or why it has none.
+/// Replaces the focused part with `part`, or returns `Err SchemaError` when
+/// the focus is absent or the write fails.
+///
+/// ```flick
+/// import Optic
+///
+/// let opt = Optic.prism_optional (Optic.some ())
+/// Result.to_option (Optic.replace_result opt 99 (Some 1)) // => Some (Some 99)
+/// Result.is_err (Optic.replace_result opt 99 None) // => true
+/// ```
 replace_result : Optional s a -> a -> s -> Result SchemaError s
 let replace_result (Optional optional) part whole =
   optional.find whole
   |> Result.bind (fun _ -> optional.write part whole)
   |> Result.map_err (fun message -> SchemaError [{ message; path = "(root)" }])
 
-/// The structure with `f` of its part; unchanged when it has none.
+/// Applies `f` to the focused part when present, returning `whole` unchanged
+/// if the focus is absent or the write is rejected.
+///
+/// ```flick
+/// import Optic
+///
+/// let opt = Optic.prism_optional (Optic.some ())
+/// Optic.modify opt (* 3) (Some 4) // => Some 12
+/// Optic.modify opt (* 3) None // => None
+/// ```
 modify : Optional s a -> (a -> a) -> s -> s
 let modify (Optional optional) f whole =
   match optional.find whole with
@@ -136,14 +319,32 @@ let modify (Optional optional) f whole =
     | Err _ -> whole
   | Err _ -> whole
 
-/// Every part a traversal focuses on; none when the structure has none.
+/// Collects every part focused by a `Traversal` as a list, returning `[]` when
+/// the traversal does not match.
+///
+/// ```flick
+/// import Optic
+///
+/// let items_lens = Optic.make_lens .items (fun items box -> { items })
+/// let each_item = Optic.traversal (Optic.lens_optional items_lens)
+/// Optic.get_all each_item { items = [1, 2, 3] } // => [1, 2, 3]
+/// ```
 get_all : Traversal s a -> s -> List a
 let get_all (Traversal (Optional optional)) whole =
   match optional.find whole with
   | Ok parts -> parts
   | Err _ -> []
 
-/// The structure with `f` of every part.
+/// Applies `f` to every part focused by a `Traversal`, leaving `whole`
+/// unchanged when the traversal does not match.
+///
+/// ```flick
+/// import Optic
+///
+/// let items_lens = Optic.make_lens .items (fun items box -> { items })
+/// let each_item = Optic.traversal (Optic.lens_optional items_lens)
+/// Optic.modify_all each_item (* 10) { items = [1, 2, 3] } // => { items = [10, 20, 30] }
+/// ```
 modify_all : Traversal s a -> (a -> a) -> s -> s
 let modify_all (Traversal (Optional optional)) f whole =
   match optional.find whole with
@@ -153,7 +354,17 @@ let modify_all (Traversal (Optional optional)) f whole =
     | Err _ -> whole
   | Err _ -> whole
 
-/// The optic of `self`, then `that`: `outer |> Optic.compose inner`.
+/// Composes two `Optional` optics from outer to inner:
+/// `outer |> Optic.compose inner`.
+///
+/// ```flick
+/// import Optic
+///
+/// let val_lens = Optic.make_lens .val (fun val r -> { val })
+/// let inner_val = Optic.lens_optional val_lens |> Optic.compose (Optic.prism_optional (Optic.some ()))
+/// Optic.modify inner_val (+ 1) { val = Some 4 } // => { val = Some 5 }
+/// Optic.modify inner_val (+ 1) { val = None } // => { val = None }
+/// ```
 compose : Optional a b -> Optional s a -> Optional s b
 let compose (Optional inner) (Optional outer) =
   Optional {
@@ -167,7 +378,17 @@ let compose (Optional inner) (Optional outer) =
       |> Result.bind (fun middle -> outer.write middle whole)
   }
 
-/// `compose` of two lenses, a lens.
+/// Composes two `Lens` optics from outer to inner, yielding a `Lens`:
+/// `outer |> Optic.compose_lens inner`.
+///
+/// ```flick
+/// import Optic
+///
+/// let pos_lens = Optic.make_lens .pos (fun pos s -> { pos })
+/// let x_lens = Optic.make_lens .x (fun x p -> { x; y = p.y })
+/// let pos_x = pos_lens |> Optic.compose_lens x_lens
+/// Optic.get pos_x { pos = { x = 7; y = 2 } } // => 7
+/// ```
 compose_lens : Lens a b -> Lens s a -> Lens s b
 let compose_lens (Lens inner) (Lens outer) =
   Lens {
@@ -175,7 +396,16 @@ let compose_lens (Lens inner) (Lens outer) =
     write = fun part whole -> outer.write (inner.write part (outer.read whole)) whole
   }
 
-/// `compose` of two prisms, a prism.
+/// Composes two `Prism` optics from outer to inner, yielding a `Prism`:
+/// `outer |> Optic.compose_prism inner`.
+///
+/// ```flick
+/// import Optic
+///
+/// let some_pos = Optic.some () |> Optic.compose_prism (Optic.from_check (> 0) "non-positive")
+/// Optic.set some_pos 5 // => Some 5
+/// Result.is_err (Optic.get_result (Optic.prism_optional some_pos) (Some (-1))) // => true
+/// ```
 compose_prism : Prism a b -> Prism s a -> Prism s b
 let compose_prism (Prism inner) (Prism outer) =
   Prism {
@@ -183,19 +413,49 @@ let compose_prism (Prism inner) (Prism outer) =
     build = fun part -> outer.build (inner.build part)
   }
 
-/// An optional of a list of parts, as a traversal of the parts.
+/// Promotes an `Optional` focusing on a `List a` into a `Traversal` over each
+/// element `a`.
+///
+/// ```flick
+/// import Optic
+///
+/// let tags = Optic.traversal (Optic.prism_optional (Optic.some ()))
+/// Optic.modify_all tags String.to_upper (Some ["a", "b"]) // => Some ["A", "B"]
+/// ```
 traversal : Optional s (List a) -> Traversal s a
 let traversal optional = Traversal optional
 
-/// An iso as a lens.
+/// Weakens an `Iso` into a `Lens`.
+///
+/// ```flick
+/// import Optic
+///
+/// let double_iso = Optic.make_iso (* 2) (/ 2)
+/// Optic.get (Optic.iso_lens double_iso) 5 // => 10
+/// ```
 iso_lens : Iso s a -> Lens s a
 let iso_lens (Iso iso) = Lens { read = iso.there; write = fun part _ -> iso.back part }
 
-/// An iso as a prism.
+/// Weakens an `Iso` into a `Prism`.
+///
+/// ```flick
+/// import Optic
+///
+/// let double_iso = Optic.make_iso (* 2) (/ 2)
+/// Optic.set (Optic.iso_prism double_iso) 10 // => 5
+/// ```
 iso_prism : Iso s a -> Prism s a
 let iso_prism (Iso iso) = Prism { find = fun whole -> Ok (iso.there whole); build = iso.back }
 
-/// A lens as an optional.
+/// Weakens a `Lens` into an `Optional` so it can be used with `replace`,
+/// `modify`, and mixed `compose`.
+///
+/// ```flick
+/// import Optic
+///
+/// let x_lens = Optic.make_lens .x (fun x p -> { x; y = p.y })
+/// Optic.replace (Optic.lens_optional x_lens) 10 { x = 1; y = 2 } // => { x = 10; y = 2 }
+/// ```
 lens_optional : Lens s a -> Optional s a
 let lens_optional (Lens lens) =
   Optional {
@@ -203,7 +463,14 @@ let lens_optional (Lens lens) =
     write = fun part whole -> Ok (lens.write part whole)
   }
 
-/// A prism as an optional.
+/// Weakens a `Prism` into an `Optional` so it can be used with `get_result`,
+/// `replace`, `modify`, and mixed `compose`.
+///
+/// ```flick
+/// import Optic
+///
+/// Optic.replace (Optic.prism_optional (Optic.some ())) 9 (Some 1) // => Some 9
+/// ```
 prism_optional : Prism s a -> Optional s a
 let prism_optional (Prism prism) =
   Optional { find = prism.find; write = fun part _ -> Ok (prism.build part) }

@@ -1,4 +1,48 @@
 @lang instances
+/// Built-in type class instances provided automatically by the `core` package.
+///
+/// Every module sees these instances without an import; they complement the
+/// classes defined in [Prelude](Prelude.md) and the closed numeric hierarchy in
+/// [Numeric](Numeric.md). Additional instances for `std` collections live in
+/// their own modules (see [Collections](Collections.md)).
+///
+/// ## Value classes (`Eq`, `Ord`, `Hash`, `Show`, `Display`, `Default`)
+///
+/// - **Primitives**: `Unit`, `Bool`, `Int`, `Float`, `BigInt`, `Int8`, `Int16`,
+///   `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`, and `String`
+///   implement `Eq`, `Ord`, `Hash`, `Show`, and `Default`. All of these except
+///   `Unit` and `BigInt` also implement `Display`.
+/// - **Core ADTs**: `Ordering`, `List a`, `Option a`, and `Result e a`
+///   implement `Eq`, `Ord`, `Hash`, and `Show` (when their element types do);
+///   `List a` and `Option a` also implement `Default` (`[]` and `None`).
+/// - **Diagnostics**: `SchemaError` implements `Eq` and `Show`.
+/// - **Notable laws & edge cases**:
+///   - `Eq Float` uses SameValueZero (`NaN == NaN` and `-0.0 == 0.0`).
+///   - `Ord Float` is a total order (`-Infinity < finite < Infinity < NaN`),
+///     with `-0.0` equal to `0.0` and all `NaN` values equal, so `List.sort`
+///     places `NaN` last.
+///   - `Ord Option` orders `None` before every `Some _`; `Ord Result` orders
+///     every `Err _` before every `Ok _`.
+///   - `Show String` adds quotes and escapes; `Display String` returns the
+///     string verbatim for string interpolation `\{e}`.
+///
+/// ## Containers, iteration, awaiting, and indexing
+///
+/// - `Functor`, `Applicative`, `Monad`: `Option`, `Result e`, `List`, `Seq`,
+///   and `Eff r e`.
+/// - `Alternative`: `Option`, `List`, and `Seq`.
+/// - `Iterable`: `List` and `Seq`.
+/// - `Awaitable`: `Eff r e a` and `Lazy r e a`.
+/// - `Index`: `List a` with `Int` index (pure total lookup `xs[i]`).
+///
+/// ```flick
+/// compare None (Some 1) // => LT
+/// show "hi" // => "\"hi\""
+/// display "hi" // => "hi"
+/// (default : List Int) // => []
+/// map (+ 1) (Some 41) // => Some 42
+/// [10, 20, 30][1] // => Some 20
+/// ```
 module Instances
 
 eq_prim : a -> a -> Bool

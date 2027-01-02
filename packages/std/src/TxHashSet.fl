@@ -1,6 +1,39 @@
-/// A hash set in a transactional cell, read and changed inside
-/// `Tx.atomically` transactions. Like `HashSet`, each set keeps its
-/// witness.
+/// A transactional hash set keyed by an [EqHash](EqHash.md) witness, read and
+/// updated inside [Tx.atomically](Tx.md) transactions.
+///
+/// Just like immutable [HashSet](HashSet.md), every `TxHashSet w a` carries a
+/// phantom witness `w` from [EqHash](EqHash.md) (such as `EqHash.canonical`),
+/// ensuring consistent equality and hashing across membership checks, set
+/// algebra, and snapshots.
+///
+/// ## In-place updates vs set algebra
+///
+/// - `add`, `remove`, and `clear` mutate the set within the enclosing
+///   transaction (rolling back automatically if the transaction fails or
+///   retries).
+/// - `union`, `intersection`, `difference`, `map`, and `filter` allocate and
+///   return a new `TxHashSet` without modifying their inputs.
+/// - `to_hash_set` atomically snapshots the set as an immutable
+///   [HashSet](HashSet.md).
+///
+/// ## Example
+///
+/// ```flick
+/// import EqHash
+/// import Tx
+/// import TxHashSet
+///
+/// claim_tag : TxHashSet.TxHashSet EqHash.Canonical String -> String -> Bool
+/// let claim_tag seen tag =
+///   Tx.atomically
+///     (task {
+///       if TxHashSet.has tag seen then
+///         false
+///       else
+///         TxHashSet.add tag seen
+///         true
+///     })
+/// ```
 module TxHashSet exposing (..)
 
 import EqHash
@@ -11,96 +44,121 @@ import Tx
 // commits under the transaction lock, and JS and the VM run on one thread.
 // Its witness keeps functions that capture nothing (`EqHash.with`).
 @capability Share when Share a
-/// A transactional hash set of `a` under the witness `w`.
+/// A transactional hash set of elements of `a` under [EqHash](EqHash.md)
+/// witness `w`.
+///
+/// Carries `Share` when `a` is `Share`.
 type TxHashSet w a
 
-/// A new empty set under the witness.
+/// Allocates a new empty `TxHashSet` using the given [EqHash](EqHash.md)
+/// witness.
 empty : EqHash.EqHash w a ->{Alloc} TxHashSet w a
 foreign effect empty from "flick:TxHashSet" "flickEmpty"
 
-/// A new set of the elements under the witness.
+/// Allocates a new `TxHashSet` containing the deduplicated elements of the
+/// list under the given witness.
 make : EqHash.EqHash w a -> List a ->{Alloc} TxHashSet w a
 foreign effect make from "flick:TxHashSet" "flickMake"
 
-/// A new set of the elements under the witness, as `make`.
+/// Alias for `make`: allocates a new `TxHashSet` from a list of elements under
+/// the given witness.
 from_iterable : EqHash.EqHash w a -> List a ->{Alloc} TxHashSet w a
 foreign effect from_iterable from "flick:TxHashSet" "flickFromIterable"
 
-/// A new set of the elements of the immutable set, under its witness.
+/// Allocates a new `TxHashSet` initialized from an immutable
+/// [HashSet](HashSet.md), preserving its witness `w`.
 from_hash_set : HashSet.HashSet w a ->{Alloc} TxHashSet w a
 foreign effect from_hash_set from "flick:TxHashSet" "flickFromHashSet"
 
-/// Adds the element.
+/// Inserts the element into the set within the current transaction (no-op if
+/// already present).
 add : a -> TxHashSet w a ->{Tx.Transaction} Unit
 foreign effect add from "flick:TxHashSet" "flickAdd"
 
-/// Removes the element; whether it was there.
+/// Removes the element from the set within the current transaction, returning
+/// `true` if it was present and removed or `false` if absent.
 remove : a -> TxHashSet w a ->{Tx.Transaction} Bool
 foreign effect remove from "flick:TxHashSet" "flickRemove"
 
-/// Whether the element is there.
+/// Returns `true` if the element is currently a member of the set.
 has : a -> TxHashSet w a ->{Tx.Transaction} Bool
 foreign effect has from "flick:TxHashSet" "flickHas"
 
-/// The number of elements.
+/// Returns the number of elements currently in the set.
 size : TxHashSet w a ->{Tx.Transaction} Int
 foreign effect size from "flick:TxHashSet" "flickSize"
 
-/// Whether it has no elements.
+/// Returns `true` if the set currently holds no elements.
 is_empty : TxHashSet w a ->{Tx.Transaction} Bool
 foreign effect is_empty from "flick:TxHashSet" "flickIsEmpty"
 
-/// Whether it has an element.
+/// Returns `true` if the set currently holds at least one element.
 is_non_empty : TxHashSet w a ->{Tx.Transaction} Bool
 foreign effect is_non_empty from "flick:TxHashSet" "flickIsNonEmpty"
 
-/// Removes every element.
+/// Removes every element from the set within the current transaction.
 clear : TxHashSet w a ->{Tx.Transaction} Unit
 foreign effect clear from "flick:TxHashSet" "flickClear"
 
-/// A new set of the elements of both.
+/// Allocates a new `TxHashSet` containing all elements present in either set.
 union : TxHashSet w a -> TxHashSet w a ->{Tx.Transaction} TxHashSet w a
 foreign effect union from "flick:TxHashSet" "flickUnion"
 
-/// A new set of the elements in both.
+/// Allocates a new `TxHashSet` containing only elements present in both sets.
 intersection : TxHashSet w a -> TxHashSet w a ->{Tx.Transaction} TxHashSet w a
 foreign effect intersection from "flick:TxHashSet" "flickIntersection"
 
-/// A new set of the elements of the second that are not in the first:
-/// `TxHashSet.difference other set`.
+/// Allocates a new `TxHashSet` containing elements of the second argument that
+/// are not in the first; designed for piping
+/// (`base |> TxHashSet.difference removed`).
+///
+/// ```flick
+/// import EqHash
+/// import Tx
+/// import TxHashSet
+///
+/// remaining_count :
+///   TxHashSet.TxHashSet EqHash.Canonical Int -> TxHashSet.TxHashSet EqHash.Canonical Int -> Int
+/// let remaining_count base removed =
+///   Tx.atomically (task { TxHashSet.size (base |> TxHashSet.difference removed) })
+/// ```
 difference : TxHashSet w a -> TxHashSet w a ->{Tx.Transaction} TxHashSet w a
 foreign effect difference from "flick:TxHashSet" "flickDifference"
 
-/// Whether every element of the second is in the first:
-/// `TxHashSet.is_subset other set`.
+/// Returns `true` if every element of the second argument is contained in the
+/// first; designed for piping (`sub |> TxHashSet.is_subset superset`).
 is_subset : TxHashSet w a -> TxHashSet w a ->{Tx.Transaction} Bool
 foreign effect is_subset from "flick:TxHashSet" "flickIsSubset"
 
-/// Whether the predicate accepts an element.
+/// Returns `true` if at least one element satisfies the predicate.
 some : (a -> Bool)^c -> TxHashSet w a ->{Tx.Transaction} Bool
 foreign effect some from "flick:TxHashSet" "flickSome"
   retention call
 
-/// Whether the predicate accepts every element.
+/// Returns `true` if every element satisfies the predicate (`true` for an
+/// empty set).
 every : (a -> Bool)^c -> TxHashSet w a ->{Tx.Transaction} Bool
 foreign effect every from "flick:TxHashSet" "flickEvery"
   retention call
 
-/// A new set of `f` of each element, under the witness given.
+/// Allocates a new `TxHashSet` containing `f elem` for each element, indexed
+/// under the provided destination witness `x`.
 map : EqHash.EqHash x b -> (a -> b)^c -> (TxHashSet w a ->{Tx.Transaction} TxHashSet x b)^c
 foreign effect map from "flick:TxHashSet" "flickMap"
   retention call
 
-/// A new set of the elements the predicate accepts.
+/// Allocates a new `TxHashSet` containing only elements for which the
+/// predicate returns `true`.
 filter : (a -> Bool)^c -> TxHashSet w a ->{Tx.Transaction} TxHashSet w a
 foreign effect filter from "flick:TxHashSet" "flickFilter"
   retention call
 
-/// Folds the elements, in no particular order, from `zero`.
+/// Folds all elements in unspecified order starting from `zero`.
 reduce : b -> (b -> a -> b)^c -> (TxHashSet w a ->{Tx.Transaction} b)^c
 foreign effect reduce from "flick:TxHashSet" "flickReduce"
   retention call
 
-/// The immutable set the transaction sees.
+/// Atomically captures the set's current elements as an immutable
+/// [HashSet](HashSet.md) with the same witness `w`.
 to_hash_set : TxHashSet w a ->{Tx.Transaction} HashSet.HashSet w a
 foreign effect to_hash_set from "flick:TxHashSet" "flickToHashSet"

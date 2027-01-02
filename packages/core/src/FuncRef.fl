@@ -1,9 +1,31 @@
-/// Functions without captures, which a host without closures takes as a
-/// plain function pointer. Where a `FuncRef` is expected, a top-level
-/// function or a lambda that captures nothing is one.
+/// Capture-free function references for hosts and FFI boundaries that require
+/// plain function pointers.
+///
+/// A `FuncRef f` holds a top-level function or a lambda that captures no local
+/// bindings and no enclosing type-class dictionaries. Whenever a `FuncRef` is
+/// expected, the compiler accepts any qualifying capture-free function
+/// directly. Use `FuncRef.fun` to invoke a `FuncRef` as an ordinary Flick
+/// function.
+///
+/// ```flick
+/// import FuncRef
+///
+/// apply_twice : FuncRef (Int -> Int) -> Int -> Int
+/// let apply_twice cb x = FuncRef.fun cb (FuncRef.fun cb x)
+///
+/// apply_twice (fun n -> n + n) 5 // => 20
+/// ```
 module FuncRef exposing (..)
 
-/// The function `r` refers to: of `FuncRef (a -> b)`, an `a -> b`. It is
-/// `r` itself at run time.
+/// Unwraps a `FuncRef f` into the callable function `f` it refers to.
+///
+/// Zero-cost at runtime: returns `r` directly without allocating a wrapper.
+///
+/// ```flick
+/// import FuncRef
+///
+/// let step : FuncRef (Int -> Int) = fun n -> n * 2 + 1
+/// FuncRef.fun step 20 // => 41
+/// ```
 fun : FuncRef f -> f
 foreign pure fun from "flick:rt" "identity"

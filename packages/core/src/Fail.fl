@@ -1,6 +1,52 @@
+/// Raising typed errors tracked in a function's error row.
+///
+/// The `Fail e` effect is the second row of an arrow by another name:
+/// `->{r; e}` is shorthand for `->{r, Fail e}`. Call `Fail.fail` to abort
+/// the current computation with a declared `type error` value, and handle it
+/// with `try ... with` (or convert a [Result](Result.md) with
+/// `from_result` in [Prelude](Prelude.md)).
+///
+/// ## Choosing an error mechanism
+///
+/// - Use `Fail.fail` for expected domain errors that callers handle via `try`
+///   and track in their error row (see [Errors](Errors.md)).
+/// - Return [Result](Result.md) directly when the error is inert data to
+///   store, inspect, or collect across values.
+/// - Use [Flick.Defect](Flick.Defect.md) (`defect`) only for unrecoverable
+///   invariant violations and bugs that bypass `try`.
+///
+/// ```flick
+/// import Fail
+///
+/// type error DivByZero = DivByZero
+///
+/// divide : Int -> Int ->{; DivByZero} Int
+/// let divide a b = if b == 0 then Fail.fail DivByZero else a / b
+///
+/// let answer =
+///   try divide 10 0 with
+///   | DivByZero -> 0
+/// ```
 module Fail exposing (fail)
 
-/// Fails with `failure`: the rest of the computation does not run, and the
-/// nearest `try` with an arm for it, or the caller, receives it.
+/// Fails the current computation with `failure`, adding its error type to the
+/// enclosing error row `e`.
+///
+/// Execution after `Fail.fail` does not run. Control transfers to the nearest
+/// enclosing `try` with an arm matching `failure`, or propagates to the caller.
+///
+/// ```flick
+/// import Fail
+///
+/// type error Negative = Negative Int
+///
+/// let check n = if n < 0 then Fail.fail (Negative n) else n
+/// let safe_check n =
+///   try check n with
+///   | Negative x -> x
+///
+/// safe_check (-3) // => -3
+/// safe_check 7 // => 7
+/// ```
 fail : Errors e ->{; e} a
 let fail failure = from_result (Err failure)

@@ -1,5 +1,30 @@
-/// Operations and explicit conversions on `UInt64`, the 64-bit unsigned
-/// integers (`0..=18446744073709551615`).
+/// Operations and explicit conversions on `UInt64`, 64-bit unsigned integers
+/// (`0..=18446744073709551615`, literal suffix `u64`).
+///
+/// Choose `UInt64` for 64-bit hashes, monotonic counters, bitsets, and
+/// unsigned 64-bit wire fields; prefer [Int](Int.md) for general indexing,
+/// [Int64](Int64.md) when negative values are needed, and [BigInt](BigInt.md)
+/// when arbitrary precision is required.
+///
+/// ## Overflow, division, and conversions
+///
+/// - Operators `+`, `-`, and `*` wrap modulo `2^64`
+///   (`UInt64.max_value + 1u64 == 0u64`, `0u64 - 1u64 == UInt64.max_value`).
+/// - `/` truncates toward zero; `/` and `%` by zero yield `0u64`.
+/// - Use `checked_*` (or `divide` / `remainder`) for `Result Int.ArithmeticError`,
+///   or `unsafe_div` / `unsafe_rem` to defect on zero.
+/// - `UInt64` widens losslessly via `into` to [BigInt](BigInt.md) only; both
+///   `to_float` and `to_float32` round integers past binary64 / binary32 exact
+///   precision. Narrower unsigned types (`UInt8`, `UInt16`, `UInt32`) widen
+///   losslessly into `UInt64`.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.parse "18446744073709551615" // => Some UInt64.max_value
+/// UInt64.wrapping_from_int64 (-1i64) // => UInt64.max_value
+/// Result.is_err (UInt64.checked_add UInt64.max_value 1u64) // => true
+/// ```
 module UInt64 exposing (..)
 
 import BigInt
@@ -25,8 +50,18 @@ let max_bigint = 18446744073709551615n
 to_string : UInt64 -> String
 let to_string n = display n
 
-/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
-/// outside the `UInt64` range return `None`.
+/// Parses an unsigned decimal integer in `0..=18446744073709551615` as
+/// [BigInt.parse](BigInt.md) does.
+///
+/// Returns `None` on invalid text, negative numbers, or values above
+/// `max_value`.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.parse "18446744073709551615" // => Some UInt64.max_value
+/// UInt64.parse "18446744073709551616" // => None
+/// ```
 parse : String -> Option UInt64
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
@@ -40,7 +75,14 @@ foreign pure to_float from "flick:rt" "toFloat64"
 to_float32 : UInt64 -> Float32
 foreign pure to_float32 from "flick:rt" "toFloat32"
 
-/// Converts the integer exactly to a `BigInt`.
+/// Losslessly widens a `UInt64` to [BigInt](BigInt.md). Equivalent to
+/// `into n : BigInt`.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.to_bigint UInt64.max_value // => 18446744073709551615n
+/// ```
 to_bigint : UInt64 -> BigInt
 foreign pure to_bigint from "flick:rt" "toBigInt"
 
@@ -76,8 +118,14 @@ foreign pure wrapping_from_int from "flick:rt" "toUInt64"
 wrapping_from_int32 : Int32 -> UInt64
 let wrapping_from_int32 n = wrapping_from_int n
 
-/// Keeps the low 64 bits of an `Int64` and interprets them as an unsigned
-/// integer.
+/// Keeps the low 64 bits of an [Int64](Int64.md) and interprets them as an
+/// unsigned `UInt64` (`-1i64` becomes `18446744073709551615u64`).
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.wrapping_from_int64 (-1i64) // => UInt64.max_value
+/// ```
 wrapping_from_int64 : Int64 -> UInt64
 foreign pure wrapping_from_int64 from "flick:rt" "toUInt64"
 
@@ -86,8 +134,15 @@ foreign pure wrapping_from_int64 from "flick:rt" "toUInt64"
 wrapping_from_bigint : BigInt -> UInt64
 foreign pure wrapping_from_bigint from "flick:rt" "toUInt64"
 
-/// Converts a `BigInt` when it fits in `UInt64`, returning `None` on overflow
-/// or underflow.
+/// Converts a [BigInt](BigInt.md) when it fits in `0..=max_value`, returning
+/// `None` on overflow or underflow.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.from_bigint 1000000000000n // => Some 1000000000000u64
+/// UInt64.from_bigint (-1n) // => None
+/// ```
 from_bigint : BigInt -> Option UInt64
 let from_bigint n = if n < 0n || n > max_bigint then None else Some (wrapping_from_bigint n)
 
@@ -126,8 +181,15 @@ let from_float x = Option.bind from_bigint (BigInt.from_number x)
 from_float32 : Float32 -> Option UInt64
 let from_float32 x = from_float (into x)
 
-/// Converts a `BigInt`, clamping to `min_value` or `max_value` outside the
-/// `UInt64` range.
+/// Converts a [BigInt](BigInt.md), clamping to `0u64` or `max_value` outside
+/// `0..=18446744073709551615`.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.saturating_from_bigint (-1n) // => 0u64
+/// UInt64.saturating_from_bigint 99999999999999999999n // => UInt64.max_value
+/// ```
 saturating_from_bigint : BigInt -> UInt64
 let saturating_from_bigint n =
   if n < 0n then min_value else if n > max_bigint then max_value else wrapping_from_bigint n
@@ -194,18 +256,42 @@ let min a b = if a <= b then a else b
 max : UInt64 -> UInt64 -> UInt64
 let max a b = if a >= b then a else b
 
-/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
+/// Returns `Ok (a + b)` if the sum fits in `UInt64`, or
+/// `Err Int.ArithmeticError` on overflow.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.checked_add 100u64 200u64 // => Ok 300u64
+/// Result.is_err (UInt64.checked_add UInt64.max_value 1u64) // => true
+/// ```
 checked_add : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_add a b =
   let r = a + b
   if r < a then Err (Int.ArithmeticError "UInt64.checked_add: overflow") else Ok r
 
-/// Returns `Ok (a - b)` when `a >= b`, or `Err` on underflow.
+/// Returns `Ok (a - b)` when `a >= b`, or `Err Int.ArithmeticError` on
+/// underflow.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.checked_sub 10u64 4u64 // => Ok 6u64
+/// Result.is_err (UInt64.checked_sub 4u64 10u64) // => true
+/// ```
 checked_sub : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_sub a b =
   if a < b then Err (Int.ArithmeticError "UInt64.checked_sub: underflow") else Ok (a - b)
 
-/// Returns `Ok (a * b)` if the product fits, or `Err` on overflow.
+/// Returns `Ok (a * b)` if the product fits in `UInt64`, or
+/// `Err Int.ArithmeticError` on overflow.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.checked_mul 1000000u64 1000000u64 // => Ok 1000000000000u64
+/// Result.is_err (UInt64.checked_mul UInt64.max_value 2u64) // => true
+/// ```
 checked_mul : UInt64 -> UInt64 -> Result Int.ArithmeticError UInt64
 let checked_mul a b =
   let p = to_bigint a * to_bigint b
@@ -273,7 +359,13 @@ let bit_not a = wrapping_from_int64 (Int64.bit_not (Int64.wrapping_from_uint64 a
 shift_left : UInt64 -> Int -> UInt64
 let shift_left a n = wrapping_from_int64 (Int64.shift_left (Int64.wrapping_from_uint64 a) n)
 
-/// Shifts right by the count modulo 64, filling high bits with zeros.
+/// Logical right shift by `n` modulo 64, filling high bits with zeros.
+///
+/// ```flick
+/// import UInt64
+///
+/// UInt64.shift_right UInt64.max_value 56 // => 255u64
+/// ```
 shift_right : UInt64 -> Int -> UInt64
 let shift_right a n =
   wrapping_from_int64 (Int64.shift_right_unsigned (Int64.wrapping_from_uint64 a) n)

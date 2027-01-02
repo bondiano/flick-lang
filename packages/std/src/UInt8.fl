@@ -1,5 +1,31 @@
-/// Operations and explicit conversions on `UInt8`, the 8-bit unsigned integers
-/// (`0..=255`). `Byte` is an alias for `UInt8`.
+/// Operations and explicit conversions on `UInt8`, 8-bit unsigned integers
+/// (`0..=255`, literal suffix `u8`, aliased as [Byte](Byte.md)).
+///
+/// Choose `UInt8` for single octets, RGB/alpha channels, flags, and binary
+/// protocol fields. For packed immutable byte sequences and UTF-8 / Base64URL
+/// encoding, see [Bytes](Bytes.md); for general signed integers, use
+/// [Int](Int.md).
+///
+/// ## Overflow, division, and conversions
+///
+/// - Operators `+`, `-`, and `*` wrap modulo `2^8` (`255u8 + 1u8 == 0u8`,
+///   `0u8 - 1u8 == 255u8`).
+/// - `/` truncates toward zero; `/` and `%` by zero yield `0u8`.
+/// - Use `checked_*` (or `divide` / `remainder`) for `Result Int.ArithmeticError`
+///   (`checked_sub` reports underflow when `a < b`), or `unsafe_div` /
+///   `unsafe_rem` to defect on zero.
+/// - `UInt8` widens losslessly via `into` to `UInt16`, `UInt32`, `UInt64`,
+///   `Int16`, `Int`, `Int64`, `BigInt`, `Float32`, and `Float`, and implements
+///   `TryInto Int UInt8 NarrowError`.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.parse "255" // => Some 255u8
+/// UInt8.from_int 256 // => None
+/// UInt8.saturating_from_int (-5) // => 0u8
+/// Result.is_err (UInt8.checked_sub 0u8 1u8) // => true
+/// ```
 module UInt8 exposing (..)
 
 import BigInt
@@ -8,7 +34,15 @@ import Float
 import Int
 import Option
 
-/// The original integer when it lies outside the inclusive range 0 to 255.
+/// Error returned by `try_into` (`TryInto Int UInt8 NarrowError`) carrying the
+/// original `Int` that lay outside the inclusive range `0..=255`.
+///
+/// ```flick
+/// import UInt8
+///
+/// (try_into 200 : Result UInt8.NarrowError UInt8) // => Ok 200u8
+/// (try_into (-1) : Result UInt8.NarrowError UInt8) // => Err (UInt8.OutOfRange (-1))
+/// ```
 type NarrowError = OutOfRange Int
   deriving Eq, Show
 
@@ -34,8 +68,17 @@ let max_bigint = 255n
 to_string : UInt8 -> String
 let to_string n = display n
 
-/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
-/// outside the `UInt8` range return `None`.
+/// Parses an unsigned decimal integer in `0..=255` as
+/// [BigInt.parse](BigInt.md) does.
+///
+/// Returns `None` on invalid text, negative numbers, or values above `255`.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.parse "42" // => Some 42u8
+/// UInt8.parse "-1" // => None
+/// ```
 parse : String -> Option UInt8
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
@@ -55,8 +98,14 @@ foreign pure to_bigint from "flick:rt" "toBigInt"
 to_int : UInt8 -> Int
 foreign pure to_int from "flick:rt" "toInt32"
 
-/// Keeps the low 8 bits of an `Int8` and interprets them as an unsigned
-/// integer.
+/// Keeps the low 8 bits of an [Int8](Int8.md) and interprets them as an
+/// unsigned `UInt8` (`-1i8` becomes `255u8`).
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.wrapping_from_int8 (-1i8) // => 255u8
+/// ```
 wrapping_from_int8 : Int8 -> UInt8
 foreign pure wrapping_from_int8 from "flick:rt" "toUInt8"
 
@@ -114,8 +163,15 @@ let from_int8 n = if n < 0i8 then None else Some (wrapping_from_int8 n)
 from_int16 : Int16 -> Option UInt8
 let from_int16 n = if n < 0i16 || n > 255i16 then None else Some (wrapping_from_int16 n)
 
-/// Converts an `Int` when it fits in `UInt8`, returning `None` on overflow or
-/// underflow.
+/// Converts an `Int` when it fits in `0..=255`, returning `None` on overflow
+/// or underflow.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.from_int 255 // => Some 255u8
+/// UInt8.from_int (-1) // => None
+/// ```
 from_int : Int -> Option UInt8
 let from_int n = if n < 0 || n > 255 then None else Some (wrapping_from_int n)
 
@@ -171,8 +227,14 @@ saturating_from_int16 : Int16 -> UInt8
 let saturating_from_int16 n =
   if n < 0i16 then min_value else if n > 255i16 then max_value else wrapping_from_int16 n
 
-/// Converts an `Int`, clamping to `min_value` or `max_value` outside the
-/// `UInt8` range.
+/// Converts an `Int`, clamping to `0u8` or `255u8` outside the `UInt8` range.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.saturating_from_int (-10) // => 0u8
+/// UInt8.saturating_from_int 300 // => 255u8
+/// ```
 saturating_from_int : Int -> UInt8
 let saturating_from_int n =
   if n < 0 then min_value else if n > 255 then max_value else wrapping_from_int n
@@ -240,13 +302,29 @@ let min a b = if a <= b then a else b
 max : UInt8 -> UInt8 -> UInt8
 let max a b = if a >= b then a else b
 
-/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
+/// Returns `Ok (a + b)` if the sum fits in `0..=255`, or
+/// `Err Int.ArithmeticError` on overflow.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.checked_add 200u8 55u8 // => Ok 255u8
+/// Result.is_err (UInt8.checked_add 200u8 56u8) // => true
+/// ```
 checked_add : UInt8 -> UInt8 -> Result Int.ArithmeticError UInt8
 let checked_add a b =
   let r = a + b
   if r < a then Err (Int.ArithmeticError "UInt8.checked_add: overflow") else Ok r
 
-/// Returns `Ok (a - b)` when `a >= b`, or `Err` on underflow.
+/// Returns `Ok (a - b)` when `a >= b`, or `Err Int.ArithmeticError` on
+/// underflow.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.checked_sub 10u8 4u8 // => Ok 6u8
+/// Result.is_err (UInt8.checked_sub 4u8 10u8) // => true
+/// ```
 checked_sub : UInt8 -> UInt8 -> Result Int.ArithmeticError UInt8
 let checked_sub a b =
   if a < b then Err (Int.ArithmeticError "UInt8.checked_sub: underflow") else Ok (a - b)
@@ -298,7 +376,13 @@ let unsafe_rem a b =
   else
     a % b
 
-/// Keeps bits set in both operands.
+/// Bitwise AND: keeps bits set in both 8-bit operands.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.bit_and 0b11110000u8 0b10101010u8 // => 0b10100000u8
+/// ```
 bit_and : UInt8 -> UInt8 -> UInt8
 let bit_and a b = wrapping_from_int (Int.bit_and (to_int a) (to_int b))
 
@@ -318,6 +402,12 @@ let bit_not a = wrapping_from_int (Int.bit_not (to_int a))
 shift_left : UInt8 -> Int -> UInt8
 let shift_left a n = wrapping_from_int (Int.shift_left (to_int a) (Int.bit_and n 7))
 
-/// Shifts right by the count modulo 8, filling high bits with zeros.
+/// Logical right shift by `n` modulo 8, filling high bits with zeros.
+///
+/// ```flick
+/// import UInt8
+///
+/// UInt8.shift_right 0b10000000u8 4 // => 8u8
+/// ```
 shift_right : UInt8 -> Int -> UInt8
 let shift_right a n = wrapping_from_int (Int.shift_right_unsigned (to_int a) (Int.bit_and n 7))

@@ -1,94 +1,174 @@
-/// Row primitives: relations between records that the compiler solves from
-/// their fields. A program cannot declare instances of them.
+/// Structural record row-polymorphism primitives and immutable string-keyed
+/// dictionaries (`ReadonlyRecord`).
+///
+/// This module provides two distinct tools:
+///
+/// 1. **Structural record primitives** (`Label`, `Field`, `HasField`, `Lacks`,
+///    `Remove`, `Project`, `UnionDisjoint`, `Overlay`, `Map`, `Labels`,
+///    `AllFields`, and value-level `get`, `extend`, `remove`, `project`,
+///    `merge_disjoint`, `labels`, `map_fields`). The compiler solves all row
+///    constraints from the records' fields; user code cannot declare instances
+///    of these classes. For type-level record transformations, see
+///    [Row](Row.md).
+/// 2. **Dynamic dictionaries (`ReadonlyRecord a`)**: immutable maps from
+///    runtime `String` keys to homogeneous values of type `a`.
+///
+/// ## Choosing a map or record representation
+///
+/// - Use **structural records** (`{ name : String; age : Int }`) when field
+///   names are known at compile time and values have different types.
+/// - Use **`ReadonlyRecord a`** for lightweight string-keyed dictionaries with
+///   dynamic keys (for example JSON-like objects or `List.group_by` output).
+/// - Use [HashMap](HashMap.md) for arbitrary `Eq`/`Hash` keys, custom
+///   equality/hashing witnesses, or frequent incremental updates on large maps.
+/// - Use [OrderedMap](OrderedMap.md) when sorted key traversal or range
+///   queries are needed, or [Trie](Trie.md) for prefix lookups over strings.
+///
+/// ```flick
+/// import Record
+///
+/// // Dynamic string-keyed dictionary
+/// let scores = Record.from_entries [("ada", 10), ("grace", 20)]
+/// Record.get_key "ada" scores // => Some 10
+/// Record.size (Record.set "linus" 15 scores) // => 3
+///
+/// // Structural record row operation
+/// let user = Record.extend (Record.label : Record.Label "id") 7 { name = "Ada" }
+/// Record.labels user // => ["id", "name"]
+/// ```
 module Record exposing (..)
 
-/// A label as a value: `(Record.label : Label "name")`.
+/// A compile-time field label reflected as a value:
+/// `(Record.label : Record.Label "name")`.
 type Label (l : Symbol)
 
 @lang field
-/// `Field "x" T` is `{ x : T }`.
+/// A single-field structural record: `Field "x" T` is equivalent to
+/// `{ x : T }`.
 type Field (l : Symbol) a
 
 @lang has_field
-/// The record `r` has immutable field `l` of type `a`.
+/// Compiler-solved proof that structural record `r` has immutable field `l : a`.
 class HasField (l : Symbol) r a | l r -> a
 
 @lang has_mutable_field
-/// The record `r` has mutable field `l` of type `a`.
+/// Compiler-solved proof that structural record `r` has mutable field `l : a`.
 class HasMutableField (l : Symbol) r a | l r -> a
 
 @lang has_atomic_field
-/// The record `r` has atomic field `l` of type `a`.
+/// Compiler-solved proof that structural record `r` has atomic field `l : a`.
 class HasAtomicField (l : Symbol) r a | l r -> a
 
 @lang lacks
-/// The record `r` has no field `l`.
+/// Compiler-solved proof that structural record `r` has no field named `l`.
 class Lacks (l : Symbol) r
 
 @lang remove
-/// `out` is `r` without its field `l`.
+/// Compiler-solved relation where `out` is structural record `r` without field `l`.
 class Remove (l : Symbol) r out | l r -> out
 
 @lang project
-/// Every field of `out` is a field of `r` of the same type.
+/// Compiler-solved proof that every field of `out` exists in `r` with the same type.
 class Project r out
 
 @lang union_disjoint
-/// `a` and `b` have no label in common, and `out` has the fields of both.
+/// Compiler-solved proof that `a` and `b` share no labels and combine into `out`.
 class UnionDisjoint a b out | a b -> out
 
 @lang overlay
-/// `out` combines both records; a field of `b` replaces the same field of `a`.
+/// Compiler-solved combination of `a` and `b` into `out` with `b` overriding shared labels.
 class Overlay a b out | a b -> out
 
 @lang map_fields
-/// `out` has the labels of `r`, each field of type `t` becoming `f t`.
+/// Compiler-solved mapping applying type constructor `f` to every field type of `r`.
 class Map (f : Type -> Type) r out | f r -> out
 
 @lang labels
-/// The labels of `r` are known: `labels` lists them in canonical order.
+/// Compiler-solved proof that all field labels of `r` are statically known for `labels`.
 class Labels r
 
-/// Selects the class whose instance the visitor receives for each field.
+/// Phantom witness selecting the type class `p` whose dictionary `map_fields`
+/// supplies for each field of a structural record.
 type ForFields (p : Type -> Constraint) = ForFields
 
 @lang all_fields
-/// Every field of the structural record has an instance of `p`.
+/// Proves that every field of structural record `r` satisfies type class `p`.
+///
+/// Solved automatically by the compiler for closed records whose field types
+/// all implement `p`.
+///
+/// ```flick
+/// import Record
+///
+/// let shown =
+///   Record.map_fields
+///     (Record.ForFields : Record.ForFields Show)
+///     (fun key value -> key ++ "=" ++ show value)
+///     { age = 36; name = "Ada" }
+///
+/// shown // => ["age=36", "name=\"Ada\""]
+/// ```
 class AllFields (p : Type -> Constraint) r =
-  /// Visits each label and its value in the same order as `labels`.
+  /// Visits every field of `r` in canonical label order, passing the field
+  /// name and value together with its `p` instance.
   map_fields : ForFields p -> (forall a. p a => String -> a -> out) -> r -> List out
 
 @lang record_label
-/// A value for the field label selected by the surrounding type.
+/// Produces a `Label l` value for the field name given by its type annotation.
 label : Label l
 foreign pure label from "flick:rt" "recordLabel"
 
-/// Reads the field selected by the label. The field must exist on the record.
+/// Reads immutable field `Label l` from a structural record (`HasField l r a`).
 get : HasField l r a => Label l -> r -> a
 foreign pure get from "flick:rt" "recordGet"
 
-/// Copies the record with one additional field. The label must be absent.
+/// Returns a copy of a structural record with one new field added (`Lacks l r`).
+///
+/// ```flick
+/// import Record
+///
+/// Record.extend (Record.label : Record.Label "id") 1 { name = "Ada" }
+/// // => { id = 1; name = "Ada" }
+/// ```
 extend : (Lacks l r, UnionDisjoint r (Field l a) out) => Label l -> a -> r -> out
 foreign pure extend from "flick:rt" "recordExtend"
 
-/// Copies the record without the selected field. The label must exist.
+/// Returns a copy of a structural record without field `Label l` (`Remove l r out`).
 remove : Remove l r out => Label l -> r -> out
 foreign pure remove from "flick:rt" "recordRemove"
 
-/// The record with only the fields of `out`.
+/// Returns a structural record containing only the fields required by `out`.
+///
+/// ```flick
+/// import Record
+///
+/// let small : { name : String } = Record.project { name = "Ada"; age = 36 }
+/// small // => { name = "Ada" }
+/// ```
 project : Project r out => r -> out
 foreign pure project from "flick:rt" "recordProject"
 
-/// Combines the fields of two records with no labels in common.
+/// Combines two structural records with disjoint labels (`UnionDisjoint`).
+///
+/// ```flick
+/// import Record
+///
+/// Record.merge_disjoint { a = 1 } { b = "two" } // => { a = 1; b = "two" }
+/// ```
 merge_disjoint : UnionDisjoint a b out => a -> b -> out
 foreign pure merge_disjoint from "flick:rt" "recordMergeDisjoint"
 
-/// The labels of the record, in canonical order.
+/// Lists the field names of a structural record in canonical alphabetical order.
 labels : Labels r => r -> List String
 foreign pure labels from "flick:rt" "recordLabels"
 
-/// A dictionary from string keys to values of one type, kept as a plain JS
-/// object. Unlike a record, its keys are data.
+/// An immutable dictionary mapping runtime `String` keys to values of type `a`.
+///
+/// Unlike structural records (`{ x : Int; y : String }`), whose labels are
+/// fixed at compile time and may hold different types, a `ReadonlyRecord a`
+/// stores dynamic runtime string keys with a single value type `a`. For
+/// non-string keys, custom equality/hashing, or large frequently updated maps,
+/// prefer [HashMap](HashMap.md).
 type ReadonlyRecord a
 
 instance Eq a => Eq (ReadonlyRecord a) =
@@ -97,205 +177,325 @@ instance Eq a => Eq (ReadonlyRecord a) =
 instance Show a => Show (ReadonlyRecord a) =
   let show x = "Record " ++ show (to_entries x)
 
-/// The dictionary without keys.
+/// Returns an empty `ReadonlyRecord`.
 empty : Unit -> ReadonlyRecord a
 foreign pure empty from "flick:Record" "empty"
   arity 0
 
-/// Whether the dictionary has no key.
+/// Returns `true` when the dictionary contains no keys.
 is_empty : ReadonlyRecord a -> Bool
 foreign pure is_empty from "flick:Record" "isEmptyReadonlyRecord"
 
-/// The dictionary of the pairs; a later key wins.
+/// Builds a dictionary from key-value pairs; if a key appears more than once,
+/// the last pair wins.
+///
+/// ```flick
+/// import Record
+///
+/// Record.from_entries [("a", 1), ("a", 2)] |> Record.get_key "a" // => Some 2
+/// ```
 from_entries : List (String, a) -> ReadonlyRecord a
 foreign pure from_entries from "flick:Record" "fromEntries"
 
-/// The dictionary of the key and value `f` gives each element; a later key wins.
+/// Builds a dictionary by mapping each element to a `(key, value)` pair; when
+/// keys collide, the later element wins.
+///
+/// ```flick
+/// import Record
+///
+/// Record.from_iterable_with (fun s -> (s, String.length s)) ["hi", "flick"]
+///   |> Record.get_key "flick" // => Some 5
+/// ```
 from_iterable_with : (a -> (String, b))^c -> List a -> ReadonlyRecord b
 foreign pure from_iterable_with from "flick:Record" "fromIterableWith"
   arity 1
   retention call
 
-/// The elements under the key `f` gives each; a later key wins.
+/// Indexes elements under the string key computed by `f`; on key collision,
+/// the later element wins.
 from_iterable_by : (a -> String)^c -> List a -> ReadonlyRecord a
 foreign pure from_iterable_by from "flick:Record" "fromIterableBy"
   arity 1
   retention call
 
-/// The dictionary with `value` under each key.
+/// Builds a dictionary assigning the same `value` to every key in the list.
 from_keys : List String -> a -> ReadonlyRecord a
 foreign pure from_keys from "flick:Struct" "Record"
 
-/// The dictionary with the one key.
+/// Returns a dictionary containing a single `(key, value)` entry.
 singleton : String -> a -> ReadonlyRecord a
 foreign pure singleton from "flick:Record" "singleton"
 
-/// `f` of each key and value, in key order.
+/// Maps each `(key, value)` entry into a list element in key order.
 collect : (String -> a -> b)^c -> ReadonlyRecord a -> List b
 foreign pure collect from "flick:Record" "collect"
   arity 1
   retention call
 
-/// The key and value pairs, in key order.
+/// Returns all `(key, value)` pairs in key order.
 to_entries : ReadonlyRecord a -> List (String, a)
 foreign pure to_entries from "flick:Record" "toEntries"
 
-/// The keys, in order.
+/// Returns all keys in key order.
 keys : ReadonlyRecord a -> List String
 foreign pure keys from "flick:Record" "keys"
 
-/// The values, in key order.
+/// Returns all values in key order.
 values : ReadonlyRecord a -> List a
 foreign pure values from "flick:Record" "values"
 
-/// How many keys the dictionary has.
+/// Returns the number of entries in the dictionary.
 size : ReadonlyRecord a -> Int
 foreign pure size from "flick:Record" "size"
 
-/// Whether the key is in the dictionary.
+/// Returns `true` if `key` is present in the dictionary.
 has : String -> ReadonlyRecord a -> Bool
 foreign pure has from "flick:Record" "has"
   arity 1
 
-/// The value under the key.
+/// Looks up the value stored under `key`, returning `None` if absent.
 get_key : String -> ReadonlyRecord a -> Option a
 foreign pure get_key from "flick:Record" "get"
   arity 1
 
-/// The value under the key replaced by `f` of it; `None` without the key.
+/// Updates the value at `key` with `f`, returning `None` if `key` is absent.
+///
+/// ```flick
+/// import Record
+///
+/// let d = Record.singleton "n" 5
+/// Record.modify "n" (* 2) d |> Option.bind (Record.get_key "n") // => Some 10
+/// Option.is_none (Record.modify "missing" (* 2) d) // => true
+/// ```
 modify : String -> (a -> a)^c -> ReadonlyRecord a -> Option (ReadonlyRecord a)
 foreign pure modify from "flick:Record" "modify"
   arity 2
   retention call
 
-/// The value under the key replaced; `None` without the key.
+/// Replaces the value at an existing `key`, returning `None` if `key` is
+/// absent.
+///
+/// Unlike `set`, `replace` never inserts a new key.
+///
+/// ```flick
+/// import Record
+///
+/// let d = Record.singleton "a" 1
+/// Record.replace "a" 9 d |> Option.bind (Record.get_key "a") // => Some 9
+/// Option.is_none (Record.replace "b" 9 d) // => true
+/// ```
 replace : String -> a -> ReadonlyRecord a -> Option (ReadonlyRecord a)
 foreign pure replace from "flick:Record" "replace"
   arity 2
 
-/// The dictionary with `value` under the key, added or replaced.
+/// Returns a copy with `key` mapped to `value`, inserting if absent or
+/// replacing if present.
 set : String -> a -> ReadonlyRecord a -> ReadonlyRecord a
 foreign pure set from "flick:Record" "set"
   arity 2
 
-/// The dictionary without the key.
+/// Returns a copy without `key`; unchanged if `key` is absent.
 remove_key : String -> ReadonlyRecord a -> ReadonlyRecord a
 foreign pure remove_key from "flick:Record" "remove"
   arity 1
 
-/// The value under the key and the dictionary without it; `None` without the key.
+/// Removes `key` and returns `Some (value, rest)`, or `None` if `key` is
+/// absent.
+///
+/// ```flick
+/// import Record
+///
+/// let d = Record.from_entries [("a", 1), ("b", 2)]
+/// Record.pop "a" d |> Option.map (fun (v, rest) -> (v, Record.keys rest)) // => Some (1, ["b"])
+/// ```
 pop : String -> ReadonlyRecord a -> Option (a, ReadonlyRecord a)
 foreign pure pop from "flick:Record" "pop"
   arity 1
 
-/// Each value replaced by `f` of it and its key.
+/// Transforms every value using `f value key`, preserving all keys.
+///
+/// ```flick
+/// import Record
+///
+/// Record.from_entries [("a", 1), ("b", 2)]
+///   |> Record.map (fun v k -> k ++ show v)
+///   |> Record.get_key "b" // => Some "b2"
+/// ```
 map : (a -> String -> b)^c -> ReadonlyRecord a -> ReadonlyRecord b
 foreign pure map from "flick:Record" "map"
   arity 1
   retention call
 
-/// Each key replaced by `f` of it and its value; a later key wins.
+/// Renames every key using `f key value`; when two entries map to the same
+/// key, the later entry wins.
 map_keys : (String -> a -> String)^c -> ReadonlyRecord a -> ReadonlyRecord a
 foreign pure map_keys from "flick:Record" "mapKeys"
   arity 1
   retention call
 
-/// Each entry replaced by the key and value `f` gives of its value and key.
+/// Transforms both keys and values using `f value key`; when two entries map
+/// to the same key, the later entry wins.
 map_entries : (a -> String -> (String, b))^c -> ReadonlyRecord a -> ReadonlyRecord b
 foreign pure map_entries from "flick:Record" "mapEntries"
   arity 1
   retention call
 
-/// The entries whose value and key satisfy `p`.
+/// Keeps only entries for which `p value key` returns `true`.
 filter : (a -> String -> Bool)^c -> ReadonlyRecord a -> ReadonlyRecord a
 foreign pure filter from "flick:Record" "filter"
   arity 1
   retention call
 
-/// The `Ok` values of `f` over each value and key.
+/// Applies `f value key` to each entry and keeps only the `Ok` values,
+/// discarding `Err` entries.
+///
+/// ```flick
+/// import Record
+///
+/// Record.from_entries [("a", 2), ("b", 3)]
+///   |> Record.filter_map (fun v _ -> if v % 2 == 0 then Ok (v / 2) else Err "odd")
+///   |> Record.to_entries // => [("a", 1)]
+/// ```
 filter_map : (a -> String -> Result e b)^c -> ReadonlyRecord a -> ReadonlyRecord b
 foreign pure filter_map from "flick:Record" "filterMap"
   arity 1
   retention call
 
-/// The `Ok` values and the `Err` errors of `f` over each value and key.
+/// Splits entries into `(ok_record, err_record)` by applying `f value key` to
+/// every entry.
+///
+/// ```flick
+/// import Record
+///
+/// let (evens, odds) =
+///   Record.from_entries [("a", 2), ("b", 3)]
+///     |> Record.partition (fun v _ -> if v % 2 == 0 then Ok v else Err v)
+/// (Record.keys evens, Record.keys odds) // => (["a"], ["b"])
+/// ```
 partition :
   (a -> String -> Result f p)^c -> ReadonlyRecord a -> (ReadonlyRecord p, ReadonlyRecord f)
 foreign pure partition from "flick:Record" "partition"
   arity 1
   retention call
 
-/// The values of the `Some` entries.
+/// Unwraps `Some` entries and discards `None` entries.
 get_somes : ReadonlyRecord (Option a) -> ReadonlyRecord a
 foreign pure get_somes from "flick:Record" "getSomes"
 
-/// The errors of the `Err` entries.
+/// Extracts the `Err` values and discards `Ok` entries.
 get_failures : ReadonlyRecord (Result e a) -> ReadonlyRecord e
 foreign pure get_failures from "flick:Record" "getFailures"
 
-/// The values of the `Ok` entries.
+/// Extracts the `Ok` values and discards `Err` entries.
 get_successes : ReadonlyRecord (Result e a) -> ReadonlyRecord a
 foreign pure get_successes from "flick:Record" "getSuccesses"
 
-/// The `Ok` values and the `Err` errors.
+/// Splits a dictionary of `Result`s into `(ok_record, err_record)`.
 separate : ReadonlyRecord (Result e a) -> (ReadonlyRecord a, ReadonlyRecord e)
 foreign pure separate from "flick:Record" "separate"
 
-/// Folds the values in key order, `f` seeing each value and key.
+/// Folds all entries in key order using `f acc value key` starting from `zero`.
+///
+/// ```flick
+/// import Record
+///
+/// Record.from_entries [("a", 1), ("b", 2)]
+///   |> Record.reduce 0 (fun acc v _ -> acc + v) // => 3
+/// ```
 reduce : b -> (b -> a -> String -> b)^c -> (ReadonlyRecord a -> b)^c
 foreign pure reduce from "flick:Record" "reduce"
   arity 2
   retention call
 
-/// Whether every value and key satisfy `p`.
+/// Returns `true` if `p value key` holds for every entry (vacuously `true` on
+/// an empty dictionary).
 every : (a -> String -> Bool)^c -> ReadonlyRecord a -> Bool
 foreign pure every from "flick:Record" "every"
   arity 1
   retention call
 
-/// Whether some value and key satisfy `p`.
+/// Returns `true` if `p value key` holds for at least one entry.
 some : (a -> String -> Bool)^c -> ReadonlyRecord a -> Bool
 foreign pure some from "flick:Record" "some"
   arity 1
   retention call
 
-/// The first key and value, in key order, that satisfy `p`.
+/// Returns the first `(key, value)` pair in key order satisfying `p value key`,
+/// or `None` if none match.
 find_first : (a -> String -> Bool)^c -> ReadonlyRecord a -> Option (String, a)
 foreign pure find_first from "flick:Record" "findFirst"
   arity 1
   retention call
 
-/// `self |> union that combine`: the keys of both, `combine` of the two
-/// values under a shared key.
+/// Combines all keys from both dictionaries (`self |> union that combine`),
+/// merging values under shared keys with `combine self_val that_val`.
+///
+/// ```flick
+/// import Record
+///
+/// let a = Record.from_entries [("x", 1), ("y", 2)]
+/// let b = Record.from_entries [("y", 20), ("z", 30)]
+/// a |> Record.union b (+) |> Record.to_entries
+/// // => [("x", 1), ("y", 22), ("z", 30)]
+/// ```
 union : ReadonlyRecord a -> (a -> a -> a)^c -> (ReadonlyRecord a -> ReadonlyRecord a)^c
 foreign pure union from "flick:Record" "union"
   arity 2
   retention call
 
-/// `self |> intersection that combine`: the shared keys, with `combine` of
-/// the two values.
+/// Keeps only keys present in both dictionaries
+/// (`self |> intersection that combine`), combining values with
+/// `combine self_val that_val`.
+///
+/// ```flick
+/// import Record
+///
+/// let a = Record.from_entries [("x", 1), ("y", 2)]
+/// let b = Record.from_entries [("y", 20), ("z", 30)]
+/// a |> Record.intersection b (+) |> Record.to_entries // => [("y", 22)]
+/// ```
 intersection : ReadonlyRecord b -> (a -> b -> d)^c -> (ReadonlyRecord a -> ReadonlyRecord d)^c
 foreign pure intersection from "flick:Record" "intersection"
   arity 2
   retention call
 
-/// `self |> difference that`: the entries whose key only one of the two has.
+/// Symmetric key difference (`self |> difference that`): keeps entries whose
+/// key appears in only one of the two dictionaries.
+///
+/// ```flick
+/// import Record
+///
+/// let a = Record.from_entries [("x", 1), ("y", 2)]
+/// let b = Record.from_entries [("y", 20), ("z", 30)]
+/// a |> Record.difference b |> Record.keys // => ["x", "z"]
+/// ```
 difference : ReadonlyRecord a -> ReadonlyRecord a -> ReadonlyRecord a
 foreign pure difference from "flick:Record" "difference"
   arity 1
 
-/// `self |> is_subrecord_by same that`: every entry of `self` is in `that`,
-/// its value `same` as the one there.
+/// Tests whether every entry in `self` (`self |> is_subrecord_by same that`)
+/// exists in `that` with a value matching under `same`.
 is_subrecord_by : (a -> a -> Bool)^c -> ReadonlyRecord a -> ReadonlyRecord a -> Bool
 foreign pure is_subrecord_by from "flick:Record" "isSubrecordBy"
   arity 1
   retention call
 
-/// `self |> is_subrecord that`: every entry of `self` is in `that`, by `Eq`.
+/// Tests whether every entry in `self` (`self |> is_subrecord that`) exists in
+/// `that` with an equal value under `Eq`.
+///
+/// ```flick
+/// import Record
+///
+/// let full = Record.from_entries [("a", 1), ("b", 2)]
+/// let part = Record.singleton "a" 1
+/// part |> Record.is_subrecord full // => true
+/// full |> Record.is_subrecord part // => false
+/// ```
 is_subrecord : Eq a => ReadonlyRecord a -> ReadonlyRecord a -> Bool
 let is_subrecord that self = is_subrecord_by eq that self
 
-/// Whether both have the same keys, with values `same` under each.
+/// Tests whether two dictionaries have the exact same set of keys and matching
+/// values under `same` for every key.
 make_equivalence : (a -> a -> Bool)^c -> ReadonlyRecord a -> ReadonlyRecord a -> Bool
 foreign pure make_equivalence from "flick:Record" "flickMakeEquivalence"
   arity 1

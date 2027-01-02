@@ -4,55 +4,98 @@ private module Graph.Query exposing (..)
 
 import Graph.Types exposing (..)
 
-/// The node's data, if the graph has the node.
+/// Returns the payload stored at `index`, or `None` if no such node exists.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g) = Graph.add_node "root" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let found = Graph.get_node a g // => Some "root"
+/// let missing = Graph.get_node 99 g // => None
+/// ```
 get_node : NodeIndex -> Graph n e k -> Option n
 foreign pure get_node from "flick:Graph" "getNode"
   arity 1
 
-/// Whether the graph has the node.
+/// Returns `true` if `index` is currently a node in the graph.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g) = Graph.add_node "root" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let checks = (Graph.has_node a g, Graph.has_node 99 g) // => (true, false)
+/// ```
 has_node : NodeIndex -> Graph n e k -> Bool
 foreign pure has_node from "flick:Graph" "hasNode"
   arity 1
 
-/// The number of nodes.
+/// Returns the number of nodes currently in the graph.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (_, g1) = Graph.add_node "a" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let (_, g2) = Graph.add_node "b" g1
+/// let count = Graph.node_count g2 // => 2
+/// ```
 node_count : Graph n e k -> Int
 foreign pure node_count from "flick:Graph" "nodeCount"
 
-/// The first node, in index order, whose data satisfies `f`.
+/// Returns the lowest `NodeIndex` whose payload satisfies `f`, or `None`.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (_, g1) = Graph.add_node "a" (Graph.directed () : Graph.DirectedGraph String Int)
+/// let (b, g2) = Graph.add_node "target" g1
+/// let found = Graph.find_node (== "target") g2 // => Some b
+/// ```
 find_node : (n -> Bool)^c -> Graph n e k -> Option NodeIndex
 foreign pure find_node from "flick:Graph" "findNode"
   arity 1
   retention call
 
-/// The nodes whose data satisfies `f`, in index order.
+/// Returns all `NodeIndex` values whose payload satisfies `f`, in ascending
+/// index order.
 find_nodes : (n -> Bool)^c -> Graph n e k -> List NodeIndex
 foreign pure find_nodes from "flick:Graph" "findNodes"
   arity 1
   retention call
 
-/// The first edge for which `f data source target` holds.
+/// Returns the lowest `EdgeIndex` for which `f data source target` holds, or
+/// `None`.
 find_edge : (e -> NodeIndex -> NodeIndex -> Bool)^c -> Graph n e k -> Option EdgeIndex
 foreign pure find_edge from "flick:Graph" "findEdge"
   arity 1
   retention call
 
-/// The edges for which `f data source target` holds, in index order.
+/// Returns all `EdgeIndex` values for which `f data source target` holds, in
+/// ascending index order.
 find_edges : (e -> NodeIndex -> NodeIndex -> Bool)^c -> Graph n e k -> List EdgeIndex
 foreign pure find_edges from "flick:Graph" "findEdges"
   arity 1
   retention call
 
-/// The edge, if the graph has it.
+/// Returns `Some { source; target; data }` for `index`, or `None` if absent.
 get_edge : EdgeIndex -> Graph n e k -> Option (Edge e)
 foreign pure get_edge from "flick:Graph" "getEdge"
   arity 1
 
-/// Whether an edge joins `source` to `target` (either way when undirected).
+/// Returns `true` if at least one edge connects `source` to `target` (in
+/// either direction for an undirected graph).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "a" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "b" g1
+/// let edges = Result.map (fun (_, g) -> (Graph.has_edge a b g, Graph.has_edge b a g)) (Graph.add_edge a b () g2) // => Ok (true, false)
+/// ```
 has_edge : NodeIndex -> NodeIndex -> Graph n e k -> Bool
 foreign pure has_edge from "flick:Graph" "hasEdge"
   arity 2
 
-/// The number of edges.
+/// Returns the number of edges currently in the graph.
 edge_count : Graph n e k -> Int
 foreign pure edge_count from "flick:Graph" "edgeCount"
 
@@ -85,30 +128,62 @@ foreign pure out_degree from "flick:Graph" "flickOutDegree"
 in_degree : NodeIndex -> Graph n e Directed -> Result GraphError Int
 foreign pure in_degree from "flick:Graph" "flickInDegree"
 
-/// The nodes an edge leads to from the node (either way when undirected).
+/// Returns the nodes reachable in one step from `index` (along outgoing edges
+/// for directed graphs, or any incident edge for undirected graphs).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (a, g1) = Graph.add_node "a" (Graph.directed ())
+/// let (b, g2) = Graph.add_node "b" g1
+/// let adjacent = Result.map (fun (_, g) -> Graph.neighbors a g) (Graph.add_edge a b () g2) // => Ok [b]
+/// ```
 neighbors : NodeIndex -> Graph n e k -> List NodeIndex
 foreign pure neighbors from "flick:Graph" "neighbors"
   arity 1
 
-/// The nodes the node's outgoing edges lead to.
+/// Returns the target nodes of all outgoing edges from `index` in a directed
+/// graph.
 successors : NodeIndex -> Graph n e Directed -> List NodeIndex
 foreign pure successors from "flick:Graph" "successors"
   arity 1
 
-/// The nodes whose edges lead into the node.
+/// Returns the source nodes of all incoming edges into `index` in a directed
+/// graph.
 predecessors : NodeIndex -> Graph n e Directed -> List NodeIndex
 foreign pure predecessors from "flick:Graph" "predecessors"
   arity 1
 
-/// `successors` or `predecessors`, by the direction.
+/// Returns `successors` (`Graph.outgoing`) or `predecessors` (`Graph.incoming`)
+/// according to `direction`.
 neighbors_directed : NodeIndex -> Direction -> Graph n e Directed -> List NodeIndex
 foreign pure neighbors_directed from "flick:Graph" "neighborsDirected"
   arity 2
 
-/// The graph in GraphViz DOT; `None` options use indices as labels.
+/// Renders the graph as GraphViz DOT text. `None` options default to node/edge
+/// indices as labels.
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (_, g) = Graph.add_node "start" (Graph.directed () : Graph.DirectedGraph String String)
+/// let dot = Graph.to_graph_viz { nodeLabel = Some identity; edgeLabel = None; graphName = Some "G" } g
+/// let has_label = String.contains "start" dot // => true
+/// ```
 to_graph_viz : GraphVizOptions n e -> Graph n e k -> String
 foreign pure to_graph_viz from "flick:Graph" "flickToGraphViz"
 
-/// The graph as a Mermaid diagram.
+/// Renders the graph as a Mermaid diagram string (`flowchart` or `graph`).
+///
+/// ```flick ignore
+/// import Graph
+///
+/// let (_, g) = Graph.add_node "start" (Graph.directed () : Graph.DirectedGraph String String)
+/// let mmd =
+///   Graph.to_mermaid
+///     { nodeLabel = Some identity; edgeLabel = None; diagramType = Some Graph.flowchart; direction = Some Graph.left_to_right; nodeShape = None }
+///     g
+/// let has_header = String.contains "flowchart LR" mmd // => true
+/// ```
 to_mermaid : MermaidOptions n e -> Graph n e k -> String
 foreign pure to_mermaid from "flick:Graph" "flickToMermaid"

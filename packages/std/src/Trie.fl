@@ -1,5 +1,39 @@
-/// An immutable map from string keys, kept in key order, with queries by key
-/// prefix.
+/// Persistent string-keyed maps kept in ascending UTF-16 key order, with fast
+/// prefix queries and longest-prefix matching.
+///
+/// Use `Trie` when your keys are `String`s and you want autocomplete
+/// (`keys_with_prefix`, `entries_with_prefix`), longest-prefix routing
+/// (`longest_prefix_of`), or lexicographic traversal without sorting.
+///
+/// ## Complexity and choosing `Trie` vs sibling maps
+///
+/// - `size` and `is_empty`: `O(1)`.
+/// - `get`, `has`, `insert`, `remove`, `modify`, and `longest_prefix_of`:
+///   `O(L)` in the UTF-16 length `L` of the key (including the empty key `""`).
+/// - `keys_with_prefix`, `values_with_prefix`, `entries_with_prefix`: visits
+///   only the subtree under the prefix, in ascending UTF-16 key order.
+/// - Choose [HashMap](HashMap.md) for arbitrary key types or `O(1)` average
+///   unstructured lookups.
+/// - Choose [OrderedMap](OrderedMap.md) for general `Ord k` keys with
+///   inclusive `[minimum, maximum]` key ranges.
+///
+/// ## Type classes
+///
+/// Implements `Eq`, `Ord`, `Hash`, `Show`, `Functor`, `Foldable`,
+/// `Traversable`, `Semigroup` (right-biased union), `Monoid`, `Index`,
+/// [Collections](Collections.md) (`ToSeq`, `Sized`, `Keyed`), and
+/// `Schema.Serializable`.
+///
+/// ```flick
+/// import Trie
+///
+/// let routes =
+///   Trie.from_list [("/api", "root"), ("/api/users", "users"), ("/api/posts", "posts"), ("/health", "ok")]
+///
+/// Trie.keys_with_prefix "/api/" routes // => ["/api/posts", "/api/users"]
+/// Trie.longest_prefix_of "/api/users/42" routes // => Some ("/api/users", "users")
+/// Trie.get "/health" routes // => Some "ok"
+/// ```
 module Trie exposing (
   Trie,
   empty,
@@ -45,21 +79,44 @@ import Trie.Node as N
 @capability Send when Send v
 @capability Share when Share v
 @capability DeepImmutable when DeepImmutable v
-/// A trie with values `v`.
+/// A persistent trie mapping `String` keys to values of type `v` in ascending
+/// UTF-16 key order.
 type Trie v = Trie { blank : Option v; root : N.Node v; count : Int }
   @native when go
 
-/// The trie without entries.
+/// The empty trie with `0` entries.
+///
+/// ```flick
+/// import Trie
+///
+/// Trie.is_empty (Trie.empty : Trie.Trie Int) // => true
+/// ```
 empty : Trie v
 let empty = Trie { blank = None; root = N.Tip; count = 0 }
   @native "flick:rt" "trieEmpty" when go
 
-/// A trie of the entries; a later entry for a key replaces an earlier one.
+/// Builds a trie from `(key, value)` pairs; when a key repeats, the later
+/// entry wins.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("cat", 1), ("car", 2), ("cat", 9)]
+/// Trie.entries t // => [("car", 2), ("cat", 9)]
+/// ```
 from_list : List (String, v) -> Trie v
 let from_list pairs = insert_many pairs empty
   @native "flick:rt" "trieFromList" when go
 
-/// The trie with `key` bound to `value`.
+/// Returns a new trie with `key` bound to `value`, replacing any existing
+/// binding for `key`. Supports the empty string `""` as a key.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.empty |> Trie.insert "go" 1 |> Trie.insert "" 0
+/// (Trie.get "go" t, Trie.get "" t, Trie.size t) // => (Some 1, Some 0, 2)
+/// ```
 insert : String -> v -> Trie v -> Trie v
 let insert key value (Trie trie) =
   let len = String.length key
@@ -72,13 +129,29 @@ let insert key value (Trie trie) =
     Trie { ...trie; root = res.node; count }
   @native "flick:rt" "trieInsert" when go
 
-/// The trie with each entry inserted in order.
+/// Inserts every `(key, value)` pair left-to-right; later pairs overwrite
+/// earlier ones for the same key.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.empty |> Trie.insert_many [("a", 1), ("b", 2), ("a", 3)]
+/// Trie.entries t // => [("a", 3), ("b", 2)]
+/// ```
 insert_many : List (String, v) -> Trie v -> Trie v
 let insert_many pairs trie =
   List.fold_left (fun acc (key, value) -> insert key value acc) trie pairs
   @native "flick:rt" "trieInsertMany" when go
 
-/// The trie without `key`.
+/// Returns a new trie without `key`; leaves the trie unchanged when `key` is
+/// absent.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("a", 1), ("ab", 2)] |> Trie.remove "a"
+/// Trie.entries t // => [("ab", 2)]
+/// ```
 remove : String -> Trie v -> Trie v
 let remove key (Trie trie) =
   let len = String.length key
@@ -93,12 +166,27 @@ let remove key (Trie trie) =
     | Some root -> Trie { ...trie; root; count = trie.count - 1 }
   @native "flick:rt" "trieRemove" when go
 
-/// The trie without any of the keys.
+/// Removes every key in `gone`; absent keys are ignored.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("a", 1), ("b", 2), ("c", 3)] |> Trie.remove_many ["a", "c", "z"]
+/// Trie.keys t // => ["b"]
+/// ```
 remove_many : List String -> Trie v -> Trie v
 let remove_many gone trie = List.fold_left (remove _2 _1) trie gone
   @native "flick:rt" "trieRemoveMany" when go
 
-/// The value of `key`, if the trie has it.
+/// Looks up the value bound to `key`, returning `None` if absent.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("ant", 1), ("ape", 2)]
+/// Trie.get "ant" t // => Some 1
+/// Trie.get "an" t // => None
+/// ```
 get : String -> Trie v -> Option v
 let get key (Trie trie) =
   let len = String.length key
@@ -110,7 +198,15 @@ let get key (Trie trie) =
     | None -> None
   @native "flick:rt" "trieGet" when go
 
-/// Whether the trie has `key`.
+/// Returns `true` if `key` has a binding in `trie`, `false` otherwise.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("ant", 1)]
+/// Trie.has "ant" t // => true
+/// Trie.has "an" t // => false
+/// ```
 has : String -> Trie v -> Bool
 let has key (Trie trie) =
   let len = String.length key
@@ -120,17 +216,36 @@ let has key (Trie trie) =
     Option.is_some (N.find (N.cursor key len 0) trie.root)
   @native "flick:rt" "trieHas" when go
 
-/// The number of entries.
+/// Returns the number of entries in `O(1)`.
+///
+/// ```flick
+/// import Trie
+///
+/// Trie.size (Trie.from_list [("a", 1), ("b", 2)]) // => 2
+/// ```
 size : Trie v -> Int
 let size (Trie trie) = trie.count
   @native "flick:rt" "trieSize" when go
 
-/// Whether the trie has no entries.
+/// Returns `true` if `trie` has zero entries, `false` otherwise, in `O(1)`.
+///
+/// ```flick
+/// import Trie
+///
+/// Trie.is_empty (Trie.empty : Trie.Trie Int) // => true
+/// Trie.is_empty (Trie.from_list [("", 0)]) // => false
+/// ```
 is_empty : Trie v -> Bool
 let is_empty (Trie trie) = trie.count == 0
   @native "flick:rt" "trieIsEmpty" when go
 
-/// The keys in order.
+/// Returns all keys in ascending UTF-16 order.
+///
+/// ```flick
+/// import Trie
+///
+/// Trie.keys (Trie.from_list [("c", 3), ("a", 1), ("b", 2)]) // => ["a", "b", "c"]
+/// ```
 keys : Trie v -> List String
 let keys (Trie trie) =
   let acc = N.collect_keys trie.root { items = N.KNil; count = 0 }
@@ -141,12 +256,24 @@ let keys (Trie trie) =
   N.key_chain_to_list all
   @native "flick:rt" "trieKeys" when go
 
-/// The values in the order of their keys.
+/// Returns all values in the ascending UTF-16 order of their keys.
+///
+/// ```flick
+/// import Trie
+///
+/// Trie.values (Trie.from_list [("b", 2), ("a", 1)]) // => [1, 2]
+/// ```
 values : Trie v -> List v
 let values trie = List.map (fun (_, value) -> value) (entries trie)
   @native "flick:rt" "trieValues" when go
 
-/// The entries in key order.
+/// Returns all `(key, value)` pairs in ascending UTF-16 key order.
+///
+/// ```flick
+/// import Trie
+///
+/// Trie.entries (Trie.from_list [("b", 2), ("a", 1)]) // => [("a", 1), ("b", 2)]
+/// ```
 entries : Trie v -> List (String, v)
 let entries (Trie trie) =
   let acc = N.collect_entries trie.root { items = N.CNil; count = 0 }
@@ -157,7 +284,16 @@ let entries (Trie trie) =
   N.chain_to_list all
   @native "flick:rt" "trieEntries" when go
 
-/// The keys that start with `prefix`, in order.
+/// Returns all keys starting with `prefix` in ascending UTF-16 order.
+/// Passing `""` returns every key in the trie.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("car", 1), ("cat", 2), ("dog", 3)]
+/// Trie.keys_with_prefix "ca" t // => ["car", "cat"]
+/// Trie.keys_with_prefix "z" t // => []
+/// ```
 keys_with_prefix : String -> Trie v -> List String
 let keys_with_prefix prefix (Trie trie) =
   let len = String.length prefix
@@ -175,13 +311,28 @@ let keys_with_prefix prefix (Trie trie) =
     | _ -> []
   @native "flick:rt" "trieKeysWithPrefix" when go
 
-/// The values whose keys start with `prefix`, in key order.
+/// Returns all values whose keys start with `prefix`, in ascending key order.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("car", 1), ("cat", 2), ("dog", 3)]
+/// Trie.values_with_prefix "ca" t // => [1, 2]
+/// ```
 values_with_prefix : String -> Trie v -> List v
 let values_with_prefix prefix trie =
   List.map (fun (_, value) -> value) (entries_with_prefix prefix trie)
   @native "flick:rt" "trieValuesWithPrefix" when go
 
-/// The entries whose keys start with `prefix`, in key order.
+/// Returns all `(key, value)` pairs whose keys start with `prefix`, in
+/// ascending UTF-16 key order. Passing `""` returns all entries.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("car", 1), ("cat", 2), ("dog", 3)]
+/// Trie.entries_with_prefix "ca" t // => [("car", 1), ("cat", 2)]
+/// ```
 entries_with_prefix : String -> Trie v -> List (String, v)
 let entries_with_prefix prefix (Trie trie) =
   let len = String.length prefix
@@ -199,7 +350,17 @@ let entries_with_prefix prefix (Trie trie) =
     | _ -> []
   @native "flick:rt" "trieEntriesWithPrefix" when go
 
-/// The entry with the longest key that is a prefix of `key`.
+/// Returns `Some (matched_key, value)` for the longest key stored in `trie`
+/// that is a prefix of `key` (including `""` if bound), or `None` if no stored
+/// key is a prefix of `key`.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("a", 1), ("ab", 2), ("abcd", 4)]
+/// Trie.longest_prefix_of "abc" t // => Some ("ab", 2)
+/// Trie.longest_prefix_of "xyz" t // => None
+/// ```
 longest_prefix_of : String -> Trie v -> Option (String, v)
 let longest_prefix_of key (Trie trie) =
   let base =
@@ -210,7 +371,16 @@ let longest_prefix_of key (Trie trie) =
   if len == 0 then base else N.longest (N.cursor key len 0) trie.root base
   @native "flick:rt" "trieLongestPrefixOf" when go
 
-/// The trie with the value of `key` replaced by `f value`, if it has the key.
+/// Replaces the value bound to `key` with `f value` when present; leaves the
+/// trie unchanged when `key` is absent.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("a", 3)] |> Trie.modify "a" (* 10)
+/// Trie.get "a" t // => Some 30
+/// Trie.get "b" (Trie.modify "b" (* 10) t) // => None
+/// ```
 modify : String -> (v -> v)^c -> Trie v -> Trie v
 let modify key f trie =
   match get key trie with
@@ -220,7 +390,15 @@ let modify key f trie =
     arity 3
     retention call
 
-/// Folds the entries in key order: `f acc value key`.
+/// Folds entries in ascending UTF-16 key order with `f acc value key` (value
+/// before key).
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("b", 2), ("a", 1)]
+/// Trie.reduce "" (fun acc v k -> acc ++ k ++ "=" ++ show v ++ ";") t // => "a=1;b=2;"
+/// ```
 reduce : z -> (z -> v -> String -> z)^c -> (Trie v -> z)^c
 let reduce initial f (Trie trie) =
   let acc =
@@ -232,7 +410,15 @@ let reduce initial f (Trie trie) =
     arity 3
     retention call
 
-/// Each value mapped by `f value key`.
+/// Transforms every value with `f value key` (value before key), keeping all
+/// keys intact.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("a", 1), ("bb", 2)]
+/// Trie.entries (Trie.map (fun v k -> v + String.length k) t) // => [("a", 2), ("bb", 4)]
+/// ```
 map : (v -> String -> b)^c -> Trie v -> Trie b
 let map f (Trie trie) =
   let blank =
@@ -244,7 +430,15 @@ let map f (Trie trie) =
     arity 2
     retention call
 
-/// The entries for which `f value key` holds.
+/// Keeps only entries for which `f value key` (value before key) returns
+/// `true`.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("a", 1), ("b", 5), ("c", 3)]
+/// Trie.entries (Trie.filter (fun v _ -> v >= 3) t) // => [("b", 5), ("c", 3)]
+/// ```
 filter : (v -> String -> Bool)^c -> Trie v -> Trie v
 let filter f (Trie trie) =
   let blank =
@@ -258,7 +452,15 @@ let filter f (Trie trie) =
     arity 2
     retention call
 
-/// The entries `f value key` keeps with `Ok`, mapped to its value.
+/// Applies `f value key` (value before key), keeping `Ok` payloads and
+/// dropping `Err` entries.
+///
+/// ```flick
+/// import Trie
+///
+/// let t = Trie.from_list [("a", 2), ("b", -1)]
+/// Trie.entries (Trie.filter_map (fun v _ -> if v > 0 then Ok (v * 10) else Err ()) t) // => [("a", 20)]
+/// ```
 filter_map : (v -> String -> Result x b)^c -> Trie v -> Trie b
 let filter_map f trie =
   reduce
@@ -273,7 +475,13 @@ let filter_map f trie =
     arity 2
     retention call
 
-/// The entries whose value is `Some`, unwrapped.
+/// Unwraps `Some` values and removes entries whose value is `None`.
+///
+/// ```flick
+/// import Trie
+///
+/// Trie.entries (Trie.compact (Trie.from_list [("a", Some 1), ("b", None)])) // => [("a", 1)]
+/// ```
 compact : Trie (Option v) -> Trie v
 let compact trie =
   reduce
@@ -286,7 +494,8 @@ let compact trie =
     trie
   @native "flick:rt" "trieCompact" when go
 
-/// Runs `f value key` on each entry in key order.
+/// Runs `f value key` (value before key) on each entry in ascending key order,
+/// short-circuiting on the first typed failure.
 for_each : (v -> String ->{r; e} Unit)^c -> Trie v ->{r; e} Unit
 let for_each f trie = List.each (fun (key, value) -> f value key) (entries trie)
 

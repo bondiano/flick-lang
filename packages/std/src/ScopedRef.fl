@@ -1,41 +1,104 @@
-/// A reference to a resource that `set` replaces. Its value is used only
-/// inside `use`, which holds it: the previous resource is released once no
-/// `use` holds it, and the last one when the `scope` owning the reference's
-/// region closes.
+/// A hot-swappable reference to a single scoped resource whose previous value
+/// is released gracefully once active readers finish.
+///
+/// A `ScopedRef s a` belongs to the [Scope](Scope.md) owning region `s`.
+/// Callers borrow the active resource exclusively inside `use`, which keeps it
+/// alive for the duration of the callback and statically prevents it from
+/// escaping. Calling `set` acquires a replacement resource; once installed,
+/// new `use` calls see the replacement while the previous resource's
+/// finalizers run as soon as all in-flight `use` calls complete. Closing the
+/// owning scope releases the final active resource.
+///
+/// ## Failure safety and region rules
+///
+/// - If `set`'s `acquire` fails or is interrupted, the existing resource stays
+///   active untouched.
+/// - Services `r` needed by `acquire` and its finalizers must outlive `s`
+///   (`Fiber.Provided r s`). A value whose type directly names its region
+///   (such as `FileSystem.File t`) cannot be stored here because each acquired
+///   resource lives in its own internal region `t`.
+///
+/// ## When to use `ScopedRef`
+///
+/// - Use `ScopedRef` for reloading a single live resource on demand (such as a
+///   rotated TLS client, reloaded connection, or refreshed auth session).
+/// - Use [RcRef](RcRef.md) when a resource should be acquired lazily on first
+///   borrow and released whenever zero scopes hold it.
+/// - Use [ScopedCache](ScopedCache.md) for keyed collections of scoped
+///   resources.
+/// - Use [Pool](Pool.md) for a pool of interchangeable resources lent across
+///   concurrent fibers.
+/// - Use [Resource](Resource.md) when you want automatic scheduled refresh
+///   instead of manual `set`.
+///
+/// ## Example
+///
+/// ```flick
+/// import Resource
+/// import ScopedRef
+///
+/// reload_example : Unit -> (String, String)
+/// let reload_example () = scope {
+///   let ref =
+///     ScopedRef.from_acquire
+///       (task { Resource.acquire_release (task { "v1" }) (fun _ -> ()) })
+///   let before = ScopedRef.use ref identity
+///   ScopedRef.set (task { Resource.acquire_release (task { "v2" }) (fun _ -> ()) }) ref
+///   let after = ScopedRef.use ref identity
+///   (before, after)
+/// }
+/// ```
 module ScopedRef exposing (..)
 
 import Fiber
 
-/// A reference of region `s` to a resource of `a`.
+/// A scoped reference of region `s` holding a hot-swappable resource of `a`.
 type ScopedRef (s : Region) a
 
-/// A reference owned by the innermost `scope` (or the one of region `s`),
-/// holding the resource `acquire` gives. `acquire` acquires into a region
-/// `t` of its own, which ends when the resource is released: a value of a
-/// type that names its region, such as `File t`, cannot be kept here. What
-/// `acquire` registers there may use the services `r` of this call, whose
-/// providers must outlive `s`.
+/// Allocates a `ScopedRef` owned by the enclosing `scope` of region `s`,
+/// initialized by running `acquire` into its own internal region `t`.
+///
+/// Finalizers registered in `t` run when the resource is replaced by `set`
+/// (after active `use` calls finish) or when `s` closes. Services `r` used by
+/// `acquire` and its finalizers must outlive `s` (`Fiber.Provided r s`).
 from_acquire :
   Fiber.Provided r s =>
   (forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c ->{Scope s | r; e} ScopedRef s a
 foreign effect from_acquire from "flick:ScopedRef" "flickFromAcquire"
   retention call
 
-/// A reference holding `f ()`, which needs no release.
+/// Allocates a `ScopedRef` holding the plain value produced by `f ()`, which
+/// requires no finalizer.
+///
+/// ```flick
+/// import ScopedRef
+///
+/// plain_ref : Unit -> Int
+/// let plain_ref () = scope {
+///   let ref = ScopedRef.make (fun () -> 42)
+///   ScopedRef.use ref (+ 1)
+/// }
+/// ```
 make : (Unit -> a)^c ->{Scope s} ScopedRef s a
 foreign effect make from "flick:ScopedRef" "flickMake"
   retention call
 
-/// Runs `f` with the current resource, which stays acquired until `f`
-/// ends; what `f` gives cannot hold the resource.
+/// Borrows the current resource and runs `f` with it, keeping that resource
+/// alive even if another fiber concurrently replaces it via `set`.
+///
+/// The rank-2 region `t` (`a^{t}`) statically prevents `f`'s return value `b`
+/// from retaining the borrowed resource. Works cleanly with `use` syntax
+/// (`use res <- ScopedRef.use ref`).
 use : ScopedRef s a -> (forall t. a^{t} ->{r; e} b)^c ->{r; e} b
 foreign effect use from "flick:ScopedRef" "flickUse"
   retention call
 
-/// Acquires a new resource with `acquire`; the previous one is released
-/// once no `use` holds it. If `acquire` fails, the previous one stays.
-/// What `acquire` registers in its region `t` may use the services `r` of
-/// this call, whose providers must outlive `s`.
+/// Acquires a new resource via `acquire` and atomically installs it as the
+/// active resource; the previous resource is released once all in-flight `use`
+/// calls on it finish.
+///
+/// If `acquire` fails or is interrupted, the previous resource remains active.
+/// Services `r` used by `acquire` and its finalizers must outlive `s`.
 set :
   Fiber.Provided r s =>
   (forall t. Fiber.Provided r t => Eff {Scope t | r} e a^{t})^c -> ScopedRef s a ->{r; e} Unit

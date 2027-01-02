@@ -1,27 +1,108 @@
-/// Stack-safe loops for pure code that is not self tail recursive.
+/// Stack-safe pure recursion for loops and mutually recursive algorithms that
+/// are not self tail-recursive.
+///
+/// Flick compiles direct self-tail calls into loops automatically, so plain
+/// recursion is already stack-safe for simple loops. Reach for `Loop` when:
+///
+/// - You want an explicit state-machine loop driven by a `Step s a` value
+///   (`Continue next_state` or `Done result`) via `loop`.
+/// - Two or more pure functions call each other in mutual recursion that could
+///   overflow the call stack: return a `Trampoline a` built with `done` and
+///   `suspend`, then evaluate it iteratively with `run`.
+///
+/// ```flick
+/// import Loop exposing (Step(..))
+///
+/// // Sum 1..=10000 in constant stack space:
+/// Loop.loop
+///   (fun (i, acc) -> if i == 0 then Done acc else Continue (i - 1, acc + i))
+///   (10000, 0)
+/// // => 50005000
+/// ```
 module Loop exposing (Step(..), loop, Trampoline, done, suspend, run)
 
+/// The outcome of one iteration of `loop`: either `Continue s` with the next
+/// loop state, or `Done a` with the final result.
 type Step s a = Continue s | Done a
 
-/// Runs `step` from `state` until it is `Done`, without growing the stack.
+/// Repeatedly applies `step` starting from `state` until it returns `Done a`,
+/// executing in constant stack space.
+///
+/// ```flick
+/// import Loop exposing (Step(..))
+///
+/// let collatz_steps = fun start ->
+///   Loop.loop
+///     (fun (n, steps) ->
+///       if n <= 1 then Done steps
+///       else if n % 2 == 0 then Continue (n / 2, steps + 1)
+///       else Continue (3 * n + 1, steps + 1))
+///     (start, 0)
+///
+/// collatz_steps 6 // => 8
+/// ```
 loop : (s -> Step s a)^c -> s -> a
 foreign pure loop from "flick:rt" "loop"
   arity 2
   retention call
 
-/// A computation run step by step: mutual recursion without stack growth.
+/// A suspended pure computation evaluated step by step by `run`, enabling
+/// stack-safe mutual recursion.
+///
+/// Construct base cases with `done` and deferred recursive calls with
+/// `suspend`.
+///
+/// ```flick
+/// import Loop
+///
+/// is_even : Int -> Loop.Trampoline Bool
+/// let is_even n =
+///   if n == 0 then Loop.done true else Loop.suspend (fun () -> is_odd (n - 1))
+///
+/// is_odd : Int -> Loop.Trampoline Bool
+/// let is_odd n =
+///   if n == 0 then Loop.done false else Loop.suspend (fun () -> is_even (n - 1))
+///
+/// main : Unit -> Unit
+/// let main () =
+///   if Loop.run (is_even 10000) && not (Loop.run (is_odd 10000)) then ()
+///   else Flick.Defect.defect "unexpected"
+/// ```
 type Trampoline a
 
-/// Marks a trampoline computation complete and supplies its result.
+/// Completes a `Trampoline` computation with final value `a`.
+///
+/// ```flick
+/// import Loop
+///
+/// Loop.run (Loop.done 42) // => 42
+/// ```
 done : a -> Trampoline a
 foreign pure done from "flick:rt" "trampolineDone"
 
-/// Defers the next trampoline step until the runner requests it.
+/// Defers the next step of a `Trampoline` computation so `run` can bounce on a
+/// flat loop without growing the call stack.
+///
+/// ```flick
+/// import Loop
+///
+/// countdown : Int -> Int -> Loop.Trampoline Int
+/// let countdown n acc =
+///   if n <= 0 then Loop.done acc else Loop.suspend (fun () -> countdown (n - 1) (acc + n))
+///
+/// Loop.run (countdown 100 0) // => 5050
+/// ```
 suspend : (Unit -> Trampoline a)^c -> (Trampoline a)^c
 foreign pure suspend from "flick:rt" "trampolineSuspend"
   retention call
 
-/// Evaluates deferred trampoline steps iteratively until a result is
-/// available.
+/// Evaluates a `Trampoline` iteratively in constant stack space until it
+/// reaches `done` and returns its result.
+///
+/// ```flick
+/// import Loop
+///
+/// Loop.run (Loop.suspend (fun () -> Loop.done "finished")) // => "finished"
+/// ```
 run : Trampoline a -> a
 foreign pure run from "flick:rt" "trampolineRun"

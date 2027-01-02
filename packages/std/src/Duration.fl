@@ -1,5 +1,38 @@
-/// Non-negative lengths of time. Constructors are checked; `infinity` is
-/// explicit.
+/// Non-negative lengths of time, finite or explicitly infinite, with checked constructors.
+///
+/// Use `Duration` wherever you represent a timeout, sleep delay, retry backoff,
+/// or elapsed span (such as with [Effect](Effect.md), [Schedule](Schedule.md),
+/// or [DateTime](DateTime.md)). For calendar timestamps use
+/// [DateTime](DateTime.md), for reading current time use [Clock](Clock.md), and
+/// for recurring calendar expressions use [Cron](Cron.md).
+///
+/// ## Checked construction and explicit infinity
+///
+/// Every unit constructor (`nanos`, `micros`, `millis`, `seconds`, `minutes`,
+/// `hours`, `days`, `weeks`, and `from_input`) validates its input and returns
+/// `Err (DurationError ...)` for negative values, `Float.nan`, overflow, or
+/// unparsable text rather than clamping or throwing. For example,
+/// `Duration.millis (-1)` and `Duration.millis Float.nan` both fail cleanly
+/// with `Err (DurationError ...)`.
+///
+/// An unbounded duration is constructed explicitly with `Duration.infinity`.
+/// Finite extraction functions (`to_millis`, `to_seconds`, `to_minutes`,
+/// `to_hours`, `to_days`, `to_weeks`, `to_nanos`, and `to_hr_time`) return
+/// `None` for `Duration.infinity`.
+///
+/// `Duration` implements `Eq`, `Ord` (shortest first, `infinity` greatest),
+/// and `Show` (matching `format`), and provides JSON codecs (`json_millis`,
+/// `json_nanos`, `json_string`).
+///
+/// ```flick
+/// import Duration
+///
+/// let timeout = Result.with_default Duration.zero (Duration.seconds 30)
+/// let backoff = Result.with_default Duration.zero (Duration.millis 500)
+/// Duration.to_millis (Duration.add timeout backoff) // => Some 30500
+/// Duration.to_millis Duration.infinity // => None
+/// Result.is_err (Duration.millis (-1)) // => true
+/// ```
 module Duration exposing (..)
 
 import List
@@ -7,14 +40,17 @@ import List
 // Immutable on every target: Go builds a new struct, with a new big.Int, for
 // each result; JS keeps Effect's immutable durations, the VM a heap value.
 @capability DeepImmutable
-/// A length of time, finite or `infinity`, never negative.
+/// An immutable, non-negative length of time: finite (stored in milliseconds or
+/// exact nanoseconds) or `infinity`.
 type Duration
 
-/// Why a duration could not be made: negative, NaN, overflowing or unparsable.
+/// Error returned when a duration cannot be constructed or scaled (for example,
+/// negative input, `Float.nan`, overflow, division by zero, or invalid text).
 type error DurationError = DurationError String
   deriving Eq, Show
 
-/// A finite duration split into whole units, largest first.
+/// Breakdown of a duration into whole calendar/clock units, from largest
+/// (`days`) to smallest (`nanos`).
 type alias Parts = {
   days : Int
   hours : Int
@@ -24,107 +60,232 @@ type alias Parts = {
   nanos : Int
 }
 
-/// `n` nanoseconds; an error when negative.
+/// Constructs a duration of `n` nanoseconds.
+///
+/// Returns `Err (DurationError ...)` when `n` is negative.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_nanos (Duration.nanos 250n) // => Ok (Some 250n)
+/// Result.is_err (Duration.nanos (-1n)) // => true
+/// ```
 nanos : BigInt -> Result DurationError Duration
 foreign pure nanos from "flick:rt" "durationNanos"
 
-/// `n` microseconds; an error when negative.
+/// Constructs a duration of `n` microseconds, or `Err (DurationError ...)` when `n` is negative.
 micros : BigInt -> Result DurationError Duration
 foreign pure micros from "flick:Duration" "flickMicros"
 
-/// `n` milliseconds; an error when negative, NaN or overflowing.
+/// Constructs a duration of `n` milliseconds.
+///
+/// Returns `Err (DurationError ...)` when `n` is negative, `Float.nan`, or overflows.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_millis (Duration.millis 250) // => Ok (Some 250)
+/// Result.is_err (Duration.millis (-1)) // => true
+/// Result.is_err (Duration.millis Float.nan) // => true
+/// ```
 millis : Float -> Result DurationError Duration
 foreign pure millis from "flick:rt" "durationMillis"
 
-/// `n` seconds; an error when negative, NaN or overflowing.
+/// Constructs a duration of `n` seconds.
+///
+/// Returns `Err (DurationError ...)` when `n` is negative, `Float.nan`, or overflows.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_millis (Duration.seconds 1.5) // => Ok (Some 1500)
+/// Result.is_err (Duration.seconds (-2)) // => true
+/// ```
 seconds : Float -> Result DurationError Duration
 foreign pure seconds from "flick:rt" "durationSeconds"
 
-/// `n` minutes; an error when negative, NaN or overflowing.
+/// Constructs a duration of `n` minutes, or `Err (DurationError ...)` when `n` is negative, `Float.nan`, or overflows.
 minutes : Float -> Result DurationError Duration
 foreign pure minutes from "flick:rt" "durationMinutes"
 
-/// `n` hours; an error when negative, NaN or overflowing.
+/// Constructs a duration of `n` hours, or `Err (DurationError ...)` when `n` is negative, `Float.nan`, or overflows.
 hours : Float -> Result DurationError Duration
 foreign pure hours from "flick:Duration" "flickHours"
 
-/// `n` days of 24 hours; an error when negative, NaN or overflowing.
+/// Constructs a duration of `n` 24-hour days, or `Err (DurationError ...)` when `n` is negative, `Float.nan`, or overflows.
 days : Float -> Result DurationError Duration
 foreign pure days from "flick:Duration" "flickDays"
 
-/// `n` weeks of 7 days; an error when negative, NaN or overflowing.
+/// Constructs a duration of `n` 7-day weeks, or `Err (DurationError ...)` when `n` is negative, `Float.nan`, or overflows.
 weeks : Float -> Result DurationError Duration
 foreign pure weeks from "flick:Duration" "flickWeeks"
 
-/// Parses `"5 seconds"`, `"1.5 hours"`, `"Infinity"`…; an error for
-/// anything else or a negative duration.
+/// Parses a human-readable duration string such as `"5 seconds"`, `"150 millis"`,
+/// `"1.5 hours"`, or `"Infinity"`.
+///
+/// Returns `Err (DurationError ...)` for negative values or unparsable strings.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_millis (Duration.from_input "2 seconds") // => Ok (Some 2000)
+/// Duration.from_input "Infinity" // => Ok Duration.infinity
+/// Result.is_err (Duration.from_input "-5 seconds") // => true
+/// ```
 from_input : String -> Result DurationError Duration
 foreign pure from_input from "flick:Duration" "flickFromInput"
 
-/// No time at all.
+/// The zero-length duration (`0ms`).
+///
+/// ```flick
+/// import Duration
+///
+/// Duration.to_millis Duration.zero // => Some 0
+/// ```
 zero : Duration
 foreign pure zero from "flick:rt" "durationZero"
 
-/// Longer than any finite duration.
+/// An explicit unbounded duration, strictly greater than every finite duration.
+///
+/// Finite converters such as `to_millis` return `None` for `infinity`.
+///
+/// ```flick
+/// import Duration
+///
+/// Duration.is_finite Duration.infinity // => false
+/// Duration.to_millis Duration.infinity // => None
+/// ```
 infinity : Duration
 foreign pure infinity from "flick:rt" "durationInfinity"
 
-/// Whether the duration is not `infinity`.
+/// Returns `true` when the duration is finite (not `infinity`).
+///
+/// ```flick
+/// import Duration
+///
+/// Duration.is_finite Duration.zero // => true
+/// Duration.is_finite Duration.infinity // => false
+/// ```
 is_finite : Duration -> Bool
 foreign pure is_finite from "flick:rt" "durationIsFinite"
 
-/// Whether the duration is `zero`.
+/// Returns `true` when the duration is equal to `zero`.
 is_zero : Duration -> Bool
 foreign pure is_zero from "flick:Duration" "isZero"
 
-/// Whether the duration is longer than `zero`.
+/// Returns `true` when the duration is strictly longer than `zero` (including `infinity`).
 is_positive : Duration -> Bool
 foreign pure is_positive from "flick:Duration" "isPositive"
 
-/// The milliseconds, rounded as a number; `None` for `infinity`.
+/// Converts a finite duration to milliseconds as a `Float`, or `None` for `infinity`.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_millis (Duration.seconds 2) // => Ok (Some 2000)
+/// Duration.to_millis Duration.infinity // => None
+/// ```
 to_millis : Duration -> Option Float
 foreign pure to_millis from "flick:rt" "durationToMillis"
 
-/// The seconds, as a fraction; `None` for `infinity`.
+/// Converts a finite duration to fractional seconds, or `None` for `infinity`.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_seconds (Duration.millis 1500) // => Ok (Some 1.5)
+/// Duration.to_seconds Duration.infinity // => None
+/// ```
 to_seconds : Duration -> Option Float
 foreign pure to_seconds from "flick:Duration" "flickToSeconds"
 
-/// The minutes, as a fraction; `None` for `infinity`.
+/// Converts a finite duration to fractional minutes, or `None` for `infinity`.
 to_minutes : Duration -> Option Float
 foreign pure to_minutes from "flick:Duration" "flickToMinutes"
 
-/// The hours, as a fraction; `None` for `infinity`.
+/// Converts a finite duration to fractional hours, or `None` for `infinity`.
 to_hours : Duration -> Option Float
 foreign pure to_hours from "flick:Duration" "flickToHours"
 
-/// The days, as a fraction; `None` for `infinity`.
+/// Converts a finite duration to fractional 24-hour days, or `None` for `infinity`.
 to_days : Duration -> Option Float
 foreign pure to_days from "flick:Duration" "flickToDays"
 
-/// The weeks, as a fraction; `None` for `infinity`.
+/// Converts a finite duration to fractional 7-day weeks, or `None` for `infinity`.
 to_weeks : Duration -> Option Float
 foreign pure to_weeks from "flick:Duration" "flickToWeeks"
 
-/// The exact nanoseconds; `None` for `infinity`.
+/// Converts a finite duration to exact nanoseconds as a `BigInt`, or `None` for `infinity`.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_nanos (Duration.millis 1) // => Ok (Some 1000000n)
+/// Duration.to_nanos Duration.infinity // => None
+/// ```
 to_nanos : Duration -> Option BigInt
 foreign pure to_nanos from "flick:Duration" "toNanos"
 
-/// Whole seconds and the nanoseconds left over; `None` for `infinity`.
+/// Splits a finite duration into `(whole_seconds, remaining_nanos)`, or `None` for `infinity`.
+///
+/// ```flick
+/// import Duration
+///
+/// Result.map Duration.to_hr_time (Duration.millis 1250) // => Ok (Some (1, 250000000))
+/// Duration.to_hr_time Duration.infinity // => None
+/// ```
 to_hr_time : Duration -> Option (Float, Float)
 foreign pure to_hr_time from "flick:Duration" "flickToHrTime"
 
-/// The duration's parts: days, hours, minutes, seconds, millis, nanos; a
-/// part beyond `Int`, as every part of `infinity` is, saturates at its bound.
+/// Splits a duration into whole `days`, `hours`, `minutes`, `seconds`, `millis`,
+/// and `nanos`. Parts that exceed `Int` (including every part of `infinity`)
+/// saturate at their integer bound.
+///
+/// ```flick
+/// import Duration
+///
+/// let d = Result.with_default Duration.zero (Duration.seconds 3661)
+/// let p = Duration.parts d
+/// (p.hours, p.minutes, p.seconds) // => (1, 1, 1)
+/// ```
 parts : Duration -> Parts
 foreign pure parts from "flick:Duration" "parts"
 
-/// By how the duration is stored: milliseconds, nanoseconds or infinity.
+/// Pattern-matches on the internal representation of a duration: milliseconds,
+/// exact nanoseconds, or infinity.
+///
+/// ```flick
+/// import Duration
+///
+/// let tag =
+///   Duration.match_ {
+///     onMillis = fun _ -> "millis"
+///     onNanos = fun _ -> "nanos"
+///     onInfinity = fun () -> "inf"
+///   }
+/// tag Duration.infinity // => "inf"
+/// ```
 match_ : { onMillis : Float -> a; onNanos : BigInt -> a; onInfinity : Unit -> a } -> Duration -> a
 foreign pure match_ from "flick:Duration" "match"
   arity 1
 
-/// `match_` of two durations: both in milliseconds, both in nanoseconds,
-/// or either infinite.
+/// Pattern-matches on two durations together, promoting them to a common
+/// representation (`onMillis`, `onNanos`, or `onInfinity` if either is infinite).
+///
+/// ```flick
+/// import Duration
+///
+/// let label =
+///   Duration.match_pair
+///     Duration.infinity
+///     {
+///       onMillis = fun _ _ -> "millis"
+///       onNanos = fun _ _ -> "nanos"
+///       onInfinity = fun _ _ -> "infinity"
+///     }
+///     Duration.zero
+/// label // => "infinity"
+/// ```
 match_pair :
   Duration ->
   {
@@ -137,74 +298,169 @@ match_pair :
 foreign pure match_pair from "flick:Duration" "flickMatchPair"
   arity 2
 
-/// The sum of the two durations.
+/// Returns the sum of two durations. Adding `infinity` yields `infinity`.
+///
+/// ```flick
+/// import Duration
+///
+/// let a = Result.with_default Duration.zero (Duration.seconds 2)
+/// let b = Result.with_default Duration.zero (Duration.millis 500)
+/// Duration.to_millis (Duration.add a b) // => Some 2500
+/// ```
 add : Duration -> Duration -> Duration
 foreign pure add from "flick:rt" "durationAdd"
 
-/// The sum of all the durations; `zero` for none.
+/// Sums a list of durations, returning `zero` for an empty list.
+///
+/// ```flick
+/// import Duration
+///
+/// let s1 = Result.with_default Duration.zero (Duration.seconds 1)
+/// let s2 = Result.with_default Duration.zero (Duration.seconds 2)
+/// Duration.to_seconds (Duration.sum_all [s1, s2]) // => Some 3
+/// Duration.sum_all [] // => Duration.zero
+/// ```
 sum_all : List Duration -> Duration
 let sum_all ds = List.fold_left add zero ds
 
-/// `d |> subtract x` is `d - x`; an error when `x` is the longer.
+/// Subtracts the first argument from the second (`d |> subtract x` computes `d - x`).
+///
+/// Returns `Err (DurationError ...)` when `x` is longer than `d`.
+///
+/// ```flick
+/// import Duration
+///
+/// let five = Result.with_default Duration.zero (Duration.seconds 5)
+/// let two = Result.with_default Duration.zero (Duration.seconds 2)
+/// Result.map Duration.to_seconds (five |> Duration.subtract two) // => Ok (Some 3)
+/// Result.is_err (two |> Duration.subtract five) // => true
+/// ```
 subtract : Duration -> Duration -> Result DurationError Duration
 foreign pure subtract from "flick:Duration" "flickSubtract"
   arity 1
 
-/// `d |> times n` is `d * n`; an error when `n` is negative or NaN.
+/// Scales a duration by `n` (`d |> times n` computes `d * n`).
+///
+/// Returns `Err (DurationError ...)` when `n` is negative or `Float.nan`.
+///
+/// ```flick
+/// import Duration
+///
+/// let s = Result.with_default Duration.zero (Duration.seconds 2)
+/// Result.map Duration.to_seconds (s |> Duration.times 3) // => Ok (Some 6)
+/// Result.is_err (s |> Duration.times (-1)) // => true
+/// ```
 times : Float -> Duration -> Result DurationError Duration
 foreign pure times from "flick:Duration" "flickTimes"
   arity 1
 
-/// `d |> divide n` is `d / n`; an error when `n` is zero, negative or not finite.
+/// Divides a duration by `n` (`d |> divide n` computes `d / n`).
+///
+/// Returns `Err (DurationError ...)` when `n` is zero, negative, or non-finite.
+///
+/// ```flick
+/// import Duration
+///
+/// let s = Result.with_default Duration.zero (Duration.seconds 6)
+/// Result.map Duration.to_seconds (s |> Duration.divide 2) // => Ok (Some 3)
+/// Result.is_err (s |> Duration.divide 0) // => true
+/// ```
 divide : Float -> Duration -> Result DurationError Duration
 foreign pure divide from "flick:Duration" "flickDivide"
   arity 1
 
-/// The shorter of the two.
+/// Returns the shorter of two durations.
 min : Duration -> Duration -> Duration
 foreign pure min from "flick:Duration" "min"
   arity 1
 
-/// The longer of the two.
+/// Returns the longer of two durations.
 max : Duration -> Duration -> Duration
 foreign pure max from "flick:Duration" "max"
   arity 1
 
-/// The duration, moved into the bounds.
+/// Clamps a duration to the inclusive range `[minimum, maximum]`.
+///
+/// ```flick
+/// import Duration
+///
+/// let lo = Result.with_default Duration.zero (Duration.seconds 1)
+/// let hi = Result.with_default Duration.zero (Duration.seconds 5)
+/// Duration.clamp { minimum = lo; maximum = hi } Duration.zero // => lo
+/// Duration.clamp { minimum = lo; maximum = hi } Duration.infinity // => hi
+/// ```
 clamp : { minimum : Duration; maximum : Duration } -> Duration -> Duration
 foreign pure clamp from "flick:Duration" "clamp"
   arity 1
 
-/// Whether the duration lies within the bounds, both included.
+/// Returns `true` when the duration lies within `[minimum, maximum]` inclusive.
+///
+/// ```flick
+/// import Duration
+///
+/// let lo = Result.with_default Duration.zero (Duration.seconds 1)
+/// let mid = Result.with_default Duration.zero (Duration.seconds 3)
+/// let hi = Result.with_default Duration.zero (Duration.seconds 5)
+/// Duration.between { minimum = lo; maximum = hi } mid // => true
+/// Duration.between { minimum = lo; maximum = hi } Duration.zero // => false
+/// ```
 between : { minimum : Duration; maximum : Duration } -> Duration -> Bool
 foreign pure between from "flick:Duration" "between"
   arity 1
 
-/// `d |> is_less_than x` is `d < x`.
+/// Returns `true` when the second argument is strictly shorter than the first
+/// (`d |> is_less_than x` checks `d < x`).
+///
+/// ```flick
+/// import Duration
+///
+/// let s = Result.with_default Duration.zero (Duration.seconds 1)
+/// Duration.zero |> Duration.is_less_than s // => true
+/// ```
 is_less_than : Duration -> Duration -> Bool
 foreign pure is_less_than from "flick:Duration" "isLessThan"
   arity 1
 
-/// `d |> is_less_than_or_equal_to x` is `d <= x`.
+/// Returns `true` when the second argument is shorter than or equal to the first
+/// (`d |> is_less_than_or_equal_to x` checks `d <= x`).
 is_less_than_or_equal_to : Duration -> Duration -> Bool
 foreign pure is_less_than_or_equal_to from "flick:Duration" "isLessThanOrEqualTo"
   arity 1
 
-/// `d |> is_greater_than x` is `d > x`.
+/// Returns `true` when the second argument is strictly longer than the first
+/// (`d |> is_greater_than x` checks `d > x`).
 is_greater_than : Duration -> Duration -> Bool
 foreign pure is_greater_than from "flick:Duration" "isGreaterThan"
   arity 1
 
-/// `d |> is_greater_than_or_equal_to x` is `d >= x`.
+/// Returns `true` when the second argument is longer than or equal to the first
+/// (`d |> is_greater_than_or_equal_to x` checks `d >= x`).
 is_greater_than_or_equal_to : Duration -> Duration -> Bool
 foreign pure is_greater_than_or_equal_to from "flick:Duration" "isGreaterThanOrEqualTo"
   arity 1
 
-/// The order of durations, shortest first.
+/// Compares two durations in ascending order (`zero` least, `infinity` greatest).
+///
+/// Backing function for `Ord Duration`.
+///
+/// ```flick
+/// import Duration
+///
+/// Duration.compare_duration Duration.zero Duration.infinity // => LT
+/// ```
 compare_duration : Duration -> Duration -> Ordering
 foreign pure compare_duration from "flick:rt" "durationCompare"
 
-/// `1h 2m 3s`; `Infinity` for `infinity`.
+/// Formats a duration as a compact human-readable string (for example `"1h 2m 3s"`
+/// or `"Infinity"`). Backing function for `Show Duration`.
+///
+/// ```flick
+/// import Duration
+///
+/// let d = Result.with_default Duration.zero (Duration.seconds 65)
+/// Duration.format d // => "1m 5s"
+/// Duration.format Duration.infinity // => "Infinity"
+/// ```
 format : Duration -> String
 foreign pure format from "flick:rt" "durationFormat"
 
@@ -217,14 +473,41 @@ instance Ord Duration =
 instance Show Duration =
   let show x = format x
 
-/// A duration as a finite, non-negative JSON number of milliseconds.
+/// JSON codec representing a finite, non-negative duration as a JSON number of milliseconds.
+///
+/// ```flick
+/// import Codec
+/// import Duration
+/// import Json
+///
+/// let d = Result.with_default Duration.zero (Duration.seconds 2)
+/// Result.map Json.stringify (Codec.encode_result Duration.json_millis d) // => Ok "2000"
+/// ```
 json_millis : PureCodec Json Duration
 foreign pure json_millis from "flick:Schema" "flickDurationFromMillis"
 
-/// A duration as its nanoseconds, a JSON string of digits.
+/// JSON codec representing a finite, non-negative duration as a JSON string of exact nanoseconds.
+///
+/// ```flick
+/// import Codec
+/// import Duration
+/// import Json
+///
+/// let d = Result.with_default Duration.zero (Duration.millis 1)
+/// Result.map Json.stringify (Codec.encode_result Duration.json_nanos d) // => Ok "\"1000000\""
+/// ```
 json_nanos : PureCodec Json Duration
 foreign pure json_nanos from "flick:Schema" "flickDurationFromNanos"
 
-/// A duration as text, such as `"1500 millis"` or `"2 seconds"`.
+/// JSON codec representing a duration as a human-readable string such as `"1500 millis"` or `"2 seconds"`.
+///
+/// ```flick
+/// import Codec
+/// import Duration
+/// import Json
+///
+/// let parsed = Result.bind (Codec.decode_result Duration.json_string) (Json.parse "\"2 seconds\"")
+/// Result.map Duration.to_millis parsed // => Ok (Some 2000)
+/// ```
 json_string : PureCodec Json Duration
 foreign pure json_string from "flick:Schema" "flickDurationFromString"

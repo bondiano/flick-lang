@@ -5,7 +5,14 @@ private module List.Search exposing (..)
 import List.Core
 import NonEmpty
 
-/// The last element that satisfies `p`.
+/// Returns the last element satisfying `p`, or `None` if no element matches.
+///
+/// Scans backward from the end and short-circuits on the first match.
+///
+/// ```flick
+/// List.find_last (fun x -> x % 2 == 0) [1, 2, 3, 4, 5] // => Some 4
+/// List.find_last (> 10) [1, 2, 3] // => None
+/// ```
 find_last : (a -> Bool)^c -> List a -> Option a
 let find_last p xs =
   match find_last_index p xs with
@@ -14,7 +21,13 @@ let find_last p xs =
   @native "flick:Array" "flickFindLast" when js || go || vm
     retention call
 
-/// The index of the last element that satisfies `p`.
+/// Returns the zero-based index of the last element satisfying `p`, or `None`
+/// if no element matches.
+///
+/// ```flick
+/// List.find_last_index (== "a") ["a", "b", "a", "c"] // => Some 2
+/// List.find_last_index (== "z") ["a", "b"] // => None
+/// ```
 find_last_index : (a -> Bool)^c -> List a -> Option Int
 let find_last_index p xs =
   search : Int -> Option Int
@@ -29,7 +42,13 @@ let find_last_index p xs =
   @native "flick:Array" "flickFindLastIndex" when js || go || vm
     retention call
 
-/// The first element that satisfies `p`, with its index.
+/// Returns `Some (element, index)` for the first element satisfying `p`, or
+/// `None` if none matches.
+///
+/// ```flick
+/// List.find_first_with_index (> 10) [3, 15, 20] // => Some (15, 1)
+/// List.find_first_with_index (> 100) [3, 15] // => None
+/// ```
 find_first_with_index : (a -> Bool)^c -> List a -> Option (a, Int)
 let find_first_with_index p xs =
   let n = List.Core.length xs
@@ -46,19 +65,33 @@ let find_first_with_index p xs =
     retention call
 
 @lang list_count_by
-/// How many elements satisfy `p`.
+/// Counts how many elements satisfy `p` in `O(n)`.
+///
+/// ```flick
+/// List.count_by (> 0) [-2, 0, 3, 5] // => 2
+/// ```
 count_by : (a -> Bool)^c -> List a -> Int
 let count_by p xs = List.Core.fold_left (fun n x -> if p x then n + 1 else n) 0 xs
   @native "flick:Array" "flickCountBy" when js || go || vm
     retention call
 
-/// Whether an element is `same` as `x`.
+/// Returns `true` if `xs` contains an element `y` for which `same x y` holds,
+/// short-circuiting on the first match.
+///
+/// ```flick
+/// List.contains_with (fun a b -> String.to_lower a == String.to_lower b) "ADA" ["lin", "ada"] // => true
+/// ```
 contains_with : (a -> a -> Bool)^c -> a -> List a -> Bool
 let contains_with same x xs = List.Core.any (fun y -> same x y) xs
   @native "flick:Array" "flickContainsWith" when js || go || vm
     retention call
 
-/// The first of each set of elements that are `same`, in order.
+/// Removes duplicate elements according to `same`, keeping the first
+/// occurrence of each equivalence class in input order. Takes `O(n^2)`.
+///
+/// ```flick
+/// List.dedupe_with (fun a b -> a % 3 == b % 3) [1, 4, 2, 7, 5] // => [1, 2]
+/// ```
 dedupe_with : (a -> a -> Bool)^c -> List a -> List a
 let dedupe_with same xs =
   let kept =
@@ -70,11 +103,24 @@ let dedupe_with same xs =
   @native "flick:Array" "flickDedupeWith" when js || go || vm
     retention call
 
-/// The first of each set of equal elements, in order.
+/// Removes duplicate elements by `Eq`, keeping the first occurrence of each
+/// element in input order. Takes `O(n^2)`.
+///
+/// For large lists of hashable elements, prefer [HashSet](HashSet.md) (`O(n)`
+/// average).
+///
+/// ```flick
+/// List.dedupe [1, 2, 1, 3, 2, 4] // => [1, 2, 3, 4]
+/// ```
 dedupe : Eq a => List a -> List a
 let dedupe xs = dedupe_with eq xs
 
-/// The list without an element `same` as the one before it.
+/// Collapses consecutive runs of elements related by `same` into their first
+/// element in `O(n)`. Non-adjacent duplicates are kept.
+///
+/// ```flick
+/// List.dedupe_adjacent_with (fun a b -> a % 2 == b % 2) [2, 4, 1, 3, 6] // => [2, 1, 6]
+/// ```
 dedupe_adjacent_with : (a -> a -> Bool)^c -> List a -> List a
 let dedupe_adjacent_with same xs =
   let (_, kept) =
@@ -90,32 +136,63 @@ let dedupe_adjacent_with same xs =
   @native "flick:Array" "flickDedupeAdjacentWith" when js || go || vm
     retention call
 
-/// The list without an element equal to the one before it.
+/// Collapses consecutive equal elements by `Eq` into a single copy in `O(n)`.
+/// Non-adjacent duplicates are kept.
+///
+/// ```flick
+/// List.dedupe_adjacent [1, 1, 2, 2, 2, 1] // => [1, 2, 1]
+/// ```
 dedupe_adjacent : Eq a => List a -> List a
 let dedupe_adjacent xs = dedupe_adjacent_with eq xs
 
-/// `xs |> difference_with same ys`: the elements of `xs` with none `same` in `ys`.
+/// Keeps elements of `xs` that have no `same` element in `ys`
+/// (`xs |> List.difference_with same ys`), preserving order. Takes `O(n * m)`.
+///
+/// ```flick
+/// [1, 2, 3, 4] |> List.difference_with (fun a b -> a % 2 == b % 2) [2] // => [1, 3]
+/// ```
 difference_with : (a -> a -> Bool)^c -> List a -> List a -> List a
 let difference_with same ys xs = List.Core.filter (fun x -> not (contains_with same x ys)) xs
   @native "flick:Array" "flickDifferenceWith" when js || go || vm
     retention call
 
-/// `xs |> difference ys`: the elements of `xs` not in `ys`.
+/// Keeps elements of `xs` that do not appear in `ys` by `Eq`
+/// (`xs |> List.difference ys`), preserving order and duplicates in `xs`.
+/// Takes `O(n * m)`.
+///
+/// ```flick
+/// [1, 2, 3, 2, 4] |> List.difference [2, 4] // => [1, 3]
+/// ```
 difference : Eq a => List a -> List a -> List a
 let difference ys xs = difference_with eq ys xs
 
-/// `xs |> intersection_with same ys`: the elements of `xs` with one `same` in `ys`.
+/// Keeps elements of `xs` that have a `same` element in `ys`
+/// (`xs |> List.intersection_with same ys`), preserving order in `xs`. Takes
+/// `O(n * m)`.
+///
+/// ```flick
+/// ["A", "b", "C"] |> List.intersection_with (fun a b -> String.to_lower a == String.to_lower b) ["c", "a"] // => ["A", "C"]
+/// ```
 intersection_with : (a -> a -> Bool)^c -> List a -> List a -> List a
 let intersection_with same ys xs = List.Core.filter (fun x -> contains_with same x ys) xs
   @native "flick:Array" "flickIntersectionWith" when js || go || vm
     retention call
 
-/// `xs |> intersection ys`: the elements of `xs` also in `ys`.
+/// Keeps elements of `xs` that also appear in `ys` by `Eq`
+/// (`xs |> List.intersection ys`), preserving order in `xs`. Takes `O(n * m)`.
+///
+/// ```flick
+/// [1, 2, 3, 4] |> List.intersection [3, 1, 9] // => [1, 3]
+/// ```
 intersection : Eq a => List a -> List a -> List a
 let intersection ys xs = intersection_with eq ys xs
 
-/// `xs |> union_with ys same`: `xs`, then the elements of `ys` with none
-/// `same` in `xs`, without duplicates.
+/// Returns `xs` followed by every element of `ys` that has no `same` element
+/// in `xs` (`xs |> List.union_with ys same`). Takes `O(n * m)`.
+///
+/// ```flick
+/// [1, 2] |> List.union_with [2, 3, 4] (==) // => [1, 2, 3, 4]
+/// ```
 union_with : List a -> (a -> a -> Bool)^c -> (List a -> List a)^c
 let union_with ys same xs =
   if List.Core.is_empty xs then
@@ -127,11 +204,28 @@ let union_with ys same xs =
   @native "flick:Array" "flickUnionWith" when js || go || vm
     retention call
 
-/// `xs |> union ys`: the elements of both, each once.
+/// Returns `xs` followed by every element of `ys` not present in `xs` by `Eq`
+/// (`xs |> List.union ys`). Takes `O(n * m)`.
+///
+/// ```flick
+/// [1, 2] |> List.union [2, 3, 4] // => [1, 2, 3, 4]
+/// ```
 union : Eq a => List a -> List a -> List a
 let union ys xs = union_with ys eq xs
 
-/// Runs of adjacent elements that `same` relates to the first of their run.
+/// Splits `xs` into adjacent non-empty runs where each element satisfies
+/// `same first_of_run element`, preserving input order.
+///
+/// Returns `[]` for an empty input. Use `group_on` when grouping adjacent
+/// items by a projected key, or `group_by` to merge non-adjacent items with
+/// the same string key.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// let runs = List.group_with (fun a b -> a % 2 == b % 2) [2, 4, 1, 3, 6]
+/// List.map NonEmpty.to_list runs // => [[2, 4], [1, 3], [6]]
+/// ```
 group_with : (a -> a -> Bool)^c -> List a -> List (NonEmpty.NonEmpty a)
 let group_with same xs =
   let (cur, groups) =
@@ -155,16 +249,63 @@ let group_with same xs =
   | Some (h, rest) ->
     List.Core.b_done (List.Core.b_add (NonEmpty.cons h (List.Core.b_done rest)) groups)
 
-/// Runs of adjacent equal elements.
+/// Splits `xs` into adjacent runs of equal elements by `Eq`, preserving input
+/// order. Returns `[]` for an empty input.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// List.map NonEmpty.to_list (List.group [1, 1, 2, 1]) // => [[1, 1], [2], [1]]
+/// ```
 group : Eq a => List a -> List (NonEmpty.NonEmpty a)
 let group xs = group_with eq xs
 
-/// Groups adjacent elements with equal keys, preserving input order.
-/// If a key reappears after a different key, it starts a new group.
+/// Groups adjacent elements whose `key` values are equal (`Eq`), starting a
+/// new non-empty group whenever the key changes.
+///
+/// Input order is preserved, only the key type needs an `Eq` instance, and an
+/// empty list yields `[]`. If a key reappears after a different key, it starts
+/// a new group rather than merging into the earlier group.
+///
+/// Compare with:
+/// - `List.group_with` for a custom two-element equivalence predicate on
+///   adjacent runs.
+/// - `List.group_by` to collect all elements with the same string key — even
+///   non-adjacent ones — under one entry of a `Record.ReadonlyRecord`.
+///
+/// ```flick
+/// import NonEmpty
+///
+/// type alias Row = { article_id : Int; tag : String }
+///
+/// let rows =
+///   [
+///     { article_id = 2; tag = "b" },
+///     { article_id = 2; tag = "a" },
+///     { article_id = 1; tag = "c" },
+///     { article_id = 2; tag = "d" },
+///   ]
+///
+/// rows |> List.group_on .article_id |> List.map (NonEmpty.to_list >> List.map .tag) // => [["b", "a"], ["c"], ["d"]]
+/// ```
 group_on : Eq k => (a -> k)^c -> List a -> List (NonEmpty.NonEmpty a)
 let group_on key xs = group_with (fun x y -> key x == key y) xs
 
-/// The elements under the key `f` gives each, in order.
+/// Collects all elements sharing the string key `f x` — including non-adjacent
+/// ones — into one [NonEmpty](NonEmpty.md) list per key in a
+/// `Record.ReadonlyRecord`, preserving relative element order within each key.
+///
+/// Use `group_on` instead if you only want to group adjacent runs or if your
+/// key is not a `String`.
+///
+/// ```flick
+/// import NonEmpty
+/// import Record
+///
+/// let grouped = List.group_by (fun n -> if n % 2 == 0 then "even" else "odd") [1, 2, 3, 4]
+/// Option.map NonEmpty.to_list (Record.get_key "even" grouped) // => Some [2, 4]
+/// Option.map NonEmpty.to_list (Record.get_key "odd" grouped) // => Some [1, 3]
+/// ```
 group_by : (a -> String)^c -> List a -> Record.ReadonlyRecord (NonEmpty.NonEmpty a)
 let group_by f xs =
   match xs with
@@ -193,7 +334,14 @@ let group_by f xs =
   @native "flick:Array" "flickGroupBy" when js || go || vm
     retention call
 
-/// The strings joined with `separator` between them.
+/// Joins a list of strings with `separator` between adjacent elements.
+///
+/// Returns `""` for `[]` and the single string unchanged for `[s]`.
+///
+/// ```flick
+/// List.join ", " ["a", "b", "c"] // => "a, b, c"
+/// List.join ", " [] // => ""
+/// ```
 join : String -> List String -> String
 let join separator xs =
   range : Int -> Int -> String

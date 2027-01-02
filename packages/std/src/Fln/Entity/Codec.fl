@@ -1,5 +1,5 @@
 /// Spanned FLN decoding and canonical encoding for `Fln.Entity`.
-module Fln.Entity.Codec exposing (
+private module Fln.Entity.Codec exposing (
   decode_component_with,
   decode_bag_items,
   decode_bag_spanned,
@@ -134,7 +134,22 @@ let decode_bag_with opts doc_ver registry text =
   | Err perr -> Err (Fln.Parse perr)
   | Ok spanned -> Result.map_err Fln.Decode (decode_bag_spanned opts doc_ver registry spanned)
 
-/// Parses and decodes an FLN component list into a `ComponentBag` using default options (v1).
+/// Parses and decodes an FLN list of component constructors into a
+/// `ComponentBag` using `default_scene_options` and document version `1`.
+///
+/// Rejects duplicate component tags and unregistered components.
+///
+/// ```flick
+/// import Fln.Entity as E
+/// import Result
+/// import Schema
+///
+/// let hp = E.component "Hp" Schema.int
+/// let reg = E.empty_registry |> E.register hp
+///
+/// E.decode_bag reg "[Hp 50]" |> Result.map (E.get hp)
+/// // => Ok (Some 50)
+/// ```
 decode_bag : Registry -> String -> Result Fln.Error ComponentBag
 let decode_bag registry text = decode_bag_with default_scene_options 1 registry text
 
@@ -177,7 +192,18 @@ let encode_component (Component c) =
 encode_bag_value : ComponentBag -> Result SchemaError Fln.Value
 let encode_bag_value bag = Result.map Fln.List (Fln.Lex.map_result encode_component (to_list bag))
 
-/// Encodes a `ComponentBag` to canonical single-line `.fln` text.
+/// Encodes a `ComponentBag` to deterministic canonical single-line `.fln` text
+/// with components sorted by constructor tag.
+///
+/// ```flick
+/// import Fln.Entity as E
+/// import Schema
+///
+/// let hp = E.component "Hp" Schema.int
+/// let bag = E.empty_bag |> E.set hp 50
+/// E.encode_bag bag
+/// // => Ok "[Hp 50]"
+/// ```
 encode_bag : ComponentBag -> Result SchemaError String
 let encode_bag bag =
   match encode_bag_value bag with
@@ -301,7 +327,22 @@ let decode_entity_with opts doc_ver registry text =
   | Err perr -> Err (Fln.Parse perr)
   | Ok spanned -> Result.map_err Fln.Decode (decode_entity_spanned opts doc_ver registry spanned)
 
-/// Parses and decodes an `.fln` entity document using default options (v1).
+/// Parses and decodes an `.fln` entity record using `default_scene_options` and
+/// document version `1`.
+///
+/// Requires `id`; `name`, `tags`, `components`, and `children` default to empty
+/// values when omitted.
+///
+/// ```flick
+/// import Fln.Entity as E
+/// import Result
+/// import Schema
+///
+/// let reg = E.empty_registry |> E.register (E.component "Hp" Schema.int)
+/// E.decode_entity reg "{ id = \"e1\"; components = [Hp 10] }"
+/// |> Result.map (fun (E.Entity e) -> e.id)
+/// // => Ok "e1"
+/// ```
 decode_entity : Registry -> String -> Result Fln.Error Entity
 let decode_entity registry text = decode_entity_with default_scene_options 1 registry text
 
@@ -328,7 +369,15 @@ let encode_entity_value (Entity e) =
         ]
       Ok (merge_record_extras e.extras base)
 
-/// Encodes an `Entity` into deterministic canonical single-line `.fln` text.
+/// Encodes an `Entity` into deterministic canonical single-line `.fln` text
+/// with fields and components sorted in canonical order.
+///
+/// ```flick
+/// import Fln.Entity as E
+///
+/// E.encode_entity (E.entity "e1")
+/// // => Ok "{ children = []; components = []; id = \"e1\"; name = None; tags = [] }"
+/// ```
 encode_entity : Entity -> Result SchemaError String
 let encode_entity ent =
   match encode_entity_value ent with
@@ -442,7 +491,21 @@ let decode_scene_with opts registry text =
   | Err perr -> Err (Fln.Parse perr)
   | Ok spanned -> Result.map_err Fln.Decode (decode_scene_spanned opts registry spanned)
 
-/// Parses and decodes a versioned `.fln` scene document using default options against `registry`.
+/// Parses and decodes a versioned `.fln` scene document using
+/// `default_scene_options` against `registry`.
+///
+/// Requires `entities`; `version` defaults to `1` when omitted and must be
+/// `>= 1`.
+///
+/// ```flick
+/// import Fln.Entity as E
+/// import List
+/// import Result
+///
+/// E.decode_scene E.empty_registry "{ version = 1; entities = [{ id = \"a\" }] }"
+/// |> Result.map (List.length _.entities)
+/// // => Ok 1
+/// ```
 decode_scene : Registry -> String -> Result Fln.Error Scene
 let decode_scene registry text = decode_scene_with default_scene_options registry text
 
@@ -457,6 +520,13 @@ let encode_scene_value scene =
     Ok (merge_record_extras scene.extras base)
 
 /// Encodes a `Scene` into deterministic canonical single-line `.fln` text.
+///
+/// ```flick
+/// import Fln.Entity as E
+///
+/// E.encode_scene { version = 1; entities = []; extras = [] }
+/// // => Ok "{ entities = []; version = 1 }"
+/// ```
 encode_scene : Scene -> Result SchemaError String
 let encode_scene scene =
   match encode_scene_value scene with

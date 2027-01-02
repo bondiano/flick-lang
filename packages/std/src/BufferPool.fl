@@ -1,11 +1,59 @@
-/// A fixed set of equal buffers reserved from a budgeted arena and lent one
-/// at a time. A lease grants exclusive access to one slot until it is
-/// released; acquisition never waits and fails with `Exhausted` when every
-/// slot is out. `Pool` manages general asynchronous resources instead.
+/// Fixed-size pools of reusable buffers carved from a placed arena and handed out via linear leases.
 ///
-/// Every slot is filled once when the pool is made. A reacquired slot keeps
-/// the elements its previous holder left there. Use `acquire_zeroed` for
-/// data that must not pass between holders.
+/// `BufferPool` reserves `count` identical buffers upfront from a budgeted
+/// `Arena.Placed` ([Arena](Arena.md)) and lends each slot exclusively through a
+/// linear `Lease t m n a`. Acquisition never blocks: when every slot is out,
+/// `acquire` and `acquire_zeroed` immediately return `Err Exhausted`. For
+/// general asynchronous resource pools that wait for capacity, use
+/// [Pool](Pool.md).
+///
+/// ## Reuse vs. zeroing
+///
+/// Every slot is filled once when `make_in` reserves the pool. A slot returned
+/// by `release` retains whatever bytes its previous holder wrote; use
+/// `acquire_zeroed` when handling secrets or untrusted input so slots are zeroed
+/// before handoff and again before returning to the pool (even on cancellation).
+///
+/// ## Accessing a leased slot
+///
+/// Pass a `Lease` to `borrow` to obtain a synchronous region-scoped `Slot u n a`
+/// supporting bounded `read`/`write`/`fill`/`copy_out` as well as zero-copy
+/// `lend` and `lend_writer` slices from [Buffer.Range](Buffer.Range.md). For a
+/// single statically allocated global slot that outlives any scope, see
+/// [Static](Static.md).
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import BufferPool
+///
+/// main : Unit ->{State} Unit
+/// let main () = scope {
+///   let three = Buffer.next (Buffer.double Buffer.one)
+///   let layout = { element = Arena.u8; align = 1; capacity = three }
+///   match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
+///   | (Ok src, Some lim) ->
+///     match Arena.make_in src lim with
+///     | Ok arena ->
+///       match BufferPool.make_in arena layout 2 0u8 with
+///       | Ok pool ->
+///         match BufferPool.acquire pool with
+///         | Ok lease ->
+///           let data =
+///             BufferPool.borrow lease (fun slot ->
+///               BufferPool.fill 7u8 slot
+///               BufferPool.copy_out slot
+///             )
+///           BufferPool.release lease
+/// #           if data == [7u8, 7u8, 7u8] then () else Flick.Defect.defect "unexpected slot data"
+///           let _ = data
+///           ()
+///         | Err _ -> ()
+///       | Err _ -> ()
+///     | Err _ -> ()
+///   | _ -> ()
+/// }
+/// ```
 module BufferPool exposing (
   BufferPool,
   Lease,
@@ -40,19 +88,23 @@ import Int
 @capability Share when Share a
 type Pool (s : Region) m (n : Nat) a
 
-/// A pool of region `s` whose slots hold `n` elements of `a` in a block of
-/// location `m`.
+/// Fixed pool of equal-sized buffers owned by arena region `s`, with slot
+/// capacity `n : Nat` and backing location `m`.
 opaque type BufferPool (s : Region) m (n : Nat) a = BufferPool (Pool s m n a) Int
 
-/// Exclusive use of one slot, held by the scope of region `t`. A lease must
-/// be released or handed on; the scope reclaims it when it closes without
-/// one, as when it is cancelled.
+/// Linear exclusive lease of one buffer slot, registered with scope region `t`.
+///
+/// Because `Lease` is `linear`, normal control flow must explicitly pass it to
+/// `release` (or transfer ownership); if scope `t` unwinds due to an error or
+/// cancellation, the scope automatically reclaims the slot.
 linear type Lease (t : Region) m (n : Nat) a
 
-/// The elements of a leased slot during a `borrow` of region `u`.
+/// Region-scoped handle to a leased slot's elements during a synchronous `borrow`.
+///
+/// Cannot escape its `borrow` callback.
 type Slot (u : Region) (n : Nat) a
 
-/// Every slot is leased.
+/// Returned by `acquire` or `acquire_zeroed` when every slot in the pool is currently leased.
 type Exhausted = Exhausted
   deriving Show
 
@@ -63,10 +115,24 @@ foreign reserve_pool from "flick:rt" "bufferPoolMake"
   arity 4
   retention call
 
-/// Reserves `count` slots of `layout` in the arena, all filled with `fill`.
-/// The request costs a `slot_bytes` record for the pool and, for each slot,
-/// what `Arena.buffer_in` charges for the layout. A refused request changes
-/// nothing in the arena.
+/// Reserves `count` slots matching `layout` inside `arena`, filling every slot with `fill`.
+///
+/// Charges one `Arena.slot_bytes` header for the pool plus each slot's alignment
+/// padding, payload bytes, and `Arena.slot_bytes`. Fails with `InvalidLayout`
+/// (if `count < 1` or alignment is invalid), `Overflow`, or `Exhausted` without
+/// modifying `arena`.
+///
+/// ```flick
+/// import Arena
+/// import Buffer
+/// import BufferPool
+///
+/// make_u8_pool :
+///   Arena.Placed s m ->{State, Scope s} Result Arena.Failure (BufferPool.BufferPool s m 4 UInt8)
+/// let make_u8_pool arena =
+///   let four = Buffer.double (Buffer.double Buffer.one)
+///   BufferPool.make_in arena { element = Arena.u8; align = 1; capacity = four } 2 0u8
+/// ```
 make_in :
   Placed s m -> Layout a n -> Int -> a ->{State, Scope s} Result Failure (BufferPool s m n a)
 let make_in arena layout count fill =
@@ -107,7 +173,14 @@ let cost align payload from_at count =
       go (at + pad + payload) (left - 1) (total + pad + payload + Arena.slot_bytes)
   go from_at count Arena.slot_bytes
 
-/// The number of slots.
+/// Returns the fixed total number of slots in `p`.
+///
+/// ```flick
+/// import BufferPool
+///
+/// pool_size : BufferPool.BufferPool s m n a -> Int
+/// let pool_size pool = BufferPool.slots pool
+/// ```
 slots : BufferPool s m n a -> Int
 let slots p =
   match p with
@@ -117,7 +190,14 @@ free_of : Pool s m n a ->{State} Int
 foreign free_of from "flick:rt" "bufferPoolFree"
   retention call
 
-/// The number of slots no lease holds.
+/// Returns the number of slots currently unleased and immediately available.
+///
+/// ```flick
+/// import BufferPool
+///
+/// available_slots : BufferPool.BufferPool s m n a ->{State} Int
+/// let available_slots pool = BufferPool.free pool
+/// ```
 free : BufferPool s m n a ->{State} Int
 let free p =
   match p with
@@ -127,7 +207,25 @@ take : Pool s m n a ->{State, Scope t} Option (Lease t m n a)
 foreign effect take from "flick:rt" "bufferPoolAcquire"
   retention call
 
-/// A free slot for the scope of region `t`, without waiting.
+/// Immediately acquires a free slot for `Scope t` without waiting, or returns
+/// `Err Exhausted` if every slot is currently leased.
+///
+/// Requires `Fiber.Outlives {s} t` so the pool's arena outlives the lease's scope.
+/// A reacquired slot retains the elements left by its previous holder; use
+/// `acquire_zeroed` for sensitive buffers.
+///
+/// ```flick
+/// import BufferPool
+///
+/// use_slot : BufferPool.BufferPool s m n a ->{State, Scope s} Option (List a)
+/// let use_slot pool =
+///   match BufferPool.acquire pool with
+///   | Ok lease ->
+///     let out = BufferPool.borrow lease BufferPool.copy_out
+///     BufferPool.release lease
+///     Some out
+///   | Err BufferPool.Exhausted -> None
+/// ```
 acquire :
   Fiber.Outlives {s} t => BufferPool s m n a ->{State, Scope t} Result Exhausted (Lease t m n a)
 let acquire p =
@@ -141,9 +239,23 @@ take_zeroed : Pool s m n a ->{State, Scope t} Option (Lease t m n a)
 foreign effect take_zeroed from "flick:rt" "bufferPoolAcquireZeroed"
   retention call
 
-/// Like `acquire`, but zeroes every element before handing out the lease
-/// and again before the slot becomes free, even if its owner is cancelled.
-/// Copies outside the slot are unaffected.
+/// Like `acquire`, but zeroes every element before returning the lease and
+/// zeroes the slot again upon `release` or scope cancellation.
+///
+/// External copies already made via `copy_out` are unaffected.
+///
+/// ```flick
+/// import BufferPool
+///
+/// use_clean_slot : BufferPool.BufferPool s m n UInt8 ->{State, Scope s} Option (List UInt8)
+/// let use_clean_slot pool =
+///   match BufferPool.acquire_zeroed pool with
+///   | Ok lease ->
+///     let out = BufferPool.borrow lease BufferPool.copy_out
+///     BufferPool.release lease
+///     Some out
+///   | Err BufferPool.Exhausted -> None
+/// ```
 acquire_zeroed :
   Fiber.Outlives {s} t => BufferPool s m n a ->{State, Scope t} Result Exhausted (Lease t m n a)
 let acquire_zeroed p =
@@ -153,16 +265,39 @@ let acquire_zeroed p =
     | Some lease -> Ok lease
     | None -> Err Exhausted
 
-/// Returns the slot to the pool it came from.
+/// Consumes `lease` and returns its slot to the pool (or [Static](Static.md) area).
+///
+/// ```flick
+/// import BufferPool
+///
+/// return_lease : BufferPool.Lease t m n a ->{State} Unit
+/// let return_lease lease = BufferPool.release lease
+/// ```
 release : Lease t m n a ->{State} Unit
 foreign release from "flick:rt" "bufferPoolRelease"
   owned 0
   retention call
 
 @lang borrow_lease
-/// Lends the slot of `lease` to a synchronous callback. The callback may read
-/// and write its elements, but neither the slot nor anything holding it may
-/// leave the callback, and the lease cannot be used until the callback ends.
+/// Lends the slot of `lease` to a synchronous callback for reading and writing.
+///
+/// Rank-2 region quantification on `u` prevents `Slot u n a` (or any
+/// `Buffer.Range` derived from it) from escaping the callback, and `lease`
+/// cannot be released or borrowed again until the callback returns.
+///
+/// ```flick
+/// import BufferPool
+///
+/// clear_and_release : BufferPool.Lease t m n UInt8 ->{State} List UInt8
+/// let clear_and_release lease =
+///   let snapshot =
+///     BufferPool.borrow lease (fun slot ->
+///       BufferPool.fill 0u8 slot
+///       BufferPool.copy_out slot
+///     )
+///   BufferPool.release lease
+///   snapshot
+/// ```
 borrow :
   forall (t : Region) m (n : Nat) a (linear b).
   Lease t m n a -> Once (forall (u : Region). Slot u n a ->{mut u} b) ->{State} b
@@ -187,19 +322,49 @@ snapshot : Slot s n a ->{mut s} List a
 foreign snapshot from "flick:storage" "slotToList"
   retention call
 
-/// The number of elements of a slot.
+/// Returns the fixed element count of a borrowed `Slot`.
+///
+/// ```flick
+/// import BufferPool
+///
+/// slot_len : BufferPool.Slot u n a -> Int
+/// let slot_len slot = BufferPool.capacity slot
+/// ```
 capacity : Slot u n a -> Int
 let capacity slot = size slot
 
-/// The element at a bounded index.
+/// Reads the element at a statically bounded `Fin n` index.
+///
+/// ```flick
+/// import Buffer exposing (Fin)
+/// import BufferPool
+///
+/// read_slot : Fin n -> BufferPool.Slot u n a ->{mut u} a
+/// let read_slot i slot = BufferPool.read i slot
+/// ```
 read : Fin n -> Slot u n a ->{mut u} a
 let read i slot = load slot (Buffer.index i)
 
-/// Replaces the element at a bounded index.
+/// Replaces the element at a statically bounded `Fin n` index in place.
+///
+/// ```flick
+/// import Buffer exposing (Fin)
+/// import BufferPool
+///
+/// write_slot : Fin n -> a -> BufferPool.Slot u n a ->{mut u} Unit
+/// let write_slot i x slot = BufferPool.write i x slot
+/// ```
 write : Fin n -> a -> Slot u n a ->{mut u} Unit
 let write i x slot = store slot (Buffer.index i) x
 
-/// Replaces every element with `x`.
+/// Overwrites every element of `slot` with `x`.
+///
+/// ```flick
+/// import BufferPool
+///
+/// zero_slot : BufferPool.Slot u n UInt8 ->{mut u} Unit
+/// let zero_slot slot = BufferPool.fill 0u8 slot
+/// ```
 fill : a -> Slot u n a ->{mut u} Unit
 let fill x slot =
   let n = capacity slot
@@ -211,7 +376,15 @@ let fill_from i n x slot =
     store slot i x
     fill_from (i + 1) n x slot
 
-/// An explicit copy of the elements into an ordinary list.
+/// Copies every element of `slot` into an ordinary managed `List a` that may
+/// leave the `borrow` callback.
+///
+/// ```flick
+/// import BufferPool
+///
+/// export_slot : BufferPool.Slot u n a ->{mut u} List a
+/// let export_slot slot = BufferPool.copy_out slot
+/// ```
 copy_out : Slot u n a ->{mut u} List a
 let copy_out slot = snapshot slot
 
@@ -220,8 +393,19 @@ block : Slot u n a -> Core.Block u a
 foreign pure block from "flick:rt" "identity"
   retention call
 
-/// Lends `count` elements of the slot from `start` to `body`, to read in
-/// place. `body` cannot write the slot.
+/// Lends `count` elements from `start` to `body` as a zero-copy read-only
+/// `Range v a` from [Buffer.Range](Buffer.Range.md).
+///
+/// `body` cannot mutate the slot while the read loan is active.
+///
+/// ```flick
+/// import Buffer exposing (RangeError)
+/// import Buffer.Range as Range
+/// import BufferPool
+///
+/// read_window : BufferPool.Slot u n a -> Int -> Int ->{mut u} Result RangeError (List a)
+/// let read_window slot start count = BufferPool.lend slot start count Range.to_list
+/// ```
 lend :
   Slot u n a ->
   Int ->
@@ -233,8 +417,20 @@ let lend slot start count body =
   | Ok range -> Ok (body range)
   | Err e -> Err e
 
-/// Lends `count` elements of the slot from `start` to `body`, to write in
-/// place. `body` cannot reach the slot in another way.
+/// Lends `count` elements from `start` to `body` as an exclusive writable
+/// `Writer v a` from [Buffer.Range](Buffer.Range.md).
+///
+/// `body` cannot access `slot` through any other handle until the callback ends.
+///
+/// ```flick
+/// import Buffer exposing (RangeError)
+/// import Buffer.Range as Range
+/// import BufferPool
+///
+/// fill_window : BufferPool.Slot u n UInt8 -> Int -> Int ->{mut u} Result RangeError Unit
+/// let fill_window slot start count =
+///   BufferPool.lend_writer slot start count (Range.fill _ 255u8)
+/// ```
 lend_writer :
   Slot u n a ->
   Int ->

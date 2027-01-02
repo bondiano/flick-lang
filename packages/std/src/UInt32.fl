@@ -1,5 +1,28 @@
-/// Operations and explicit conversions on `UInt32`, the 32-bit unsigned
-/// integers (`0..=4294967295`).
+/// Operations and explicit conversions on `UInt32`, 32-bit unsigned integers
+/// (`0..=4294967295`, literal suffix `u32`).
+///
+/// Choose `UInt32` for 32-bit bitmasks, CRC/checksums, IPv4 addresses, and
+/// unsigned binary lengths; prefer [Int](Int.md) for general signed indexing
+/// and [BigInt](BigInt.md) for arbitrary precision.
+///
+/// ## Overflow, division, and conversions
+///
+/// - Operators `+`, `-`, and `*` wrap modulo `2^32`
+///   (`UInt32.max_value + 1u32 == 0u32`, `0u32 - 1u32 == UInt32.max_value`).
+/// - `/` truncates toward zero; `/` and `%` by zero yield `0u32`.
+/// - Use `checked_*` (or `divide` / `remainder`) for `Result Int.ArithmeticError`,
+///   or `unsafe_div` / `unsafe_rem` to defect on zero.
+/// - `UInt32` widens losslessly via `into` to `UInt64`, `Int64`, `BigInt`, and
+///   `Float` (note `to_float32` rounds values above `2^24`), and accepts
+///   lossless widenings from [UInt8](UInt8.md) and [UInt16](UInt16.md).
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.parse "4294967295" // => Some UInt32.max_value
+/// UInt32.wrapping_from_int (-1) // => UInt32.max_value
+/// Result.is_err (UInt32.checked_add UInt32.max_value 1u32) // => true
+/// ```
 module UInt32 exposing (..)
 
 import BigInt
@@ -25,8 +48,18 @@ let max_bigint = 4294967295n
 to_string : UInt32 -> String
 let to_string n = display n
 
-/// Parses a decimal integer as `BigInt.parse` does. Invalid text and values
-/// outside the `UInt32` range return `None`.
+/// Parses an unsigned decimal integer in `0..=4294967295` as
+/// [BigInt.parse](BigInt.md) does.
+///
+/// Returns `None` on invalid text, negative numbers, or values above
+/// `4294967295`.
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.parse "4000000000" // => Some 4000000000u32
+/// UInt32.parse "-1" // => None
+/// ```
 parse : String -> Option UInt32
 let parse s = Option.bind from_bigint (BigInt.parse s)
 
@@ -62,7 +95,13 @@ wrapping_from_int16 : Int16 -> UInt32
 foreign pure wrapping_from_int16 from "flick:rt" "toUInt32"
 
 /// Keeps the low 32 bits of an `Int` and interprets them as an unsigned
-/// integer.
+/// `UInt32` (`-1` becomes `4294967295u32`).
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.wrapping_from_int (-1) // => 4294967295u32
+/// ```
 wrapping_from_int : Int -> UInt32
 foreign pure wrapping_from_int from "flick:rt" "toUInt32"
 
@@ -101,8 +140,15 @@ let from_int8 n = if n < 0i8 then None else Some (wrapping_from_int8 n)
 from_int16 : Int16 -> Option UInt32
 let from_int16 n = if n < 0i16 then None else Some (wrapping_from_int16 n)
 
-/// Converts an `Int` when it fits in `UInt32`, returning `None` on overflow or
-/// underflow.
+/// Converts a non-negative `Int` to `UInt32`, returning `None` for negative
+/// values.
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.from_int 42 // => Some 42u32
+/// UInt32.from_int (-1) // => None
+/// ```
 from_int : Int -> Option UInt32
 let from_int n = if n < 0 then None else Some (wrapping_from_int n)
 
@@ -157,8 +203,15 @@ let saturating_from_int n = if n < 0 then min_value else wrapping_from_int n
 saturating_from_int32 : Int32 -> UInt32
 let saturating_from_int32 n = saturating_from_int n
 
-/// Converts an `Int64`, clamping to `min_value` or `max_value` outside the
-/// `UInt32` range.
+/// Converts an [Int64](Int64.md), clamping to `0u32` or `max_value` outside
+/// `0..=4294967295`.
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.saturating_from_int64 (-5i64) // => 0u32
+/// UInt32.saturating_from_int64 5000000000i64 // => UInt32.max_value
+/// ```
 saturating_from_int64 : Int64 -> UInt32
 let saturating_from_int64 n =
   if n < 0i64 then min_value else if n > 4294967295i64 then max_value else wrapping_from_int64 n
@@ -205,13 +258,29 @@ let min a b = if a <= b then a else b
 max : UInt32 -> UInt32 -> UInt32
 let max a b = if a >= b then a else b
 
-/// Returns `Ok (a + b)` if the sum fits, or `Err` on overflow.
+/// Returns `Ok (a + b)` if the sum fits in `0..=4294967295`, or
+/// `Err Int.ArithmeticError` on overflow.
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.checked_add 100u32 200u32 // => Ok 300u32
+/// Result.is_err (UInt32.checked_add UInt32.max_value 1u32) // => true
+/// ```
 checked_add : UInt32 -> UInt32 -> Result Int.ArithmeticError UInt32
 let checked_add a b =
   let r = a + b
   if r < a then Err (Int.ArithmeticError "UInt32.checked_add: overflow") else Ok r
 
-/// Returns `Ok (a - b)` when `a >= b`, or `Err` on underflow.
+/// Returns `Ok (a - b)` when `a >= b`, or `Err Int.ArithmeticError` on
+/// underflow.
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.checked_sub 10u32 3u32 // => Ok 7u32
+/// Result.is_err (UInt32.checked_sub 3u32 10u32) // => true
+/// ```
 checked_sub : UInt32 -> UInt32 -> Result Int.ArithmeticError UInt32
 let checked_sub a b =
   if a < b then Err (Int.ArithmeticError "UInt32.checked_sub: underflow") else Ok (a - b)
@@ -270,7 +339,13 @@ bit_or : UInt32 -> UInt32 -> UInt32
 let bit_or a b =
   wrapping_from_int (Int.bit_or (Int32.wrapping_from_uint32 a) (Int32.wrapping_from_uint32 b))
 
-/// Sets each bit present in exactly one operand.
+/// Bitwise XOR: sets each bit present in exactly one 32-bit operand.
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.bit_xor 0x0f0fu32 0x00ffu32 // => 0x0ff0u32
+/// ```
 bit_xor : UInt32 -> UInt32 -> UInt32
 let bit_xor a b =
   wrapping_from_int (Int.bit_xor (Int32.wrapping_from_uint32 a) (Int32.wrapping_from_uint32 b))
@@ -284,6 +359,12 @@ let bit_not a = wrapping_from_int (Int.bit_not (Int32.wrapping_from_uint32 a))
 shift_left : UInt32 -> Int -> UInt32
 let shift_left a n = wrapping_from_int (Int.shift_left (Int32.wrapping_from_uint32 a) n)
 
-/// Shifts right by the count modulo 32, filling high bits with zeros.
+/// Logical right shift by `n` modulo 32, filling high bits with zeros.
+///
+/// ```flick
+/// import UInt32
+///
+/// UInt32.shift_right UInt32.max_value 24 // => 255u32
+/// ```
 shift_right : UInt32 -> Int -> UInt32
 let shift_right a n = wrapping_from_int (Int.shift_right_unsigned (Int32.wrapping_from_uint32 a) n)

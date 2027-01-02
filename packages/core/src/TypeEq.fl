@@ -1,14 +1,43 @@
-/// Evidence that two types are one type. A function that finds out at run
-/// time that its `a` is a `b` returns `Some Refl`; a `match` on `Refl` then
-/// uses a value of `a` where a `b` is wanted.
+/// Propositional type equality witnesses for GADTs and runtime type refinement.
+///
+/// A value of `TypeEq a b` is proof that types `a` and `b` are identical.
+/// When a function discovers at runtime that two type parameters coincide, it
+/// returns `Some Refl`; pattern matching on `Refl` brings the equality into
+/// scope in that branch, or `TypeEq.cast` converts a value directly with no
+/// runtime overhead.
+///
+/// ```flick
+/// import TypeEq exposing (TypeEq(..))
+///
+/// sym : TypeEq a b -> TypeEq b a
+/// let sym eq =
+///   match eq with
+///   | Refl -> Refl
+///
+/// let same : TypeEq Int Int = sym Refl
+/// TypeEq.cast same 42 // => 42
+/// ```
 module TypeEq exposing (TypeEq(..), cast)
 
 @lang type_eq
-/// `a` and `b` are the same type.
+/// Evidence that `a` and `b` are the same type.
+///
+/// Only `Refl` constructs a `TypeEq`, so matching on it refines `a` and `b`
+/// to be equal within that branch.
 type TypeEq a b =
+  /// Reflexivity witness proving `a` equals `a`.
   | Refl : TypeEq a a
 
-/// `x` at the type that its type equals.
+/// Converts `x` from `a` to `b` using a `TypeEq a b` witness.
+///
+/// Performs no runtime representation change because `Refl` guarantees `a`
+/// and `b` are identical.
+///
+/// ```flick
+/// import TypeEq exposing (TypeEq(..))
+///
+/// TypeEq.cast Refl "hello" // => "hello"
+/// ```
 cast : TypeEq a b -> a -> b
 let cast eq x =
   match eq with

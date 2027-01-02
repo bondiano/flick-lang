@@ -1,20 +1,49 @@
-/// An immutable priority queue of payloads by priority, for pure algorithms
-/// such as shortest paths.
+/// Persistent min-priority queues with FIFO tie-breaking on equal priorities.
 ///
-/// The pair with the least priority by `Ord p` leaves first, and pairs of
-/// equal priority leave in the order they were pushed. Duplicates are kept,
-/// and payloads need no ordering. Every operation leaves the queue it is
-/// given as it was, so an old version can be used again at the same cost.
+/// Use `PriorityQueue` for pure algorithms such as Dijkstra's shortest path,
+/// event-driven simulation, or best-first search where you repeatedly extract
+/// the least-priority element and may keep earlier versions of the queue.
 ///
-/// The queue is a leftist heap ordered by priority, then insertion number:
-/// `peek`, `size` and `is_empty` take `O(1)`, `push` and `pop` `O(log n)` in
-/// the worst case, also on old versions.
+/// ## Semantics and tie-breaking
 ///
-/// With `Ord p`, queues are `Eq` when they give the same pairs in the same
-/// order, `Collections.ToSeq` in that order, and a `Monoid`: `combine q1 q2`
-/// lets the pairs of `q1` leave first on equal priorities and takes
-/// `O(m + log n)` for the `m` pairs of `q2`, which it renumbers after those of
-/// `q1`. Every queue is `Collections.Sized`.
+/// - The pair `(priority, value)` with the least `priority` by `Ord p` leaves
+///   first (min-heap order).
+/// - Pairs with equal priority leave in **insertion order** (stable FIFO
+///   tie-breaking).
+/// - Duplicates are kept, and payloads `a` need no `Eq` or `Ord` instance.
+/// - Every operation is purely persistent: older queue versions remain valid at
+///   identical worst-case cost.
+///
+/// ## Complexity
+///
+/// Backed by a leftist heap ordered by `(priority, insertion_number)`:
+///
+/// - `peek`, `size`, `is_empty`: `O(1)`.
+/// - `push`, `pop`: `O(log n)` worst case (even on shared old versions).
+/// - `to_seq`: `O(1)` to start, `O(log n)` per pair yielded; `to_list` is
+///   `O(n log n)`.
+/// - `combine q1 q2` (`Semigroup`): `O(size q2 + log (size q1))`, renumbering
+///   `q2`'s pairs after `q1`'s so `q1` wins ties on equal priority.
+///
+/// ## Type classes
+///
+/// Every queue implements [Collections.Sized](Collections.md#sized). With
+/// `Ord p`, queues implement `Eq` (equal when they drain the same pairs in the
+/// same order), `Ord`, `Hash`, `Show`, `Semigroup`, `Monoid`, and
+/// [Collections.ToSeq](Collections.md#toseq).
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// let q =
+///   PriorityQueue.empty
+///   |> PriorityQueue.push 2 "second"
+///   |> PriorityQueue.push 1 "first-a"
+///   |> PriorityQueue.push 1 "first-b"
+///
+/// PriorityQueue.peek q // => Some (1, "first-a")
+/// PriorityQueue.to_list q // => [(1, "first-a"), (1, "first-b"), (2, "second")]
+/// ```
 module PriorityQueue exposing (
   PriorityQueue,
   empty,
@@ -117,20 +146,49 @@ let ascend by made path =
       })
       up
 
-/// The queue without pairs.
+/// The empty priority queue with `0` pairs.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// PriorityQueue.is_empty (PriorityQueue.empty : PriorityQueue.PriorityQueue Int String) // => true
+/// ```
 empty : PriorityQueue p a
 let empty = PriorityQueue { heap = Leaf; next = 0; size = 0 }
 
-/// Whether the queue has no pairs, in `O(1)`.
+/// Returns `true` if the queue has zero pairs, `false` otherwise, in `O(1)`.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// PriorityQueue.is_empty (PriorityQueue.empty : PriorityQueue.PriorityQueue Int String) // => true
+/// PriorityQueue.is_empty (PriorityQueue.push 1 "a" PriorityQueue.empty) // => false
+/// ```
 is_empty : PriorityQueue p a -> Bool
 let is_empty (PriorityQueue queue) = queue.size == 0
 
-/// The number of pairs, in `O(1)`.
+/// Returns the number of pairs in `O(1)`.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// let q = PriorityQueue.empty |> PriorityQueue.push 2 "b" |> PriorityQueue.push 1 "a"
+/// PriorityQueue.size q // => 2
+/// ```
 size : PriorityQueue p a -> Int
 let size (PriorityQueue queue) = queue.size
 
-/// The queue with `value` at `priority`, after the pairs of equal priority
-/// already there, in `O(log n)`.
+/// Inserts `(priority, value)` in `O(log n)` worst-case time.
+///
+/// Ties on equal priority are broken in FIFO insertion order, so this entry
+/// leaves after any previously pushed entries with the same priority.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// let q = PriorityQueue.empty |> PriorityQueue.push 5 "later" |> PriorityQueue.push 1 "urgent"
+/// PriorityQueue.peek q // => Some (1, "urgent")
+/// ```
 push : Ord p => p -> a -> PriorityQueue p a -> PriorityQueue p a
 let push priority value (PriorityQueue queue) =
   let single =
@@ -144,16 +202,31 @@ let push priority value (PriorityQueue queue) =
     }
   PriorityQueue { heap = merge queue.heap single; next = queue.next + 1; size = queue.size + 1 }
 
-/// The pair that leaves next, with the least priority, or `None` when the
-/// queue is empty, in `O(1)`.
+/// Returns `Some (priority, value)` for the next pair to leave without
+/// modifying the queue, or `None` when empty, in `O(1)`.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// PriorityQueue.peek (PriorityQueue.empty : PriorityQueue.PriorityQueue Int String) // => None
+/// PriorityQueue.peek (PriorityQueue.empty |> PriorityQueue.push 3 "c" |> PriorityQueue.push 1 "a") // => Some (1, "a")
+/// ```
 peek : PriorityQueue p a -> Option (p, a)
 let peek (PriorityQueue queue) =
   match queue.heap with
   | Leaf -> None
   | Node n -> Some (n.priority, n.value)
 
-/// The pair that leaves next and the queue without it, or `None` when the
-/// queue is empty, in `O(log n)`.
+/// Removes and returns `Some ((priority, value), rest)` for the least-priority
+/// pair (FIFO on ties) in `O(log n)` worst-case time, or `None` when empty.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// let q = PriorityQueue.empty |> PriorityQueue.push 2 "b" |> PriorityQueue.push 1 "a"
+/// Option.map (fun (pair, rest) -> (pair, PriorityQueue.peek rest)) (PriorityQueue.pop q) // => Some ((1, "a"), Some (2, "b"))
+/// PriorityQueue.pop (PriorityQueue.empty : PriorityQueue.PriorityQueue Int String) // => None
+/// ```
 pop : Ord p => PriorityQueue p a -> Option ((p, a), PriorityQueue p a)
 let pop (PriorityQueue queue) =
   match queue.heap with
@@ -164,12 +237,26 @@ let pop (PriorityQueue queue) =
       PriorityQueue { ...queue; heap = merge n.left n.right; size = queue.size - 1 },
     )
 
-/// The pairs in the order they leave, as a lazy sequence: `O(1)` to start
-/// and `O(log n)` for each pair taken.
+/// Returns a lazy, restartable [Seq](Seq.md) yielding pairs in pop order:
+/// `O(1)` to start and `O(log n)` per pair taken.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// let q = PriorityQueue.empty |> PriorityQueue.push 3 "c" |> PriorityQueue.push 1 "a" |> PriorityQueue.push 2 "b"
+/// Seq.to_list (Seq.take 2 (PriorityQueue.to_seq q)) // => [(1, "a"), (2, "b")]
+/// ```
 to_seq : Ord p => (PriorityQueue p a)^d -> (Seq (p, a))^d
 let to_seq queue = Seq.unfold pop queue
 
-/// The pairs in the order they leave, in `O(n log n)`.
+/// Drains all pairs in pop order into a [List](List.md) in `O(n log n)`.
+///
+/// ```flick
+/// import PriorityQueue
+///
+/// let q = PriorityQueue.empty |> PriorityQueue.push 2 "x" |> PriorityQueue.push 2 "y" |> PriorityQueue.push 1 "z"
+/// PriorityQueue.to_list q // => [(1, "z"), (2, "x"), (2, "y")]
+/// ```
 to_list : Ord p => PriorityQueue p a -> List (p, a)
 let to_list queue = Seq.to_list (to_seq queue)
 

@@ -1,11 +1,59 @@
-/// Type-level queries of expected-error rows.
+/// Type-level queries over expected-error rows (`ErrorRow`).
+///
+/// Use `Errors.HasName` inside `type let` functions to inspect whether an
+/// error row contains a particular `type error` declaration and branch with
+/// [Row](Row.md) (`Row.If`, `Row.And`, `Row.Or`). Queries reduce immediately
+/// when a row names the error, is closed without it, or explicitly masks it
+/// (`{; -Timeout | e}`); they wait (remain unreduced) while an open row
+/// variable could still supply the error.
+///
+/// See [Services](Services.md) for the corresponding queries on service rows
+/// and [Fail](Fail.md) for raising typed errors at runtime.
+///
+/// ```flick
+/// import Errors
+/// import Row exposing (Truth(..))
+///
+/// type error Timeout = Timeout
+/// type error Missing = Missing
+///
+/// type Answer (t : Truth) = Answer
+///
+/// present : Answer (Errors.HasName {; Timeout} {; Missing, Timeout}) -> Answer Yes
+/// let present a = a
+///
+/// masked : Answer (Errors.HasName {; Timeout} {; -Timeout | e}) -> Answer No
+/// let masked a = a
+/// ```
 module Errors exposing (HasName)
 
 import Row exposing (Truth)
 
 type HasName : ErrorRow -> ErrorRow -> Truth
 @lang errors_has_name
-/// Whether a row names the one error of the first row, by its declaration:
-/// `Yes` when the row holds it, `No` when it is closed without it or masks
-/// it, and waiting while an unknown part may hold it.
+/// Tests whether the second error row names the single error declared in the
+/// first row.
+///
+/// Matching compares error declarations by name:
+/// - reduces to `Row.Yes` when the row contains that error;
+/// - reduces to `Row.No` when the row is closed without it or masks it
+///   (for example `{; -Timeout | e}`);
+/// - stays unreduced while an open row tail could still introduce it.
+///
+/// The first argument must be a singleton error row (such as `{; Timeout}`).
+///
+/// ```flick
+/// import Errors
+/// import Row exposing (Truth(..))
+///
+/// type error NotFound = NotFound
+///
+/// type Check (t : Truth) = Check
+///
+/// closed_empty : Check (Errors.HasName {; NotFound} none) -> Check No
+/// let closed_empty x = x
+///
+/// open_with_error : Check (Errors.HasName {; NotFound} {; NotFound | e}) -> Check Yes
+/// let open_with_error x = x
+/// ```
 type HasName

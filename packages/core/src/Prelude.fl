@@ -1,70 +1,102 @@
 @lang prelude
-/// Built-in types and constructors; every module
-/// sees them without an import.
+/// Core built-in types, constructors, effects, services, type classes, and
+/// capability constraints in scope in every Flick module without an import.
+///
+/// Every Flick program sees these names unqualified; projects declaring `std`
+/// also receive [Std.Prelude](Std.Prelude.md) (collection combinators, `Into`,
+/// `Foldable`, `Semigroup`, `Monoid`, concurrency helpers, and codec fields).
+/// Companion modules ([Option](Option.md), [Result](Result.md),
+/// [List](List.md), [String](String.md), [Int](Int.md), [Float](Float.md),
+/// [Seq](Seq.md), [Exit](Exit.md), [Layer](Layer.md), [Scope](Scope.md))
+/// supply operations; built-in instances are in [Instances](Instances.md).
+///
+/// ```flick
+/// map (+ 1) (Int.parse "42") // => Some 43
+/// or_else None (Some "fallback") // => Some "fallback"
+/// show [1, 2, 3] // => "[1, 2, 3]"
+/// ```
 module Prelude exposing (..)
 
 @lang unit
+/// Unit type with single value `()`, for effect returns and `Unit -> a` thunks.
 type Unit
 @lang never
+/// Uninhabited bottom type for diverging code; converts to any type.
 type Never
 @lang bool
+/// Boolean truth value (`true` or `false`). See [Bool](Bool.md).
 type Bool
 @lang int
+/// Signed 32-bit integer (`-2147483648..=2147483647`), aliased `Int32`. See [Int](Int.md).
 type Int
 @lang float
+/// IEEE-754 binary64 float (`Eq`: SameValueZero; `Ord`: `NaN` greatest; `<`: IEEE-754). See [Float](Float.md).
 type Float
 @lang bigint
+/// Arbitrary-precision signed integer (`42n`); never overflows. See [BigInt](BigInt.md).
 type BigInt
 @lang int8
+/// Signed 8-bit integer (`-128..=127`). See [Int8](Int8.md).
 type Int8
 @lang int16
+/// Signed 16-bit integer (`-32768..=32767`). See [Int16](Int16.md).
 type Int16
-/// Explicit 32-bit signed integer alias for `Int`.
+/// 32-bit signed integer alias for `Int`. See [Int32](Int32.md).
 type alias Int32 = Int
 @lang int64
+/// Signed 64-bit integer. See [Int64](Int64.md).
 type Int64
 @lang uint8
+/// Unsigned 8-bit integer (`0..=255`), aliased `Byte`. See [UInt8](UInt8.md).
 type UInt8
-/// An unsigned 8-bit integer (`0..=255`).
+/// Unsigned 8-bit integer alias (`0..=255`). See [Byte](Byte.md).
 type alias Byte = UInt8
 @lang uint16
+/// Unsigned 16-bit integer (`0..=65535`). See [UInt16](UInt16.md).
 type UInt16
 @lang uint32
+/// Unsigned 32-bit integer (`0..=4294967295`). See [UInt32](UInt32.md).
 type UInt32
 @lang uint64
+/// Unsigned 64-bit integer (`0..=18446744073709551615`). See [UInt64](UInt64.md).
 type UInt64
 @lang float32
+/// IEEE-754 binary32 single-precision float. See [Float32](Float32.md).
 type Float32
 @lang string
+/// Immutable UTF-16 text; `\{expr}` formats via `Display`. See [String](String.md).
 type String
 @lang unknown
+/// Opaque dynamic data at host/wire boundaries; decode via [Codec](Codec.md) or [Schema](Schema.md).
 type Unknown
 
 @lang js_value
-/// Any JS value, as it comes from foreign code: getters, proxies, cycles
-/// and all. `Js.snapshot` turns supported data into an `Unknown`.
+/// Raw value from foreign JavaScript; use `Js.snapshot` to get an immutable `Unknown`.
 type JsValue
 @lang list
+/// Immutable list `[a, b, c]` with bounds-checked `xs[i]`. See [List](List.md) and [NonEmpty](NonEmpty.md).
 type List a
 
 @lang seq
-/// A lazy sequence that starts over on each iteration: see the module `Seq`.
+/// Lazy, restartable sequence of `a`. See [Seq](Seq.md).
 type Seq a
 @lang ref
+/// Mutable heap cell with atomic updates and `Ref.same` identity (no `Eq`/`Hash`). See [Ref](Ref.md).
 type Ref a
 
 @lang local_storage
-/// Private storage allocated in region `s` of a `mut` block.
+/// Private mutable storage scoped to region `s` of a `mut` block. See [Local.Array](Local.Array.md).
 type Local (s : Region) a
 
 @lang owned_storage
-/// Exclusively owned mutable storage.
+/// Exclusively owned `affine` storage; loan with `borrow_owned`/`borrow_read`. See [OwnedArray](OwnedArray.md).
 affine type Owned a
 
 @lang once
-/// A one-shot callable: invoked or transferred once; reusable functions convert to `Once`.
+/// `linear` one-shot callable (invoked or moved once); safely captures `affine`/`linear` values.
 linear type Once f
 @lang redacted
+/// Secret wrapper: `show` prints `<redacted>`; read via `Redacted.reveal`. See [Redacted](Redacted.md).
 type Redacted a
 // A description of a type, built once and never updated: it keeps its
 // constructors, constants of it and functions that capture nothing
@@ -73,6 +105,7 @@ type Redacted a
 @capability Share
 @lang schema
 @derive std
+/// Structural type description (`deriving Schema`) for [Codec](Codec.md) and validation. See [Schema](Schema.md).
 type Schema a
 // A description of a type, built once and never updated: it keeps its
 // constructors, constants of it and functions that capture nothing
@@ -81,7 +114,7 @@ type Schema a
 @capability Share
 @lang url
 @derive std
-/// The URLs of a type that derives `Url`: see the module `Route`.
+/// Typed URL printer/parser (`deriving Url`). See [Route](Route.md).
 type Url a
 // A description of a type, built once and never updated: it keeps its
 // constructors, constants of it and functions that capture nothing
@@ -90,7 +123,7 @@ type Url a
 @capability Share
 @lang form
 @derive std
-/// The form of a record type that derives `Form`: see the module `Form`.
+/// Typed form spec for a record (`deriving Form`).
 type Form a
 // A codec is built once and never updated. Its functions are those of
 // `@stores` data, so a value has the contract only under a qualifier that
@@ -98,146 +131,144 @@ type Form a
 @capability Share when Share i, Share a
 @lang codec
 @stores
+/// Bidirectional codec between wire `i` and `a` (decode services `rd`, encode `re`). See [Codec](Codec.md).
 type Codec (rd : ServiceRow) (re : ServiceRow) i a
 @lang pure_codec
-/// A codec whose decoding and encoding need no runtime services.
+/// Service-free [Codec](Codec.md) (`Codec none none i a`).
 type alias PureCodec i a = Codec none none i a
 @lang eff
+/// Suspended reusable task (`task { ... }`, services `r`, errors `e`); each `await` runs afresh. See [Effect](Effect.md).
 type Eff (r : ServiceRow) (e : ErrorRow) a
 @lang lazy
 @stores
-/// A computation that runs at most once, at its first `await`, in the fiber
-/// that forces it; every later `await` gets the same outcome: its value, its
-/// typed failure or its defect. `lazy { … }` builds one.
+/// Memoized task (`lazy { ... }`, requires `NoControl r`), forced once and cached.
 type Lazy (r : ServiceRow) (e : ErrorRow) a
 @lang func_ref
-/// A function without captures: a top-level function, or a lambda that uses
-/// no local and no class dictionary of the code around it. Where a `FuncRef`
-/// is expected, such a function is one; `FuncRef.fun` calls it. It is the
-/// function itself, and a host without closures takes it as a plain pointer.
+/// Non-capturing function pointer invoked via `FuncRef.fun`. See [FuncRef](FuncRef.md).
 type FuncRef f
 @lang layer
+/// Resource-managed recipe building services `ro` from `ri` (errors `e`). See [Layer](Layer.md).
 type Layer (ri : ServiceRow) (e : ErrorRow) (ro : ServiceRow)
 @lang errors
+/// Open extensible sum of `type error` values in row `e`. See [Fail](Fail.md) and [Errors](Errors.md).
 type Errors (e : ErrorRow)
 
-/// A packed module satisfying the structural contract `sig`.
-/// `pack` and `unpack` are the only ways to construct and open one.
+/// First-class packed module satisfying `sig` (`pack`/`unpack`).
 type Module (sig : Module)
 
 @lang service_tag
-/// A service named as a value, as in `Layer.succeed Clock clock_impl`.
+/// Runtime tag identifying service `r` for `Layer` and [Context](Context.md).
 type ServiceTag (r : ServiceRow)
 
 @lang alloc_effect
-/// Heap cell allocation with observable identity (`Ref.make`, `lazy { … }`).
-/// Sealed built-in service (`Alloc ⊆ State ⊆ IO`); provided by the entry runner.
+/// Built-in service (`Alloc ⊆ State ⊆ IO`) for heap cell allocation (`Ref.make`, `lazy`).
 service Alloc
 
 @lang state_effect
-/// Reading and mutating shared cells (`Ref.get`/`set`/`modify`, `await` on
-/// `Lazy`). Sealed built-in service (`Alloc ⊆ State ⊆ IO`); provided by the
-/// entry runner.
+/// Built-in service (`Alloc ⊆ State ⊆ IO`) for mutating shared cells and forcing `Lazy`.
 service State
 
 @lang io_effect
-/// Host and ambient side effects (unannotated `foreign`, stdio, raw host ops).
-/// Sealed built-in service (`Alloc ⊆ State ⊆ IO`); provided by the entry runner.
+/// Built-in service (`Alloc ⊆ State ⊆ IO`) for ambient host side effects.
 service IO
 
 @lang async
-/// Suspension: waiting for time, input or output, or another fiber. The
-/// runtime's scheduler handles it at the root. A function whose row has it
-/// may wait for external work. Ordinary runtime calls and recursive loops
-/// remain interruptible even without it; only intrinsic Sync stages are atomic.
+/// Cooperative suspension for timers, I/O, and fibers.
 effect Async
 
 @lang fail
-/// Failing with the errors `e`, the second row of an arrow by another name:
-/// `->{r, Fail e}` is `->{r; e}`. `Fail.fail` fails, and an arm of a `try`
-/// catches it: `| NotFound _ ->` or, in full, `| Fail.fail (NotFound _) ->`.
+/// Typed error raising in row `e` (`->{r, Fail e}` = `->{r; e}`), caught by `try ... with`. See [Fail](Fail.md).
 effect Fail (e : ErrorRow)
 
 @lang scope
-/// The owner of what a `scope` acquires: an operation that acquires a
-/// resource of region `s` needs `Scope s`, which the innermost `scope`
-/// provides. It has no operations of its own.
+/// Capability proving execution inside lexical `scope` of region `s`. See [Scope](Scope.md) and [Resource](Resource.md).
 service Scope (s : Region)
 
 @lang service_impl_in
-/// The implementation record of the service in `r`, allowing ambient effects
-/// `ri` (such as `none`, `{Alloc}`, `{State}`, or `{IO}`) in its operations.
+/// Implementation record for service `r` whose ops may use ambient effects `ri`.
 type ServiceImplIn (ri : ServiceRow) (r : ServiceRow)
 
 @lang service_impl
-/// The pure implementation record of the one service of `r`:
-/// `ServiceImpl {Clock}` is `Clock.Impl`.
+/// Pure implementation record for service `r`.
 type alias ServiceImpl (r : ServiceRow) = ServiceImplIn none r
 
 @lang option
-type Option a = @lang none None | @lang some Some a
+/// Optional value: `Some a` or `None`. See [Option](Option.md).
+type Option a =
+  /// Absent value.
+  | @lang none None
+  /// Present value.
+  | @lang some Some a
 
 @lang result
-type Result e a = @lang err Err e | @lang ok Ok a
+/// Explicit outcome: `Ok a` or `Err e`; lift to error rows via `from_result`. See [Result](Result.md).
+type Result e a =
+  /// Failed outcome carrying `e`.
+  | @lang err Err e
+  /// Successful outcome carrying `a`.
+  | @lang ok Ok a
 
-type Ordering = LT | EQ | GT
+/// Three-way comparison outcome from `Ord.compare`. See [Ordering](Ordering.md).
+type Ordering =
+  /// Less than.
+  | LT
+  /// Equal.
+  | EQ
+  /// Greater than.
+  | GT
 
 @lang eq
-/// Canonical equality; `Eq Float` is SameValueZero, like `==`.
+/// Canonical equality backing `==`/`!=` (`Float`: SameValueZero; `deriving Eq`).
 class Eq a =
-  /// Tests canonical equality. For floating-point inputs, NaN equals itself and
-  /// both signed zeros compare equal.
+  /// Tests canonical equality (`NaN == NaN`, `-0.0 == 0.0` for `Float`).
   eq : a -> a -> Bool
 
 @lang ord
-/// A total order that agrees with `Eq`.
+/// Total order consistent with `Eq` (`Float`: `-Inf < finite < Inf < NaN`; `deriving Ord`).
 class Eq a => Ord a =
-  /// Compares the first value with the second, returning `LT`, `EQ`, or `GT` in
-  /// the instance's total order.
+  /// Compares two values, returning `LT`, `EQ`, or `GT`.
   compare : a -> a -> Ordering
 
 @lang hash
-/// Equal values have equal hashes.
+/// Hashing consistent with `Eq` for [HashMap](HashMap.md) and [HashSet](HashSet.md) (`deriving Hash`).
 class Eq a => Hash a =
-  /// Computes a hash. Values equal under `Eq` produce equal hashes.
+  /// Computes a hash code consistent with `Eq`.
   hash : a -> Int
 
 @lang show
+/// Debug text representation; quotes `String` unlike `Display` (`deriving Show`).
 class Show a =
   @lang show_method
-  /// Renders a value for inspection. Strings include quotes and escapes.
+  /// Renders a value for inspection (strings are quoted and escaped).
   show : a -> String
 
 @lang default_class
-/// Types with a canonical default value.
+/// Types with a canonical zero or empty default value.
 class Default a =
-  /// The canonical default value of `a`.
+  /// Canonical default value of `a`.
   default : a
 
-/// Values as a reader sees them, what a hole `\{e}` of a string holds: a
-/// `String` is itself, without the quotes of `show`.
+/// Reader-facing formatting backing `\{expr}` interpolation; prints `String` verbatim.
 class Display a =
   @lang display_method
-  /// Renders a value as in string interpolation. Strings keep their contents
-  /// without quotes.
+  /// Renders a value for interpolation without quoting strings.
   display : a -> String
 
-/// Containers whose elements a pure function maps. A container may apply
-/// the function later, so the result keeps the captures of both.
+/// Containers mapped by a pure function without changing shape.
 class Functor (f : Type -> Type) =
-  /// Applies a pure function inside the container. The result retains captures
-  /// from the function and input.
+  /// Applies a pure function inside the container.
   map : forall c d a b. (a^v -> b)^c -> (f a)^d -> (f b)^(c + d)
   law identity (v : f a) where equal (map (fun x -> x) v) v
   law composition (g : b -> c) (h : a -> b) (v : f a)
   where equal (map (fun x -> g (h x)) v) (map g (map h v))
 
+/// `Functor` with lifting (`pure`) and independent combination (`map2`), backing `and` in `do`.
 class Functor f => Applicative (f : Type -> Type) =
   @lang pure
-  /// Lifts a value into the applicative container without adding effects.
+  /// Lifts a value into the container.
   pure : forall c a. a^c -> (f a)^c
   @lang map2
-  /// `f` of the values of both, in order: for `List`, every pair.
+  /// Combines two containers in order with `f` (Cartesian product for `List`).
   map2 : forall c d a b x. (a^u -> b^v -> x)^c -> (f a)^d -> (f b)^d -> (f x)^(c + d)
   // the laws apply with `map2 (fun g x -> g x)`
   law identity (v : f a) where equal (map2 (fun g x -> g x) (pure (fun x -> x)) v) v
@@ -254,10 +285,10 @@ class Functor f => Applicative (f : Type -> Type) =
   where equal (map2 (fun g x -> g x) us (pure x)) (map2 (fun g x -> g x) (pure (fun u -> u x)) us)
   law map_is_applied (g : a -> b) (v : f a) where equal (map g v) (map2 (fun g x -> g x) (pure g) v)
 
+/// `Applicative` supporting sequential chaining (`flat_map`), backing `<-` in `do`.
 class Applicative m => Monad (m : Type -> Type) =
   @lang flat_map
-  /// Runs a function that returns a container for the values of the input
-  /// container, flattening the result.
+  /// Applies `f` inside the container and flattens one layer.
   flat_map : forall c d a b. (a^v -> (m b)^(c + v))^c -> (m a)^d -> (m b)^(c + d)
   law left_identity (g : a -> m b) (x : a) where equal (flat_map g (pure x)) (g x)
   law right_identity (v : m a) where equal (flat_map pure v) v
@@ -268,54 +299,46 @@ class Applicative m => Monad (m : Type -> Type) =
   law map2_is_flat_map (h : a -> b -> c) (va : m a) (vb : m b)
   where equal (map2 h va vb) (flat_map (fun x -> map (fun y -> h x y) vb) va)
 
-/// Applicative containers with a choice: `nothing` holds no value, and
-/// `or_else` keeps the first that holds one (`List` keeps both).
+/// `Applicative` with empty (`nothing`) and choice/concatenation (`or_else`).
 class Applicative f => Alternative (f : Type -> Type) =
   @lang nothing
-  /// Returns the empty alternative for the container.
+  /// Empty alternative.
   nothing : forall a. f a
-  /// Chooses the first available alternative, or combines both for instances
-  /// such as `List`.
+  /// Picks the first present alternative (`Option`) or concatenates (`List`, `Seq`).
   or_else : forall a. f a -> f a -> f a
 
 @lang iterable
-/// Sources of `x <- source` in `for`: containers JS iterates as they are,
-/// so `iter` costs nothing.
+/// Zero-copy sources for `x <- source` in `for` loops and comprehensions.
 class Iterable (f : Type -> Type) =
   @lang iter
-  /// Exposes the container's elements as a sequence for `for` without copying
-  /// them.
+  /// Exposes elements as a lazy `Seq` view.
   iter : forall d a. (f a)^d -> (Seq a)^d
 
 @lang awaitable
-/// A computation with requirements `r`, typed errors `e` and result `a`.
-/// Its input type `t` determines all three.
+/// Computation `t` executed by `await` (`Eff` per call; `Lazy` memoized once).
 class Awaitable (linear t) (r : ServiceRow) (e : ErrorRow) (linear a) | t -> r e a =
   @lang await_method
-  /// Runs or awaits the computation and returns its result, with its service
-  /// requirements and typed errors.
+  /// Runs or forces `t`, propagating services `r` and errors `e`.
   await : t ->{r; e} a
 
 // An exit holds either a value of `a` or an immutable `Failure e`.
 @capability Send when Send a, Send e
 @capability Share when Share a, Share e
 @lang exit
-/// How a computation ended: its value, or how it failed (`Exit.value`,
-/// `Exit.failure`).
+/// Reified outcome: a value `a` or a `Failure e`. See [Exit](Exit.md).
 type Exit (e : ErrorRow) a
 
 // A failure carries immutable cause metadata and any typed error in `e`.
 @capability Send when Send e
 @capability Share when Share e
 @lang failure
-/// How a computation failed, as a supervisor or `Exit.failure` sees it:
-/// opaque, read through `Failure.primary` and `Failure.inspect`.
+/// Structured failure tree separating typed errors, defects, and interruptions. See [Failure](Failure.md) and [Cause](Cause.md).
 type Failure (e : ErrorRow)
 
-/// The whole native cause of a failure, for diagnostics only.
+/// Native diagnostic failure cause for logging only. See [RawCause](RawCause.md).
 type RawCause
 
-/// An inert report of a cause: the kind of each reason, safe tags and text.
+/// Inert diagnostic summary of a failure cause (no live values).
 type CauseReport
 
 // Immutable on every target: a JSON value is built by the parser or an
@@ -323,35 +346,40 @@ type CauseReport
 // records its parser makes, the VM data of its own.
 @capability DeepImmutable
 @lang json
-/// A JSON value: what a JSON codec reads and writes.
+/// Immutable JSON value. See [Json](Json.md).
 type Json
 
-/// What a schema check found wrong, and where: `profile.email`.
+/// One validation/decoding issue in `SchemaError` (`path` and `message`).
 type alias SchemaIssue = { message : String; path : String }
 
 @lang schema_error
-/// Decoding or encoding failed; the issues name the paths, never the value.
+/// Raised on [Schema](Schema.md) or [Codec](Codec.md) failure without echoing raw values.
 type error SchemaError = SchemaError (List SchemaIssue)
 
 @lang app_error
-/// The error an application fails with through `App.fail`.
+/// Application-level error raised via [App](App.md) (`App.fail`).
 type error AppError = AppError { message : String; details : Option String }
 
 @lang from_result
-/// Fails with the error of an `Err`: `Result NotFound a` has the error row
-/// `{NotFound}`.
+/// Unwraps `Ok value` or raises the `Err` error in row `e` (bridging [Result](Result.md) to `try ... with`).
+///
+/// ```flick
+/// type error Missing = Missing String
+/// let unwrap r = try from_result r with | Missing msg -> msg
+/// unwrap (Err (Missing "gone") : Result Missing String) // => "gone"
+/// ```
 from_result : Result (Errors e) a ->{; e} a
 foreign effect from_result from "flick:rt" "fromResult"
 
 @lang await_eff
-/// Runs a task in the current fiber, once per call.
+/// Runs an `Eff` task once in the current fiber; backs `await` on `Eff`.
 await_eff :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a). (Eff r e a)^c ->{r; e} a
 foreign effect await_eff from "flick:rt" "awaitEff"
   retention call
 
 @lang lazy_make
-/// The lazy of `task`, which `lazy { … }` builds: nothing runs yet.
+/// Allocates a thread-safe `Lazy` cell; backs `lazy { ... }`.
 lazy_make :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   NoControl r => (Eff r e a)^c ->{Alloc} Lazy r e a
@@ -359,7 +387,7 @@ foreign effect lazy_make from "flick:rt" "lazyMake"
   retention call
 
 @lang lazy_make_local
-/// An unsynchronized lazy cell for a lazy only its own fiber can force.
+/// Allocates an unsynchronized `Lazy` cell forced only by its owning fiber.
 lazy_make_local :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a).
   NoControl r => (Eff r e a)^c ->{Alloc} Lazy r e a
@@ -367,30 +395,27 @@ foreign effect lazy_make_local from "flick:rt" "lazyMakeLocal"
   retention call
 
 @lang lazy_force
-/// Runs `lazy` if no fiber has, or waits for the fiber running it, and gives
-/// its outcome. The runtime coordinates waiting between fibers.
+/// Forces a `Lazy` cell (waiting if already running) and returns its cached outcome; backs `await` on `Lazy`.
 lazy_force : forall (r : ServiceRow) (e : ErrorRow) (linear a). Lazy r e a ->{State | r; e} a
 foreign effect lazy_force from "flick:rt" "lazyForce"
   retention call
   owned 0
 
 @lang lazy_read
-/// Forces a cell and gives its outcome, like `lazy_force`.
+/// Forces a `Lazy` cell and returns its cached outcome (alias of `lazy_force`).
 lazy_read : forall (r : ServiceRow) (e : ErrorRow) (linear a). Lazy r e a ->{State | r; e} a
 foreign effect lazy_read from "flick:rt" "lazyForce"
   retention call
   owned 0
 
 @lang lazy_done
-/// A lazy already done with `value`: forcing it runs nothing and gives
-/// `value`; an assignment to a `let lazy mut` is this.
+/// Allocates an already-settled `Lazy` cell; backs assignment to `let lazy mut`.
 lazy_done : forall (r : ServiceRow) (e : ErrorRow) (linear a). a ->{Alloc} Lazy r e a
 foreign effect lazy_done from "flick:rt" "lazyDone"
   owned 0
 
 @lang borrow_owned
-/// Loans an exclusive `Owned` record mutably for the duration of a synchronous
-/// callback. The loan cannot escape the callback or suspend.
+/// Loans an `Owned` record mutably to a synchronous callback (rank-2 `s` prevents escape).
 borrow_owned :
   forall (linear r) (linear a).
   Owned r -> Once (forall (s : Region). Local s r ->{mut s} a) ->{State} a
@@ -398,66 +423,53 @@ foreign effect borrow_owned from "flick:rt" "borrowOwned"
   retention call
 
 @lang borrow_read
-/// Loans an exclusive `Owned` record read-only for the duration of a pure
-/// synchronous callback. Only plain fields may be read; the loan cannot escape.
+/// Loans an `Owned` record read-only to a pure synchronous callback (rank-2 `s` prevents escape).
 borrow_read :
   forall (linear r) (linear a). Owned r -> Once (forall (s : Region). Local s r -> a) -> a
 foreign pure borrow_read from "flick:rt" "borrowRead"
   retention call
 
 @lang no_control
-/// No effect of the services `r` has a `control` operation, so a `lazy`
-/// initializer may use them without splitting a forcing fiber's continuation.
-/// An `abort` operation is still allowed because the initializer runs
-/// synchronously in the fiber that forces it. The compiler decides it from
-/// the effects of the row; a signature names it for a row variable.
+/// Compiler-solved proof that no effect in `r` declares `control` (`abort` remains allowed).
 class NoControl (r : ServiceRow)
 
 @lang detached
-/// No effect of the services `r` has a `control` or `abort` operation, so a
-/// task that needs them may run in a fiber of its own or as work an owner
-/// keeps: both `control` and `abort` unwind to the handler in the fiber that
-/// installed it. The compiler decides it from the effects of the row; a
-/// signature names it for a row variable.
+/// Compiler-solved proof that no effect in `r` declares `control` or `abort` (safe to run detached).
 class NoControl r => Detached (r : ServiceRow)
 
 @lang dup
-/// Values of `a` may be duplicated; compiler-derived and sealed.
+/// Compiler-solved capability proving `a` may be duplicated (excludes `affine`/`linear`).
 class Dup (linear a)
 
 @lang discard
-/// Values of `a` may be implicitly discarded; compiler-derived and sealed.
+/// Compiler-solved capability proving `a` may be dropped implicitly (excludes `linear`).
 class Discard (linear a)
 
 @lang send
-/// A value of `a` may move to another execution owner; compiler-derived and
-/// sealed.
+/// Compiler-solved capability proving `a` may move across fibers. See [Fiber](Fiber.md).
 class Send (linear a)
 
 @lang share
-/// Several execution owners may hold one value of `a` at once; compiler-derived
-/// and sealed.
+/// Compiler-solved capability proving fibers may read `a` concurrently.
 class Share (linear a)
 
 @lang deep_immutable
-/// No value of `a` reaches mutable storage; compiler-derived and sealed.
+/// Compiler-solved capability proving `a` reaches no mutable storage.
 class DeepImmutable (linear a)
 
 @lang index
-/// Total, bounds-checked lookup via tight indexing (`xs[i]`, `map[k]`).
-/// Immutable collections use `r = none`; mutable local arrays use `r = {mut s}`.
+/// Total bounds-checked lookup backing `xs[i]` and `map[k]` (`r = none`, or `{mut s}` for [Local.Array](Local.Array.md)).
 class Index c k (r : ServiceRow) v | c -> k r v =
   @lang index_get
-  /// Look up `key` in `container`, returning `None` when absent or out of bounds.
+  /// Looks up `key`, returning `None` if absent or out of bounds.
   index_get : c -> k ->{r} Option v
 
 @lang index_mut
-/// Checked mutable indexed writes (`arr[i] = v`, `arr[i] op= v`).
+/// Checked mutable writes backing `arr[i] = v` and `arr[i] op= v`. See [Local.Array](Local.Array.md).
 class Index c k r v => IndexMut c k (r : ServiceRow) (e : ErrorRow) v | c -> k r e v =
   @lang index_set
-  /// Replace the element at `key`, failing in `e` if out of bounds.
+  /// Replaces the element at `key`, failing in `e` if out of bounds.
   index_set : c -> k -> v ->{r; e} Unit
   @lang index_read_slot
-  /// Read the element at `key` for compound assignment (`arr[i] op= v`),
-  /// failing in `e` if out of bounds.
+  /// Reads the element at `key` for compound assignment, failing in `e` if out of bounds.
   index_read_slot : c -> k ->{r; e} v

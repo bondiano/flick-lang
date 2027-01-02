@@ -1,17 +1,91 @@
-/// Reads of the time, through the `Host.Clock` service. The live clock is
-/// the fiber's, which `Test.clock_test` replaces with virtual time.
+/// Reads wall-clock and monotonic time through the `Host.Clock` service.
+///
+/// Every function in `Clock` delegates to the current fiber's `Host.Clock`
+/// capability from [Host](Host.md). In production, `main` receives the live
+/// host clock automatically (or via `Host.clock` / `Host.live`). Under
+/// `Test.clock_test` in [Test](Test.md), `Host.Clock` is replaced with a
+/// deterministic virtual clock starting at `0` that advances only through
+/// `Test.adjust` and `Test.set_time`.
+///
+/// ## Choosing a time module
+///
+/// - Use `Clock` for raw epoch timestamps and monotonic elapsed measurements.
+/// - Use [Duration](Duration.md) for non-negative lengths of time and checked
+///   unit conversions.
+/// - Use [DateTime](DateTime.md) for UTC and time-zoned calendar instants,
+///   calendar arithmetic, and ISO/locale formatting.
+/// - Use [Cron](Cron.md) for recurring calendar schedules in an explicit zone.
+/// - Use [Schedule](Schedule.md) for retry and repetition policies with
+///   [Effect](Effect.md).
+///
+/// ## Wall clock vs. monotonic clock
+///
+/// - `current_time_millis` and `current_time_nanos` read the wall clock since
+///   1970-01-01T00:00:00Z; system clock adjustments (NTP, leap seconds) can
+///   move wall-clock time backward or forward.
+/// - `monotonic_time_nanos` never moves backward and is intended for measuring
+///   elapsed durations between two points in the same run.
+///
+/// ```flick
+/// import Clock
+/// import Host
+///
+/// elapsed_nanos : (Unit ->{r; e} a)^c ->{Host.Clock | r; e} (a, BigInt)
+/// let elapsed_nanos work =
+///   let start = Clock.monotonic_time_nanos ()
+///   let value = work ()
+///   let finish = Clock.monotonic_time_nanos ()
+///   (value, finish - start)
+/// ```
 module Clock exposing (..)
 
 import Host
 
-/// The milliseconds since 1970-01-01 UTC.
+/// Reads the current wall-clock time in milliseconds since 1970-01-01T00:00:00Z.
+///
+/// Delegates to `Host.Clock.current_time_millis`. Under `Test.clock_test`,
+/// this reads the virtual test clock.
+///
+/// ```flick
+/// import Clock
+/// import Host
+///
+/// timestamp_ms : Unit ->{Host.Clock} Float
+/// let timestamp_ms () = Clock.current_time_millis ()
+/// ```
 current_time_millis : Unit ->{Host.Clock} Float
 let current_time_millis () = Host.Clock.current_time_millis ()
 
-/// The nanoseconds since 1970-01-01 UTC.
+/// Reads the current wall-clock time in nanoseconds since 1970-01-01T00:00:00Z.
+///
+/// Delegates to `Host.Clock.current_time_nanos` and returns an exact `BigInt`.
+///
+/// ```flick
+/// import Clock
+/// import Host
+///
+/// timestamp_ns : Unit ->{Host.Clock} BigInt
+/// let timestamp_ns () = Clock.current_time_nanos ()
+/// ```
 current_time_nanos : Unit ->{Host.Clock} BigInt
 let current_time_nanos () = Host.Clock.current_time_nanos ()
 
-/// Monotonic nanoseconds: never go back, for measuring elapsed time.
+/// Reads a monotonic timestamp in nanoseconds for measuring elapsed time.
+///
+/// Unlike wall-clock timestamps, monotonic time never decreases within a run.
+/// Its origin is arbitrary; subtract two readings to obtain elapsed nanoseconds.
+///
+/// ```flick
+/// import Clock
+/// import Duration
+/// import Host
+///
+/// measure_duration : (Unit ->{r; e} a)^c ->{Host.Clock | r; e} (a, Duration.Duration)
+/// let measure_duration work =
+///   let before = Clock.monotonic_time_nanos ()
+///   let value = work ()
+///   let delta = Clock.monotonic_time_nanos () - before
+///   (value, Result.with_default Duration.zero (Duration.nanos delta))
+/// ```
 monotonic_time_nanos : Unit ->{Host.Clock} BigInt
 let monotonic_time_nanos () = Host.Clock.monotonic_time_nanos ()

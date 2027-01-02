@@ -1,5 +1,5 @@
-/// Partitioning schedules, chunk boundaries, and structured failure outcomes
-/// for `OwnedArray.parallel_chunks` (`#1306`).
+/// Internal partitioning schedules, chunk boundaries, and failure types
+/// re-exported by [OwnedArray](OwnedArray.md).
 private module OwnedArray.Ranges exposing (
   Schedule(..),
   ChunkConfig,
@@ -13,19 +13,28 @@ private module OwnedArray.Ranges exposing (
 
 import List
 
-/// Execution schedule for `OwnedArray.parallel_chunks`:
-/// - `Sequential`: runs partitions one by one on the calling fiber in index order.
-/// - `Workers n`: runs partitions with at most `n` concurrent workers (`n <= 1`
+/// Worker execution schedule for `OwnedArray.parallel_chunks` and
+/// `OwnedArray.try_parallel_chunks`:
+/// - `Sequential`: runs each chunk in index order on the calling fiber.
+/// - `Workers n`: runs chunks with up to `n` concurrent workers (`n <= 1`
 ///   falls back to sequential execution with identical chunk boundaries).
 type Schedule = Sequential | Workers Int
   deriving Eq, Show
 
-/// Partitioning and worker configuration for `parallel_chunks`.
+/// Partitioning and concurrency configuration for `parallel_chunks` and
+/// `try_parallel_chunks`: selects `schedule` and logical `chunk_size` (clamped
+/// to at least `1`). Construct with `sequential_config` or `workers_config`.
 type alias ChunkConfig = { schedule : Schedule; chunk_size : Int }
 
-/// Explicit outcome when `try_parallel_chunks` terminates abnormally.
-/// The recovered `OwnedArray` is exposed only after all child workers have
-/// drained and joined (`live_writers_after_drain == 0`).
+/// Structured failure returned alongside the recovered `OwnedArray` when
+/// `try_parallel_chunks` aborts early:
+/// - `ChunkFailed { failed_chunk; partial_writes; live_writers_after_drain }`:
+///   a chunk returned `Err _` or raised a defect (`failed_chunk` is `-1` for a defect).
+/// - `Interrupted { partial_writes; live_writers_after_drain }`: the parallel
+///   execution was interrupted externally.
+///
+/// In all cases, every sibling worker is drained and joined before returning
+/// the owner (`live_writers_after_drain == 0`).
 type ChunkFailure =
   | ChunkFailed { failed_chunk : Int; partial_writes : Bool; live_writers_after_drain : Int }
   | Interrupted { partial_writes : Bool; live_writers_after_drain : Int }
@@ -42,12 +51,26 @@ let worker_count schedule =
   | Sequential -> 1
   | Workers n -> if n < 1 then 1 else n
 
-/// Deterministic sequential schedule with fixed logical `chunk_size`.
+/// Builds a deterministic single-fiber `ChunkConfig` with the given logical `chunk_size`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// let cfg = OwnedArray.sequential_config 4
+/// (cfg.schedule, cfg.chunk_size) // => (OwnedArray.Sequential, 4)
+/// ```
 sequential_config : Int -> ChunkConfig
 let sequential_config chunk_size = { schedule = Sequential; chunk_size }
 
-/// Multi-worker schedule with at most `workers` concurrent workers and fixed
-/// logical `chunk_size`.
+/// Builds a multi-worker `ChunkConfig` using up to `workers` concurrent fibers
+/// and the given logical `chunk_size`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// let cfg = OwnedArray.workers_config 4 64
+/// (cfg.schedule, cfg.chunk_size) // => (OwnedArray.Workers 4, 64)
+/// ```
 workers_config : Int -> Int -> ChunkConfig
 let workers_config workers chunk_size = { schedule = Workers workers; chunk_size }
 
@@ -59,8 +82,18 @@ let collect_ranges start len size acc =
     let next_end = if start + size < len then start + size else len
     collect_ranges next_end len size ([(start, next_end)] ++ acc)
 
-/// Deterministic half-open `[start, end)` chunk boundaries for length `len`
-/// and logical `chunk_size`, independent of worker count.
+/// Computes the deterministic half-open `[start, end)` chunk boundaries for an
+/// array of length `len` and logical `chunk_size` (clamped to `>= 1`),
+/// independent of worker count.
+///
+/// Returns `[]` when `len <= 0`.
+///
+/// ```flick
+/// import OwnedArray
+///
+/// OwnedArray.chunk_ranges 10 4 // => [(0, 4), (4, 8), (8, 10)]
+/// OwnedArray.chunk_ranges 0 4 // => []
+/// ```
 chunk_ranges : Int -> Int -> List (Int, Int)
 let chunk_ranges len chunk_size =
   if len <= 0 then [] else collect_ranges 0 len (normalize_chunk_size chunk_size) []
