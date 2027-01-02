@@ -289,6 +289,7 @@ fn contract_failure_diagnostics_emit_t087_t088_t089_and_t082_to_t084() {
             ("available".into(), Value::Int(1)),
             ("used".into(), Value::Int(1)),
         ],
+        calls: Vec::new(),
     });
     let d_post = ContractFailure::Postcondition {
         span: span_at(2, 5),
@@ -316,6 +317,7 @@ fn contract_failure_diagnostics_emit_t087_t088_t089_and_t082_to_t084() {
         op: ArithOp::Neg,
         counterexample: Some(Counterexample {
             bindings: vec![("x".into(), Value::Int(-2_147_483_648))],
+            calls: Vec::new(),
         }),
     }
     .diagnostic("neg");

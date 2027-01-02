@@ -132,15 +132,19 @@ pub fn run_native_prepared_rendered(
     fuel: u64,
     hook: RegionBailoutHook,
 ) -> (String, String, ExecutionCounters) {
+    run_native_prepared_rendered_in(HostMode::Deterministic, prepared, args, fuel, hook)
+}
+
+pub fn run_native_prepared_rendered_in(
+    mode: HostMode,
+    prepared: &native::Prepared,
+    args: Vec<Value>,
+    fuel: u64,
+    hook: RegionBailoutHook,
+) -> (String, String, ExecutionCounters) {
     let mut heap = Heap::new();
-    let res = native::execute_prepared_with_region_hook(
-        &mut heap,
-        prepared,
-        args,
-        fuel,
-        HostMode::Deterministic,
-        hook,
-    );
+    let res =
+        native::execute_prepared_with_region_hook(&mut heap, prepared, args, fuel, mode, hook);
     let stdout = res.report.stdout;
     let rendered = match res.report.outcome {
         ProgramOutcome::Returned(val) => {

@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use flick_backend_support::names::source_name;
 use flick_backend_support::specialize::{SpecializedProgram, SymbolId};
 use flick_ir::Program;
 
@@ -68,10 +69,11 @@ pub(super) fn confirm_no_alloc(
     let mut llvm_to_sym: BTreeMap<String, SymbolId> = BTreeMap::new();
     for (sym, sig) in sigs {
         if let Some(def) = specialized.definitions.get(sym) {
-            llvm_to_flick.insert(sig.llvm_name.clone(), def.source.1.clone());
+            let name = source_name(&def.source.1).to_owned();
+            llvm_to_flick.insert(sig.llvm_name.clone(), name.clone());
             llvm_to_sym.insert(sig.llvm_name.clone(), sym.clone());
             let tail_name = format!("__flick_tail_{}", sig.llvm_name);
-            llvm_to_flick.insert(tail_name.clone(), def.source.1.clone());
+            llvm_to_flick.insert(tail_name.clone(), name);
             llvm_to_sym.insert(tail_name, sym.clone());
         }
     }
@@ -94,7 +96,8 @@ pub(super) fn confirm_no_alloc(
                         site,
                         format!(
                             "`{}` is marked `@no_alloc`, but {}",
-                            demand.item, hit.message
+                            source_name(&demand.item),
+                            hit.message
                         ),
                     ));
                 }
@@ -112,7 +115,8 @@ pub(super) fn confirm_no_alloc(
                             demand.span,
                             format!(
                                 "`{}` is marked `@no_alloc`, but {}",
-                                demand.item, hit.message
+                                source_name(&demand.item),
+                                hit.message
                             ),
                         ));
                     }

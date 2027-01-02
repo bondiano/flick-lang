@@ -112,6 +112,7 @@ impl<'a> Lookup<'a> {
                             cases: Vec::new(),
                             inline: *inline,
                             optimize: *optimize,
+                            no_alloc: None,
                         },
                     );
                 }

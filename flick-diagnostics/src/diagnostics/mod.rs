@@ -10,4 +10,6 @@ pub use codes::Code;
 mod model;
 
 pub use model::Fix;
-pub use model::{Cost, Diagnostic, Edit, Related, Rewrite, Safety, Severity, apply_fixes, taken};
+pub use model::{
+    Cost, Counterexample, Diagnostic, Edit, Related, Rewrite, Safety, Severity, apply_fixes, taken,
+};

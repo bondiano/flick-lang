@@ -19,7 +19,7 @@ mod pairs;
 use identity::Identity;
 pub use outcome::{
     Compared, Gives, Obligations, Outcome, Reason, Refusal, Shows, Side, Status, Witness, compare,
-    overall,
+    compare_public, overall,
 };
 #[cfg(test)]
 pub(crate) use pairs::replay::Taken;
@@ -85,7 +85,16 @@ type Functions = BTreeMap<(String, String), Declared>;
 /// `isolated` says that both revisions ask for the same packages of the
 /// target's package manager.
 pub fn functions(baseline: Revision, candidate: Revision, isolated: bool) -> Vec<Function> {
-    let (old, new) = (declared(baseline), declared(candidate));
+    selected_functions(baseline, candidate, isolated, declared)
+}
+
+fn selected_functions(
+    baseline: Revision,
+    candidate: Revision,
+    isolated: bool,
+    declarations: fn(Revision) -> Functions,
+) -> Vec<Function> {
+    let (old, new) = (declarations(baseline), declarations(candidate));
     let files: BTreeSet<String> = selected(baseline).chain(selected(candidate)).collect();
     let subjects: BTreeSet<&(String, String)> = (old.iter().chain(&new))
         .filter(|(_, d)| (d.exposed || d.contracted) && files.contains(&d.file))
@@ -185,12 +194,30 @@ fn declared(revision: Revision) -> Functions {
             found.insert((within.to_owned(), function.to_owned()), declared);
         }
     }
-    // the file that applies a module with parameters offers the result
-    for module in own(revision.definitions).filter(|m| m.interface.member_of.is_none()) {
-        let name = written(&module.name);
-        expose(definitions, &name, &name, &module.interface, &mut found);
+    add_exports(definitions, &mut found, |_| true);
+    found
+}
+
+/// Only what an importer can name. Private helpers still participate in the
+/// proofs of their callers, but have no release contract of their own.
+fn public(revision: Revision) -> Functions {
+    let mut found = Functions::new();
+    if let Some(definitions) = revision.definitions {
+        add_exports(definitions, &mut found, |m| !m.test && !m.interface.private);
     }
     found
+}
+
+fn add_exports(
+    definitions: &Definitions,
+    found: &mut Functions,
+    include: impl Fn(&Compiled) -> bool,
+) {
+    // the file that applies a module with parameters offers the result
+    for module in own(Some(definitions)).filter(|m| m.interface.member_of.is_none() && include(m)) {
+        let name = written(&module.name);
+        expose(definitions, &name, &name, &module.interface, found);
+    }
 }
 
 /// The module of the file that has the source of `module`.

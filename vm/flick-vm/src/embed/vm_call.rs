@@ -51,28 +51,7 @@ impl EmbeddedVm {
                 actual: args.len(),
             });
         }
-        let entry = Name::new(&export.module, &export.name);
-        if !self
-            .session
-            .program
-            .program()
-            .globals
-            .iter()
-            .any(|g| g.name == entry)
-        {
-            return Err(EmbedError::MissingExport {
-                module: export.module.clone(),
-                name: export.name.clone(),
-            });
-        }
-        check_program_capabilities(
-            self.session.program.program(),
-            Some(slice::from_ref(&entry)),
-            self.session.capabilities(),
-        )?;
-        for (from, name) in reachable_host_calls(self.session.program.program(), &entry) {
-            self.host_registry.check_call(from, name)?;
-        }
+        self.preflight(export)?;
         let root_name = self.session.root_layer_name.clone();
         if let Some(err_outcome) = self.session.ensure_root_layer(root_name.as_ref(), None) {
             return Err(eval_outcome_to_embed_err(err_outcome));
@@ -92,7 +71,7 @@ impl EmbeddedVm {
             self.session.program.program(),
             self.session.execution,
             &mut self.session.persistent,
-            &entry,
+            self.checked_entry.as_ref().expect("preflight passed"),
             heap_args,
             self.session.root_layer.as_ref(),
             self.session.host_mode,
@@ -308,6 +287,34 @@ impl EmbeddedVm {
                 unreachable!("run_until_idle only returns Idle or Completed")
             }
         }
+    }
+
+    fn preflight(&mut self, export: &ExportedFunction) -> Result<(), EmbedError> {
+        if self
+            .checked_entry
+            .as_ref()
+            .is_some_and(|entry| entry.module == export.module && entry.name == export.name)
+        {
+            return Ok(());
+        }
+        let entry = Name::new(&export.module, &export.name);
+        let program = self.session.program.program();
+        if !program.globals.iter().any(|g| g.name == entry) {
+            return Err(EmbedError::MissingExport {
+                module: export.module.clone(),
+                name: export.name.clone(),
+            });
+        }
+        check_program_capabilities(
+            program,
+            Some(slice::from_ref(&entry)),
+            self.session.capabilities(),
+        )?;
+        for (from, name) in reachable_host_calls(program, &entry) {
+            self.host_registry.check_call(from, name)?;
+        }
+        self.checked_entry = Some(entry);
+        Ok(())
     }
 
     fn allocate_arguments(
