@@ -155,8 +155,8 @@ fn assert_release_artifact(target: &str, out: &Path) {
             "emitted JS must never substitute U+FFFD:\n{emitted}"
         );
     } else if target == "go" {
-        let emitted =
-            fs::read_to_string(out.join("go/main/m_App_Main.go")).expect("emitted Go module");
+        let emitted = fs::read_to_string(out.join("go/main/m_App_Main/m_App_Main.go"))
+            .expect("emitted Go module");
         for needle in [
             "\"lit:len_earth=4\"",
             "\"lit:len_lone=1\"",

@@ -5,7 +5,7 @@ expression: closure
 … 4 lines of session code
 var V_Repl_View__it flickrt.Value
 
-func init_Repl_View() {
+func Init_Repl_View() {
 	{
 		V_Repl_View__it = flickrt.BoxListInt(
 			flickrt.ListMapSlice(

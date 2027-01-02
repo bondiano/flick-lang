@@ -139,14 +139,14 @@ fn recursive_shape1_variant_and_tree_have_24_byte_layout_nil_tests_and_zero_allo
         if label == "variant" {
             assert!(
                 adts_go.contains(
-                    "type AR_App_Main__Tree struct {\n\tf0 *AR_App_Main__Tree\n\tf1 *AR_App_Main__Tree\n\tf2 int32\n\tf3 int32\n}"
+                    "type AR_App_Main__Tree struct {\n\tF0 *AR_App_Main__Tree\n\tF1 *AR_App_Main__Tree\n\tF2 int32\n\tF3 int32\n}"
                 ),
                 "unexpected variant Node layout:\n{adts_go}"
             );
         } else {
             let records_go = file(&out.files, "record_types.go");
             assert!(
-                adts_go.contains("type AR_App_Main__Tree struct {\n\tf0 R_"),
+                adts_go.contains("type AR_App_Main__Tree struct {\n\tF0 R_"),
                 "unexpected tree Node layout:\n{adts_go}"
             );
             assert!(

@@ -305,7 +305,8 @@ fn parameterized_module_uses_its_argument_dictionary_on_js_and_go() {
             if emit == "go" {
                 // the argument's dictionary, not a direct call of the
                 // global `Eq String` the go target makes elsewhere
-                let result = out.join(format!("go/{MAIN_ENTRY}/m_App_Parent_Chosen.go"));
+                let file = "m_App_Parent_Chosen/m_App_Parent_Chosen.go";
+                let result = out.join(format!("go/{MAIN_ENTRY}/{file}"));
                 let go = fs::read_to_string(&result).expect("the result module's Go");
                 assert!(
                     go.contains("flickrt.Method(nil, V_App_Argument__equality, \"eq\")"),

@@ -59,7 +59,7 @@ fn mapped_sources(emit: &str, dist: &Path) -> Vec<PathBuf> {
             .collect();
     }
     let project = dist.parent().expect("the project");
-    fs::read_to_string(dist.join("go/main/m_App_Main.go"))
+    fs::read_to_string(dist.join("go/main/m_App_Main/m_App_Main.go"))
         .expect("the Go file of App.Main")
         .lines()
         .filter_map(|l| l.strip_prefix("//line ")?.rsplit_once(':'))

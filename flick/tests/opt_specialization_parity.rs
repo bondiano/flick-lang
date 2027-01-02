@@ -460,7 +460,8 @@ fn unannotated_two_module_inline_eval_call_baseline_2089() {
 
     let go_rel = flick_in(&dir, &["build", "--target", "go", "--profile", "release"]);
     assert!(go_rel.status.success());
-    let go_app = fs::read_to_string(dir.join("dist/go/main/m_App_Main.go")).expect("m_App_Main.go");
+    let go_app = fs::read_to_string(dir.join("dist/go/main/m_App_Main/m_App_Main.go"))
+        .expect("m_App_Main.go");
     assert!(go_app.contains("F_App_Lib__inc("), "{go_app}");
     assert!(!go_app.contains("F_App_Lib__score("), "{go_app}");
     assert!(go_app.contains("F_App_Lib__shifted("), "{go_app}");

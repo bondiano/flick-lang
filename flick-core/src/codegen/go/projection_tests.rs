@@ -69,5 +69,5 @@ fn the_builtin_map_of_a_projection_is_a_loop_without_a_callback() {
     assert_eq!(go.matches("flickrt.ListMapSlice(").count(), 1, "{go}");
     assert_eq!(go.matches(" := make([]int32, len(").count(), 1, "{go}");
     assert_eq!(go.matches(" := make([]string, len(").count(), 1, "{go}");
-    assert!(go.contains("l__x24_elem2.f0.f1"), "{go}");
+    assert!(go.contains("l__x24_elem2.F0.F1"), "{go}");
 }

@@ -160,7 +160,7 @@ func TestCompiledClosedAdtAllocs(t *testing.T) {
 		e := F_Worker__make_entry(nil, id, w, w+1.0)
 		typedEntrySink = e
 		floatSink = F_Worker__eval_entry(nil, e)
-		boolSink = F_Worker__same_shape(nil, e.f2, e.f2) && F_Worker__same_result(nil, e.f1, e.f1)
+		boolSink = F_Worker__same_shape(nil, e.F2, e.F2) && F_Worker__same_result(nil, e.F1, e.F1)
 		id++
 		w += 0.25
 	})
@@ -427,13 +427,13 @@ func goInspect(_ *flickrt.Fiber, v flickrt.Value) flickrt.Value {
 }
 
 func goMakeRect(_ *flickrt.Fiber, w, h flickrt.Value) flickrt.Value {
-	tag := flickrt.TagField(Box_A_Types__Shape(A_Types__Shape{tag: 2})).(string)
+	tag := flickrt.TagField(Box_A_Types__Shape(A_Types__Shape{Tag: 2})).(string)
 	return flickrt.Construct(tag, w, h)
 }
 
 func goMakeRawRect(_ *flickrt.Fiber, w, h flickrt.Value) flickrt.Value {
 	// Also exercise the flickrt.Constructed fallback in As_A_* via raw flickrt.NewData.
-	tag := flickrt.TagField(Box_A_Types__Shape(A_Types__Shape{tag: 2})).(string)
+	tag := flickrt.TagField(Box_A_Types__Shape(A_Types__Shape{Tag: 2})).(string)
 	return flickrt.NewData(tag, w, h)
 }
 
@@ -465,10 +465,9 @@ fn compiled_closed_adt_and_result_allocations_meet_targets_in_debug_and_release(
                 ("src/App.fl", ALLOC_APP_FL),
             ],
         );
-        let build = flick_in(
-            &root,
-            &["build", "--target", "go", "--profile", profile, "--offline"],
-        );
+        // the sources are one package, which the Go test below joins
+        let args = ["build", "--target", "go", "--sources-only", "--offline"];
+        let build = flick_in(&root, &[&args[..], &["--profile", profile]].concat());
         assert!(build.status.success(), "{profile}: {build:?}");
         let go_dir = root.join("dist/go/main");
         let worker_go = fs::read_to_string(go_dir.join("m_Worker.go")).expect("read m_Worker.go");

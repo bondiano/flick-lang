@@ -372,17 +372,16 @@ fn compiled_closed_record_allocations_meet_targets_in_debug_and_release() {
             &format!("go_closed_record_allocs_{profile}"),
             &[("flick.toml", &config), ("src/App.fl", ALLOC_FLICK)],
         );
-        let build = flick_in(
-            &root,
-            &["build", "--target", "go", "--profile", profile, "--offline"],
-        );
+        // the sources are one package, which the Go test below joins
+        let args = ["build", "--target", "go", "--sources-only", "--offline"];
+        let build = flick_in(&root, &[&args[..], &["--profile", profile]].concat());
         assert!(build.status.success(), "{profile}: {build:?}");
         let go_dir = root.join("dist/go/main");
         let app_go =
             fs::read_to_string(go_dir.join("m_App__own-.go")).expect("read m_App__own-.go");
         assert!(
-            app_go.contains("return l_p.f0"),
-            "{profile}: expected direct field access l_p.f0:\n{app_go}"
+            app_go.contains("return l_p.F0"),
+            "{profile}: expected direct field access l_p.F0:\n{app_go}"
         );
         assert!(
             !app_go.contains("flickrt.Field(") && !app_go.contains("flickrt.Shaped("),

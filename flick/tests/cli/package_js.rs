@@ -435,7 +435,8 @@ fn a_foreign_go_file_of_a_library_is_compiled_under_the_name_of_its_package() {
     .expect("write");
     let build = flick_in(&app, &["build"]);
     assert!(build.status.success(), "{build:?}");
-    assert!(app.join("dist/go/main/ffi_lib_Lib_greet.go").is_file());
+    let file = "dist/go/main/m_Lib_Greet/ffi_lib_Lib_greet.go";
+    assert!(app.join(file).is_file());
     let run = Command::new(app.join("dist").join(executable("main")))
         .output()
         .expect("the program runs");

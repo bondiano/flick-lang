@@ -354,7 +354,7 @@ fn emit_write_tuple(go: &mut String, typed: bool, items: &[SchemaPlan]) -> fmt::
             writeln!(go, "\tb.WriteByte(',')")?;
         }
         let expr = if typed {
-            format!("v.f{i}")
+            format!("v.F{i}")
         } else {
             unbox_plan_expr(&format!("xs[{i}]"), item)
         };
@@ -374,7 +374,7 @@ fn emit_write_record(go: &mut String, fields: &[(String, SchemaPlan)]) -> fmt::R
             format!(",{}:", json_quote(label))
         };
         writeln!(go, "\tb.WriteString({})", names::string(&prefix))?;
-        emit_write_stmt(go, "\t", f_plan, &format!("v.f{i}"))?;
+        emit_write_stmt(go, "\t", f_plan, &format!("v.F{i}"))?;
     }
     writeln!(go, "\tb.WriteByte('}}')")
 }
@@ -386,7 +386,7 @@ fn emit_write_adt(
 ) -> fmt::Result {
     let disc = shape.has_discriminant();
     if disc {
-        writeln!(go, "\tswitch v.tag {{")?;
+        writeln!(go, "\tswitch v.Tag {{")?;
     }
     for (vi, (v_plan, v_shape)) in variants.iter().zip(shape.variants.iter()).enumerate() {
         let ind = if disc {
@@ -401,7 +401,7 @@ fn emit_write_adt(
             let pref = format!(",\"_{fi}\":");
             writeln!(go, "{ind}b.WriteString({})", names::string(&pref))?;
             if let Some(pool) = af.pool {
-                emit_write_stmt(go, ind, fp, &format!("v.f{pool}"))?;
+                emit_write_stmt(go, ind, fp, &format!("v.F{pool}"))?;
             } else {
                 writeln!(go, "{ind}b.WriteString(\"null\")")?;
             }
@@ -427,18 +427,18 @@ fn emit_write_result(
         let err_vi = s.variants.iter().position(|v| v.name == "Err").unwrap_or(1);
         let ok_pool = s.variants[ok_vi].fields.first().and_then(|f| f.pool);
         let err_pool = s.variants[err_vi].fields.first().and_then(|f| f.pool);
-        writeln!(go, "\tif v.tag == {ok_vi} {{")?;
+        writeln!(go, "\tif v.Tag == {ok_vi} {{")?;
         writeln!(go, "\t\tb.WriteString(\"{{\\\"ok\\\":\")")?;
         if let Some(p) = ok_pool {
-            emit_write_stmt(go, "\t\t", ok, &format!("v.f{p}"))?;
+            emit_write_stmt(go, "\t\t", ok, &format!("v.F{p}"))?;
         } else {
             writeln!(go, "\t\tb.WriteString(\"null\")")?;
         }
         writeln!(go, "\t\tb.WriteByte('}}')")?;
-        writeln!(go, "\t}} else if v.tag == {err_vi} {{")?;
+        writeln!(go, "\t}} else if v.Tag == {err_vi} {{")?;
         writeln!(go, "\t\tb.WriteString(\"{{\\\"err\\\":\")")?;
         if let Some(p) = err_pool {
-            emit_write_stmt(go, "\t\t", err, &format!("v.f{p}"))?;
+            emit_write_stmt(go, "\t\t", err, &format!("v.F{p}"))?;
         } else {
             writeln!(go, "\t\tb.WriteString(\"null\")")?;
         }

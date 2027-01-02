@@ -244,7 +244,9 @@ fn compiled_go_typed_option_zero_allocs_and_separate_boxing() {
         "go_typed_option_allocs",
         &[("flick.toml", &config), ("src/App.fl", ALLOC_FLICK)],
     );
-    let build = flick_in(&root, &["build", "--target", "go", "--offline"]);
+    // the sources are one package, which the Go test below joins
+    let args = ["build", "--target", "go", "--sources-only", "--offline"];
+    let build = flick_in(&root, &args);
     assert!(build.status.success(), "{build:?}");
     let go_dir = root.join("dist/go/main");
     fs::write(go_dir.join("option_alloc_test.go"), ALLOC_GO_TEST).expect("write go test");

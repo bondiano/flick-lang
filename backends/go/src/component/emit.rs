@@ -14,6 +14,7 @@ use super::emit_entry::{
     emit_library_sources, emit_program_entry, inspect_module_output, prepare_modules_in_place,
 };
 use super::failure;
+use crate::codegen::packages;
 use crate::codegen::{
     GO_SUM, Output, PACKAGES, Package, RuntimeUse, Unsupported, go_mod_with_deps, merge_go_sum,
 };
@@ -96,8 +97,12 @@ pub(super) fn generate(
         }
     } else {
         let single_release = programs.len() == 1 && request.target.profile == Profile::Release;
+        // emitting the only program in release takes the modules
+        let modules: Vec<(String, bool)> = (data.program.modules.iter())
+            .map(|module| (module.name.clone(), packages::go_code(module)))
+            .collect();
         for (name, entry) in programs {
-            let Some(output) = emit_program_entry(
+            let Some(mut output) = emit_program_entry(
                 request,
                 &mut data,
                 (&is_own, &inline_stats, single_release),
@@ -107,6 +112,12 @@ pub(super) fn generate(
             ) else {
                 continue;
             };
+            // as a build in units writes them
+            if go.is_some()
+                && let Some(files) = packages::split(&output.files, &modules)
+            {
+                output.files = files;
+            }
             add(&mut result, &data, go, name, output.into());
         }
     }

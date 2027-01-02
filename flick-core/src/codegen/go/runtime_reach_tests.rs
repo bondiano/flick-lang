@@ -198,7 +198,7 @@ let main () =
     assert_no_heavy_runtime_files("release Int.parse/Int.to_float/Float.floor", &reached, true);
     let main_go = artifact_contents(&artifacts, "go/main/main.go");
     assert!(
-        !main_go.contains("init_Instances__item_"),
+        !main_go.contains("Init_Instances__item_"),
         "expected devirtualized primitive instances to omit init calls:\n{main_go}"
     );
 }
@@ -243,14 +243,14 @@ fn calls_benchmark_omits_heavy_runtime_files_and_dead_instance_initializers() {
 
     let main_go = artifact_contents(&artifacts, "go/main/main.go");
     assert!(
-        !main_go.contains("init_Instances__item_"),
-        "tools/bench/calls.fl should emit zero dead init_Instances__item_* calls:\n{main_go}"
+        !main_go.contains("Init_Instances__item_"),
+        "tools/bench/calls.fl should emit zero dead Init_Instances__item_* calls:\n{main_go}"
     );
     let instances_go = artifact_contents(&artifacts, "go/main/m_Instances.go");
     assert!(
         !instances_go.contains("var I_Instances__Show_x20_Int")
             && !instances_go.contains("var I_Instances__Show_x20_Float")
-            && !instances_go.contains("init_Instances__item_"),
+            && !instances_go.contains("Init_Instances__item_"),
         "devirtualized Show Int/Float dictionaries should be omitted:\n{instances_go}"
     );
 }
@@ -279,7 +279,7 @@ let main () =
     assert_no_heavy_runtime_files("release list/option/string scan", &reached, true);
     let main_go = artifact_contents(&artifacts, "go/main/main.go");
     assert!(
-        !main_go.contains("init_Instances__item_"),
+        !main_go.contains("Init_Instances__item_"),
         "devirtualized list/option/string instances should omit init calls:\n{main_go}"
     );
 }
@@ -333,7 +333,7 @@ let main () =
     // read via `eq_witness`), and `Counter Tick` has a computed (non-lambda) method `step`
     // whose package variable is initialized by its instance initializer.
     assert!(
-        main_go.contains("init_Instances__item_"),
+        main_go.contains("Init_Instances__item_"),
         "live Ord/Eq Int dictionaries must retain init calls:\n{main_go}"
     );
     let instances_go = artifact_contents(&artifacts, "go/main/m_Instances.go");
@@ -390,7 +390,7 @@ let main () = Platform.stdout_line (show (step Tick))
         .find_map(|(name, go)| name.ends_with("m_App.go").then_some(go.as_str()))
         .expect("m_App.go");
     assert!(
-        app_go.contains("var I_App__Counter_x20_Tick") && app_go.contains("init_App__item_"),
+        app_go.contains("var I_App__Counter_x20_Tick") && app_go.contains("Init_App__item_"),
         "computed-method instance initializer must not be pruned:\n{app_go}"
     );
     let direct_main_go = out
@@ -399,11 +399,11 @@ let main () = Platform.stdout_line (show (step Tick))
         .find_map(|(name, go)| (name == "main.go").then_some(go.as_str()))
         .expect("main.go");
     assert!(
-        direct_main_go.contains("init_App__item_"),
+        direct_main_go.contains("Init_App__item_"),
         "computed-method instance init call must remain in main.go:\n{direct_main_go}"
     );
     assert!(
-        !direct_main_go.contains("init_Instances__item_"),
+        !direct_main_go.contains("Init_Instances__item_"),
         "devirtualized Show Int should still be pruned in main.go:\n{direct_main_go}"
     );
 }

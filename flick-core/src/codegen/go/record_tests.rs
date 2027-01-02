@@ -61,7 +61,7 @@ let main () =
     // Single Go struct for `{ x : Float; y : Float }` with unboxed float64 fields.
     assert_eq!(records.matches("type R_x_y_").count(), 1, "{records}");
     assert!(
-        records.contains("\tf0 float64\n\tf1 float64\n"),
+        records.contains("\tF0 float64\n\tF1 float64\n"),
         "{records}"
     );
     assert!(records.contains("func (r R_x_y_"), "{records}");
@@ -72,18 +72,18 @@ let main () =
     assert!(records.contains("func Eq_R_x_y_"), "{records}");
     assert!(records.contains("func As_R_x_y_"), "{records}");
 
-    // Typed functions take and return the struct by value; `p.x` is direct `.f0`.
+    // Typed functions take and return the struct by value; `p.x` is direct `.F0`.
     assert!(
         go.contains("func F_App__make_record(fb *flickrt.Fiber, l_x float64, l_y float64) R_x_y_"),
         "{go}"
     );
     assert!(
         go.contains("func F_App__read_x(fb *flickrt.Fiber, l_p R_x_y_")
-            && go.contains("return l_p.f0"),
+            && go.contains("return l_p.F0"),
         "{go}"
     );
     // Reversed literal preserves source order (`f1` before `f0`) on the same struct type.
-    assert!(go.contains("{f1: l_y, f0: l_x}"), "{go}");
+    assert!(go.contains("{F1: l_y, F0: l_x}"), "{go}");
     // Spread evaluates the replacement once and constructs a by-value result.
     assert!(
         go.lines().any(|line| {
@@ -93,11 +93,11 @@ let main () =
         "{go}"
     );
     assert_eq!(
-        go.matches("flickrt.AddFloat(l_p.f0, float64(1e0))").count(),
+        go.matches("flickrt.AddFloat(l_p.F0, float64(1e0))").count(),
         1,
         "{go}"
     );
-    assert!(go.contains("{f0: t1.f0, f1: l_p.f1}"), "{go}");
+    assert!(go.contains("{F0: t1.F0, F1: l_p.F1}"), "{go}");
     // Destructured record parameter stays typed by value.
     assert!(
         go.contains("func F_App__dot(fb *flickrt.Fiber, t") && go.contains("var l_x float64 = t"),
@@ -149,7 +149,7 @@ let main () =
         "{records}"
     );
     assert!(
-        records.contains("\tf2 []int32\n\tf3 string\n\tf1 int32\n\tf0 bool\n"),
+        records.contains("\tF2 []int32\n\tF3 string\n\tF1 int32\n\tF0 bool\n"),
         "{records}"
     );
     // All non-float scalar shape (`Keys`) uses native Go `(l_x == l_y)` with no Eq helper.
@@ -208,7 +208,7 @@ let main () =
     // Record with concrete opaque-alias field shares `{ id : Int }`'s closed struct layout.
     assert!(
         go.contains("func F_App__with_alias(fb *flickrt.Fiber, l_r R_id_")
-            && go.contains("return l_r.f0"),
+            && go.contains("return l_r.F0"),
         "{go}"
     );
 }
@@ -331,9 +331,9 @@ let main () =
         !go.contains("ShapeOf(\"id\", \"title\")") && !go.contains("flickrt.Field("),
         "{go}"
     );
-    // String interpolation uses `l_view.f1` and `flickrt.Show*` directly with zero `Display` calls.
+    // String interpolation uses `l_view.F1` and `flickrt.Show*` directly with zero `Display` calls.
     assert!(
-        go.contains("flickrt.ConcatString(\"Loaded \", l_view.f1)"),
+        go.contains("flickrt.ConcatString(\"Loaded \", l_view.F1)"),
         "{go}"
     );
     assert!(!go.contains("Display_x20_"), "{go}");
@@ -378,7 +378,7 @@ let main () = Platform.stdout_line (pick true { id = "1"; title = "hi" })
     assert!(
         non_tail_go.contains("var t1 R_id_title_")
             && non_tail_go.contains("var l_chosen R_id_title_")
-            && non_tail_go.contains("return l_chosen.f1")
+            && non_tail_go.contains("return l_chosen.F1")
             && !non_tail_go.contains("flickrt.Field("),
         "{non_tail_go}"
     );

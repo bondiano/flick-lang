@@ -62,8 +62,8 @@ fn the_arms_of_one_constructor_test_it_once() {
          main : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (name Dot)\n"
     ));
     // one test of `Pair` for its three arms, then a tag switch on its first field
-    assert_eq!(go.matches("(l_s.tag == 2)").count(), 1, "{go}");
-    assert_eq!(go.matches("switch l_s.f0.tag {").count(), 1, "{go}");
+    assert_eq!(go.matches("(l_s.Tag == 2)").count(), 1, "{go}");
+    assert_eq!(go.matches("switch l_s.F0.Tag {").count(), 1, "{go}");
     assert_eq!(go.matches("case 1:").count(), 1, "{go}");
     // the catch-all is written once: the tests that fail fall to it
     assert_eq!(go.matches("return \"other\"").count(), 1, "{go}");
@@ -211,7 +211,7 @@ fn boxed_typed_and_scalar_switches_handle_guards_fallthrough_goto_and_labeled_br
     assert!(go.contains("match_"), "{go}");
     assert!(go.contains("break match_"), "{go}");
     // Typed ADT tag switch, scalar literal switches, and Ordering switch.
-    assert!(go.contains("switch l_c.tag {"), "{go}");
+    assert!(go.contains("switch l_c.Tag {"), "{go}");
     assert!(go.contains("switch l_n {"), "{go}");
     assert!(go.contains("case int32(1), int32(2):"), "{go}");
     assert!(go.contains("switch l_s {"), "{go}");

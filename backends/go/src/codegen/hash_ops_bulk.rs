@@ -132,15 +132,15 @@ impl<'a> Gen<'a> {
         let (k_out, k_expr) = match (kind, &k_slot_gt) {
             (HashKeyKind::Dynamic, _) | (_, None) => (
                 "flickrt.Value".to_owned(),
-                tuple_slot_box_expr("p.f0", &tup.fields[0]),
+                tuple_slot_box_expr("p.F0", &tup.fields[0]),
             ),
-            (_, Some(kg)) => (kg.go_type(), "p.f0".to_owned()),
+            (_, Some(kg)) => (kg.go_type(), "p.F0".to_owned()),
         };
         let (v_out, v_expr) = match &val_go {
-            Some(vg) => (vg.go_type(), "p.f1".to_owned()),
+            Some(vg) => (vg.go_type(), "p.F1".to_owned()),
             None => (
                 "flickrt.Value".to_owned(),
-                tuple_slot_box_expr("p.f1", &tup.fields[1]),
+                tuple_slot_box_expr("p.F1", &tup.fields[1]),
             ),
         };
         let p_ty = tup.go_type();

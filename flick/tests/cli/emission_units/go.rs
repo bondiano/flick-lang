@@ -157,7 +157,7 @@ fn a_caller_is_kept_until_the_way_it_calls_changes() {
         ("app/src/App/Main.fl", CALLER),
     ];
     let root = project("emission-units-go-calls", &files);
-    let caller = root.join("app/dist/go/main/m_App_Main.go");
+    let caller = root.join("app/dist/go/main/m_App_Main/m_App_Main.go");
     let program = root.join(format!("app/dist/flick-main{EXE_SUFFIX}"));
     // what the program prints, the code of the caller, and the units emitted
     let after = |sum: &str| {
