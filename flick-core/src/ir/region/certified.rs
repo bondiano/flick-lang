@@ -25,7 +25,8 @@ use crate::logic::rewrite::numbers::Folds;
 use crate::logic::rewrite::proof::Proof;
 use crate::logic::rewrite::registry::{Mode, REGISTRY};
 use crate::logic::rewrite::{
-    Basis, Evidence, NUMBERS, PURE_VALUE, Profile, RESULT_STEPS, Rulebook, Rules,
+    Basis, Evidence, MACHINE_STEP, NUMBERS, PURE_VALUE, Profile, RESULT_STEPS, Reach, Rulebook,
+    Rules, Undecided,
 };
 
 /// A program with evidence for each part in which it differs from the one that
@@ -58,6 +59,7 @@ pub enum Offered {
     EveryCase,
     Folds(Folds),
     Linear,
+    Steps(Reach),
 }
 
 /// What the host holds every plugin to.
@@ -155,6 +157,7 @@ impl Offered {
         match self {
             Self::Proof(_) | Self::EveryCase => &PURE_VALUE,
             Self::Folds(_) | Self::Linear => &NUMBERS,
+            Self::Steps(_) => &MACHINE_STEP,
         }
     }
 
@@ -164,6 +167,7 @@ impl Offered {
             Self::EveryCase => Evidence::EveryCase,
             Self::Folds(folds) => Evidence::Folds(folds),
             Self::Linear => Evidence::Linear,
+            Self::Steps(reach) => Evidence::Steps(reach),
         }
     }
 }
@@ -173,7 +177,7 @@ impl<'a> Terms<'a> {
     /// run before a backend does, so no backend is named.
     pub fn of_build(rules: &'a Rules, compiler: &str) -> Self {
         Self {
-            profiles: &[PURE_VALUE, NUMBERS],
+            profiles: &[PURE_VALUE, NUMBERS, MACHINE_STEP],
             rules: REGISTRY.admitted(Mode::Local),
             book: Rulebook {
                 registry: REGISTRY,
@@ -301,6 +305,25 @@ impl Source<'_> {
                     function: format!("{}.{}", claim.module, claim.function),
                     why: Box::new(Kept::Stale(Stale::Ownership)),
                 });
+            }
+        }
+        let mut kept: Vec<&Reach> = Vec::new();
+        for change in &result.changes {
+            if let Offered::Steps(reach) = &change.evidence
+                && !kept.contains(&reach)
+            {
+                kept.push(reach);
+                let kept = self.keeps_states(&expected, reach, &mut work);
+                kept.map_err(|why| {
+                    let function = format!("{}.{}", change.module, change.function);
+                    match work {
+                        0 => Denied::Work { function },
+                        _ => Denied::Evidence {
+                            function,
+                            why: Box::new(Kept::Undecided(Undecided::Unsupported(why))),
+                        },
+                    }
+                })?;
             }
         }
         Ok(Accepted {

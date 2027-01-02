@@ -24,7 +24,7 @@ use crate::logic::rewrite::{Admission, Plan, RESULT_STEPS, Refusal, Region, admi
 use crate::logic::{Data, Equation, Literal, Program, Term, Ty, reads, term};
 
 use after::After;
-pub use replace::{Kept, Offer};
+pub use replace::{Instance, Kept, Offer};
 use strict::Forms;
 
 mod after;
@@ -32,6 +32,7 @@ pub mod certified;
 pub mod chain;
 mod replace;
 pub mod run;
+mod steps;
 mod strict;
 #[cfg(test)]
 #[path = "region_tests.rs"]

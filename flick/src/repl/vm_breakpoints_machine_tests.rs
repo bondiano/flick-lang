@@ -13,7 +13,7 @@ use super::engine::{EngineResponse, ReloadMode, ReloadOutcome, ReplEngine};
 use super::vm_engine::VmReplEngine;
 use super::vm_project::ProjectContext;
 
-const DOOR: &str = "module Shop.Door exposing (Event(..), initial, step, walk)
+const DOOR: &str = "module Shop.Door exposing (Event(..), initial, step, pushed, walk)
 
 import Console
 import Host
@@ -40,6 +40,9 @@ let after event state = match step state event with
   | Machine.Rejected _ ->
     Console.log \"refused\"
     state
+
+pushed : Unit -> Machine.Decision State Command Reason
+let pushed () = step initial Push
 
 walk : Unit ->{Host.Console} Int
 let walk () =
@@ -123,6 +126,12 @@ fn a_machine_breakpoint_tells_a_step_and_its_decision() {
     );
     let value = ok(&mut engine, ":continue");
     assert!(value.starts_with("Accepted "), "{value}");
+
+    // a call that names its event, which a release build would leave no step of
+    let pushed = ok(&mut engine, "Door.pushed ()");
+    assert!(pushed.starts_with("stopped at breakpoint 1"), "{pushed}");
+    ok(&mut engine, ":continue");
+    ok(&mut engine, ":continue");
 
     ok(&mut engine, ":delete 1");
     assert_eq!(

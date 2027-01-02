@@ -1,0 +1,12 @@
+---
+source: flick-core/tests/compiler/simulations.rs
+expression: "answers.join(\"\\n\")"
+---
+the two decide differently after Append { size = One }, Append { size = Two }, Append { size = Two }: rejected as GuardFailed, and the other rejected as Unhandled
+the two decide differently after Report: accepted to State$Make Writing { bytes = 0 } with [Progress 0], and the other rejected as Unhandled
+the two decide differently after Cancel, Append { size = One }: rejected as Terminal, and the other accepted to Packed 15 with []
+the two decide differently after Append { size = One }, Seal, Publish: accepted to State$Make Published { bytes = 1 } with [Audit, Commit 1], and the other accepted to Packed 11 with [Commit 1, Audit]
+the two decide differently after Append { size = One }, Seal, Publish: accepted to State$Make Published { bytes = 1 } with [Audit, Commit 1], and the other accepted to Packed 11 with [Audit, Audit, Commit 1]
+the two decide differently after Append { size = One }, Seal, Publish: accepted to State$Make Published { bytes = 1 } with [Audit, Commit 1], and the other accepted to Packed 11 with [Audit, Commit 6]
+the two decide differently after Append { size = One }, Seal, Cancel: accepted to State$Make Aborted { bytes = 1 } with [], and the other accepted to Packed 15 with []
+the two start differently

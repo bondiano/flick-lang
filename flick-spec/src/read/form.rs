@@ -1,16 +1,49 @@
 //! What reading asks of code and of values before it computes anything.
 
-use std::collections::BTreeMap;
+use flick_ir::{Constructor, ConstructorDecl, Expr, ExprKind, Lit, Rep, Span};
 
-use flick_ir::{Expr, ExprKind, Lit, Span};
-
-use crate::term::{Term, Unsupported};
+use super::Reader;
+use crate::term::{Con, Term, Unsupported};
 
 /// The value whose tag the expression reads.
 pub(super) fn tagged(e: &Expr) -> Option<&Expr> {
     match &e.kind {
         ExprKind::Field(value, field) if field.label == "_tag" => Some(value),
         _ => None,
+    }
+}
+
+/// Why a constructor is not read that only a changed program has.
+pub(super) const FORM: &str = "a constructor in another form than its type has";
+
+impl Reader<'_> {
+    /// Whether a constructor is used as its type declares it. Lowering writes no
+    /// other, and a backend would make another value of one.
+    pub(super) fn is_declared(&self, con: &Constructor) -> bool {
+        let declared = self.declaration(&con.module, &con.ty);
+        declared.is_none_or(|ty| {
+            let same = |of: &ConstructorDecl| of.name == con.name && of.rep == con.rep;
+            ty.constructors.is_empty() || ty.constructors.iter().any(same)
+        })
+    }
+
+    /// Whether the values of a constructor are objects with a tag.
+    pub(super) fn has_tag(&self, con: &Con) -> bool {
+        let declared = self.declaration(&con.module, &con.ty);
+        let mut made = declared.into_iter().flat_map(|ty| &ty.constructors);
+        made.find(|of| of.name == con.name)
+            .is_none_or(|of| of.rep == Rep::Tagged)
+    }
+
+    /// Whether `===` says of a value what equality does. Of a value with parts
+    /// it says whether it is the same object, and for `NaN` it is never true.
+    pub(super) fn is_atom(&self, term: &Term) -> bool {
+        match term {
+            Term::Lit(lit) => !matches!(lit, Lit::Float(_) | Lit::Float32(_)),
+            Term::Con(con, _) => !self.has_tag(con),
+            Term::Tuple(_) | Term::Record(_) | Term::List(_) | Term::Function(_) => false,
+            _ => true,
+        }
     }
 }
 
@@ -39,29 +72,6 @@ pub(super) fn numbers(given: &[Term]) -> Vec<Option<i64>> {
 /// that it may come to an end. One that does not takes more than a reading has.
 pub(super) fn moves(before: &[Option<i64>], now: &[Option<i64>]) -> bool {
     (before.iter().zip(now)).any(|(before, now)| now.is_some() && before != now)
-}
-
-/// The record with `fields` in place of its own.
-pub(super) fn overlaid(base: Term, fields: Vec<(String, Term)>, at: Span) -> Term {
-    match base {
-        Term::Record(own) => {
-            let mut all: BTreeMap<String, Term> = own.iter().cloned().collect();
-            all.extend(fields);
-            // what was computed for a field that is replaced has run too
-            Term::record(all.into_iter().collect()).after(&Term::Record(own))
-        }
-        unknown @ Term::Unsupported(_) => unknown,
-        _ => Term::unsupported("a record that is no record", at),
-    }
-}
-
-/// The record with the fields of another one in place of its own.
-pub(super) fn overlay(base: Term, over: Term, at: Span) -> Term {
-    match over {
-        Term::Record(fields) => overlaid(base, fields, at),
-        unknown @ Term::Unsupported(_) => unknown,
-        _ => Term::unsupported("fields that one branch chooses", at),
-    }
 }
 
 /// What a call at `at` gives. A place in another file says nothing to who

@@ -242,6 +242,9 @@ changes in memory, buffers and the storage that a host gets is in
 - `flick prove` refuses a `require` or `ensure` that calls a class method with
   arithmetic in it, as it did for a plain function. It read that arithmetic
   over the integers, where the program wraps, and could prove a false promise.
+- A record or a constructor whose value nobody reads, as in `ignore { kept = 1 }` or a
+  call that a release build expands there, is valid JavaScript. Before, the file had a
+  block in its place and did not load.
 - An unknown name in a type is one error: the captures of its values, which
   nothing can know then, are no second one (`FLICK-G001`).
 

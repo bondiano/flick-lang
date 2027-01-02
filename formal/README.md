@@ -380,7 +380,11 @@ signature and golden certificates.
   operations, and `run_forward`/`run_backward` carry the simulation over runs
   in both directions. Fused instructions are modelled but not covered by the
   theorem; the theorem is about the model of `prepare` that the certificates
-  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250`)
+  check, not about `prepare` itself. `Bytecode/Contract.lean` joins it with
+  the contracts of `Formal/Contract` for functions of `Bool`
+  (`contract_reaches_bytecode`), and `FormalCert/Gate.lean` carries one function of
+  a source file down to its emitted bytecode
+  (`docs/formal/contract-to-bytecode.md`). `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250`)
   models the fourteen bytecode preparation optimization passes (`poolClosedDicts`,
   `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
   `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,

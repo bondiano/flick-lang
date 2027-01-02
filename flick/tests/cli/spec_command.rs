@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use serde_json::{Value, json};
+
 use crate::common::{flick_in, project};
 
 const DOOR: &str = "module Shop.Door exposing (Event(..), Phase(..), State, model)
@@ -219,6 +221,29 @@ fn spec_replay_repeats_what_was_found() {
         2,
         &["cannot replay `found.json`: no `flick-evidence` file"],
     );
+}
+
+/// Where a condition stands is shown and is no part of what was checked.
+#[test]
+fn a_spec_that_moved_is_the_same_claim_at_another_line() {
+    let [shop, app] = shop_and_app("cli_spec_moved");
+    publish(&shop);
+    let found = || {
+        let out = flick_in(&app, &["spec", "verify", "--json", "Once"]);
+        assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+        serde_json::from_slice::<Value>(&out.stdout).expect("JSON")
+    };
+    let mut before = found();
+    let file = app.join("src/App/Rules.fl");
+    let moved = RULES.replacen("\nspec ", "\n// moved\n\nspec ", 1);
+    assert_ne!(moved, RULES);
+    fs::write(&file, moved).expect("write");
+    let after = found();
+    for record in before["records"].as_array_mut().expect("records") {
+        let line = record["at"]["line"].as_u64().expect("a line");
+        record["at"]["line"] = json!(line + 2);
+    }
+    assert_eq!(after, before);
 }
 
 const WORK: &str = "

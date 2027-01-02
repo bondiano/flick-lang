@@ -111,6 +111,7 @@ out of a terminal state, an unknown state, event or field, a missing clause.
 | A search with a limit | It shows a run that breaks a condition when each step and each `cannot` in it is known. It never says that a run comes somewhere: past `max_depth` one may go on. With values that were not tried, a clause for another action is still judged. | #2428 |
 | What a file establishes | Its kind of evidence, with no field for success. A reader checks the form and what contradicts itself; only a replay on the project shows that it is true. Inputs of a file are checked against their types before the machine gets them. | #2431 |
 | What has to pass | `bounded` evidence, or what `--require` and the file of `--policy` say. The file names conditions of a spec, and each of them has to be checked: a condition that was removed, or left out of the command, is a failure. `states` is the one number for the scope of a search, since a lower limit, a shorter domain and a machine with fewer actions all reach fewer. | #2440 |
+| A theorem of another prover | An entry of its own beside the findings, since it is about a function and no condition of a spec. It has no kind and no field for success. `Theorem::stale` compares it with the function and the artifacts as they are and names the first part that differs; an entry with a gap between its artifacts, without assumptions or without commands is refused by the reader. `replay` shows the commands and counts it as not enough to pass. | #2431, #2439 |
 | A violation in a file | `replay` says that it is still the same, and does not pass. So a job that only replays a file cannot be green with a violation in it. | #2440 |
 | The form of a file | `docs/public/schemas/evidence-v1.json`. A file with every kind of evidence is kept in the tests, and a reader of version 1 has to take it unchanged. | #2440 |
 | What a tool outside gets | `SystemDescription`, made from the same `Explored` that a search walks: the first state, the inputs, the models, the operations that the code calls and what is asked. It has a digest without any place, and the places beside it. The rules are not in it as a table, their digest is; a second reader of rules would be a second meaning. | #2464 |
@@ -312,6 +313,26 @@ only in it would be one to a search.
   feed gives, that nothing is asked while the page shows no program, and that an
   input by hand stays on the page.
 
+## Two machines
+
+`Descriptions::simulation` (`flick-core/src/project/machine_sim.rs`) compares a machine
+with one that keeps its states in another form, say packed into one number. Both are run
+from their first states, with every input in every pair of states. They have to refuse
+the same inputs for the same reason, give the same commands in order, show the same, and
+reach states that stand for each other one for one. The last one finds a state that
+forgets something which shows only later.
+
+| | |
+| - | - |
+| What the answer is | `MachineSim`: both machines with the digests of their code, and the pairs of states |
+| Who checks it again | `Descriptions::simulates`, which runs both machines anew. A pair too many, one too few, or other code is an error |
+| The file | An optimizer's `Run` with the outcome `["machines", …]`; `Run::machines` gives the claim only after the check |
+| No answer | A payload without an end, more than 200,000 inputs tried, a machine that the reader does not understand |
+| What it is not | A proof about `Machine.Live`, `Machine.Journal` or an actor around the machine. They have effects, and the machines here have none |
+
+That a part of a program may be replaced by what is left of a step is another question,
+with the profile [`machine-step`](../formal/rewrites.md#8-evidence-and-answers).
+
 ## Cost
 
 The order of `tests/run/machine/order.fl` in a program with one `step`, against
@@ -394,6 +415,40 @@ What stays a call, and why:
 | A known event that leaves more than 32 nodes | The limit on growth of one call, which keeps a big decision from being copied to every caller. |
 | The VM | It gets the program as it is written, without the release optimizer. |
 | `List.map` over the commands of an unknown event | How many there are is known only when it runs. |
+
+### A step of a chart
+
+The `Editor` of `tests/run/machine/editor.fl` in a release build, on 2027-01-02 (x86-64
+Linux on a busy machine, median of 3, both versions in turn). "Before" joined the events
+that wait and the events of the rule at each internal step, and counted them anew:
+
+| | Before | Now | By hand |
+| - | - | - | - |
+| JS, an event with two internal ones | 180 ns | 110 ns | 8 ns |
+| JS, `Refresh`: out of a state and into it | 16 ns | 16 ns | |
+| JS, `Close { force = true }` | 13 ns | 13 ns | |
+| Go, an event with two internal ones | 308 ns, 23 allocations | 281 ns, 24 allocations | |
+| Go, `Refresh` | 41 ns | 41 ns | |
+| Go, `Close { force = true }` | 39 ns | 40 ns | |
+
+The times of Go vary by a tenth, so its first line is no gain. A third of what is
+left of the JS time is one join of two short lists (#2938).
+
+The search from the innermost state outwards and the work on leaving and entering are
+written out by the plugin for each rule. The queue and the count of steps stay in the
+program. An arm for each known chain of internal events was tried on the emitted code:
+58 ns with calls of the rules, 28 ns with the rules put in. It is left for later (#2939),
+since every block would carry the loop a second time.
+
+| Question | Answer |
+| - | - |
+| How a release build is compared with the block | The profile [`machine-step`](../formal/rewrites.md#8-evidence-and-answers) runs the code before and after in every state, to the place where the chart comes to rest: `flick-core/tests/compiler/steps/charts.rs`. Queue, order, limits and faults are inside the run, so an answer that came too early or from a shorter queue is another value. |
+| What must not pass | The rule of the state around first, a lost exit, events in another order, commands of half a step, a lost refusal, a fault taken for an answer, another value in an event that waits. `tests/run/machine/fused_chart.fl` has the same for each target. |
+| What the comparison leaves out | Single internal steps, whether a machine gets somewhere, and effects around it |
+| Breakpoints | The debugger runs the code as it is written. Nothing is put into a call there, so `:break machine` stops at a call that names its event as well. |
+| The single rules of a step | `Machine.Inspect.explain` asks the functions of the `chart` and runs the queue itself. It tells what the rules give for this state and input, and is no record of the build that ran. |
+| Source map | A rule that is a part of `step` has its own line. Code put into a caller has the line of the call, and the loop over the events that wait has the lines of the package. In a debug build the rules keep their lines everywhere. |
+| Without the release optimizer | The VM and a debug build |
 
 ## Reference model and Lean
 

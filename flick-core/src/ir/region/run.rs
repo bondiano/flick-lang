@@ -11,6 +11,7 @@ use std::fmt;
 
 use super::certified::{Accepted, Certified, Claim};
 use crate::ir::identity::ArtifactHash;
+use crate::ir::machine_sim::{MachineSim, NotSimulated};
 
 /// One search, whether it found something or not.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +28,7 @@ pub struct Request {
     pub plugin: String,
     /// The digest of its component. A replay compares it and does not run it.
     pub component: ArtifactHash,
-    /// The bytes of the program that it got.
+    /// The bytes of the program that it got, or [`MachineSim::input`].
     pub input: ArtifactHash,
 }
 
@@ -39,6 +40,9 @@ pub enum Outcome {
         result: Certified,
         claims: Vec<Claim>,
     },
+    /// A machine that decides as another one does, and may keep its states in
+    /// another form. No part of the program is replaced.
+    Machines(MachineSim),
     /// The program stays as it is, for this reason.
     Nothing(String),
 }
@@ -135,8 +139,13 @@ impl Run {
                 return Err(why);
             }
         }
-        let Outcome::Program { result, claims } = &self.outcome else {
-            return Ok(None);
+        let (result, claims) = match &self.outcome {
+            Outcome::Program { result, claims } => (result, claims),
+            Outcome::Nothing(_) => return Ok(None),
+            Outcome::Machines(_) => {
+                let why = "it compares two machines, and has no program";
+                return Err(Outdated::Refused(why.into()));
+            }
         };
         let accepted = check(result).map_err(Outdated::Refused)?;
         // a key names the code that a part reaches, the library's too, and the rules
@@ -145,6 +154,26 @@ impl Run {
         } else {
             Err(Outdated::Claims)
         }
+    }
+
+    /// The two machines of the run, when `check`, which has the program of this
+    /// process, finds again what the run says of them.
+    ///
+    /// # Errors
+    ///
+    /// When the run is no answer for this program.
+    pub fn machines(
+        &self,
+        check: impl FnOnce(&MachineSim) -> Result<(), NotSimulated>,
+    ) -> Result<&MachineSim, Outdated> {
+        let Outcome::Machines(claim) = &self.outcome else {
+            return Err(Outdated::Refused("it compares no machines".into()));
+        };
+        if self.request.input != claim.input() {
+            return Err(Outdated::Input);
+        }
+        check(claim).map_err(|why| Outdated::Refused(why.to_string()))?;
+        Ok(claim)
     }
 }
 
