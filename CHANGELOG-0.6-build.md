@@ -4,6 +4,21 @@ The part of the [changelog](CHANGELOG.md) on how fast the tools work.
 
 ## Unreleased
 
+- An edit of a comment in a program for `native` or `wasm` no longer leaves the
+  files of the old text. They named old places in the source, and a release
+  build with `--debug-info none` could print the line a call had before the edit.
+  Such an edit is now built like any other: in a small native program it takes
+  about 175 ms, not 25. The `trivia-cache/` directory in `.flick` is no longer
+  used and can be deleted.
+- Two clean `native` builds with debug information write the same executable.
+  Before, it named a temporary directory of the build.
+- A release build for `native` names the types in its LLVM code in the order of
+  the program. The names could follow where the compiler had its data in memory,
+  so an edit could change the code of modules it did not reach.
+- `.flick-backend.cbor`, which a build writes beside its output, names the
+  program by one digest for all targets, and lists the target, its options, the
+  tools and every file with its digest. See
+  [the record of a build](docs/backends/registry.md#the-record-of-a-build).
 - A `package.json`, or another file or directory of installed packages, that
   cannot be read is an error that names it, in `flick doctor` too. Before, it
   passed for a missing one, and an editor went on without the package after the
