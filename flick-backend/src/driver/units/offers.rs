@@ -9,13 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use super::answers::Answer;
 use crate::sha256;
+use crate::shared::Shared;
 use crate::units::{ModuleOutline, Offer};
 
 /// An answer of `summarize` as it is kept: in the bytes, its table and then
 /// the summary and the offers.
 pub(crate) struct Outline {
-    bytes: Vec<u8>,
+    bytes: Shared,
     summary: Range<usize>,
+    summary_digest: String,
     offers: HashMap<String, Range<usize>>,
     /// Of all offers with their names.
     digest: String,
@@ -24,6 +26,7 @@ pub(crate) struct Outline {
 #[derive(Serialize, Deserialize)]
 struct Table {
     summary: usize,
+    summary_digest: String,
     /// The names in the order of the offers, with the length of each.
     offers: Vec<(String, usize)>,
     digest: String,
@@ -40,6 +43,7 @@ impl Outline {
         signed.extend(offers.iter().flat_map(|o| &o.value));
         let table = Table {
             summary: outline.summary.len(),
+            summary_digest: sha256(&outline.summary),
             offers: names,
             digest: sha256(&signed),
         };
@@ -47,11 +51,15 @@ impl Outline {
         ciborium::into_writer(&table, &mut bytes).expect("a plain table encodes");
         bytes.extend(&outline.summary);
         bytes.extend(offers.iter().flat_map(|o| &o.value));
-        Self::decode(bytes).expect("an outline that was just made")
+        Self::decode(bytes.into()).expect("an outline that was just made")
     }
 
     pub fn summary(&self) -> &[u8] {
         &self.bytes[self.summary.clone()]
+    }
+
+    pub fn summary_digest(&self) -> &str {
+        &self.summary_digest
     }
 
     fn offer(&self, name: &str) -> Option<&[u8]> {
@@ -61,10 +69,10 @@ impl Outline {
 
 impl Answer for Outline {
     fn encode(&self) -> Vec<u8> {
-        self.bytes.clone()
+        self.bytes.to_vec()
     }
 
-    fn decode(bytes: Vec<u8>) -> Option<Self> {
+    fn decode(bytes: Shared) -> Option<Self> {
         let mut rest = &bytes[..];
         let table: Table = ciborium::from_reader(&mut rest).ok()?;
         let mut at = bytes.len() - rest.len();
@@ -79,6 +87,7 @@ impl Answer for Outline {
             .collect::<Option<_>>()?;
         (at == bytes.len()).then_some(Self {
             summary,
+            summary_digest: table.summary_digest,
             offers,
             digest: table.digest,
             bytes,

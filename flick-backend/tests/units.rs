@@ -13,8 +13,8 @@ use flick_backend::units::{
 };
 use flick_backend::{
     Artifact, ArtifactKind, Backend, BuildRequest, BuildResult, Descriptor, Diagnostic, Failure,
-    Input, InputError, InputKind, Inputs, Limits, ModuleInput, ModuleRole, Policy, Profile, Source,
-    TargetSupport, UnitCounts, UnitStore, emits_units, generate_units, sha256,
+    Input, InputError, InputKind, Inputs, Limits, ModuleInput, ModuleRole, Policy, Profile, Shared,
+    Source, TargetSupport, UnitCounts, UnitStore, emits_units, generate_units, sha256,
 };
 use flick_ir::{FileId, ItemKind, Program};
 
@@ -219,14 +219,14 @@ impl BackendUnits for ByModule {
 }
 
 #[derive(Default)]
-struct Kept(Mutex<HashMap<String, Vec<u8>>>);
+struct Kept(Mutex<HashMap<String, Shared>>);
 
 impl UnitStore for Kept {
-    fn load(&self, _: &str, key: &str) -> Option<Vec<u8>> {
+    fn load(&self, _: &str, key: &str) -> Option<Shared> {
         self.0.lock().expect("the answers").get(key).cloned()
     }
 
-    fn keep(&self, _: &str, key: &str, answer: Vec<u8>) {
+    fn keep(&self, _: &str, key: &str, answer: Shared) {
         let mut kept = self.0.lock().expect("the answers");
         kept.insert(key.into(), answer);
     }

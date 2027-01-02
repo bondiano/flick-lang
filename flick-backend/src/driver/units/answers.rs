@@ -7,23 +7,28 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::offers::{Outline, Reads};
-use crate::BuildResult;
+use crate::shared::Shared;
 use crate::units::{Conclusion, EmissionPlan, EmittedUnit, ModuleOutline, Remainder};
+use crate::{BuildResult, sha256};
 
 pub(super) trait Answer: Sized {
     fn encode(&self) -> Vec<u8>;
     /// `None` for bytes [`Self::encode`] never gives.
-    fn decode(bytes: Vec<u8>) -> Option<Self>;
+    fn decode(bytes: Shared) -> Option<Self>;
 }
 
 /// An emitted unit with the offers it depends on.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Traced {
     pub reads: Reads,
-    /// Without its offers.
+    /// Without its report and its offers.
     pub unit: EmittedUnit,
+    #[serde(skip)]
+    pub report: Shared,
+    pub report_digest: String,
     /// The outline of its offers as it is kept, or nothing.
-    pub offers: Vec<u8>,
+    #[serde(skip)]
+    pub offers: Shared,
 }
 
 impl Traced {
@@ -38,38 +43,64 @@ impl Traced {
         } else {
             Outline::new(&outline).encode()
         };
+        let report = mem::take(&mut unit.report);
         Self {
             reads,
             unit,
-            offers,
+            report_digest: sha256(&report),
+            report: report.into(),
+            offers: offers.into(),
         }
     }
 }
 
 /// A record whose byte lists are kept apart.
 trait Payloads: Clone + Serialize + DeserializeOwned {
-    fn payloads(&mut self) -> Vec<&mut Vec<u8>>;
+    fn payloads(&mut self) -> Vec<Payload<'_>>;
+}
+
+enum Payload<'a> {
+    Own(&'a mut Vec<u8>),
+    /// One that stays where the answer was read to.
+    Shared(&'a mut Shared),
+}
+
+impl Payload<'_> {
+    fn take(self) -> Shared {
+        match self {
+            Self::Own(bytes) => mem::take(bytes).into(),
+            Self::Shared(bytes) => mem::take(bytes),
+        }
+    }
+
+    fn put(self, bytes: Shared) {
+        match self {
+            Self::Own(place) => *place = bytes.to_vec(),
+            Self::Shared(place) => *place = bytes,
+        }
+    }
 }
 
 impl Payloads for EmissionPlan {
-    fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
-        let facts = self.units.iter_mut().map(|unit| &mut unit.facts);
+    fn payloads(&mut self) -> Vec<Payload<'_>> {
+        let facts = (self.units.iter_mut()).map(|unit| Payload::Own(&mut unit.facts));
         let rest = match &mut self.rest {
             Remainder::Known(result) => result.payloads(),
-            Remainder::Closing(facts) => vec![facts],
+            Remainder::Closing(facts) => vec![Payload::Own(facts)],
         };
         facts.chain(rest).collect()
     }
 }
 
 impl Payloads for BuildResult {
-    fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
-        self.artifacts.iter_mut().map(|a| &mut a.bytes).collect()
+    fn payloads(&mut self) -> Vec<Payload<'_>> {
+        let artifacts = self.artifacts.iter_mut();
+        artifacts.map(|a| Payload::Own(&mut a.bytes)).collect()
     }
 }
 
 impl Payloads for Conclusion {
-    fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
+    fn payloads(&mut self) -> Vec<Payload<'_>> {
         match self {
             Self::Finished(result) => result.payloads(),
             Self::More(plan) => plan.payloads(),
@@ -78,38 +109,42 @@ impl Payloads for Conclusion {
 }
 
 impl Payloads for Traced {
-    fn payloads(&mut self) -> Vec<&mut Vec<u8>> {
-        let artifacts = self.unit.artifacts.iter_mut().map(|a| &mut a.bytes);
-        (artifacts.chain([&mut self.unit.report, &mut self.offers])).collect()
+    fn payloads(&mut self) -> Vec<Payload<'_>> {
+        let artifacts = self.unit.artifacts.iter_mut();
+        let apart = [&mut self.report, &mut self.offers].map(Payload::Shared);
+        (artifacts.map(|a| Payload::Own(&mut a.bytes)))
+            .chain(apart)
+            .collect()
     }
 }
 
 impl<T: Payloads> Answer for T {
     fn encode(&self) -> Vec<u8> {
         let mut record = self.clone();
-        let payloads: Vec<_> = record.payloads().into_iter().map(mem::take).collect();
-        let lengths: Vec<_> = payloads.iter().map(Vec::len).collect();
+        let payloads: Vec<_> = record.payloads().into_iter().map(Payload::take).collect();
+        let lengths: Vec<_> = payloads.iter().map(|payload| payload.len()).collect();
         let mut out = Vec::new();
         ciborium::into_writer(&(record, lengths), &mut out).expect("a plain record encodes");
         for payload in payloads {
-            out.extend(payload);
+            out.extend_from_slice(&payload);
         }
         out
     }
 
-    fn decode(bytes: Vec<u8>) -> Option<Self> {
-        let mut bytes = &bytes[..];
-        let (mut record, lengths): (T, Vec<usize>) = ciborium::from_reader(&mut bytes).ok()?;
+    fn decode(bytes: Shared) -> Option<Self> {
+        let mut rest = &bytes[..];
+        let (mut record, lengths): (T, Vec<usize>) = ciborium::from_reader(&mut rest).ok()?;
+        let mut at = bytes.len() - rest.len();
         let payloads = record.payloads();
         if payloads.len() != lengths.len() {
             return None;
         }
         for (payload, length) in payloads.into_iter().zip(lengths) {
-            let (head, tail) = bytes.split_at_checked(length)?;
-            *payload = head.to_vec();
-            bytes = tail;
+            let end = at.checked_add(length)?;
+            payload.put(bytes.part(at..end)?);
+            at = end;
         }
-        bytes.is_empty().then_some(record)
+        (at == bytes.len()).then_some(record)
     }
 }
 
@@ -135,7 +170,7 @@ mod tests {
                 .map(|(name, value)| offer(name, value))
                 .collect(),
         });
-        let kept = Outline::decode(outline.encode()).expect("a whole outline");
+        let kept = Outline::decode(outline.encode().into()).expect("a whole outline");
         assert_eq!(kept.summary(), b"sum");
         ("M".to_owned(), kept)
     }
@@ -166,10 +201,15 @@ mod tests {
         };
         let unit = Traced::new(Reader::new(&Offers::default()).reads(), unit);
         let bytes = unit.encode();
-        let read = Traced::decode(bytes.clone()).expect("a whole record");
-        assert_eq!((&read.unit, &read.offers), (&unit.unit, &unit.offers));
-        assert!(Traced::decode(bytes[..bytes.len() - 1].to_vec()).is_none());
-        assert!(Traced::decode([bytes, vec![0]].concat()).is_none());
+        let read = Traced::decode(bytes.clone().into()).expect("a whole record");
+        assert_eq!(read.unit, unit.unit);
+        assert_eq!(
+            (&*read.report, &*read.offers),
+            (&b"seen"[..], &*unit.offers)
+        );
+        assert_eq!(read.report_digest, unit.report_digest);
+        assert!(Traced::decode(bytes[..bytes.len() - 1].to_vec().into()).is_none());
+        assert!(Traced::decode([bytes, vec![0]].concat().into()).is_none());
     }
 
     #[test]

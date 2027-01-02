@@ -10,6 +10,7 @@ mod handshake;
 pub mod host;
 mod inputs;
 mod request;
+mod shared;
 mod storage;
 pub mod units;
 pub use storage::{
@@ -31,6 +32,7 @@ pub use inputs::{DeclaredInputs, Inputs, sha256};
 pub use request::{
     validate_request, validate_request_program, validate_source_spans, validate_source_spans_view,
 };
+pub use shared::Shared;
 pub use validate::{
     Limits, Policy, validate_output_paths, validate_result, validate_serialized_size,
 };

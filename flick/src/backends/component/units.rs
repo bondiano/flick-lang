@@ -12,13 +12,14 @@ use crate::timings;
 
 impl Package {
     /// The generation of `prepared` in units, or `None` when the backend has
-    /// none for this build. A build that is not kept has nothing to reuse.
+    /// none for this build, with the answers still to save for the next one. A
+    /// build that is not kept has nothing to reuse.
     pub(super) fn units(
         &self,
         prepared: &Prepared,
         output: &BuildPlan,
         policy: &Policy,
-    ) -> Result<Option<Generated>, Failure> {
+    ) -> Result<Option<(Generated, Packs)>, Failure> {
         let request = &prepared.request;
         if !output.cacheable
             || output.purpose == Purpose::Inspect
@@ -47,8 +48,7 @@ impl Package {
             return Ok(None);
         };
         report(counts);
-        timings::timed("backend units: write", || packs.save());
-        Ok(Some(generated))
+        Ok(Some((generated, packs)))
     }
 }
 
