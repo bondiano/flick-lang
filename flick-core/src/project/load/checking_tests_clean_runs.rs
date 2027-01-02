@@ -133,6 +133,28 @@ fn as_clean_runs(steps: &[Step]) -> Vec<Vec<String>> {
 }
 
 #[test]
+fn a_separate_source_below_a_shadowed_module_keeps_its_path() {
+    const FILES: Files = &[
+        (
+            "Scope.fl",
+            "module Scope exposing (x)\n\nx : Int\nlet x = 1\n",
+        ),
+        (
+            "Scope/Child.fl",
+            "module Scope.Child exposing (y)\n\ny : Int\nlet y = 2\n",
+        ),
+        (
+            "Use.fl",
+            "module Use exposing (z)\n\nimport Scope.Child as Child\n\nz : Int\nlet z = Child.y\n",
+        ),
+    ];
+    for mode in [Mode::Analyze, Mode::Check, Mode::Compile] {
+        let said = as_clean_runs(&[step(mode, FILES), step(mode, FILES)]);
+        assert!(said.iter().all(Vec::is_empty), "{said:?}");
+    }
+}
+
+#[test]
 fn an_own_module_that_takes_an_official_path_reaches_its_importers() {
     const USE: &str =
         "module A.Use exposing (y)\n\nimport Extra\n\ny : Int\nlet y = Extra.twice 2\n";

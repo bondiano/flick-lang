@@ -116,6 +116,12 @@ impl Loader<'_> {
             let id = self.module_id(root, prefix);
             let official = id != prefix;
             if (official || prefix != path) && self.has_module(root, prefix, &id) {
+                // A separate source such as Ui/Lifecycle.fl keeps its own
+                // path even when Ui.fl shadows an official module. Only
+                // members declared inside Ui inherit its rewritten id.
+                if official && prefix != path && self.has_module(root, path, path) {
+                    return None;
+                }
                 return official.then(|| format!("{id}{}", &path[prefix.len()..]));
             }
             // an official module is never a member of the package's own
