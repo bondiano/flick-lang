@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use embed_rust_support::{compile_library_image, compile_module_bytes};
 use flick_vm::embed::{
-    CallOutcome, EmbedError, EmbedValue, EmbeddedVm, HostCallOutcome, same_signature,
+    CallOutcome, EmbedError, EmbedValue, EmbeddedVm, HostCallOutcome, int_columns, same_signature,
 };
 use flick_vm::sandbox::SandboxConfig;
 
@@ -461,7 +461,6 @@ let plain x = x * 2
 
 #[test]
 fn integer_columns_are_opt_in_composable_and_bounded() {
-    use flick_vm::embed::int_columns;
     let src = r#"
 module Columns exposing (run, total)
 import Bytes exposing (Bytes)
@@ -544,7 +543,7 @@ let bad xs = sum xs
     let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
     vm.load_image(&image).expect("load");
     assert!(matches!(
-        flick_vm::embed::int_columns::register(&mut vm),
+        int_columns::register(&mut vm),
         Err(EmbedError::SignatureMismatch { .. })
     ));
     let make = vm.lookup_export("Conflict", "make").expect("make");
