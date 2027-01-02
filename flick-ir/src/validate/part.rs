@@ -140,7 +140,9 @@ impl Validator<'_> {
         let refused = |what: &str| Err(format!("a new part has no {what}"));
         let ty = self.type_of(e)?;
         match &e.kind {
-            // what these are is compared with their types where they are validated
+            // what these are is compared with their types where they are validated.
+            // Nothing of the program says the types of a method and an operation:
+            // whoever asks for the check compares them with the uses there were
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Con(_)
@@ -150,8 +152,6 @@ impl Validator<'_> {
             | ExprKind::RecordOverlay(..)
             | ExprKind::Not(_)
             | ExprKind::Neg(..)
-            // and nothing of the program says the types of these: whoever asks for
-            // the check compares them with the uses there were
             | ExprKind::Method { .. }
             | ExprKind::Perform { .. } => Ok(()),
             ExprKind::Global { module, name, .. } => match self.types.global(module, name) {
@@ -159,7 +159,9 @@ impl Validator<'_> {
                 _ => Err(format!("nothing says the type of `{module}.{name}`")),
             },
             ExprKind::Lambda { params, .. } => {
-                ensure(params.iter().all(|p| p.ty.is_some()), || "a parameter has no type".into())
+                ensure(params.iter().all(|p| p.ty.is_some()), || {
+                    "a parameter has no type".into()
+                })
             }
             ExprKind::App {
                 func, arg, stage, ..
@@ -181,7 +183,7 @@ impl Validator<'_> {
                 Stmt::Fun { .. } => refused("local function of any type"),
                 Stmt::Var { .. } | Stmt::Assign(..) => refused("variable"),
             }),
-                        ExprKind::List(_) => match self.types.is_lang_named(&self.bare(&ty), Lang::List) {
+            ExprKind::List(_) => match self.types.is_lang_named(&self.bare(&ty), Lang::List) {
                 Some([_]) => Ok(()),
                 _ => Err(format!("a list has the type `{ty}`")),
             },

@@ -547,7 +547,7 @@ add up to all its calls but the replays. A build in units has one call for each
 module that is summarized or emitted, and the phases of all of them are
 together. Then come counts, among them why the
 optimizer stopped: at a limit of its rounds, its work or the size of the code.
-The JavaScript component names phases. With `--diagnostics json` they are
+Not every component names phases. With `--diagnostics json` they are
 `generations`, each with its `run`, `micros`, `cpu-micros` (`null` where the
 system does not measure it), `calls` by operation with their `count`, `phases`
 and `counters`. Runs with the same
