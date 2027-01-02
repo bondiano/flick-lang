@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::after::After;
 use super::replace::{Kept, Offer, claim};
+use super::strict::Forms;
 use super::{NotTaken, Source, Stale, Taken, keeps_ownership, part, part_mut};
 use crate::ir::identity::{
     ActionKey, ArtifactHash, Obligation, RewriteMode, RewritePolicy, RewriteTarget, RewriteTask,
@@ -242,6 +243,8 @@ impl Source<'_> {
         let mut expected = given.to_vec();
         let mut claims: Vec<Claim> = Vec::new();
         let mut work = terms.work;
+        let view = self.view();
+        let forms = Forms::new(*self, &view);
         for change in &result.changes {
             let function = || format!("{}.{}", change.module, change.function);
             let apart = claims.iter().all(|known| {
@@ -254,7 +257,7 @@ impl Source<'_> {
                     function: function(),
                 });
             }
-            let (claim, candidate) = self.change(change, written, terms, &mut work)?;
+            let (claim, candidate) = self.change(change, (written, &forms), terms, &mut work)?;
             claims.push(claim);
             let part = (expected.iter_mut().find(|ir| ir.name == change.module))
                 .and_then(|ir| part_mut(ir, &change.function, &change.path));
@@ -311,7 +314,7 @@ impl Source<'_> {
     fn change(
         &self,
         change: &Change,
-        written: &[Module],
+        (written, forms): (&[Module], &Forms),
         terms: &Terms,
         work: &mut u64,
     ) -> Result<(Claim, Expr), Denied> {
@@ -339,7 +342,11 @@ impl Source<'_> {
         let (module, candidate) = (written.iter().find(|ir| ir.name == change.module))
             .and_then(|ir| Some((ir, part(ir, &change.function, &change.path)?)))
             .ok_or_else(|| place(NotTaken::Nowhere))?;
-        (self.strict(&taken, module)).map_err(|why| evidence(Kept::Stale(why)))?;
+        let strict = forms.strict(&taken, module, work);
+        strict.map_err(|why| match *work {
+            0 => done(),
+            _ => evidence(Kept::Stale(why)),
+        })?;
         let task = terms.task(&taken, profile);
         let assumes: Vec<&str> = change.assumes.iter().map(String::as_str).collect();
         let offer = Offer {

@@ -2,6 +2,7 @@
 
 use super::Validator;
 use super::decls::TypeIndex;
+use super::part::fits_any;
 pub(super) use super::scheme::matches_scheme;
 use crate::{IrType, Lang, TypeInterner, TypeRef};
 
@@ -45,7 +46,8 @@ const NON_ERROR_LANGS: &[Lang] = &[
 
 impl Validator<'_> {
     pub(super) fn expect_agree(&mut self, expected: &IrType, actual: &IrType, what: &str) {
-        if !types_agree(self.types, expected, actual, self.gadt_depth > 0) {
+        let fits = !self.in_part() || fits_any(expected, actual);
+        if !fits || !types_agree(self.types, expected, actual, self.gadt_depth > 0) {
             let module = self.module;
             self.problems.push(format!(
                 "`{module}` {what} has type `{actual}`, expected `{expected}`"

@@ -42,6 +42,7 @@ impl Validator<'_> {
         expected: Option<&TypeRef>,
         bmap: &BTreeMap<&str, &TypeRef>,
     ) {
+        self.check_new_pattern(pat, expected);
         match pat {
             Pat::Wild => {}
             Pat::Bind(name) => {

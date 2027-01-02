@@ -20,11 +20,12 @@ use super::identity::{
     ClosedCode, CodeMemberId, FactHash, ModuleIdentity, RewritePlace, RewriteScope, RewriteTerm,
 };
 use crate::logic::contract::{LangTypes, declaration, declared_type};
-use crate::logic::rewrite::{Admission, Plan, Refusal, Region, admit, matched};
+use crate::logic::rewrite::{Admission, Plan, RESULT_STEPS, Refusal, Region, admit, matched};
 use crate::logic::{Data, Equation, Literal, Program, Term, Ty, reads, term};
 
 use after::After;
 pub use replace::{Kept, Offer};
+use strict::Forms;
 
 mod after;
 pub mod certified;
@@ -244,7 +245,8 @@ impl<'a> Source<'a> {
         let mut changed = module.clone();
         let part = part_mut(&mut changed, taken.function, &taken.place.path);
         *part.ok_or(Stale::Region)? = taken.typed(candidate);
-        self.strict(taken, &changed)?;
+        let (view, mut work) = (self.view(), RESULT_STEPS);
+        Forms::new(*self, &view).strict(taken, &changed, &mut work)?;
         let after = After::new(self.modules, slice::from_ref(&changed));
         after.allows((taken.module, taken.function), candidate)?;
         after.starts(taken.module)?;

@@ -6,17 +6,21 @@ use std::sync::LazyLock;
 
 use flick_ir::{
     Arm, Constructor, EnumLit, Expr, ExprKind, ItemKind, Lit, Param, Pat, Program, Rep, Stage,
-    Stmt, TypeRef, is_name,
+    Stmt, TypeRef,
 };
 
 use super::super::{Built, LIGHTS, build_all};
 use super::{Terms, rules};
-use crate::ir::builtins::builtin_modules;
 use crate::ir::region::certified::{Certified, Change, Claim, Denied, Offered, digest};
-use crate::ir::region::{Kept, Source, Stale, part_mut};
+use crate::ir::region::{Kept, Stale, part_mut};
 use crate::logic::rewrite::proof::{Graph, Node, Proof, Scope, Step};
 use crate::logic::rewrite::{Basis, PURE_VALUE, Undecided};
 use crate::logic::{Equation, term};
+
+#[path = "region_strict_library_tests.rs"]
+mod library;
+#[path = "region_strict_types_tests.rs"]
+mod types;
 
 const PLACES: &str = "
 same : Light -> Light
@@ -61,6 +65,20 @@ let inner light =
 
 said : Bool -> Bool
 let said go = if go then true else false
+
+keep : a -> a
+let keep it = it
+
+type Box a = | Box a
+
+boxed : Light -> Box Light
+let boxed light = Box light
+
+pair : Light -> (Light, Light)
+let pair light = (light, light)
+
+lamp : Light -> { near : Light; far : Light }
+let lamp light = { near = light; far = Red }
 ";
 
 const CLOCKS: &str = "
@@ -459,17 +477,6 @@ fn a_literal_matches_as_in_a_program() {
         assert!(green(function).is_ok(), "{function}");
     }
     assert!(offered(("other", &[0]), red(), Offered::EveryCase).is_ok());
-
-    let nan = |sign: f64| Lit::Float(f64::NAN.copysign(sign));
-    let float = part("zero", &[0, 2]);
-    let scrutinee = Expr::with_ty(ExprKind::Lit(nan(1.0)), float.span, float.ty.clone());
-    let arms = |first, rest| vec![arm(Pat::Lit(nan(-1.0)), first), arm(Pat::Wild, rest)];
-    let matched = |first, rest| {
-        let arms = arms(light(first), light(rest));
-        typed(ExprKind::Match(Box::new(scrutinee.clone()), arms))
-    };
-    assert!(offered(FALLS, matched("Red", "Green"), Offered::EveryCase).is_ok());
-    assert!(offered(FALLS, matched("Green", "Red"), Offered::EveryCase).is_err());
 }
 
 /// The branch of `0.0` is also the one of `-0.0`.
@@ -549,26 +556,4 @@ fn a_value_that_its_module_keeps_to_itself_is_not_named() {
     };
     assert_eq!(call("shown").map(|claims| claims.len()), Ok(1));
     assert_eq!(refused(call("kept")), "`Clocks` does not export `kept`");
-}
-
-/// Else a plugin could not move what the compiler wrote.
-#[test]
-fn the_expressions_of_the_library_are_as_a_new_part_has_to_be() {
-    let modules = builtin_modules();
-    let source = Source {
-        modules,
-        ..BUILT.source()
-    };
-    for ir in modules {
-        let mut check = |body: &Expr| {
-            body.walk_preorder(&mut |e| {
-                let why = source.expression(&ir.name, e).err();
-                // the compiler leaves a type out of code that it makes up itself
-                let why = why.filter(|why| !why.ends_with("has no type"));
-                assert_eq!(why, None, "{}", ir.name);
-            });
-            body.each_binder(&mut |name| assert!(is_name(name), "{}: {name}", ir.name));
-        };
-        ir.items.iter().for_each(|item| item.each_body(&mut check));
-    }
 }
